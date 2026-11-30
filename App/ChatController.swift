@@ -880,7 +880,8 @@ final class ChatController {
     /// One picture of her: framing from the request, the matching look reference (if any), her saved
     /// seed unless `seed` is given, and the adult-only prompt rules. The chat model leaves memory first.
     /// Used by her chat photos and by the Studio.
-    func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, context: ModelContext, modelStore: ModelStore,
+    func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
+                     context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         await yieldToHim()
         let relationship = Relationship.current(in: context)
@@ -907,8 +908,20 @@ final class ChatController {
         // A room wins over her look photo: its photo is the starting image, kept mostly as it is, and
         // she is added into it. Without a room photo (or a model that can start from one) the room's
         // name still sets the scene.
-        let room = roomID.flatMap { Self.room(id: $0, context: context) }
-            ?? Self.room(for: request, scene: scene, picked: nil, context: context)
+        // Comics use their locked look: the illustrated model, fixed steps and guidance, no rooms or
+        // photo touch-ups, so every panel matches.
+        var spec = modelStore.imageSpec
+        var folder = modelStore.imageFolder
+        if comic {
+            let wai = ImageModelCatalog.spec(Comics.Look.modelKind)
+            if ModelStore.imageFilesPresent(wai) {
+                spec = wai
+                folder = ModelStore.imageFolder(Comics.Look.modelKind)
+            }
+            spec = Comics.Look.spec(from: spec)
+        }
+        let room = comic ? nil : (roomID.flatMap { Self.room(id: $0, context: context) }
+            ?? Self.room(for: request, scene: scene, picked: nil, context: context))
         var reference: CGImage?
         var strength = LookReference.strength(closeness: relationship.lookCloseness)
         var setScene = scene
@@ -922,7 +935,7 @@ final class ChatController {
         // The intimate reference set guides likeness only when the request calls for it (a matching
         // body part, a close-up of her face, an explicit full-body ask) and no room photo is in use.
         var startNote = reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))"
-        if reference == nil, modelStore.canUseReference,
+        if reference == nil, !comic, modelStore.canUseReference,
            let ref = PrivateRef.pick(relationship.privateRefs, request: request, framing: shot, extraParts: extraParts, seed: useSeed),
            let start = Self.roomStartImage(ref.fileName, side: side) {
             reference = start
@@ -937,20 +950,21 @@ final class ChatController {
             scene: setScene,
             request: request,
             hasReference: reference != nil,
-            illustrated: modelStore.imageSpec.illustrated,
+            illustrated: spec.illustrated,
             extraParts: extraParts,
-            favored: HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
-            avoid: HeartBias.disfavored(rejected: Self.rejectedPrompts(in: context), hearted: hearted.map(\.prompt),
+            favored: comic ? [] : HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
+            avoid: comic ? [] : HeartBias.disfavored(rejected: Self.rejectedPrompts(in: context), hearted: hearted.map(\.prompt),
                                         current: setScene + ", " + (request ?? "")),
-            style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly
+            style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly,
+            styleOverride: comic ? (spec.illustrated ? ImagePrompt.illustratedStyle + ", " : "") + Comics.Look.styleTags : nil
         ) else { throw PictureError.refused }
-        let spec = modelStore.imageSpec
+        let negativeUsed = comic ? negative + ", " + Comics.Look.negative : negative
         lastRecipe = PhotoRecipe(
-            prompt: prompt, negative: negative, scene: scene, request: request ?? "", framing: shot.label, seed: useSeed,
+            prompt: prompt, negative: negativeUsed, scene: scene, request: request ?? "", framing: shot.label, seed: useSeed,
             model: spec.displayName, steps: spec.stepCount, guidance: spec.guidanceScale, size: spec.imageSize, roomID: room?.id
         )
         PhotoDebugLog.add(PhotoDebugEntry(
-            model: spec.displayName, framing: shot.label, request: request ?? "", prompt: prompt, negative: negative,
+            model: spec.displayName, framing: shot.label, request: request ?? "", prompt: prompt, negative: negativeUsed,
             start: startNote,
             steps: spec.stepCount, size: spec.imageSize
         ))
@@ -958,15 +972,16 @@ final class ChatController {
         await upkeepTask?.value
         await engine.unload()
         let image = try await images.render(
-            spec: modelStore.imageSpec, folder: modelStore.imageFolder, prompt: prompt, negative: negative, seed: useSeed,
+            spec: spec, folder: folder, prompt: prompt, negative: negativeUsed, seed: useSeed,
             reference: reference, strength: strength, progress: progress
         )
-        let touchUp = UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true
+        let touchUp = !comic && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
         return (touchUp ? PhotoFinish.apply(image) : image, useSeed)
     }
 
     /// Studio: renders a picture with the chat's busy state, so chat and Studio never run models at once.
-    func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
+    func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
+                       context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         guard !isBusy else { throw StudioBusy() }
         isRendering = true
         studioProgress = 0
@@ -974,7 +989,7 @@ final class ChatController {
             isRendering = false
             studioProgress = nil
         }
-        return try await makePicture(scene: scene, request: request, seed: seed, roomID: roomID, context: context, modelStore: modelStore) { fraction in
+        return try await makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, context: context, modelStore: modelStore) { fraction in
             Task { @MainActor [weak self] in
                 if self?.studioProgress != nil { self?.studioProgress = fraction }
             }

@@ -316,7 +316,8 @@ public enum ImagePrompt {
     /// No portrait or headshot words unless he asked for them.
     public static func build(appearance: String, scene: String, request: String? = nil, hasReference: Bool = false,
                              illustrated: Bool = false, extraParts: [String] = [], favored: [String] = [],
-                             avoid: [String] = [], style artStyle: Style = .painterly) -> Outcome {
+                             avoid: [String] = [], style artStyle: Style = .painterly,
+                             styleOverride: String? = nil) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullScene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullRequest = (request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -355,13 +356,14 @@ public enum ImagePrompt {
         let liked = favored.filter { !mentionsMinor($0) }.joined(separator: ", ")
         add(liked, cap: 8)
         add(setScene, cap: 22)
-        let style: String
+        var style: String
         switch (illustrated, artStyle) {
         case (true, .painterly): style = illustratedStyle + ", semi-realistic, painterly"
         case (true, .realistic): style = illustratedStyle + ", realistic"
         case (false, .painterly): style = hasReference ? referenceStyle : painterlyStyle
         case (false, .realistic): style = hasReference ? referenceStyle : photoStyle
         }
+        if let styleOverride { style = styleOverride }
         if used() + clipCount(style) + 1 <= clipBudget { parts.append(style) }
         return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }))
     }

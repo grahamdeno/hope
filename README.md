@@ -105,6 +105,12 @@ A private iPhone app for one person. It is never released and is installed only 
   frame, ImageIO); save a GIF or image from a link he types or pastes (fetched only when he taps Download, checked to
   be an image, link kept as a note) or paste a GIF; GIFs play animated and can be captioned. Hearts in the library feed
   the same photo preferences as chat hearts; images without a recipe get neutral style tags read on the phone.
+- Comics: a locked comic look (the illustrated model, fixed steps and guidance, neutral style tags, 1414 x 2000
+  pages with a page border). One-prompt comics: a story and a page count (8 by default); she plans the title and cast
+  (fixed look tags and a fixed seed per character), writes every page, then draws the cover (with title lettering)
+  and every panel in the background with progress per page. Any panel can be redrawn or its words changed.
+- Private model token: TestFlight builds carry a read-only token from an Actions secret (filled in at build time,
+  never committed) that moves into the Keychain on first launch; the illustrated model then installs on its own.
 - Intimate reference (Settings > Model): Face ID locked, adult-only confirmed photos with neutral tags, used as a
   starting image only when a request calls for that tag. Never leaves the phone.
 - Optional Face ID lock; the app covers its screen in the app switcher; no push notifications (only the local ones below).

@@ -20,7 +20,7 @@ public struct ImageModelSpec: Sendable, Equatable, Identifiable {
     public let files: [ImageModelFile]
     /// Output size in pixels (square).
     public let imageSize: Int
-    public let stepCount: Int
+    public var stepCount: Int
     /// True when the model includes the VAE encoder that image-to-image needs ("Her look from a photo").
     public var supportsReference: Bool {
         kind == .privateModel || files.contains { $0.path.hasPrefix("VAEEncoder.mlmodelc/") }

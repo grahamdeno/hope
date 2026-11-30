@@ -1,0 +1,252 @@
+import Foundation
+import SwiftData
+import UIKit
+import HopeCore
+
+/// Comics made in the background: one story prompt becomes an outline, a script page by page, a
+/// cover and every panel, drawn one at a time with the locked comic look. Works on the saved Comic
+/// directly, so it keeps going when he leaves the editor, and shows progress per comic.
+@MainActor
+@Observable
+final class ComicJobs {
+    static let shared = ComicJobs()
+
+    struct Progress: Equatable {
+        var phase: String
+        /// 0...1 over the whole comic.
+        var fraction: Double
+        /// The page being worked on (0 = cover), when drawing.
+        var page: Int?
+    }
+
+    private(set) var progress: [UUID: Progress] = [:]
+    /// The panel being drawn right now, if any.
+    private(set) var drawingPanel: UUID?
+    /// Bumped whenever a comic's pages change, so an open editor reloads them.
+    private(set) var revision: [UUID: Int] = [:]
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+
+    func isRunning(_ comic: Comic) -> Bool { tasks[comic.id] != nil }
+
+    func stop(_ comic: Comic) {
+        tasks[comic.id]?.cancel()
+    }
+
+    private func bump(_ comic: Comic) { revision[comic.id, default: 0] += 1 }
+
+    private func run(_ comic: Comic, _ work: @escaping @MainActor () async -> Void) {
+        guard tasks[comic.id] == nil else { return }
+        let id = comic.id
+        tasks[id] = Task { @MainActor [weak self] in
+            await work()
+            self?.tasks[id] = nil
+            self?.progress[id] = nil
+        }
+    }
+
+    /// One prompt to a whole comic: outline (title, cast, pages), script, cover, panels.
+    func makeFromPrompt(_ comic: Comic, prompt: String, pageCount: Int, herName: String,
+                        chat: ChatController, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        run(comic) { [weak self] in
+            guard let self else { return }
+            let id = comic.id
+            self.progress[id] = Progress(phase: "Planning the story…", fraction: 0.01)
+            guard let outlineText = await self.studioText(chat, Comics.outlineInstruction(prompt: prompt, pageCount: pageCount, herName: herName),
+                                                          maxTokens: 700, context: context, modelStore: modelStore, settings: settings, comic: comic) else { return }
+            var outline = Comics.parseOutline(outlineText, pageCount: pageCount)
+            outline.cast = outline.cast.filter { !Comics.mentionsMinor([$0.name, $0.look]) }
+            for i in outline.cast.indices { outline.cast[i].seed = Int(UInt32.random(in: 1...UInt32.max)) }
+            guard !Comics.mentionsMinor([outline.title] + outline.pages.map(\.summary)) else {
+                self.progress[id] = nil
+                comic.premise = prompt
+                try? context.save()
+                return
+            }
+            comic.title = outline.title.isEmpty ? (comic.title.isEmpty ? "Untitled" : comic.title) : outline.title
+            comic.premise = prompt
+            comic.storyPrompt = prompt
+            comic.others = outline.cast
+            comic.pages = outline.pages.map { Comics.Page(layout: Comics.layout(panels: $0.panels)) }
+            try? context.save()
+            self.bump(comic)
+
+            // The script, one page at a time; each page knows the outline line and what came before.
+            var story = ""
+            for (index, plan) in outline.pages.enumerated() {
+                if Task.isCancelled { return }
+                self.progress[id] = Progress(phase: "Writing page \(index + 1) of \(outline.pages.count)…",
+                                             fraction: 0.02 + 0.13 * Double(index) / Double(outline.pages.count))
+                var pages = comic.pages
+                let pagePremise = plan.summary.isEmpty ? prompt : prompt + ". This page: " + plan.summary
+                let instruction = Comics.scriptInstruction(premise: pagePremise, herName: herName, others: comic.others,
+                                                           page: index + 1, pageCount: pages.count,
+                                                           panelCount: pages[index].layout.panelCount, story: story)
+                guard let text = await self.studioText(chat, instruction, maxTokens: 480, context: context, modelStore: modelStore,
+                                                       settings: settings, comic: comic) else { return }
+                var written = Comics.parseScript(text)
+                for i in written.indices where Comics.mentionsMinor(written[i]) {
+                    written[i] = Comics.Panel()
+                    written[i].note = "That panel was left out: everyone has to be an adult."
+                }
+                for i in pages[index].panels.indices where i < written.count {
+                    written[i].id = pages[index].panels[i].id
+                    pages[index].panels[i] = written[i]
+                }
+                comic.pages = pages
+                try? context.save()
+                self.bump(comic)
+                story = [story, Comics.storyLine(written)].filter { !$0.isEmpty }.joined(separator: "; ")
+                if story.count > 600 { story = String(story.suffix(600)) }
+            }
+            await self.drawEverything(comic, summary: outline.pages.first?.summary ?? prompt, chat: chat, context: context, modelStore: modelStore)
+        }
+    }
+
+    /// Draws the cover (if missing) and every panel that has a scene and no picture.
+    func drawAll(_ comic: Comic, chat: ChatController, context: ModelContext, modelStore: ModelStore) {
+        run(comic) { [weak self] in
+            await self?.drawEverything(comic, summary: comic.premise, chat: chat, context: context, modelStore: modelStore)
+        }
+    }
+
+    /// Redraws one panel (a new seed when `newSeed`, else its own).
+    func drawPanel(_ comic: Comic, panelID: UUID, newSeed: Bool, chat: ChatController, context: ModelContext, modelStore: ModelStore) {
+        run(comic) { [weak self] in
+            guard let self else { return }
+            self.progress[comic.id] = Progress(phase: "Drawing the panel…", fraction: 0)
+            await self.drawOne(comic, panelID: panelID, newSeed: newSeed, chat: chat, context: context, modelStore: modelStore)
+        }
+    }
+
+    func redrawCover(_ comic: Comic, chat: ChatController, context: ModelContext, modelStore: ModelStore) {
+        run(comic) { [weak self] in
+            guard let self else { return }
+            self.progress[comic.id] = Progress(phase: "Drawing the cover…", fraction: 0, page: 0)
+            await self.drawCover(comic, summary: comic.premise, newSeed: true, chat: chat, context: context, modelStore: modelStore)
+        }
+    }
+
+    // MARK: Work
+
+    private func studioText(_ chat: ChatController, _ instruction: String, maxTokens: Int, context: ModelContext,
+                            modelStore: ModelStore, settings: AppSettings, comic: Comic) async -> String? {
+        // Waits while the chat is busy (his messages come first).
+        while chat.isBusy {
+            if Task.isCancelled { return nil }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        do {
+            return try await chat.studioText(instruction: instruction, maxTokens: maxTokens, context: context, modelStore: modelStore, settings: settings)
+        } catch {
+            progress[comic.id] = Progress(phase: error.localizedDescription, fraction: 0)
+            try? await Task.sleep(for: .seconds(3))
+            return nil
+        }
+    }
+
+    private func drawEverything(_ comic: Comic, summary: String, chat: ChatController, context: ModelContext, modelStore: ModelStore) async {
+        let id = comic.id
+        let missing = comic.pages.enumerated().flatMap { page, item in
+            item.panels.filter { $0.fileName == nil && !$0.scene.isEmpty }.map { (page, $0.id) }
+        }
+        let total = Double(missing.count + (comic.coverFileName == nil ? 1 : 0))
+        var done = 0.0
+        if comic.coverFileName == nil {
+            progress[id] = Progress(phase: "Drawing the cover…", fraction: 0.15, page: 0)
+            await drawCover(comic, summary: summary, newSeed: false, chat: chat, context: context, modelStore: modelStore)
+            done += 1
+        }
+        for (n, item) in missing.enumerated() {
+            if Task.isCancelled { return }
+            let panelsOnPage = comic.pages[item.0].panels.count
+            let indexOnPage = (comic.pages[item.0].panels.firstIndex { $0.id == item.1 } ?? 0) + 1
+            progress[id] = Progress(phase: "Page \(item.0 + 1) of \(comic.pages.count): panel \(indexOnPage) of \(panelsOnPage) (\(n + 1) of \(missing.count))",
+                                    fraction: 0.15 + 0.85 * done / max(1, total), page: item.0 + 1)
+            await drawOne(comic, panelID: item.1, newSeed: false, chat: chat, context: context, modelStore: modelStore)
+            done += 1
+        }
+    }
+
+    private func picture(_ chat: ChatController, scene: String, request: String, seed: UInt32?, context: ModelContext,
+                         modelStore: ModelStore) async throws -> (CGImage, UInt32) {
+        while chat.isBusy {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .seconds(2))
+        }
+        return try await chat.studioPicture(scene: scene, request: request, seed: seed, comic: true, context: context, modelStore: modelStore)
+    }
+
+    private func drawCover(_ comic: Comic, summary: String, newSeed: Bool, chat: ChatController, context: ModelContext, modelStore: ModelStore) async {
+        let scene = Comics.coverScene(title: comic.title, summary: summary)
+        guard !Comics.mentionsMinor([scene, comic.title]) else { return }
+        do {
+            let (image, _) = try await picture(chat, scene: scene, request: ImagePrompt.Framing.fullBody.keywords,
+                                               seed: newSeed ? UInt32.random(in: 1...UInt32.max) : nil, context: context, modelStore: modelStore)
+            guard let name = Self.write(image) else { return }
+            if let old = comic.coverFileName { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: old)) }
+            comic.coverFileName = name
+            try? context.save()
+            bump(comic)
+        } catch {}
+    }
+
+    private func drawOne(_ comic: Comic, panelID: UUID, newSeed: Bool, chat: ChatController, context: ModelContext, modelStore: ModelStore) async {
+        guard let (p, i) = Self.locate(panelID, in: comic.pages) else { return }
+        let panel = comic.pages[p].panels[i]
+        let others = comic.others
+        var pages = comic.pages
+        guard !Comics.mentionsMinor(panel), !Comics.mentionsMinor(others.flatMap { [$0.name, $0.look] }) else {
+            pages[p].panels[i].note = "That panel can't be drawn: everyone has to be an adult."
+            comic.pages = pages
+            try? context.save()
+            bump(comic)
+            return
+        }
+        drawingPanel = panelID
+        defer { drawingPanel = nil }
+        let herName = Relationship.current(in: context).profile.herName
+        let seed: UInt32? = newSeed ? UInt32.random(in: 1...UInt32.max)
+            : (panel.seed.map { UInt32(truncatingIfNeeded: $0) } ?? Comics.panelSeed(panel, others: others, herName: herName))
+        do {
+            let (image, used) = try await picture(chat, scene: Comics.panelScene(panel, others: others), request: panel.framing.keywords,
+                                                  seed: seed, context: context, modelStore: modelStore)
+            guard let name = Self.write(image) else { return }
+            pages = comic.pages
+            guard let (p2, i2) = Self.locate(panelID, in: pages) else {
+                try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name))
+                return
+            }
+            if let old = pages[p2].panels[i2].fileName {
+                try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: old))
+            }
+            pages[p2].panels[i2].fileName = name
+            pages[p2].panels[i2].seed = Int(used)
+            pages[p2].panels[i2].note = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            pages = comic.pages
+            if let (p2, i2) = Self.locate(panelID, in: pages) { pages[p2].panels[i2].note = error.localizedDescription }
+        }
+        comic.pages = pages
+        try? context.save()
+        bump(comic)
+    }
+
+    static func locate(_ id: UUID, in pages: [Comics.Page]) -> (Int, Int)? {
+        for p in pages.indices {
+            if let i = pages[p].panels.firstIndex(where: { $0.id == id }) { return (p, i) }
+        }
+        return nil
+    }
+
+    /// Inside the app only, with complete file protection.
+    static func write(_ image: CGImage) -> String? {
+        guard let data = UIImage(cgImage: image).pngData() else { return nil }
+        let name = "comic-\(UUID().uuidString).png"
+        let url = Storage.imagesDirectory.appending(path: name)
+        guard (try? data.write(to: url, options: [.atomic, .completeFileProtection])) != nil else { return nil }
+        Storage.protect(url)
+        return name
+    }
+}

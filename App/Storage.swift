@@ -11,6 +11,10 @@ final class Comic {
     var premise: String = ""
     var castData: Data = Data()
     var pagesData: Data = Data()
+    /// The cover picture (title lettering is drawn over it in the reader).
+    var coverFileName: String?
+    /// The one story prompt it was made from, if any.
+    var storyPrompt: String?
 
     init(title: String, premise: String) {
         self.title = title
@@ -27,7 +31,7 @@ final class Comic {
         set { pagesData = (try? JSONEncoder().encode(newValue)) ?? Data() }
     }
 
-    var fileNames: [String] { pages.flatMap { $0.panels.compactMap(\.fileName) } }
+    var fileNames: [String] { [coverFileName].compactMap { $0 } + pages.flatMap { $0.panels.compactMap(\.fileName) } }
 }
 
 /// A captioned photo made in the Studio. Never part of the chat.

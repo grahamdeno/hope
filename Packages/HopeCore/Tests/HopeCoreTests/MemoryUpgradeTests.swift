@@ -302,3 +302,48 @@ final class StyleTagsAndImportTests: XCTestCase {
         XCTAssertNil(ImageImport.link("not a link"))
     }
 }
+
+final class OnePromptComicTests: XCTestCase {
+    func testOutlineParsed() {
+        let text = """
+        TITLE: Night Market
+        CHARACTER: Mara | adult woman, short silver hair, green eyes, leather jacket
+        PAGE 1 | PANELS: 3 | SUMMARY: They meet at the market.
+        PAGE 2 | PANELS: 9 | SUMMARY: A chase.
+        """
+        let outline = Comics.parseOutline(text, pageCount: 3)
+        XCTAssertEqual(outline.title, "Night Market")
+        XCTAssertEqual(outline.cast.map(\.name), ["Mara"])
+        XCTAssertEqual(outline.pages.count, 3)
+        XCTAssertEqual(outline.pages[0].panels, 3)
+        XCTAssertEqual(outline.pages[1].panels, 6)
+        XCTAssertEqual(outline.pages[2].panels, 4)
+        XCTAssertEqual(Comics.layout(panels: 3), .three)
+    }
+
+    func testPanelSeedUsesCharacterOnlyWithoutHer() {
+        let mara = Comics.Character(name: "Mara", look: "silver hair", seed: 77)
+        let alone = Comics.Panel(scene: "Mara at the stall")
+        XCTAssertEqual(Comics.panelSeed(alone, others: [mara], herName: "Hope"), 77)
+        let together = Comics.Panel(scene: "Hope and Mara laugh")
+        XCTAssertNil(Comics.panelSeed(together, others: [mara], herName: "Hope"))
+        XCTAssertNil(Comics.panelSeed(Comics.Panel(scene: "Hope alone"), others: [mara], herName: "Hope"))
+    }
+
+    func testSpeakerOnlyCharacterAddedToScene() {
+        let mara = Comics.Character(name: "Mara", look: "silver hair")
+        let scene = Comics.panelScene(Comics.Panel(scene: "a busy street", speaker: "Mara"), others: [mara])
+        XCTAssertTrue(scene.contains("silver hair"))
+    }
+
+    func testLockedLook() {
+        let spec = Comics.Look.spec(from: ImageModelCatalog.spec(.wai17))
+        XCTAssertEqual(spec.stepCount, Comics.Look.stepCount)
+        XCTAssertEqual(spec.guidanceScale, Comics.Look.guidance)
+        guard case .ok(let prompt, _) = ImagePrompt.build(appearance: "", scene: "a street", illustrated: true, styleOverride: Comics.Look.styleTags) else {
+            return XCTFail("expected ok")
+        }
+        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix))
+        XCTAssertEqual(Comics.pageAspect, 0.707, accuracy: 0.001)
+    }
+}
