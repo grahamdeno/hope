@@ -164,6 +164,9 @@ struct ChatView: View {
                 if chat.isLooking {
                     ProgressView("She's looking at your photo…").font(.footnote).padding(.bottom, 4)
                 }
+                if chat.isPickingPhoto {
+                    ProgressView("She's picking a photo…").font(.footnote).padding(.bottom, 4)
+                }
                 if chat.isLoadingModel {
                     ProgressView("Waking her up…").font(.footnote).padding(.bottom, 4)
                 }

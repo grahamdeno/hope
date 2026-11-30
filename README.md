@@ -40,8 +40,11 @@ A private iPhone app for one person. It is never released and is installed only 
   image description stays hidden: it's stored for memory and removed from anything shown, in any form the model
   writes it. Tap any image (hers or his) to view it full screen: pinch or double-tap to zoom, drag to pan, swipe down
   or X to close, and "Keep this look" on hers. There is no share sheet and no Save to Photos.
-- Asking for a photo: there's no button. He asks in plain text ("send me a pic", "can I see you?"). `PhotoIntent` spots the
-  request, nudges her reply to include a photo, and if her reply leaves it out, writes the photo description separately so one is always sent. The
+- Asking for a photo: there's no button. He asks in plain text ("send me a pic", "show me", "let me see that outfit").
+  `PhotoIntent` spots the request in his message in code, and then the free chat is skipped: a dedicated prompt writes
+  the hidden image description, a second one writes her short caption, and the photo is always sent. If one of her
+  ordinary replies describes a photo in words ("here's a selfie of me…"), it's turned into a real photo and the
+  description is never shown. The
   paperclip next to the text field attaches his own photo.
 - Prompts are measured with the model's own tokenizer and chat template. Each reply gets up to 512 tokens and the
   prompt is trimmed to fit (oldest turns, then the summary, then the oldest facts), so prompt + reply never exceed

@@ -528,3 +528,34 @@ final class CaptionOverlayTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(long, 512 * 0.045)
     }
 }
+
+final class PhotoIntentMoreTests: XCTestCase {
+    func testMoreRequestsAreCaught() {
+        for text in [
+            "send me one", "send another", "show me your new dress", "let me see", "show me",
+            "what are you wearing? show me", "can I see what you're wearing", "pic pls", "selfie?",
+            "Send me a picture of you at the beach", "I want a photo", "lemme see that outfit",
+        ] {
+            XCTAssertTrue(PhotoIntent.isRequest(text), text)
+        }
+    }
+
+    func testNonRequestsStayText() {
+        for text in [
+            "show me how to do it", "what are you wearing tonight", "don't send a pic", "I saw a photo of a cat online",
+            "let me see what you mean", "no more selfies",
+        ] {
+            XCTAssertFalse(PhotoIntent.isRequest(text), text)
+        }
+    }
+
+    func testHerDescriptionsOfPhotosAreCaught() {
+        for reply in ["Here's a selfie of me in the kitchen", "*sends you a pic*", "In this photo I'm on the couch",
+                      "I took a quick pic for you", "here is my photo"] {
+            XCTAssertTrue(PhotoIntent.describesPhoto(reply), reply)
+        }
+        for reply in ["I love that photo you sent", "Tell me about your day", "*smiles*"] {
+            XCTAssertFalse(PhotoIntent.describesPhoto(reply), reply)
+        }
+    }
+}

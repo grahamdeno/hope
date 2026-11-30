@@ -241,6 +241,15 @@ public enum ImagePrompt {
     /// A whole line that is a description: "Photo: …", "Image description: …", "Prompt: …".
     static let lineMarker = "(?m)^\\s*\\**\\s*(?:photo|image|picture|selfie|scene|prompt)(?: description)?\\s*\\**\\s*:.*$"
 
+    /// Her reply described a photo in words: turn it into the hidden image prompt.
+    public static func sceneFromReplyInstruction(_ reply: String) -> String {
+        """
+        You just told him about a photo you're sending: "\(reply)". Reply with only a short visual description \
+        of that photo, under 30 words: framing first (full body, waist up, or close-up only if it's of your face), \
+        then outfit, setting, pose and lighting. It shows you as the adult woman you are. No other words.
+        """
+    }
+
     /// Splits a reply into its text and the photo description, if any. Every description-like part is
     /// removed from the text (he never sees a description); the first one is the photo.
     public static func extractMarker(_ reply: String) -> (text: String, photo: String?) {

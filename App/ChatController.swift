@@ -24,6 +24,8 @@ final class ChatController {
     private(set) var studioProgress: Double?
     /// True while the vision model is looking at a photo he attached.
     private(set) var isLooking = false
+    /// Writing the hidden description and caption for a photo he asked for.
+    private(set) var isPickingPhoto = false
     /// The last reply failed; ChatView offers Retry.
     private(set) var canRetry = false
     private let vision = VisionEngine.shared
@@ -247,15 +249,19 @@ final class ChatController {
         let relationship = Relationship.current(in: context)
         let facts = Self.facts(in: context).map(\.text)
         let history = Self.chatMessages(in: context)
-        var turns = Self.promptTurns(history)
+        let turns = Self.promptTurns(history)
         let photos = modelStore.imageState == .ready
         // He asked for a photo in plain text: nudge her reply to include one, and make sure one is sent.
         let lastFromHim = history.last { $0.role == .user }
         let wantsPhoto = photos && history.last?.role == .user
             && lastFromHim?.attachmentFileName == nil
             && PhotoIntent.isRequest(lastFromHim?.text ?? "")
-        if wantsPhoto, let index = turns.lastIndex(where: { $0.role == .user }) {
-            turns[index].content += "\n\n" + PhotoIntent.turnHint
+        if wantsPhoto {
+            // Decided in code, not left to the free chat: a constrained prompt writes the hidden image
+            // prompt, then a short caption, and the photo is always sent.
+            await self.photoReply(request: lastFromHim?.text, context: context, modelStore: modelStore,
+                                  tokens: tokens, countsAsTurn: countsAsTurn)
+            return
         }
         let prompt = PromptBuilder(userName: self.userName, contextTokens: tokens, photosEnabled: photos)
             .build(profile: relationship.profile, facts: facts, summary: relationship.summary, turns: turns)
@@ -294,12 +300,17 @@ final class ChatController {
         try? context.save()
         self.streamingID = nil
         var scene = photos ? photo : nil
-        if scene == nil, wantsPhoto, !Task.isCancelled {
-            // Her reply forgot the photo line: ask for just the photo description.
-            let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction, recent: 12)
+        if scene == nil, photos, PhotoIntent.describesPhoto(answer.text), !Task.isCancelled {
+            // She described a photo in words without the photo line: make it a real photo, and never
+            // show the description itself.
+            let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.sceneFromReplyInstruction(answer.text), recent: 6)
             if let written = try? await self.engine.complete(request, maxTokens: 120) {
-                let clean = (ImagePrompt.extractMarker(written).photo ?? written).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !clean.isEmpty { scene = clean }
+                let clean = Self.cleanScene(written)
+                if !clean.isEmpty {
+                    scene = clean
+                    context.delete(answer)
+                    try? context.save()
+                }
             }
         }
         // The chat shows only the photo and a short caption she writes for it; the description stays hidden.
@@ -315,6 +326,52 @@ final class ChatController {
             self.sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
         }
         self.scheduleUpkeep(context: context, tokens: tokens)
+    }
+
+    /// He asked for a photo: the hidden image prompt from a dedicated prompt (not the free chat),
+    /// then her caption, then the photo. Nothing but the photo and caption is shown.
+    private func photoReply(request: String?, context: ModelContext, modelStore: ModelStore, tokens: Int, countsAsTurn: Bool) async {
+        isPickingPhoto = true
+        defer {
+            isPickingPhoto = false
+            isGenerating = false
+            generationTask = nil
+        }
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction, recent: 12)
+        let written: String
+        do {
+            written = try await engine.complete(prompt, maxTokens: 120)
+        } catch {
+            errorText = "She couldn't pick a photo: \(error.localizedDescription)"
+            canRetry = true
+            return
+        }
+        let scene = Self.cleanScene(written)
+        guard !scene.isEmpty, !Task.isCancelled else {
+            if !Task.isCancelled {
+                errorText = "She couldn't pick a photo."
+                canRetry = true
+            }
+            return
+        }
+        let caption = await writeCaption(scene: scene, context: context, tokens: tokens)
+        guard !Task.isCancelled else { return }
+        let relationship = Relationship.current(in: context)
+        if countsAsTurn { relationship.completedTurns += 1 }
+        try? context.save()
+        // Free the generation flags before rendering starts.
+        isGenerating = false
+        generationTask = nil
+        sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
+        scheduleUpkeep(context: context, tokens: tokens)
+    }
+
+    /// The model's photo description, without any marker, quotes or label.
+    static func cleanScene(_ written: String) -> String {
+        let (text, photo) = ImagePrompt.extractMarker(written)
+        let raw = photo ?? text
+        return raw.split(separator: "\n").first.map(String.init)?
+            .trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”*")) ?? ""
     }
 
     /// The prompt turns for the chat model. His photos come in as hidden context with his message.
