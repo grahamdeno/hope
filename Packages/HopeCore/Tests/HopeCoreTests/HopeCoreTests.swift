@@ -557,6 +557,9 @@ final class PhotoIntentMoreTests: XCTestCase {
         for reply in ["I love that photo you sent", "Tell me about your day", "*smiles*"] {
             XCTAssertFalse(PhotoIntent.describesPhoto(reply), reply)
         }
+    }
+}
+
 final class ComicsTests: XCTestCase {
     func testLayoutsHaveTheirPanelCountsAndStayOnThePage() {
         for layout in Comics.Layout.allCases {
