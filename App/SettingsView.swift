@@ -200,6 +200,9 @@ struct ModelSettingsView: View {
                     }
                     .disabled(isImageBusy)
                 }
+                if let progress = modelStore.defaultImageProgress {
+                    LabeledContent("Getting WAI-Illustrious", value: progress.formatted(.percent.precision(.fractionLength(0))))
+                }
                 if case .failed = modelStore.imageState {
                     Button("Try the photo download again") { modelStore.retryImage() }
                 }

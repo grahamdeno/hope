@@ -222,10 +222,10 @@ final class VisionPromptTests: XCTestCase {
 
 final class LookReferenceTests: XCTestCase {
     func testStrengthRange() {
-        XCTAssertEqual(LookReference.strength(closeness: 0), 0.70, accuracy: 0.0001)
-        XCTAssertEqual(LookReference.strength(closeness: 1), 0.55, accuracy: 0.0001)
-        XCTAssertEqual(LookReference.strength(closeness: 5), 0.55, accuracy: 0.0001)
-        XCTAssertEqual(LookReference.strength(closeness: -1), 0.70, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: 0), 0.82, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: 1), 0.68, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: 5), 0.68, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: -1), 0.82, accuracy: 0.0001)
     }
 
     func testOnlySD15SupportsReference() {
@@ -300,6 +300,7 @@ final class ImageFramingTests: XCTestCase {
         let after = text.dropFirst(ImagePrompt.adultPrefix.count + 2)
         XCTAssertTrue(after.hasPrefix("LOOKWORD"), text)
         XCTAssertGreaterThan(text.components(separatedBy: "LOOKWORD").count - 1, 18)
+        XCTAssertLessThanOrEqual(text.components(separatedBy: "LOOKWORD").count - 1, ImagePrompt.appearanceCap)
         XCTAssertTrue(text.contains("beach"))
         XCTAssertTrue(text.contains("full body"))
         XCTAssertLessThanOrEqual(ImagePrompt.clipTokens(text).count, ImagePrompt.clipBudget)
@@ -316,6 +317,12 @@ final class ImageFramingTests: XCTestCase {
         XCTAssertEqual(ImageModelCatalog.sdxl.remotePath(ImageModelCatalog.sdxl.files[0]).components(separatedBy: "/").first, ImageModelCatalog.sdxl.remoteFolder)
         XCTAssertEqual(ImageModelCatalog.spec(.wai17), wai)
         XCTAssertEqual(Set(ImageModelSpec.Kind.allCases), [.sd15, .sdxl, .wai17])
+    }
+
+    func testNegativeKeepsAnatomyTerms() {
+        let negative = ImagePrompt.negative(for: .fullBody, illustrated: true)
+        for term in ["bad anatomy", "extra limbs", "fused fingers"] { XCTAssertTrue(negative.contains(term), term) }
+        XCTAssertTrue(ImageModelCatalog.all.allSatisfy { $0.karras && $0.stepCount >= 25 })
     }
 
     func testIllustratedPromptKeepsAdultRules() {

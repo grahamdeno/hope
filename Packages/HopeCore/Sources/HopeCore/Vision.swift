@@ -117,12 +117,13 @@ public enum LookReference {
     /// Square side the reference is cropped and resized to (SD 1.5 renders 512 x 512).
     public static let side = 512
     /// Image-to-image strength range. Lower keeps more of the reference.
-    public static let strongest: Float = 0.55
-    public static let loosest: Float = 0.70
+    public static let strongest: Float = 0.68
+    public static let loosest: Float = 0.82
     /// The "How close to her look" slider starts in the middle.
     public static let defaultCloseness = 0.5
 
-    /// Maps the slider (0 looser ... 1 closer) to image-to-image strength (0.70 ... 0.55).
+    /// Maps the slider (0 looser ... 1 closer) to image-to-image strength (0.82 ... 0.68). Below about
+    /// 0.7 the reference's pose and setting win over what he asked for, so the range stays above it.
     public static func strength(closeness: Double) -> Float {
         let c = Float(min(max(closeness, 0), 1))
         return loosest - (loosest - strongest) * c

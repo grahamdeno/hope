@@ -76,7 +76,9 @@ public enum ImageModelCatalog {
             ImageModelFile(path: "vocab.json", sizeBytes: 862328, sha256: nil),
         ],
         imageSize: 512,
-        stepCount: 25
+        stepCount: 30,
+        guidanceScale: 7,
+        karras: true
     )
 
     /// Stable Diffusion XL base, compiled for iOS (split einsum, chunked UNet). For 8 GB phones only.
@@ -116,7 +118,9 @@ public enum ImageModelCatalog {
             ImageModelFile(path: "vocab.json", sizeBytes: 862328, sha256: nil),
         ],
         imageSize: 768,
-        stepCount: 20
+        stepCount: 25,
+        guidanceScale: 7,
+        karras: true
     )
 
     /// WAI-Illustrious SDXL v17, LocalMuse's Core ML conversion for iOS: 1024 x 1024, two 6-bit UNet

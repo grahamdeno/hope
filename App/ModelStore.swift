@@ -67,6 +67,11 @@ final class ModelStore {
         }
         if let raw = UserDefaults.standard.string(forKey: "imageKind"), let kind = ImageModelSpec.Kind(rawValue: raw) {
             imageKind = kind
+        } else if let installedKind = Self.imageMarkerKind() {
+            imageKind = installedKind
+        } else if canUseSDXL {
+            // A fresh install on a phone that can run it starts with WAI-Illustrious.
+            imageKind = .wai17
         }
         if Self.visionInstalled(visionSpec) {
             visionState = .ready
@@ -76,7 +81,7 @@ final class ModelStore {
         if Self.imageMarkerKind() == imageKind {
             imageState = .ready
             // Installs from before "Her look from a photo" lack the small VAE encoder; fetch it quietly.
-            if !Self.imageFilesPresent(imageSpec) { topUpImageFiles() }
+            if !Self.imageFilesPresent(imageSpec) { topUpImageFiles() } else { fetchDefaultImageModelIfNeeded() }
         } else if UserDefaults.standard.bool(forKey: "imageDownloadStarted") {
             startImageDownload()
         }
@@ -323,6 +328,8 @@ final class ModelStore {
     /// Switches the image model (Settings). Downloads the other one once, then removes the old one.
     func useImageModel(_ kind: ImageModelSpec.Kind) {
         guard kind != imageKind || imageState != .ready else { return }
+        UserDefaults.standard.set(true, forKey: "imageKindChosen")
+        defaultImageProgress = nil
         if ImageModelCatalog.spec(kind).isXL && !canUseSDXL { return }
         imageTask?.cancel()
         imageTask = nil
@@ -368,7 +375,23 @@ final class ModelStore {
 
     /// Each file gets its own staging folder: compiled Core ML models repeat file names
     /// (`weight.bin`, `coremldata.bin`), and FileDownloader keys its check by file name.
-    private func runImageDownload(_ spec: ImageModelSpec, quiet: Bool = false) async {
+    /// Progress of the background download of WAI-Illustrious (the default on phones that can run it).
+    private(set) var defaultImageProgress: Double?
+
+    /// On phones that can run it, WAI-Illustrious is the default photo model. If he hasn't picked a
+    /// model himself, it downloads quietly while the current one keeps working, then takes over.
+    private func fetchDefaultImageModelIfNeeded() {
+        guard canUseSDXL, imageKind != .wai17, imageState == .ready, imageTask == nil,
+              !UserDefaults.standard.bool(forKey: "imageKindChosen") else { return }
+        let spec = ImageModelCatalog.wai17
+        defaultImageProgress = 0
+        imageTask = Task { [weak self] in
+            await self?.runImageDownload(spec, quiet: true, switchWhenDone: true)
+            self?.defaultImageProgress = nil
+        }
+    }
+
+    private func runImageDownload(_ spec: ImageModelSpec, quiet: Bool = false, switchWhenDone: Bool = false) async {
         var fetched: [ImageModelFile] = []
         let final = Self.imageFolder(spec.kind)
         let staging = Self.imageRoot.appending(path: "staging-\(spec.kind.rawValue)", directoryHint: .isDirectory)
@@ -382,6 +405,7 @@ final class ModelStore {
             if ImageFileCheck.sizeMatches(target, file) {
                 done += file.sizeBytes
                 if !quiet { imageState = .downloading(Double(done) / total) }
+                if switchWhenDone { defaultImageProgress = Double(done) / total }
                 continue
             }
             let root = staging.appending(path: String(index), directoryHint: .isDirectory)
@@ -396,7 +420,9 @@ final class ModelStore {
                 do {
                     try await downloader.download { [weak self] fraction in
                         await MainActor.run {
-                            guard let self, !quiet, case .downloading = self.imageState else { return }
+                            guard let self else { return }
+                            if switchWhenDone { self.defaultImageProgress = (Double(base) + fraction * Double(file.sizeBytes)) / total }
+                            guard !quiet, case .downloading = self.imageState else { return }
                             self.imageState = .downloading((Double(base) + fraction * Double(file.sizeBytes)) / total)
                         }
                     }
@@ -426,7 +452,21 @@ final class ModelStore {
             done += file.sizeBytes
             fetched.append(file)
         }
-        if quiet {
+        if switchWhenDone {
+            let ok = await Task.detached(priority: .utility) {
+                spec.files.allSatisfy { ImageFileCheck.verify(final.appending(path: $0.path), $0) }
+            }.value
+            try? FileManager.default.removeItem(at: staging)
+            guard ok else {
+                try? FileManager.default.removeItem(at: final)
+                imageTask = nil
+                return
+            }
+            // Waits for any render in progress, so the old model is never deleted under it.
+            await ImageEngine.shared.unload()
+            imageKind = spec.kind
+            UserDefaults.standard.set(spec.kind.rawValue, forKey: "imageKind")
+        } else if quiet {
             // Only the files fetched now are checked; the rest passed when they were installed.
             let toCheck = fetched
             let ok = await Task.detached(priority: .utility) {
@@ -438,10 +478,14 @@ final class ModelStore {
             imageTask = nil
             return
         }
-        imageState = .checking
-        let ok = await Task.detached(priority: .userInitiated) {
-            spec.files.allSatisfy { ImageFileCheck.verify(final.appending(path: $0.path), $0) }
-        }.value
+        if !switchWhenDone { imageState = .checking }
+        // A background switch was already checked above.
+        var ok = true
+        if !switchWhenDone {
+            ok = await Task.detached(priority: .userInitiated) {
+                spec.files.allSatisfy { ImageFileCheck.verify(final.appending(path: $0.path), $0) }
+            }.value
+        }
         guard ok else {
             try? FileManager.default.removeItem(at: final)
             imageState = .failed("The image model did not pass its check. Try again.")
@@ -449,7 +493,7 @@ final class ModelStore {
             return
         }
         try? FileManager.default.removeItem(at: staging)
-        // Only one image model is kept on the phone.
+        // Only one image model is kept on the phone, and only one is ever loaded.
         for other in ImageModelSpec.Kind.allCases where other != spec.kind {
             try? FileManager.default.removeItem(at: Self.imageFolder(other))
         }

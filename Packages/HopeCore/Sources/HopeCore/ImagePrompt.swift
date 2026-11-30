@@ -15,10 +15,13 @@ public enum ImagePrompt {
     ]
     /// Keeps the camera from defaulting to a face crop unless he asked for one.
     static let negativeFramingTerms = ["close-up", "headshot", "cropped head", "cut off"]
+    /// Anatomy first (the "mutant" failures), then image quality. Whatever doesn't fit CLIP's budget
+    /// is dropped from the end.
     static let negativeQualityTerms = [
-        "deformed", "disfigured", "bad anatomy", "bad hands", "extra fingers", "extra limbs", "mutated",
-        "blurry", "lowres", "low quality", "jpeg artifacts", "harsh lighting", "overexposed", "oversaturated",
-        "plastic skin", "watermark", "text", "logo",
+        "bad anatomy", "extra limbs", "fused fingers", "deformed", "mutated", "disfigured", "extra arms",
+        "extra legs", "missing limbs", "extra fingers", "bad hands", "malformed hands", "long neck",
+        "two heads", "duplicate", "blurry", "lowres", "low quality", "jpeg artifacts", "watermark", "text",
+        "logo", "oversaturated", "plastic skin",
     ]
 
     /// The default negative prompt (for a full or waist-up shot), already within CLIP's budget.
@@ -82,6 +85,8 @@ public enum ImagePrompt {
 
     /// CLIP's limit is 77 tokens including the start and end tokens.
     public static let clipBudget = 75
+    /// Most CLIP tokens her look may take, so his request and the pose still fit after it.
+    public static let appearanceCap = 30
 
     /// A conservative stand-in for CLIP's tokenizer: every word is at least one token, long words count
     /// as two, and punctuation counts as one. Real counts are equal or lower, so text that fits here fits CLIP.
@@ -221,7 +226,9 @@ public enum ImagePrompt {
         // His own words (outfit, setting) keep their room too, since he asked for them.
         let asked = requestTerms(request)
         let askedRoom = asked.isEmpty ? 0 : min(20, clipCount(asked)) + 1
-        add(appearance, cap: clipBudget - used() - clipCount(shot.keywords) - askedRoom - 3)
+        // Her look is never cut to 18 tokens, but it can't crowd out what he asked for either: up to
+        // `appearanceCap`, minus room for the framing and his request.
+        add(appearance, cap: min(appearanceCap, clipBudget - used() - clipCount(shot.keywords) - askedRoom - 3))
         parts.append(shot.keywords)
         add(asked, cap: 20)
         add(scene, cap: 22)
