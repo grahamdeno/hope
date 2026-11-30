@@ -303,6 +303,25 @@ final class ChatController {
         let wantsPhoto = photos && history.last?.role == .user
             && lastFromHim?.attachmentFileName == nil
             && PhotoIntent.isRequest(lastFromHim?.text ?? "")
+        // "closer" / "zoom out" right after one of her photos: the same photo again, tighter or wider.
+        if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil,
+           let text = lastFromHim?.text, ImagePrompt.isZoomFollowUp(text),
+           let lastPhoto = history.last(where: { $0.role == .assistant && $0.imageScene != nil }),
+           let scene = lastPhoto.imageScene {
+            if countsAsTurn { relationship.completedTurns += 1 }
+            try? context.save()
+            self.isGenerating = false
+            self.generationTask = nil
+            let request = [lastPhoto.imageRequest, text].compactMap { $0 }.joined(separator: ". ")
+            let message = ChatMessage(role: .assistant, text: "")
+            message.imageScene = scene
+            message.imageRequest = request
+            message.imageRoomID = lastPhoto.imageRoomID
+            context.insert(message)
+            try? context.save()
+            self.render(message, seed: lastPhoto.imageSeed.map { UInt32(truncatingIfNeeded: $0) }, context: context, modelStore: modelStore)
+            return
+        }
         if wantsPhoto {
             // Decided in code, not left to the free chat: a constrained prompt writes the hidden image
             // prompt, then a short caption, and the photo is always sent.
@@ -733,6 +752,11 @@ final class ChatController {
         renderTask = nil
     }
 
+    /// His own extra body-part words for detail shots (Settings > Model > Photo prompts).
+    static var extraDetailWords: [String] {
+        (UserDefaults.standard.string(forKey: "detailWords") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
     /// Stops the running generation if picking a photo takes longer than `pickTimeout`.
     private func startPickWatchdog() -> Task<Void, Never> {
         pickTimedOut = false
@@ -755,7 +779,8 @@ final class ChatController {
     func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         let relationship = Relationship.current(in: context)
-        let shot = ImagePrompt.framing(request: request, scene: scene)
+        let extraParts = Self.extraDetailWords
+        let shot = ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
         let useSeed: UInt32
         if let seed {
             useSeed = seed
@@ -782,17 +807,23 @@ final class ChatController {
                 strength = Rooms.defaultStrength
             }
         }
-        if reference == nil {
-            let picked = modelStore.canUseReference ? LookReference.pick(relationship.lookRefs, for: shot, seed: useSeed) : nil
-            reference = picked.flatMap { Self.startImage(for: $0, framing: shot, side: side) }
-        }
+        // Her look photos are not used as the starting image any more: image-to-image keeps the
+        // reference's composition, so a face photo made every picture a headshot whatever he asked
+        // for. Her look reaches the photo as words (the look tags read from her photos) instead.
         guard case .ok(let prompt, let negative) = ImagePrompt.build(
             appearance: relationship.profile.appearance,
             scene: setScene,
             request: request,
             hasReference: reference != nil,
-            illustrated: modelStore.imageSpec.illustrated
+            illustrated: modelStore.imageSpec.illustrated,
+            extraParts: extraParts
         ) else { throw PictureError.refused }
+        let spec = modelStore.imageSpec
+        PhotoDebugLog.add(PhotoDebugEntry(
+            model: spec.displayName, framing: shot.label, request: request ?? "", prompt: prompt, negative: negative,
+            start: reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))",
+            steps: spec.stepCount, size: spec.imageSize
+        ))
         // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
         await upkeepTask?.value
         await engine.unload()

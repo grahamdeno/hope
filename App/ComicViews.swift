@@ -400,7 +400,7 @@ struct PanelEditor: View {
         DisclosureGroup {
             TextField("Scene: what the camera sees", text: $panel.scene, axis: .vertical).lineLimit(2...5)
             Picker("Framing", selection: $panel.framing) {
-                ForEach(ImagePrompt.Framing.allCases, id: \.self) { Text($0.label).tag($0) }
+                ForEach(ImagePrompt.Framing.choices, id: \.self) { Text($0.label).tag($0) }
             }
             TextField("Speaker", text: $panel.speaker)
             TextField("Dialogue", text: $panel.dialogue, axis: .vertical).lineLimit(1...3)

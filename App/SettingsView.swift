@@ -220,6 +220,7 @@ struct ModelSettingsView: View {
                 if case .failed = modelStore.imageState {
                     Button("Try the photo download again") { modelStore.retryImage() }
                 }
+                NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
                 if let note = modelStore.imageFallbackNote {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
