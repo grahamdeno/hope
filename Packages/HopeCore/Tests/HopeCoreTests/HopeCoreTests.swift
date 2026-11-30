@@ -316,7 +316,7 @@ final class ImageFramingTests: XCTestCase {
         XCTAssertEqual(wai.remotePath(wai.files[0]), wai.files[0].path)
         XCTAssertEqual(ImageModelCatalog.sdxl.remotePath(ImageModelCatalog.sdxl.files[0]).components(separatedBy: "/").first, ImageModelCatalog.sdxl.remoteFolder)
         XCTAssertEqual(ImageModelCatalog.spec(.wai17), wai)
-        XCTAssertEqual(Set(ImageModelSpec.Kind.allCases), [.sd15, .sdxl, .wai17])
+        XCTAssertEqual(Set(ImageModelSpec.Kind.allCases), [.sd15, .sdxl, .wai17, .privateModel])
     }
 
     func testNegativeKeepsAnatomyTerms() {
@@ -756,5 +756,44 @@ final class CaptionImportTests: XCTestCase {
         XCTAssertTrue(text.contains("SEEN_A"))
         XCTAssertTrue(text.contains("HINT_A"))
         XCTAssertFalse(CaptionOverlay.writeOnPhotoInstruction(seen: "SEEN_A", hint: " ").contains("What he wants"))
+    }
+}
+
+final class PrivateModelTests: XCTestCase {
+    private func manifest(_ paths: [String], format: Int = 1, base: String = "sdxl") -> PrivateModelManifest {
+        let files = paths.map { ["asset": $0.replacingOccurrences(of: "/", with: "."), "path": $0, "size": 1, "sha256": "00"] as [String: Any] }
+        let json: [String: Any] = ["format": format, "name": "Test", "base": base, "imageSize": 1024, "files": files]
+        let data = try! JSONSerialization.data(withJSONObject: json)
+        return try! JSONDecoder().decode(PrivateModelManifest.self, from: data)
+    }
+    private let complete = ["TextEncoder", "TextEncoder2", "UnetChunk1", "UnetChunk2", "VAEDecoder", "VAEEncoder"]
+        .flatMap { ["\($0).mlpackage/Manifest.json", "\($0).mlpackage/Data/com.apple.CoreML/weights/weight.bin"] } + ["vocab.json", "merges.txt"]
+
+    func testCompleteManifestHasNoProblems() {
+        let m = manifest(complete)
+        XCTAssertEqual(m.problems, [])
+        XCTAssertEqual(m.packages.count, 6)
+        XCTAssertEqual(m.totalBytes, Int64(complete.count))
+    }
+
+    func testManifestProblems() {
+        XCTAssertFalse(manifest(complete.filter { !$0.hasPrefix("UnetChunk2") }).problems.isEmpty)
+        XCTAssertFalse(manifest(complete + ["../escape"]).problems.isEmpty)
+        XCTAssertFalse(manifest(complete, format: 2).problems.isEmpty)
+        XCTAssertFalse(manifest(complete, base: "sd15").problems.isEmpty)
+    }
+
+    func testRepoNames() {
+        XCTAssertTrue(PrivateModelManifest.isValidRepo("owner/models"))
+        XCTAssertFalse(PrivateModelManifest.isValidRepo("owner"))
+        XCTAssertFalse(PrivateModelManifest.isValidRepo("owner/../x"))
+        XCTAssertFalse(PrivateModelManifest.isValidRepo("a/b/c"))
+    }
+
+    func testPrivateSpecIsXLWithReference() {
+        let spec = ImageModelCatalog.spec(.privateModel)
+        XCTAssertTrue(spec.isXL)
+        XCTAssertTrue(spec.supportsReference)
+        XCTAssertEqual(spec.imageSize, 1024)
     }
 }

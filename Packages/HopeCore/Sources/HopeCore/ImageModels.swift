@@ -10,7 +10,7 @@ public struct ImageModelFile: Sendable, Equatable {
 }
 
 public struct ImageModelSpec: Sendable, Equatable, Identifiable {
-    public enum Kind: String, Sendable, Codable, CaseIterable { case sd15, sdxl, wai17 }
+    public enum Kind: String, Sendable, Codable, CaseIterable { case sd15, sdxl, wai17, privateModel = "private" }
     public var id: String { kind.rawValue }
     public let kind: Kind
     public let displayName: String
@@ -22,7 +22,9 @@ public struct ImageModelSpec: Sendable, Equatable, Identifiable {
     public let imageSize: Int
     public let stepCount: Int
     /// True when the model includes the VAE encoder that image-to-image needs ("Her look from a photo").
-    public var supportsReference: Bool { files.contains { $0.path.hasPrefix("VAEEncoder.mlmodelc/") } }
+    public var supportsReference: Bool {
+        kind == .privateModel || files.contains { $0.path.hasPrefix("VAEEncoder.mlmodelc/") }
+    }
 
     /// Classifier-free guidance.
     public var guidanceScale: Float = 7.5
@@ -177,16 +179,83 @@ public enum ImageModelCatalog {
 
     public static let all = [sd15, sdxl, wai17]
 
+    /// A private SDXL-family model from his own private GitHub release (see `PrivateModelManifest`).
+    /// Its files come from the release's manifest and are compiled on the phone, so none are listed here.
+    public static let privateModel = ImageModelSpec(
+        kind: .privateModel,
+        displayName: "Private model (from your GitHub release)",
+        repo: "",
+        remoteFolder: "",
+        files: [],
+        imageSize: 1024,
+        stepCount: 20,
+        guidanceScale: 6,
+        karras: true,
+        illustrated: true
+    )
+
     public static func spec(_ kind: ImageModelSpec.Kind) -> ImageModelSpec {
         switch kind {
         case .sd15: sd15
         case .sdxl: sdxl
         case .wai17: wai17
+        case .privateModel: privateModel
         }
     }
 
     /// SDXL models (Apple's and WAI-Illustrious) are offered only on phones that get the 8B chat model.
     public static func canUseSDXL(physicalMemory: UInt64) -> Bool {
         physicalMemory >= ModelCatalog.eightGBThreshold
+    }
+}
+
+/// The manifest published next to a private model's files in a GitHub release. Lists every asset,
+/// where it goes in the model folder, and its size and SHA-256. Core ML packages (`*.mlpackage`) are
+/// compiled on the phone after download.
+public struct PrivateModelManifest: Codable, Sendable, Equatable {
+    public struct File: Codable, Sendable, Equatable {
+        public let asset: String
+        public let path: String
+        public let size: Int64
+        public let sha256: String
+    }
+    public let format: Int
+    public let name: String
+    public let base: String
+    public let imageSize: Int
+    public let files: [File]
+
+    public var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
+
+    /// The Core ML packages to compile, by top-level folder name (e.g. "UnetChunk1.mlpackage").
+    public var packages: [String] {
+        Array(Set(files.compactMap { file in
+            file.path.split(separator: "/").first.map(String.init).flatMap { $0.hasSuffix(".mlpackage") ? $0 : nil }
+        })).sorted()
+    }
+
+    /// Problems that make the manifest unusable: unknown format, a path escaping the folder, missing
+    /// parts the SDXL pipeline needs.
+    public var problems: [String] {
+        var found: [String] = []
+        if format != 1 { found.append("unknown format \(format)") }
+        if base != "sdxl" { found.append("only SDXL-family models are supported") }
+        for file in files where file.path.hasPrefix("/") || file.path.split(separator: "/").contains("..") {
+            found.append("bad path \(file.path)")
+        }
+        let needed = ["TextEncoder", "TextEncoder2", "VAEDecoder"]
+        for name in needed where !packages.contains(name + ".mlpackage") { found.append("missing \(name)") }
+        let unet = packages.contains("Unet.mlpackage") || (packages.contains("UnetChunk1.mlpackage") && packages.contains("UnetChunk2.mlpackage"))
+        if !unet { found.append("missing Unet") }
+        for name in ["vocab.json", "merges.txt"] where !files.contains(where: { $0.path == name }) { found.append("missing \(name)") }
+        return found
+    }
+
+    /// "owner/name", letters, digits, dot, dash and underscore only.
+    public static func isValidRepo(_ repo: String) -> Bool {
+        let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+        return parts.allSatisfy { !$0.isEmpty && $0.unicodeScalars.allSatisfy(allowed.contains) }
     }
 }
