@@ -134,3 +134,38 @@ final class ImagePromptTests: XCTestCase {
         XCTAssertFalse(ImageModelCatalog.canUseSDXL(physicalMemory: 5_900_000_000))
     }
 }
+
+final class StreamThrottleTests: XCTestCase {
+    func testFirstTokenPublishesImmediately() {
+        var throttle = StreamThrottle(interval: 0.066)
+        XCTAssertEqual(throttle.add("Hi", at: 10.0), "Hi")
+    }
+
+    func testTokensInsideIntervalAreBatched() {
+        var throttle = StreamThrottle(interval: 0.066)
+        _ = throttle.add("a", at: 0)
+        XCTAssertNil(throttle.add("b", at: 0.01))
+        XCTAssertNil(throttle.add("c", at: 0.05))
+        XCTAssertEqual(throttle.add("d", at: 0.07), "bcd")
+        XCTAssertFalse(throttle.hasPending)
+    }
+
+    func testFlushReturnsTheRemainderOnce() {
+        var throttle = StreamThrottle(interval: 0.066)
+        _ = throttle.add("a", at: 0)
+        _ = throttle.add("b", at: 0.02)
+        XCTAssertEqual(throttle.flush(), "b")
+        XCTAssertEqual(throttle.flush(), "")
+    }
+
+    func testNothingIsLost() {
+        var throttle = StreamThrottle(interval: 0.066)
+        let tokens = (0..<200).map { "t\($0) " }
+        var out = ""
+        for (i, token) in tokens.enumerated() {
+            if let chunk = throttle.add(token, at: Double(i) * 0.012) { out += chunk }
+        }
+        out += throttle.flush()
+        XCTAssertEqual(out, tokens.joined())
+    }
+}

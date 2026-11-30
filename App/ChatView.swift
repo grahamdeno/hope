@@ -14,6 +14,9 @@ struct ChatView: View {
     @State private var editing: ChatMessage?
     @State private var editText = ""
     @State private var showSettings = false
+    /// True while the newest text is on screen. Streaming only keeps the view pinned to the
+    /// bottom in that case, so scrolling up to read earlier messages is never yanked back.
+    @State private var nearBottom = true
     @FocusState private var focused: Bool
 
     private var herName: String {
@@ -46,7 +49,12 @@ struct ChatView: View {
                                                 }
                                             }
                                     } else {
-                                        MessageBubble(text: message.text, role: message.role, isStreaming: chat.streamingID == message.id)
+                                        TextRow(message: message, isStreaming: chat.streamingID == message.id, live: chat.live) {
+                                            guard nearBottom else { return }
+                                            var quiet = Transaction()
+                                            quiet.disablesAnimations = true
+                                            withTransaction(quiet) { proxy.scrollTo("bottom", anchor: .bottom) }
+                                        }
                                             .contextMenu {
                                                 Button("Edit", systemImage: "pencil") {
                                                     editText = message.text
@@ -76,10 +84,15 @@ struct ChatView: View {
                         .padding()
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: messages.last?.text) {
-                        proxy.scrollTo("bottom", anchor: .bottom)
+                    .defaultScrollAnchor(.bottom)
+                    .onScrollGeometryChange(for: Bool.self) { geometry in
+                        geometry.visibleRect.maxY >= geometry.contentSize.height - 120
+                    } action: { _, isNear in
+                        if nearBottom != isNear { nearBottom = isNear }
                     }
                     .onChange(of: messages.count) {
+                        // A new message (his or hers) always brings the bottom into view, once.
+                        nearBottom = true
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
                     .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
