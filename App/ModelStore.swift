@@ -29,6 +29,11 @@ final class ModelStore {
 
     private var downloadTask: Task<Void, Never>?
 
+    /// The optional vision model, downloaded the first time he attaches a photo (or from Settings).
+    private(set) var visionState: State = .missing
+    let visionSpec = VisionCatalog.current
+    private var visionTask: Task<Void, Never>?
+
     struct InstalledModel: Codable, Equatable {
         var fileName: String
         var displayName: String
@@ -55,6 +60,11 @@ final class ModelStore {
     init() {
         if let raw = UserDefaults.standard.string(forKey: "imageKind"), let kind = ImageModelSpec.Kind(rawValue: raw) {
             imageKind = kind
+        }
+        if Self.visionInstalled(visionSpec) {
+            visionState = .ready
+        } else if UserDefaults.standard.bool(forKey: "visionDownloadStarted") {
+            startVisionDownload()
         }
         if Self.imageMarkerKind() == imageKind {
             imageState = .ready
@@ -345,6 +355,117 @@ final class ModelStore {
         UserDefaults.standard.set(false, forKey: "imageDownloadStarted")
         imageState = .ready
         imageTask = nil
+    }
+
+    // MARK: Vision model (seeing his photos)
+
+    static var visionRoot: URL {
+        let url = modelsRoot.appending(path: "Vision", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        Storage.protect(url)
+        return url
+    }
+
+    private static var visionMarkerURL: URL { visionRoot.appending(path: "installed.txt") }
+
+    private static func visionDownloader(_ spec: VisionModelSpec) -> FileDownloader {
+        FileDownloader(
+            source: .huggingFace(id: spec.model.repo, globs: [spec.model.fileName, spec.projector.fileName]),
+            destination: visionRoot,
+            configuration: .background(withIdentifier: "com.grahamdeno.hope.vision")
+        )
+    }
+
+    private static func visionFiles(_ spec: VisionModelSpec) -> (model: URL, projector: URL) {
+        let folder = visionDownloader(spec).destination
+        return (folder.appending(path: spec.model.fileName), folder.appending(path: spec.projector.fileName))
+    }
+
+    private static func visionInstalled(_ spec: VisionModelSpec) -> Bool {
+        guard let marker = try? String(contentsOf: visionMarkerURL, encoding: .utf8),
+              marker.trimmingCharacters(in: .whitespacesAndNewlines) == spec.model.fileName else { return false }
+        let files = visionFiles(spec)
+        return FileManager.default.fileExists(atPath: files.model.path) && FileManager.default.fileExists(atPath: files.projector.path)
+    }
+
+    /// The checked model and projector, once installed.
+    var visionURLs: (model: URL, projector: URL)? {
+        visionState == .ready ? Self.visionFiles(visionSpec) : nil
+    }
+
+    func startVisionDownload() {
+        guard visionTask == nil, visionState != .ready else { return }
+        let spec = visionSpec
+        UserDefaults.standard.set(true, forKey: "visionDownloadStarted")
+        visionState = .downloading(0)
+        visionTask = Task { [weak self] in
+            await self?.runVisionDownload(spec)
+        }
+    }
+
+    private func runVisionDownload(_ spec: VisionModelSpec) async {
+        let downloader = Self.visionDownloader(spec)
+        try? FileManager.default.createDirectory(at: downloader.destination, withIntermediateDirectories: true)
+        Storage.protect(downloader.destination)
+        var attempt = 0
+        while !Task.isCancelled {
+            do {
+                try await downloader.download { [weak self] fraction in
+                    await MainActor.run {
+                        guard let self, case .downloading = self.visionState else { return }
+                        self.visionState = .downloading(min(max(fraction, 0), 1))
+                    }
+                }
+                break
+            } catch {
+                attempt += 1
+                if Task.isCancelled { break }
+                if attempt >= 5 {
+                    visionState = .failed("The download stopped: \(error.localizedDescription)")
+                    visionTask = nil
+                    return
+                }
+                try? await Task.sleep(for: .seconds(Double(attempt * 5)))
+            }
+        }
+        if Task.isCancelled { visionTask = nil; return }
+        visionState = .checking
+        let files = Self.visionFiles(spec)
+        let result = await Task.detached(priority: .userInitiated) { () -> ModelCheckError? in
+            for (file, expected) in [(files.model, spec.model), (files.projector, spec.projector)] {
+                if case .failure(let error) = ModelCheck.verify(file: file, expected: expected) { return error }
+            }
+            return nil
+        }.value
+        if let result {
+            try? FileManager.default.removeItem(at: files.model)
+            try? FileManager.default.removeItem(at: files.projector)
+            try? FileManager.default.removeItem(at: downloader.destination.appending(path: ".filesmeta"))
+            visionState = .failed(result.message)
+            visionTask = nil
+            return
+        }
+        Storage.protect(files.model)
+        Storage.protect(files.projector)
+        try? spec.model.fileName.write(to: Self.visionMarkerURL, atomically: true, encoding: .utf8)
+        Storage.protect(Self.visionMarkerURL)
+        UserDefaults.standard.set(false, forKey: "visionDownloadStarted")
+        visionState = .ready
+        visionTask = nil
+    }
+
+    /// Removes the vision model from the phone (Settings). Photos already described keep their description.
+    func removeVision() {
+        visionTask?.cancel()
+        visionTask = nil
+        try? FileManager.default.removeItem(at: Self.visionRoot)
+        UserDefaults.standard.set(false, forKey: "visionDownloadStarted")
+        visionState = .missing
+    }
+
+    func retryVision() {
+        visionState = .missing
+        startVisionDownload()
     }
 
     private func protectTree(_ url: URL) {

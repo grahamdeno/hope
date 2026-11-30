@@ -24,6 +24,8 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo to show her. It stays inside Hope and is not saved to your photo library.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Hope can ask for Face ID when it opens, so only you can read it.</string>
 	<key>UIApplicationSceneManifest</key>

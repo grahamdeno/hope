@@ -16,6 +16,12 @@ A private iPhone app for one person. It is never released and is installed only 
   about 3 GB) is a Settings option on 8 GB phones. The chat and image models are never loaded together. Every
   image is of an adult (fixed adult descriptors, minor terms refused and negative-prompted). Her look is a profile
   field plus a saved seed; "Keep this look" on any photo saves its seed. Photos stay inside the app.
+- Seeing his photos (optional): Gemma 3 4B it abliterated, Q4_K_M, with its f16 vision projector
+  (`bartowski/mlabonne_gemma-3-4b-it-abliterated-GGUF`, about 3.3 GB), through LocalLLMClient's llama.cpp multimodal
+  support. It's downloaded the first time he attaches a photo, or from Settings, with the same flow and checks. He can paste a photo, pick one
+  or take one. The chat model unloads, the vision model describes the photo and unloads, then the chat model
+  replies with the description as hidden context. A description that indicates anyone under 18 is refused and never
+  passed on. His photos are scaled down, stripped of metadata and stored only inside the app.
 - A short setup chat fills the persona profile on the phone; it can be edited in Settings.
 - Memory: every message is saved (SwiftData, complete file protection), a running summary every 20 turns, and an
   editable "She remembers" list. Prompts are system prompt, remembered facts, summary, then recent turns.
