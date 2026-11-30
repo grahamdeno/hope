@@ -436,12 +436,6 @@ final class ChatController {
 
     // MARK: Her look from a photo
 
-    enum LookResult: Equatable {
-        case written(String)
-        case refused
-        case failed(String)
-    }
-
     static func lookRefURL(_ ref: LookRef) -> URL {
         Storage.imagesDirectory.appending(path: ref.fileName)
     }
