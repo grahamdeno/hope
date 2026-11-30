@@ -18,6 +18,8 @@ final class ChatMessage {
     var imageScene: String?
     /// Set when the photo could not be made.
     var imageNote: String?
+    /// What he literally asked for when she sent this photo (framing, outfit, setting), kept for re-renders.
+    var imageRequest: String?
     /// A photo Graham attached: file name inside Application Support/Hope/Images.
     var attachmentFileName: String?
     /// What the vision model saw in his photo. Hidden context for her reply; never shown.

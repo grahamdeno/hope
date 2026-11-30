@@ -29,6 +29,10 @@ A private iPhone app for one person. It is never released and is installed only 
   slider) and her saved seed. With the vision model installed, her written look is filled in from the photo and stays
   editable. The SD 1.5 download now includes the VAE encoder (68 MB, fetched quietly on existing installs). Apple's
   SDXL iOS build has no encoder, so SDXL uses the written look only.
+- Image prompts follow his request: adult descriptors first, then framing taken from his words (full body by default,
+  waist up, or close-up only when asked), then his request, her scene, her look and the style. The whole prompt stays
+  within CLIP's 77 tokens, so the request is never cut off. The reference photo isn't used for full-body shots and is
+  applied more loosely for waist-up ones, so it can't force a headshot.
 - Asking for a photo: there's no button. He asks in plain text ("send me a pic", "can I see you?"). `PhotoIntent` spots the
   request, nudges her reply to include a photo, and if her reply leaves it out, writes the photo description separately so one is always sent. The
   paperclip next to the text field attaches his own photo.

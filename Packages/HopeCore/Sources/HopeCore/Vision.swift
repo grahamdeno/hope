@@ -127,4 +127,15 @@ public enum LookReference {
         let c = Float(min(max(closeness, 0), 1))
         return loosest - (loosest - strongest) * c
     }
+
+    /// The reference is a square face-and-shoulders crop, so starting from it pulls every picture
+    /// towards a headshot. It is used as-is for a close-up, more loosely for waist up, and not at
+    /// all for a full-body shot (her written look carries her appearance there). Nil means skip it.
+    public static func strength(closeness: Double, framing: ImagePrompt.Framing) -> Float? {
+        switch framing {
+        case .closeUp: return strength(closeness: closeness)
+        case .waistUp: return min(strength(closeness: closeness) + 0.12, 0.82)
+        case .fullBody: return nil
+        }
+    }
 }

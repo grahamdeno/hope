@@ -158,7 +158,9 @@ final class ChatController {
         self.isGenerating = false
         self.generationTask = nil
         if let scene, !Task.isCancelled {
-            self.sendPhoto(scene: scene, context: context, modelStore: modelStore)
+            // His own words (framing, outfit, setting) go to the image prompt along with her description.
+            let request = (history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
+            self.sendPhoto(scene: scene, request: request, context: context, modelStore: modelStore)
         }
         self.scheduleUpkeep(context: context, tokens: tokens)
     }
@@ -283,9 +285,10 @@ final class ChatController {
         }
     }
 
-    private func sendPhoto(scene: String, context: ModelContext, modelStore: ModelStore) {
+    private func sendPhoto(scene: String, request: String? = nil, context: ModelContext, modelStore: ModelStore) {
         let message = ChatMessage(role: .assistant, text: "")
         message.imageScene = scene
+        message.imageRequest = request
         context.insert(message)
         try? context.save()
         render(message, seed: nil, context: context, modelStore: modelStore)
@@ -305,11 +308,14 @@ final class ChatController {
                 self.renderTask = nil
             }
             let relationship = Relationship.current(in: context)
-            let reference = modelStore.canUseReference ? Self.lookReferenceImage(relationship) : nil
-            let strength = LookReference.strength(closeness: relationship.lookCloseness)
+            let shot = ImagePrompt.framing(request: message.imageRequest, scene: scene)
+            let referenceStrength = LookReference.strength(closeness: relationship.lookCloseness, framing: shot)
+            let reference = (modelStore.canUseReference && referenceStrength != nil) ? Self.lookReferenceImage(relationship) : nil
+            let strength = referenceStrength ?? LookReference.loosest
             guard case .ok(let prompt, let negative) = ImagePrompt.build(
                 appearance: relationship.profile.appearance,
                 scene: scene,
+                request: message.imageRequest,
                 hasReference: reference != nil
             ) else {
                 message.imageNote = "She can't send that photo."
