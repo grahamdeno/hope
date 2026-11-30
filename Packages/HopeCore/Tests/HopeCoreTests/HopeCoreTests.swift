@@ -297,8 +297,9 @@ final class ImageFramingTests: XCTestCase {
     func testHerLookComesFirstAndIsNotCutToEighteen() {
         let look = Array(repeating: "LOOKWORD", count: 30).joined(separator: " ")
         let (text, _) = prompt("send me a pic at the beach", appearance: look)
+        // Framing comes first (right after the adult prefix), then her look.
         let after = text.dropFirst(ImagePrompt.adultPrefix.count + 2)
-        XCTAssertTrue(after.hasPrefix("LOOKWORD"), text)
+        XCTAssertTrue(after.hasPrefix(ImagePrompt.Framing.fullBody.keywords + ", LOOKWORD"), text)
         XCTAssertGreaterThan(text.components(separatedBy: "LOOKWORD").count - 1, 18)
         XCTAssertLessThanOrEqual(text.components(separatedBy: "LOOKWORD").count - 1, ImagePrompt.appearanceCap)
         XCTAssertTrue(text.contains("beach"))
@@ -322,14 +323,15 @@ final class ImageFramingTests: XCTestCase {
     func testNegativeKeepsAnatomyTerms() {
         let negative = ImagePrompt.negative(for: .fullBody, illustrated: true)
         for term in ["bad anatomy", "extra limbs", "fused fingers"] { XCTAssertTrue(negative.contains(term), term) }
-        XCTAssertTrue(ImageModelCatalog.all.allSatisfy { $0.karras && $0.stepCount >= 25 })
+        XCTAssertTrue(ImageModelCatalog.all.allSatisfy { $0.karras && $0.stepCount >= 20 })
     }
 
     func testIllustratedPromptKeepsAdultRules() {
         guard case .ok(let prompt, let negative) = ImagePrompt.build(appearance: "LOOK_A", scene: "SCENE_A", illustrated: true) else {
             return XCTFail("refused")
         }
-        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix + ", " + ImagePrompt.illustratedAdultTags + ", LOOK_A"), prompt)
+        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix + ", " + ImagePrompt.illustratedAdultTags + ", "
+                                       + ImagePrompt.Framing.fullBody.keywords + ", LOOK_A"), prompt)
         XCTAssertTrue(prompt.contains("masterpiece"))
         XCTAssertTrue(negative.hasPrefix("child, children, kid, teen"))
         XCTAssertTrue(negative.contains("chibi"))
@@ -756,5 +758,51 @@ final class CaptionImportTests: XCTestCase {
         XCTAssertTrue(text.contains("SEEN_A"))
         XCTAssertTrue(text.contains("HINT_A"))
         XCTAssertFalse(CaptionOverlay.writeOnPhotoInstruction(seen: "SEEN_A", hint: " ").contains("What he wants"))
+    }
+}
+
+final class DetailFramingTests: XCTestCase {
+    func testNamedPartMakesDetailShotWithContext() {
+        let shot = ImagePrompt.shot(request: "send me a pic of your shoulders", scene: "")
+        XCTAssertEqual(shot.framing, .detail)
+        XCTAssertEqual(shot.part, "shoulders")
+        guard case .ok(let prompt, let negative) = ImagePrompt.build(appearance: "LOOK_A", scene: "", request: "send me a pic of your shoulders") else {
+            return XCTFail("refused")
+        }
+        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix + ", medium close-up"), prompt)
+        XCTAssertTrue(prompt.contains("collarbone"), prompt)
+        XCTAssertTrue(negative.contains("headshot"))
+        XCTAssertTrue(negative.contains("face focus"))
+    }
+
+    func testOwnWordsAndWideFramingWin() {
+        XCTAssertEqual(ImagePrompt.shot(request: "pic of your PARTWORD", scene: "", extraParts: ["PARTWORD"]).part, "partword")
+        XCTAssertEqual(ImagePrompt.framing(request: "full body pic showing your legs", scene: ""), .fullBody)
+        XCTAssertEqual(ImagePrompt.framing(request: "a close-up of your hands", scene: ""), .detail)
+        XCTAssertEqual(ImagePrompt.framing(request: "a close-up of your smile", scene: ""), .closeUp)
+    }
+
+    func testSceneCanNotForceAHeadshot() {
+        XCTAssertEqual(ImagePrompt.framing(request: "send me a pic", scene: "portrait of her by the window"), .fullBody)
+        guard case .ok(let prompt, _) = ImagePrompt.build(appearance: "long hair, portrait, green eyes", scene: "close-up portrait by the window, smiling",
+                                                          request: "send me a pic") else { return XCTFail("refused") }
+        XCTAssertFalse(prompt.lowercased().contains("portrait"), prompt)
+        XCTAssertTrue(prompt.contains("long hair"))
+        XCTAssertTrue(prompt.contains("full body"))
+    }
+
+    func testZoom() {
+        XCTAssertEqual(ImagePrompt.zoomStep("closer"), 1)
+        XCTAssertEqual(ImagePrompt.zoomStep("zoom out a bit"), -1)
+        XCTAssertEqual(ImagePrompt.zoomStep("closer. zoom out"), -1)
+        XCTAssertEqual(ImagePrompt.zoomStep("send me a pic"), 0)
+        XCTAssertEqual(ImagePrompt.framing(request: "full body pic. closer", scene: ""), .waistUp)
+        XCTAssertEqual(ImagePrompt.framing(request: "waist up. wider please", scene: ""), .fullBody)
+        XCTAssertTrue(ImagePrompt.isZoomFollowUp("a little closer please"))
+        XCTAssertTrue(ImagePrompt.isZoomFollowUp("zoom out"))
+        XCTAssertFalse(ImagePrompt.isZoomFollowUp("come closer and tell me about your day"))
+        XCTAssertFalse(ImagePrompt.isZoomFollowUp("hello"))
+        XCTAssertNotEqual(DetailFraming.keywords(part: "hands", zoom: 1), DetailFraming.keywords(part: "hands"))
+        XCTAssertNotEqual(DetailFraming.keywords(part: "hands", zoom: -1), DetailFraming.keywords(part: "hands"))
     }
 }

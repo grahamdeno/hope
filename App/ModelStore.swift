@@ -330,6 +330,8 @@ final class ModelStore {
         guard kind != imageKind || imageState != .ready else { return }
         UserDefaults.standard.set(true, forKey: "imageKindChosen")
         defaultImageProgress = nil
+        imageFallbackNote = nil
+        fallbackKind = nil
         if ImageModelCatalog.spec(kind).isXL && !canUseSDXL { return }
         imageTask?.cancel()
         imageTask = nil
@@ -382,7 +384,8 @@ final class ModelStore {
     /// model himself, it downloads quietly while the current one keeps working, then takes over.
     private func fetchDefaultImageModelIfNeeded() {
         guard canUseSDXL, imageKind != .wai17, imageState == .ready, imageTask == nil,
-              !UserDefaults.standard.bool(forKey: "imageKindChosen") else { return }
+              !UserDefaults.standard.bool(forKey: "imageKindChosen"),
+              !UserDefaults.standard.bool(forKey: "imageDefaultFailed") else { return }
         let spec = ImageModelCatalog.wai17
         defaultImageProgress = 0
         imageTask = Task { [weak self] in
@@ -391,7 +394,61 @@ final class ModelStore {
         }
     }
 
-    private func runImageDownload(_ spec: ImageModelSpec, quiet: Bool = false, switchWhenDone: Bool = false) async {
+    /// The model that worked before a background switch, kept on the phone until the new one has
+    /// made a photo. Nil when there is none.
+    private(set) var fallbackKind: ImageModelSpec.Kind? = UserDefaults.standard.string(forKey: "imageFallbackKind")
+        .flatMap(ImageModelSpec.Kind.init(rawValue:)) {
+        didSet { UserDefaults.standard.set(fallbackKind?.rawValue, forKey: "imageFallbackKind") }
+    }
+    /// Shown in Settings after the photo model was switched back because it failed.
+    private(set) var imageFallbackNote: String? = UserDefaults.standard.string(forKey: "imageFallbackNote") {
+        didSet { UserDefaults.standard.set(imageFallbackNote, forKey: "imageFallbackNote") }
+    }
+    private var consecutiveImageFailures = 0
+
+    /// A photo came out: the new model works, so the old one is no longer needed.
+    func imageRenderSucceeded() {
+        consecutiveImageFailures = 0
+        guard let old = fallbackKind, old != imageKind else { fallbackKind = nil; return }
+        try? FileManager.default.removeItem(at: Self.imageFolder(old))
+        fallbackKind = nil
+    }
+
+    /// A photo failed (an error or a model that never started). Returns true when the photo model
+    /// was switched back to the previous one that worked, so the photo can be tried again at once.
+    /// Without one on the phone, two failures in a row of the background default (WAI-Illustrious)
+    /// fetch the small standard model quietly and switch to it when it's ready.
+    func imageRenderFailed(_ reason: String) -> Bool {
+        consecutiveImageFailures += 1
+        if let old = fallbackKind, old != imageKind, Self.imageFilesPresent(ImageModelCatalog.spec(old)) {
+            let failed = imageKind
+            imageKind = old
+            UserDefaults.standard.set(old.rawValue, forKey: "imageKind")
+            try? old.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
+            Storage.protectModel(Self.imageMarkerURL)
+            fallbackKind = nil
+            if failed == .wai17 { UserDefaults.standard.set(true, forKey: "imageDefaultFailed") }
+            try? FileManager.default.removeItem(at: Self.imageFolder(failed))
+            imageFallbackNote = "\(ImageModelCatalog.spec(failed).displayName) didn't work on this phone (\(reason)), so photos are back on \(ImageModelCatalog.spec(old).displayName)."
+            imageState = .ready
+            consecutiveImageFailures = 0
+            return true
+        }
+        if imageKind == .wai17, consecutiveImageFailures >= 2, imageTask == nil,
+           !UserDefaults.standard.bool(forKey: "imageKindChosen") {
+            UserDefaults.standard.set(true, forKey: "imageDefaultFailed")
+            imageFallbackNote = "WAI-Illustrious didn't work on this phone (\(reason)). Getting the standard photo model in the background; photos switch to it when it's ready."
+            let spec = ImageModelCatalog.sd15
+            defaultImageProgress = 0
+            imageTask = Task { [weak self] in
+                await self?.runImageDownload(spec, quiet: true, switchWhenDone: true, keepPrevious: false)
+                self?.defaultImageProgress = nil
+            }
+        }
+        return false
+    }
+
+    private func runImageDownload(_ spec: ImageModelSpec, quiet: Bool = false, switchWhenDone: Bool = false, keepPrevious: Bool = true) async {
         var fetched: [ImageModelFile] = []
         let final = Self.imageFolder(spec.kind)
         let staging = Self.imageRoot.appending(path: "staging-\(spec.kind.rawValue)", directoryHint: .isDirectory)
@@ -462,8 +519,14 @@ final class ModelStore {
                 imageTask = nil
                 return
             }
-            // Waits for any render in progress, so the old model is never deleted under it.
+            // Waits for any render in progress. The old model stays on the phone as the fallback
+            // until the new one has made a photo (see `imageRenderSucceeded`).
             await ImageEngine.shared.unload()
+            if keepPrevious, imageKind != spec.kind, Self.imageFilesPresent(imageSpec) {
+                fallbackKind = imageKind
+            } else {
+                fallbackKind = nil
+            }
             imageKind = spec.kind
             UserDefaults.standard.set(spec.kind.rawValue, forKey: "imageKind")
         } else if quiet {
@@ -494,7 +557,7 @@ final class ModelStore {
         }
         try? FileManager.default.removeItem(at: staging)
         // Only one image model is kept on the phone, and only one is ever loaded.
-        for other in ImageModelSpec.Kind.allCases where other != spec.kind {
+        for other in ImageModelSpec.Kind.allCases where other != spec.kind && other != fallbackKind {
             try? FileManager.default.removeItem(at: Self.imageFolder(other))
         }
         try? spec.kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)

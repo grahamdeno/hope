@@ -66,6 +66,8 @@ struct TextRow: View {
 struct PhotoBubble: View {
     let message: ChatMessage
     let progress: Double?
+    /// Shown as Try again on a photo that didn't come out.
+    var onRetry: (() -> Void)? = nil
     @Environment(\.openImage) private var openImage
 
     var body: some View {
@@ -85,11 +87,18 @@ struct PhotoBubble: View {
                         ProgressRing(fraction: progress)
                             .frame(width: 56, height: 56)
                     } else if message.imageFileName == nil {
-                        Text(message.imageNote ?? "Photo")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding()
-                            .multilineTextAlignment(.center)
+                        VStack(spacing: 10) {
+                            Text(message.imageNote ?? "Photo")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            if let onRetry {
+                                Button("Try again", systemImage: "arrow.clockwise", action: onRetry)
+                                    .font(.footnote.bold())
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding()
                     }
                 }
                 .frame(width: 240, height: 240)

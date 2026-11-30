@@ -190,7 +190,7 @@ private struct LookRefRow: View {
                 RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.2)).frame(width: 64, height: 64)
             }
             Menu {
-                ForEach(ImagePrompt.Framing.allCases, id: \.self) { framing in
+                ForEach(ImagePrompt.Framing.choices, id: \.self) { framing in
                     Button(framing.label) { onTag(framing) }
                 }
                 Button("Untagged") { onTag(nil) }

@@ -29,7 +29,13 @@ public enum ImagePrompt {
 
     public static func negative(for framing: Framing, illustrated: Bool = false) -> String {
         let youth = negativeMinorTerms + (illustrated ? negativeIllustratedYouthTerms : [])
-        let terms = youth + (framing == .closeUp ? [] : negativeFramingTerms) + negativeQualityTerms
+        let framingTerms: [String]
+        switch framing {
+        case .closeUp: framingTerms = []
+        case .detail: framingTerms = ["headshot", "face focus", "portrait"]
+        case .waistUp, .fullBody: framingTerms = negativeFramingTerms + ["portrait", "face focus"]
+        }
+        let terms = youth + framingTerms + negativeQualityTerms
         return fit(terms, budget: clipBudget)
     }
 
@@ -48,13 +54,33 @@ public enum ImagePrompt {
     /// How much of her is in the picture.
     public enum Framing: String, Sendable, Equatable, Codable, CaseIterable {
         case closeUp, waistUp, fullBody
+        /// A close-up framed on one body part he named (not her face).
+        case detail
+
+        /// The framings he can pick by hand (a detail shot comes only from the part he names).
+        public static var choices: [Framing] { [.closeUp, .waistUp, .fullBody] }
 
         public var keywords: String {
             switch self {
             case .closeUp: "close-up"
             case .waistUp: "waist up shot, upper body"
-            case .fullBody: "full body shot, whole figure in frame"
+            case .fullBody: "full body shot, whole figure in frame, head to toe, wide shot"
+            case .detail: "detail shot"
             }
+        }
+
+        /// The framing words for the prompt; a detail shot is framed on the part he named, with some
+        /// of the body around it (see `DetailFraming`). `zoom` > 0 is tighter, < 0 wider.
+        public func keywords(part: String?, zoom: Int = 0) -> String {
+            guard self == .detail, let part, !part.isEmpty else { return keywords }
+            return DetailFraming.keywords(part: part, zoom: zoom)
+        }
+
+        /// One step tighter (+1) or wider (-1) for the framings he can pick.
+        public func zoomed(_ step: Int) -> Framing {
+            let order: [Framing] = [.fullBody, .waistUp, .closeUp]
+            guard step != 0, let index = order.firstIndex(of: self) else { return self }
+            return order[max(0, min(order.count - 1, index + step))]
         }
 
         /// What Graham sees when tagging a reference photo.
@@ -63,13 +89,91 @@ public enum ImagePrompt {
             case .closeUp: "Close-up"
             case .waistUp: "Waist up"
             case .fullBody: "Full body"
+            case .detail: "Detail"
             }
         }
     }
 
-    /// Framing from his literal request first, then her scene description. Unspecified means full body.
-    public static func framing(request: String?, scene: String) -> Framing {
-        explicitFraming(request ?? "") ?? explicitFraming(scene) ?? .fullBody
+    /// Body parts that make a detail shot when he names one (a short, neutral list; he can add his own
+    /// words on the phone). Face parts aren't here: asking for those is a close-up of her face.
+    public static let detailParts = [
+        "hands", "hand", "nails", "fingers", "feet", "foot", "toes", "legs", "leg", "arms", "arm",
+        "shoulders", "back", "neck", "waist", "hips", "tattoo",
+    ]
+
+    /// The body part his request names, if any (the first one found), from `detailParts` plus his own words.
+    public static func detailPart(_ text: String, extra: [String] = []) -> String? {
+        let lower = " " + text.lowercased() + " "
+        let words = (extra.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } + detailParts)
+        var best: (Range<String.Index>, String)?
+        for word in words {
+            let escaped = NSRegularExpression.escapedPattern(for: word)
+            if let range = lower.range(of: "\\b\(escaped)\\b", options: .regularExpression),
+               best == nil || range.lowerBound < best!.0.lowerBound {
+                best = (range, word)
+            }
+        }
+        return best?.1
+    }
+
+    /// Framing from his literal request first: full body or waist up if he says so, a detail shot when
+    /// he names a body part, a close-up of her face only when he asks for one. Her own scene text can
+    /// only widen the shot (it never turns a photo into a headshot). Unspecified means full body.
+    public static func framing(request: String?, scene: String, extraParts: [String] = []) -> Framing {
+        shot(request: request, scene: scene, extraParts: extraParts).framing
+    }
+
+    public static func shot(request: String?, scene: String, extraParts: [String] = []) -> (framing: Framing, part: String?) {
+        let asked = request ?? ""
+        let zoom = zoomStep(asked)
+        if let wide = explicitFraming(asked), wide != .closeUp { return (wide.zoomed(zoom), nil) }
+        // A detail shot stays on its part; tighter/wider changes how much is around it (`keywords(part:zoom:)`).
+        if let part = detailPart(asked, extra: extraParts) { return (.detail, part) }
+        if explicitFraming(asked) == .closeUp { return (Framing.closeUp.zoomed(min(0, zoom)), nil) }
+        if let wide = explicitFraming(scene), wide != .closeUp { return (wide.zoomed(zoom), nil) }
+        return (Framing.fullBody.zoomed(zoom), nil)
+    }
+
+    /// +1 when he asks for it tighter or closer, -1 for wider or zoomed out, 0 otherwise.
+    public static func zoomStep(_ text: String) -> Int {
+        // The newest instruction wins: "closer. zoom out" is wider.
+        let pieces = text.split(whereSeparator: { ".!?\n".contains($0) })
+        if pieces.count > 1 {
+            for piece in pieces.reversed() {
+                let step = zoomStep(String(piece))
+                if step != 0 { return step }
+            }
+            return 0
+        }
+        let lower = " " + text.lowercased() + " "
+        func has(_ pattern: String) -> Bool { lower.range(of: pattern, options: .regularExpression) != nil }
+        let wider = has("\\b(wider|zoom(ed)? out|further away|farther away|pull back|less close|more of you|show more)\\b")
+        let tighter = has("\\b(tighter|closer|zoom(ed)? in|move in|get closer|nearer)\\b")
+        if wider == tighter { return 0 }
+        return tighter ? 1 : -1
+    }
+
+    /// True when his whole message is only a framing change for the last photo ("closer", "zoom out
+    /// a bit", "wider please"), so the last photo is taken again with that change.
+    public static func isZoomFollowUp(_ text: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter && $0 != "'" }
+        guard !words.isEmpty, words.count <= 6, zoomStep(text) != 0 else { return false }
+        let filler: Set<String> = ["a", "bit", "little", "lil", "more", "please", "pls", "can", "you", "go", "get", "it", "and",
+                                   "now", "try", "again", "slightly", "much", "way", "babe", "baby", "this", "time", "one", "that"]
+        let zoomWords: Set<String> = ["wider", "zoom", "zoomed", "out", "in", "further", "farther", "away",
+                                      "pull", "less", "close", "tighter", "closer", "move", "nearer", "show", "of"]
+        return words.allSatisfy { filler.contains(String($0)) || zoomWords.contains(String($0)) }
+    }
+
+    /// Words that pull the camera onto her face, removed from her look and scene unless he asked for a close-up.
+    static let faceFramingPattern = "\\b(close[ -]?up|closeup|headshot|head shot|portrait|face focus|face only|bust shot|looking into the camera up close)\\b"
+
+    /// Drops comma-separated pieces that carry face-framing words.
+    public static func withoutFaceFraming(_ text: String) -> String {
+        text.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && $0.lowercased().range(of: faceFramingPattern, options: .regularExpression) == nil }
+            .joined(separator: ", ")
     }
 
     public static func explicitFraming(_ text: String) -> Framing? {
@@ -201,7 +305,7 @@ public enum ImagePrompt {
     /// adult descriptors, her appearance (uncapped), framing, his request, her scene description, then style.
     /// No portrait or headshot words unless he asked for them.
     public static func build(appearance: String, scene: String, request: String? = nil, hasReference: Bool = false,
-                             illustrated: Bool = false) -> Outcome {
+                             illustrated: Bool = false, extraParts: [String] = []) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullScene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullRequest = (request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -210,10 +314,14 @@ public enum ImagePrompt {
         // Stable Diffusion can't draw text, so caption words and quotes never reach it.
         let scene = withoutText(fullScene)
         let request = withoutText(fullRequest)
-        let shot = framing(request: request, scene: scene)
+        let (shot, part) = Self.shot(request: request, scene: scene, extraParts: extraParts)
+        // Unless he asked for her face, words that pull the camera onto it are dropped from her look
+        // and her scene (vision-written looks often say "portrait").
+        let look = shot == .closeUp ? appearance : withoutFaceFraming(appearance)
+        let setScene = shot == .closeUp ? scene : withoutFaceFraming(scene)
 
-        // Her look comes right after the adult prefix and is never capped, so CLIP's cut always falls
-        // on the scene, not on who she is. Only room for the framing words is held back.
+        // Order: adult descriptors, then the framing he asked for (first, so it carries the most weight),
+        // then her look, his own words, her scene, and style. CLIP's cut always falls on the scene.
         var parts = illustrated ? [adultPrefix, illustratedAdultTags] : [adultPrefix]
         func used() -> Int { clipCount(parts.joined(separator: ", ")) }
         func add(_ text: String, cap: Int) {
@@ -223,15 +331,16 @@ public enum ImagePrompt {
             let piece = clipWords(text, budget: room)
             if !piece.isEmpty { parts.append(piece) }
         }
-        // His own words (outfit, setting) keep their room too, since he asked for them.
+        parts.append(shot.keywords(part: part, zoom: zoomStep(request)))
+        // His own words (outfit, setting, pose) keep their room too, since he asked for them.
         let asked = requestTerms(request)
         let askedRoom = asked.isEmpty ? 0 : min(20, clipCount(asked)) + 1
-        // Her look is never cut to 18 tokens, but it can't crowd out what he asked for either: up to
-        // `appearanceCap`, minus room for the framing and his request.
-        add(appearance, cap: min(appearanceCap, clipBudget - used() - clipCount(shot.keywords) - askedRoom - 3))
-        parts.append(shot.keywords)
+        // Her look is never cut to 18 tokens, but it can't crowd out what he asked for either. A detail
+        // shot keeps only a little of it (skin and build matter there; her face doesn't).
+        let lookCap = shot == .detail ? 12 : appearanceCap
+        add(look, cap: min(lookCap, clipBudget - used() - askedRoom - 3))
         add(asked, cap: 20)
-        add(scene, cap: 22)
+        add(setScene, cap: 22)
         let style = illustrated ? illustratedStyle : (hasReference ? referenceStyle : photoStyle)
         if used() + clipCount(style) + 1 <= clipBudget { parts.append(style) }
         return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated))
@@ -367,5 +476,41 @@ public enum ImagePrompt {
         if text.count > 140 { text = String(text.prefix(140)).trimmingCharacters(in: .whitespaces) + "…" }
         if text.isEmpty || mentionsMinor(text) { return nil }
         return text
+    }
+}
+
+/// How a detail shot is framed: a medium close-up on the part he named, with about one neighboring
+/// region in frame for context and a natural camera angle, never only the part on its own and never
+/// forced onto her face. Neutral anatomy only; his own extra words get the generic framing.
+public enum DetailFraming {
+    struct Frame { let region: String; let angle: String }
+
+    static let map: [String: Frame] = {
+        let hands = Frame(region: "her hands, wrists and forearms", angle: "seen from slightly above")
+        let feet = Frame(region: "her feet, ankles and lower legs", angle: "low camera angle")
+        let legs = Frame(region: "her legs from the hips down", angle: "side angle")
+        let arms = Frame(region: "her arm and shoulder, part of her upper body", angle: "three-quarter angle")
+        let shoulders = Frame(region: "her shoulder, neck and collarbone, upper back and upper arm", angle: "three-quarter back view, face partly out of frame")
+        let neck = Frame(region: "her neck, collarbone and shoulders", angle: "jawline at the top edge, face out of frame")
+        let back = Frame(region: "her back from the shoulders to the waist", angle: "back view")
+        let waist = Frame(region: "her waist and hips, from the ribs to the thighs", angle: "front three-quarter angle")
+        let tattoo = Frame(region: "her tattoo and the body around it", angle: "natural angle")
+        return [
+            "hands": hands, "hand": hands, "fingers": hands, "nails": hands,
+            "feet": feet, "foot": feet, "toes": feet,
+            "legs": legs, "leg": legs,
+            "arms": arms, "arm": arms,
+            "shoulders": shoulders, "neck": neck, "back": back,
+            "waist": waist, "hips": waist,
+            "tattoo": tattoo,
+        ]
+    }()
+
+    /// Prompt words for a detail shot. `zoom` +1 tighter (just the part), -1 wider (more of her body).
+    public static func keywords(part: String, zoom: Int = 0) -> String {
+        let frame = map[part.lowercased()] ?? Frame(region: "her \(part) and the body around it", angle: "natural angle")
+        if zoom > 0 { return "close-up of her \(part), \(part) in focus, \(frame.angle)" }
+        if zoom < 0 { return "medium shot of her, \(part) in view, \(frame.angle), more of her body in frame" }
+        return "medium close-up, \(frame.region), \(frame.angle), \(part) in focus"
     }
 }

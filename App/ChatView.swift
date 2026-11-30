@@ -29,12 +29,31 @@ struct ChatView: View {
         return name.isEmpty ? "Hope" : name
     }
 
+    /// Which status is showing (not its live percentage), so the chat scrolls once per change.
+    private var statusPhase: String {
+        if chat.isRendering { return chat.renderInfo?.loading == false ? "steps" : "render" }
+        return statusText ?? ""
+    }
+
     /// One status line at a time, shown as the last row of the chat.
     private var statusText: String? {
         if chat.isLoadingModel { return "Waking her up…" }
         if chat.isLooking { return "She's looking at your photo…" }
         if chat.isPickingPhoto { return "She's picking a photo…" }
-        if chat.isRendering { return "She's taking the photo…" }
+        if chat.isRendering {
+            guard let info = chat.renderInfo else { return "She's taking the photo…" }
+            if info.loading {
+                return info.firstLoad
+                    ? "Getting her camera ready. The first photo with this model can take several minutes while the phone prepares it…"
+                    : "Getting her camera ready…"
+            }
+            let percent = Int((info.fraction * 100).rounded())
+            if let left = info.secondsLeft {
+                let minutes = Int((left / 60).rounded(.up))
+                return "She's taking the photo… \(percent)%, " + (left < 60 ? "under a minute left" : "about \(minutes) min left")
+            }
+            return "She's taking the photo… \(percent)%"
+        }
         // While her reply streams, the bubble itself shows it (and reading live text here would
         // redraw the whole chat on every token).
         if chat.isGenerating, chat.streamingID == nil { return "She's typing…" }
@@ -51,7 +70,8 @@ struct ChatView: View {
                                 Group {
                                     if message.imageScene != nil {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
-                                        PhotoBubble(message: message, progress: chat.renderProgress[message.id])
+                                        PhotoBubble(message: message, progress: chat.renderProgress[message.id],
+                                                    onRetry: chat.isBusy ? nil : { chat.retryPhoto(message, context: context, modelStore: modelStore) })
                                             .contextMenu {
                                                 if message.imageFileName != nil {
                                                     Button("Copy photo", systemImage: "doc.on.doc") {
@@ -124,9 +144,19 @@ struct ChatView: View {
                             if let status = statusText {
                                 // Inline at the end of the list, never over it: his last message
                                 // stays visible just above.
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    // Her side, like a texting app: a gray bubble with three pulsing dots.
+                                    TypingBubble()
+                                        .accessibilityLabel(status)
+                                    // Photo states say what's happening, small, under the bubble.
+                                    if chat.isPickingPhoto || chat.isRendering || chat.isLooking || chat.isLoadingModel {
+                                        Text(status).font(.caption).foregroundStyle(.secondary)
+                                            .frame(maxWidth: 260, alignment: .leading)
+                                    }
+                                    if chat.isRendering, let info = chat.renderInfo, !info.loading {
+                                        // Real step progress of the photo.
+                                        ProgressView(value: info.fraction).frame(maxWidth: 200).tint(.secondary)
+                                    }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 4)
@@ -149,7 +179,7 @@ struct ChatView: View {
                         nearBottom = true
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
-                    .onChange(of: statusText) {
+                    .onChange(of: statusPhase) {
                         // Any status (waking, typing, picking, rendering) keeps the end in view.
                         nearBottom = true
                         withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -276,5 +306,28 @@ struct ChatView: View {
 
     private var canRegenerate: Bool {
         !chat.isBusy && messages.last?.role == .assistant
+    }
+}
+
+/// Three dots pulsing in turn inside a gray bubble, on her side of the chat.
+struct TypingBubble: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { index in
+                    let phase = (t * 2.4 - Double(index) * 0.35).truncatingRemainder(dividingBy: 2.4)
+                    let pulse = max(0, sin(min(phase, .pi)))
+                    Circle()
+                        .fill(Color.white.opacity(0.35 + 0.5 * pulse))
+                        .frame(width: 8, height: 8)
+                        .scaleEffect(0.8 + 0.25 * pulse)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Color(white: 0.17), in: .rect(cornerRadius: 18))
+        }
+        .accessibilityElement(children: .ignore)
     }
 }

@@ -6,6 +6,7 @@ import HopeCore
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppSettings.self) private var settings
+    @Environment(ModelStore.self) private var modelStore
 
     var body: some View {
         @Bindable var settings = settings
@@ -14,7 +15,19 @@ struct SettingsView: View {
                 Section {
                     NavigationLink("Persona") { PersonaEditor() }
                     NavigationLink("Memory") { MemoryView() }
-                    NavigationLink("Model") { ModelSettingsView() }
+                    NavigationLink {
+                        ModelSettingsView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Model")
+                            if let progress = modelStore.defaultImageProgress {
+                                // The background photo-model download, visible without opening the page.
+                                Text("Getting the photo model: \(progress.formatted(.percent.precision(.fractionLength(0))))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                ProgressView(value: progress)
+                            }
+                        }
+                    }
                     NavigationLink("Rooms") { RoomsView() }
                 }
                 Section("Temperature") {
@@ -202,10 +215,18 @@ struct ModelSettingsView: View {
                     .disabled(isImageBusy)
                 }
                 if let progress = modelStore.defaultImageProgress {
-                    LabeledContent("Getting WAI-Illustrious", value: progress.formatted(.percent.precision(.fractionLength(0))))
+                    LabeledContent("Getting the photo model in the background", value: progress.formatted(.percent.precision(.fractionLength(0))))
                 }
                 if case .failed = modelStore.imageState {
                     Button("Try the photo download again") { modelStore.retryImage() }
+                }
+                NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
+                if let note = modelStore.imageFallbackNote {
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                }
+                if let old = modelStore.fallbackKind {
+                    Text("\(ImageModelCatalog.spec(old).displayName) stays on the phone until the new model has made its first photo, in case it doesn't work here.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Photos")
