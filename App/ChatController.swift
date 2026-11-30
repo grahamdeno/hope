@@ -808,7 +808,7 @@ final class ChatController {
         let hearted = Self.heartedRecipes(in: context)
         // A request much like one whose photo he hearted reuses that photo's seed, so it comes out alike.
         let similar = request.flatMap { asked in
-            hearted.map { ($0, MemoryRanking.similarity($0.request, asked)) }.filter { $0.1 >= 0.6 }.max { $0.1 < $1.1 }?.0
+            hearted.filter { $0.seed != 0 }.map { ($0, MemoryRanking.similarity($0.request, asked)) }.filter { $0.1 >= 0.6 }.max { $0.1 < $1.1 }?.0
         }
         let useSeed: UInt32
         if let seed {
@@ -1594,9 +1594,65 @@ extension ChatController {
         render(copy, seed: UInt32.random(in: 1...UInt32.max), context: context, modelStore: modelStore)
     }
 
+    /// Hearted photos from the chat and from the captions library. Library images without a recipe
+    /// (his uploads, pasted or saved from a link) count through their on-device style tags; those
+    /// have no seed of their own (seed 0).
     static func heartedRecipes(in context: ModelContext) -> [PhotoRecipe] {
         let descriptor = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.hearted && $0.recipeData != nil })
-        return ((try? context.fetch(descriptor)) ?? []).compactMap { $0.recipeData.flatMap { try? JSONDecoder().decode(PhotoRecipe.self, from: $0) } }
+        var recipes = ((try? context.fetch(descriptor)) ?? []).compactMap { $0.recipeData.flatMap { try? JSONDecoder().decode(PhotoRecipe.self, from: $0) } }
+        let library = (try? context.fetch(FetchDescriptor<CaptionedPhoto>(predicate: #Predicate { $0.hearted }))) ?? []
+        for photo in library {
+            if let data = photo.recipeData, let recipe = try? JSONDecoder().decode(PhotoRecipe.self, from: data) {
+                recipes.append(recipe)
+            } else if let tags = photo.styleTags, !tags.isEmpty {
+                recipes.append(StyleTags.recipe(tags: tags, seed: 0))
+            }
+        }
+        return recipes
+    }
+
+    /// The recipe of the last picture made (for the captions library).
+    var lastPhotoRecipeData: Data? { lastRecipe.flatMap { try? JSONEncoder().encode($0) } }
+
+    /// Heart or unheart a captions-library image. An image without a recipe gets its neutral style
+    /// tags read once by the vision model on the phone (when it's installed and nothing else runs).
+    func toggleHeart(_ photo: CaptionedPhoto, context: ModelContext, modelStore: ModelStore) {
+        photo.hearted.toggle()
+        try? context.save()
+        guard photo.hearted, photo.recipeData == nil, photo.styleTags == nil,
+              let file = photo.plainFileName ?? photo.fileName, let urls = modelStore.visionURLs, !isBusy else { return }
+        Task {
+            isGenerating = true
+            isLooking = true
+            defer {
+                isLooking = false
+                isGenerating = false
+            }
+            await yieldToHim()
+            await upkeepTask?.value
+            await engine.unload()
+            await images.unload()
+            // A GIF is read from its first frame.
+            var target = Storage.imagesDirectory.appending(path: file)
+            var temporary: URL?
+            if photo.isAnimated, let data = try? Data(contentsOf: target), let first = GIFTools.frames(data)?.images.first,
+               let png = UIImage(cgImage: first).pngData() {
+                let url = Storage.imagesDirectory.appending(path: "tags-\(UUID().uuidString).png")
+                try? png.write(to: url, options: [.atomic, .completeFileProtection])
+                temporary = url
+                target = url
+            }
+            defer { if let temporary { try? FileManager.default.removeItem(at: temporary) } }
+            guard let answer = try? await vision.describe(photo: target, model: urls.model, projector: urls.projector,
+                                                         instruction: StyleTags.instruction) else { return }
+            if let tags = StyleTags.parse(answer) {
+                photo.styleTags = tags
+            } else {
+                // Refused by the age check or unreadable: it never counts as a preference.
+                photo.hearted = false
+            }
+            try? context.save()
+        }
     }
 
     static func rejectedPrompts(in context: ModelContext) -> [String] {
@@ -1831,11 +1887,13 @@ extension ChatController {
     /// Copies a chat image (hers or his) into Studio > Captioned photos as a new entry and returns it.
     /// The copy is a separate file in Hope's protected Images folder, so deleting the chat message
     /// later doesn't touch it. Nothing leaves Hope.
-    static func sendToCaptions(_ url: URL, request: String, context: ModelContext) -> CaptionedPhoto? {
+    static func sendToCaptions(_ url: URL, request: String, recipeData: Data? = nil,
+                               context: ModelContext) -> CaptionedPhoto? {
         guard let data = try? Data(contentsOf: url), let name = try? importStudioPhoto(data) else { return nil }
         let photo = CaptionedPhoto(request: request, caption: "", position: .bottom)
         photo.imported = true
         photo.plainFileName = name
+        photo.recipeData = recipeData
         context.insert(photo)
         try? context.save()
         return photo

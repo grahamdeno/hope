@@ -30,6 +30,10 @@ struct StudioView: View {
 /// Files or the clipboard (kept inside Hope only, never saved back to Photos).
 struct CaptionedPhotosView: View {
     @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @Environment(ModelStore.self) private var modelStore
+    @State private var makingGIF = false
+    @State private var linkingGIF = false
     @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var photos: [CaptionedPhoto]
     @State private var editing: CaptionedPhoto?
     @State private var creating = false
@@ -37,6 +41,7 @@ struct CaptionedPhotosView: View {
     @State private var items: [PhotosPickerItem] = []
     @State private var importingFiles = false
     @State private var pending: [Data] = []
+    @State private var pendingGIF: Data?
     @State private var confirmAdult = false
     @State private var status: String?
 
@@ -56,8 +61,24 @@ struct CaptionedPhotosView: View {
                 ForEach(photos) { photo in
                     Button { editing = photo } label: {
                         StudioThumb(fileName: photo.fileName ?? photo.plainFileName)
+                            .overlay(alignment: .topLeading) {
+                                if photo.isAnimated {
+                                    Text("GIF").font(.caption2.bold()).padding(.horizontal, 5).padding(.vertical, 2)
+                                        .background(.black.opacity(0.6), in: .capsule).padding(5)
+                                }
+                            }
+                            .overlay(alignment: .bottomTrailing) {
+                                if photo.hearted {
+                                    Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).padding(6)
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(photo.hearted ? "Remove heart" : "Heart", systemImage: photo.hearted ? "heart.slash" : "heart") {
+                            chat.toggleHeart(photo, context: context, modelStore: modelStore)
+                        }
+                    }
                 }
             }
             .padding(6)
@@ -67,10 +88,12 @@ struct CaptionedPhotosView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Make a photo of her", systemImage: "sparkles") { creating = true }
+                    Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true }
+                    Button("GIF from a link", systemImage: "link") { linkingGIF = true }
                     Button("From Photos", systemImage: "photo.on.rectangle") { picking = true }
                     Button("From Files", systemImage: "folder") { importingFiles = true }
                     Button("Paste", systemImage: "doc.on.clipboard") { paste() }
-                        .disabled(!UIPasteboard.general.hasImages)
+                        .disabled(!UIPasteboard.general.hasImages && !UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
                 } label: {
                     Image(systemName: "plus")
                 }
@@ -103,18 +126,31 @@ struct CaptionedPhotosView: View {
         .confirmationDialog(pending.count > 1 ? "Add these \(pending.count) photos?" : "Add this photo?",
                             isPresented: $confirmAdult, titleVisibility: .visible) {
             Button(pending.count > 1 ? "Yes, anyone in them is an adult (18+)" : "Yes, anyone in it is an adult (18+)") { save() }
-            Button("Cancel", role: .cancel) { pending = [] }
+            Button("Cancel", role: .cancel) { pending = []; pendingGIF = nil }
         } message: {
             Text("Only photos where everyone is an adult. They stay inside Hope and are never saved to Photos.")
         }
         .navigationDestination(isPresented: $creating) { CaptionEditor(photo: nil) }
+        .navigationDestination(isPresented: $makingGIF) { GIFMakerView { made in makingGIF = false; open(made) } }
+        .navigationDestination(isPresented: $linkingGIF) { GIFFromLinkView { made in linkingGIF = false; open(made) } }
         .navigationDestination(item: $editing) { photo in CaptionEditor(photo: photo) }
     }
 }
 
 extension CaptionedPhotosView {
+    /// Opens a new item once the screen that made it has closed.
+    private func open(_ photo: CaptionedPhoto) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { editing = photo }
+    }
+
     /// Straight from the clipboard (for example an image copied in Safari), without going through Photos.
     private func paste() {
+        // A GIF on the clipboard stays animated.
+        if let gif = UIPasteboard.general.data(forPasteboardType: UTType.gif.identifier), ImageImport.kind(gif) == .gif {
+            pendingGIF = gif
+            confirmAdult = true
+            return
+        }
         guard let image = UIPasteboard.general.image, let data = image.pngData() else {
             status = "There's no image on the clipboard."
             return
@@ -129,6 +165,21 @@ extension CaptionedPhotosView {
     }
 
     private func save() {
+        if let gif = pendingGIF {
+            pendingGIF = nil
+            guard let name = try? GIFTools.write(gif) else {
+                status = "That GIF couldn't be read."
+                return
+            }
+            let photo = CaptionedPhoto(request: "", caption: "", position: .bottom)
+            photo.imported = true
+            photo.isAnimated = true
+            photo.plainFileName = name
+            context.insert(photo)
+            try? context.save()
+            editing = photo
+            return
+        }
         let batch = pending
         pending = []
         var added: [CaptionedPhoto] = []
@@ -185,6 +236,9 @@ struct CaptionEditor: View {
     @State private var status: String?
     @State private var viewing = false
     @State private var confirmDelete = false
+    /// For GIFs: the plain GIF and the playable captioned one.
+    @State private var gifData: Data?
+    @State private var animated: UIImage?
 
     init(photo: CaptionedPhoto?) {
         _photo = State(initialValue: photo)
@@ -197,6 +251,11 @@ struct CaptionEditor: View {
         Form {
             Section {
                 preview
+            }
+            if let source = photo?.sourceURL {
+                Section("Saved from") {
+                    Text(source).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
+                }
             }
             if isImported {
                 Section {
@@ -254,8 +313,30 @@ struct CaptionEditor: View {
         .navigationTitle(photo == nil ? "New captioned photo" : "Captioned photo")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
+        .toolbar {
+            if let photo {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        chat.toggleHeart(photo, context: context, modelStore: modelStore)
+                    } label: {
+                        Image(systemName: photo.hearted ? "heart.fill" : "heart")
+                    }
+                    .accessibilityLabel(photo.hearted ? "Remove heart" : "Heart")
+                }
+            }
+        }
         .fullScreenCover(isPresented: $viewing) {
-            if let baked {
+            if let animated {
+                ZStack(alignment: .topTrailing) {
+                    Color.black.ignoresSafeArea()
+                    AnimatedImageView(image: animated).ignoresSafeArea()
+                    Button { viewing = false } label: {
+                        Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white.opacity(0.8))
+                    }
+                    .padding()
+                    .accessibilityLabel("Close")
+                }
+            } else if let baked {
                 ImageViewer(image: baked, onKeepLook: nil) { viewing = false }
             }
         }
@@ -267,7 +348,12 @@ struct CaptionEditor: View {
     @ViewBuilder private var preview: some View {
         ZStack {
             Color(white: 0.1)
-            if let baked {
+            if let animated {
+                AnimatedImageView(image: animated)
+                    .onTapGesture { viewing = true }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Opens the GIF full screen")
+            } else if let baked {
                 Image(uiImage: baked).resizable().scaledToFit()
                     .onTapGesture { viewing = true }
                     .accessibilityAddTraits(.isButton)
@@ -296,6 +382,14 @@ struct CaptionEditor: View {
         caption = photo.caption
         position = photo.position
         style = photo.style
+        if photo.isAnimated {
+            gifData = photo.plainFileName.flatMap { try? Data(contentsOf: url($0)) }
+            let shown = photo.fileName.flatMap { try? Data(contentsOf: url($0)) } ?? gifData
+            animated = shown.flatMap(GIFTools.animatedImage)
+            plain = gifData.flatMap { GIFTools.frames($0, maxSide: 1024)?.images.first }.map { UIImage(cgImage: $0) }
+            baked = plain
+            return
+        }
         plain = photo.plainFileName.flatMap { UIImage(contentsOfFile: url($0).path) }
         baked = photo.fileName.flatMap { UIImage(contentsOfFile: url($0).path) } ?? plain
     }
@@ -364,6 +458,7 @@ struct CaptionEditor: View {
                 photo = target
                 target.request = description
                 target.seed = Int(used)
+                target.recipeData = chat.lastPhotoRecipeData
                 let plainImage = UIImage(cgImage: image)
                 if let old = target.plainFileName { try? FileManager.default.removeItem(at: url(old)) }
                 target.plainFileName = try write(plainImage)
@@ -377,6 +472,10 @@ struct CaptionEditor: View {
 
     /// Redraws the caption on the plain picture; with `save`, replaces the saved captioned file.
     private func rebake(save: Bool) {
+        if photo?.isAnimated == true {
+            rebakeGIF()
+            return
+        }
         guard let plain else { return }
         let words = CaptionOverlay.verbatim(caption)
         let image = CaptionRenderer.bake(plain, text: words, position: position, style: style)
@@ -390,6 +489,32 @@ struct CaptionEditor: View {
             photo.fileName = name
         }
         try? context.save()
+    }
+
+    /// GIFs: the caption goes on every frame (off the main thread), then the captioned GIF replaces
+    /// the saved one. Typing quickly only keeps the last result.
+    private func rebakeGIF() {
+        guard let gifData, let photo else { return }
+        let words = CaptionOverlay.verbatim(caption)
+        let position = position, style = style
+        photo.caption = words
+        photo.position = position
+        photo.style = style
+        Task {
+            let made = await Task.detached(priority: .userInitiated) {
+                GIFTools.captioned(gifData, text: words, position: position, style: style)
+            }.value
+            guard let made, CaptionOverlay.verbatim(caption) == words, position == self.position, style == self.style else { return }
+            animated = GIFTools.animatedImage(made)
+            if words.isEmpty {
+                if let old = photo.fileName { try? FileManager.default.removeItem(at: url(old)) }
+                photo.fileName = nil
+            } else if let name = try? GIFTools.write(made) {
+                if let old = photo.fileName { try? FileManager.default.removeItem(at: url(old)) }
+                photo.fileName = name
+            }
+            try? context.save()
+        }
     }
 
     /// Writes a picture inside the app only, with complete file protection. Never to Photos.

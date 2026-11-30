@@ -4,7 +4,8 @@
 - Network APIs appear only in App/ModelStore.swift (the one-time model download) and
   App/PrivateModel.swift (the one-time download of his private model from his own private GitHub
   release). Web URLs only point at huggingface.co in the model catalog and api.github.com in
-  App/PrivateModel.swift.
+  App/PrivateModel.swift. App/LinkImageDownload.swift fetches a GIF or image from a link he types,
+  only when he taps Download, and holds no URL literals.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift (they say only "Hope", never message text).
 - The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
@@ -17,7 +18,7 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},

@@ -276,3 +276,29 @@ final class CoreSheetTests: XCTestCase {
         XCTAssertTrue(system.contains("example line one"))
     }
 }
+
+final class StyleTagsAndImportTests: XCTestCase {
+    func testTagsParsed() {
+        let tags = StyleTags.parse("AGES: 30\nTAGS: Soft light, full body, beach, soft light, red dress.")
+        XCTAssertEqual(tags, "soft light, full body, beach, red dress")
+    }
+
+    func testTagsRefusedForMinorOrMissing() {
+        XCTAssertNil(StyleTags.parse("AGES: 15\nTAGS: beach"))
+        XCTAssertNil(StyleTags.parse("AGES: 30"))
+    }
+
+    func testImageKinds() {
+        XCTAssertEqual(ImageImport.kind(Data("GIF89a".utf8) + Data(repeating: 0, count: 10)), .gif)
+        XCTAssertEqual(ImageImport.kind(Data([0x89, 0x50, 0x4E, 0x47]) + Data(repeating: 0, count: 10)), .png)
+        XCTAssertEqual(ImageImport.kind(Data([0xFF, 0xD8, 0xFF]) + Data(repeating: 0, count: 10)), .jpeg)
+        XCTAssertNil(ImageImport.kind(Data("<html><body>".utf8) + Data(repeating: 0, count: 10)))
+    }
+
+    func testLinks() {
+        XCTAssertEqual(ImageImport.link(" http://example.com/a.gif ")?.absoluteString, "https://example.com/a.gif")
+        XCTAssertNil(ImageImport.link("ftp://example.com/a.gif"))
+        XCTAssertNil(ImageImport.link("https://user:pw@example.com/a.gif"))
+        XCTAssertNil(ImageImport.link("not a link"))
+    }
+}

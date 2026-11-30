@@ -100,6 +100,11 @@ A private iPhone app for one person. It is never released and is installed only 
   these live only on the phone.
 - Photo style: Painterly (default, close likeness without the near-photo look) or Realistic; a light on-device face
   touch-up and film grain (Vision + Core Image, not a learned restorer).
+- Captions library: "Send to Captions" on any chat image (hers or his) copies it in and opens the caption editor.
+  Make a GIF from 2 to 20 library pictures or a same-seed variation sequence (frame time, loops, caption on every
+  frame, ImageIO); save a GIF or image from a link he types or pastes (fetched only when he taps Download, checked to
+  be an image, link kept as a note) or paste a GIF; GIFs play animated and can be captioned. Hearts in the library feed
+  the same photo preferences as chat hearts; images without a recipe get neutral style tags read on the phone.
 - Intimate reference (Settings > Model): Face ID locked, adult-only confirmed photos with neutral tags, used as a
   starting image only when a request calls for that tag. Never leaves the phone.
 - Optional Face ID lock; the app covers its screen in the app switcher; no push notifications (only the local ones below).

@@ -89,7 +89,7 @@ struct ChatView: View {
                                                 }
                                                 if let url = ChatController.imageURL(message) {
                                                     Button("Send to Captions", systemImage: "text.below.photo") {
-                                                        captioning = ChatController.sendToCaptions(url, request: message.imageRequest ?? "", context: context)
+                                                        captioning = ChatController.sendToCaptions(url, request: message.imageRequest ?? "", recipeData: message.recipeData, context: context)
                                                     }
                                                 }
                                                 Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {

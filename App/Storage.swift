@@ -50,6 +50,19 @@ final class CaptionedPhoto {
     var imported: Bool = false
     /// What the vision model saw in an imported photo. Hidden; only used to write her caption.
     var seenDescription: String?
+    /// An animated GIF (made here, pasted, or saved from a link); both files are GIFs.
+    var isAnimated: Bool = false
+    /// The link a GIF was saved from, kept as a note for him only.
+    var sourceURL: String?
+    /// For GIFs made here: seconds per frame and loop count (0 = forever).
+    var frameDelay: Double = 0.4
+    var loops: Int = 0
+    /// Hearted in the library: feeds the same preferences as hearts in the chat.
+    var hearted: Bool = false
+    /// Neutral style/pose/framing/setting tags read on the phone, for images without a recipe.
+    var styleTags: String?
+    /// The full recipe when the picture was made by Hope (PhotoRecipe JSON).
+    var recipeData: Data?
 
     init(request: String, caption: String, position: CaptionOverlay.Position) {
         self.request = request
