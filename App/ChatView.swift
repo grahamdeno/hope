@@ -102,6 +102,9 @@ struct ChatView: View {
                 if let error = chat.errorText {
                     Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal)
                 }
+                if showLookOffer {
+                    LookReferenceOffer()
+                }
                 if chat.isLooking {
                     ProgressView("She's looking at your photo…").font(.footnote).padding(.bottom, 4)
                 }
@@ -116,7 +119,7 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stop() }, onPhoto: photoAction, attach: attachControls)
+                }, onStop: { chat.stop() }, attach: attachControls)
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
@@ -153,11 +156,6 @@ struct ChatView: View {
         }
     }
 
-    private var photoAction: (() -> Void)? {
-        guard modelStore.imageState == .ready else { return nil }
-        return { chat.requestPhoto(context: context, modelStore: modelStore, settings: settings) }
-    }
-
     private var attachControls: AttachControls {
         AttachControls(
             pendingPhoto: $pendingPhoto,
@@ -165,6 +163,13 @@ struct ChatView: View {
             visionSizeText: ByteCountFormatter.string(fromByteCount: modelStore.visionSpec.sizeBytes, countStyle: .file),
             onNeedVision: { modelStore.startVisionDownload() }
         )
+    }
+
+    /// After her first photo, offer "Her look from a photo" once.
+    private var showLookOffer: Bool {
+        guard let relationship = relationships.first,
+              relationship.lookReferenceFileName == nil, !relationship.lookReferenceOffered else { return false }
+        return messages.contains { $0.imageFileName != nil }
     }
 
     private var canRegenerate: Bool {

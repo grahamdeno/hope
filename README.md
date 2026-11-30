@@ -22,6 +22,20 @@ A private iPhone app for one person. It is never released and is installed only 
   or take one. The chat model unloads, the vision model describes the photo and unloads, then the chat model
   replies with the description as hidden context. A description that indicates anyone under 18 is refused and never
   passed on. His photos are scaled down, stripped of metadata and stored only inside the app.
+- Her look from a photo: in Settings > Persona (and offered once after her first photo) he can choose a reference
+  photo from Photos, Files or the clipboard. He confirms it's of an adult, and when the vision model is installed it's
+  checked as well, the same way as his photos. It's centre-cropped to 512 x 512 and kept only inside the app. Every
+  photo then starts from it with image-to-image (SD 1.5; strength 0.70 to 0.55 from the "How close to her look"
+  slider) and her saved seed. With the vision model installed, her written look is filled in from the photo and stays
+  editable. The SD 1.5 download now includes the VAE encoder (68 MB, fetched quietly on existing installs). Apple's
+  SDXL iOS build has no encoder, so SDXL uses the written look only.
+- Image prompts follow his request: adult descriptors first, then framing taken from his words (full body by default,
+  waist up, or close-up only when asked), then his request, her scene, her look and the style. The whole prompt stays
+  within CLIP's 77 tokens, so the request is never cut off. The reference photo isn't used for full-body shots and is
+  applied more loosely for waist-up ones, so it can't force a headshot.
+- Asking for a photo: there's no button. He asks in plain text ("send me a pic", "can I see you?"). `PhotoIntent` spots the
+  request, nudges her reply to include a photo, and if her reply leaves it out, writes the photo description separately so one is always sent. The
+  paperclip next to the text field attaches his own photo.
 - A short setup chat fills the persona profile on the phone; it can be edited in Settings.
 - Memory: every message is saved (SwiftData, complete file protection), a running summary every 20 turns, and an
   editable "She remembers" list. Prompts are system prompt, remembered facts, summary, then recent turns.

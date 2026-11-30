@@ -68,6 +68,8 @@ final class ModelStore {
         }
         if Self.imageMarkerKind() == imageKind {
             imageState = .ready
+            // Installs from before "Her look from a photo" lack the small VAE encoder; fetch it quietly.
+            if !Self.imageFilesPresent(imageSpec) { topUpImageFiles() }
         } else if UserDefaults.standard.bool(forKey: "imageDownloadStarted") {
             startImageDownload()
         }
@@ -267,6 +269,25 @@ final class ModelStore {
         startImageDownload()
     }
 
+    static func imageFilesPresent(_ spec: ImageModelSpec) -> Bool {
+        let folder = imageFolder(spec.kind)
+        return spec.files.allSatisfy { ImageFileCheck.sizeMatches(folder.appending(path: $0.path), $0) }
+    }
+
+    /// True when image-to-image from her reference photo can run with the installed model.
+    var canUseReference: Bool {
+        imageState == .ready && imageSpec.supportsReference && Self.imageFilesPresent(imageSpec)
+    }
+
+    /// Downloads only the files that are missing, without leaving the chat or showing progress.
+    private func topUpImageFiles() {
+        guard imageTask == nil else { return }
+        let spec = imageSpec
+        imageTask = Task { [weak self] in
+            await self?.runImageDownload(spec, quiet: true)
+        }
+    }
+
     func startImageDownload() {
         guard imageTask == nil else { return }
         let spec = imageSpec
@@ -279,7 +300,8 @@ final class ModelStore {
 
     /// Each file gets its own staging folder: compiled Core ML models repeat file names
     /// (`weight.bin`, `coremldata.bin`), and FileDownloader keys its check by file name.
-    private func runImageDownload(_ spec: ImageModelSpec) async {
+    private func runImageDownload(_ spec: ImageModelSpec, quiet: Bool = false) async {
+        var fetched: [ImageModelFile] = []
         let final = Self.imageFolder(spec.kind)
         let staging = Self.imageRoot.appending(path: "staging-\(spec.kind.rawValue)", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: final, withIntermediateDirectories: true)
@@ -291,7 +313,7 @@ final class ModelStore {
             let target = final.appending(path: file.path)
             if ImageFileCheck.sizeMatches(target, file) {
                 done += file.sizeBytes
-                imageState = .downloading(Double(done) / total)
+                if !quiet { imageState = .downloading(Double(done) / total) }
                 continue
             }
             let root = staging.appending(path: String(index), directoryHint: .isDirectory)
@@ -306,7 +328,7 @@ final class ModelStore {
                 do {
                     try await downloader.download { [weak self] fraction in
                         await MainActor.run {
-                            guard let self, case .downloading = self.imageState else { return }
+                            guard let self, !quiet, case .downloading = self.imageState else { return }
                             self.imageState = .downloading((Double(base) + fraction * Double(file.sizeBytes)) / total)
                         }
                     }
@@ -315,7 +337,7 @@ final class ModelStore {
                     attempt += 1
                     if Task.isCancelled { imageTask = nil; return }
                     if attempt >= 5 {
-                        imageState = .failed("The image model download stopped: \(error.localizedDescription)")
+                        if !quiet { imageState = .failed("The image model download stopped: \(error.localizedDescription)") }
                         imageTask = nil
                         return
                     }
@@ -328,12 +350,25 @@ final class ModelStore {
             do {
                 try FileManager.default.moveItem(at: downloaded, to: target)
             } catch {
-                imageState = .failed("Could not save the image model: \(error.localizedDescription)")
+                if !quiet { imageState = .failed("Could not save the image model: \(error.localizedDescription)") }
                 imageTask = nil
                 return
             }
             try? FileManager.default.removeItem(at: root)
             done += file.sizeBytes
+            fetched.append(file)
+        }
+        if quiet {
+            // Only the files fetched now are checked; the rest passed when they were installed.
+            let toCheck = fetched
+            let ok = await Task.detached(priority: .utility) {
+                toCheck.allSatisfy { ImageFileCheck.verify(final.appending(path: $0.path), $0) }
+            }.value
+            if !ok { for file in toCheck { try? FileManager.default.removeItem(at: final.appending(path: file.path)) } }
+            try? FileManager.default.removeItem(at: staging)
+            protectTree(final)
+            imageTask = nil
+            return
         }
         imageState = .checking
         let ok = await Task.detached(priority: .userInitiated) {

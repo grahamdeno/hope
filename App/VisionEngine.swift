@@ -14,7 +14,7 @@ actor VisionEngine {
         var errorDescription: String? { "That photo could not be read." }
     }
 
-    func describe(photo: URL, model: URL, projector: URL) async throws -> String {
+    func describe(photo: URL, model: URL, projector: URL, instruction: String = VisionPrompt.instruction) async throws -> String {
         guard let image = UIImage(contentsOfFile: photo.path) else { throw VisionError.unreadablePhoto }
         let parameter = LlamaClient.Parameter(
             context: VisionCatalog.contextTokens,
@@ -25,7 +25,7 @@ actor VisionEngine {
         // Local to this call: the model and projector are freed as soon as the description is done.
         let client = try await LocalLLMClient.llama(url: model, mmprojURL: projector, parameter: parameter)
         let input = LLMInput.chat([
-            .user(VisionPrompt.instruction, attachments: [.image(image)]),
+            .user(instruction, attachments: [.image(image)]),
         ])
         var text = ""
         for try await token in try await client.textStream(from: input) {

@@ -208,3 +208,120 @@ final class VisionPromptTests: XCTestCase {
         XCTAssertEqual(spec.sizeBytes, 3_341_145_408)
     }
 }
+
+final class LookReferenceTests: XCTestCase {
+    func testStrengthRange() {
+        XCTAssertEqual(LookReference.strength(closeness: 0), 0.70, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: 1), 0.55, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: 5), 0.55, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: -1), 0.70, accuracy: 0.0001)
+    }
+
+    func testOnlySD15SupportsReference() {
+        XCTAssertTrue(ImageModelCatalog.sd15.supportsReference)
+        XCTAssertFalse(ImageModelCatalog.sdxl.supportsReference)
+    }
+
+    func testReferenceStyleAndNegative() {
+        guard case .ok(let prompt, let negative) = ImagePrompt.build(appearance: "", scene: "", hasReference: true) else {
+            return XCTFail("expected ok")
+        }
+        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix))
+        XCTAssertTrue(prompt.contains(ImagePrompt.referenceStyle))
+        XCTAssertTrue(negative.contains("harsh lighting"))
+        XCTAssertTrue(negative.contains("teen"))
+    }
+}
+
+final class PhotoIntentTests: XCTestCase {
+    func testRecognisesRequests() {
+        for text in [
+            "Send me a pic", "can I see a photo of you?", "selfie?", "take a selfie for me",
+            "I want a picture", "show me you", "let me see you", "Pic?", "could you send a photo",
+            "show me what you're wearing", "I'd love a photo of you right now", "send another pic",
+        ] {
+            XCTAssertTrue(PhotoIntent.isRequest(text), text)
+        }
+    }
+
+    func testIgnoresNonRequests() {
+        for text in [
+            "Don't send a photo", "no more pics tonight", "I took a photo of the sunset yesterday",
+            "how was your day?", "stop sending selfies", "I saw that movie", "see you later",
+        ] {
+            XCTAssertFalse(PhotoIntent.isRequest(text), text)
+        }
+    }
+}
+
+final class ImageFramingTests: XCTestCase {
+    /// Long neutral filler, standing in for a detailed appearance and scene.
+    private let longAppearance = Array(repeating: "LOOKWORD", count: 80).joined(separator: " ")
+    private let longScene = Array(repeating: "SCENEWORD", count: 60).joined(separator: " ")
+
+    private func prompt(_ request: String?, scene: String? = nil, appearance: String? = nil) -> (String, String) {
+        guard case .ok(let prompt, let negative) = ImagePrompt.build(
+            appearance: appearance ?? longAppearance, scene: scene ?? longScene, request: request
+        ) else {
+            XCTFail("refused")
+            return ("", "")
+        }
+        return (prompt, negative)
+    }
+
+    func testRequestFramingSurvivesIntoTokenizedPrompt() {
+        let (text, _) = prompt("Can you send me a full body pic at the beach in a red dress?")
+        let tokens = ImagePrompt.clipTokens(text)
+        XCTAssertLessThanOrEqual(tokens.count, ImagePrompt.clipBudget)
+        let kept = tokens.prefix(ImagePrompt.clipBudget).joined(separator: " ")
+        for word in ["adult", "full", "body", "beach", "red", "dress"] {
+            XCTAssertTrue(kept.contains(word), "\(word) was cut: \(kept)")
+        }
+        XCTAssertTrue(text.hasPrefix(ImagePrompt.adultPrefix))
+    }
+
+    func testWaistUpRequest() {
+        let (text, _) = prompt("waist up selfie in the kitchen")
+        XCTAssertEqual(ImagePrompt.framing(request: "waist up selfie in the kitchen", scene: ""), .waistUp)
+        XCTAssertTrue(ImagePrompt.clipTokens(text).joined(separator: " ").contains("waist up"))
+        XCTAssertTrue(text.contains("kitchen"))
+    }
+
+    func testNoHeadshotWordsUnlessAsked() {
+        let (text, negative) = prompt("send me a pic in your new jacket", scene: "standing by the window in a denim jacket")
+        for word in ["portrait", "headshot", "close-up", "closeup"] {
+            XCTAssertFalse(text.lowercased().contains(word), word)
+        }
+        XCTAssertTrue(text.contains("full body"))
+        XCTAssertTrue(negative.contains("headshot"))
+    }
+
+    func testCloseUpOnlyWhenAsked() {
+        XCTAssertEqual(ImagePrompt.framing(request: "a close-up of your smile", scene: ""), .closeUp)
+        XCTAssertEqual(ImagePrompt.framing(request: nil, scene: ""), .fullBody)
+        XCTAssertEqual(ImagePrompt.framing(request: "full body please", scene: "close-up of her face"), .fullBody)
+        let (_, negative) = prompt("a close-up of your smile")
+        XCTAssertFalse(negative.contains("headshot"))
+    }
+
+    func testNegativeFitsAndKeepsMinorTermsFirst() {
+        let negative = ImagePrompt.negative(for: .fullBody)
+        XCTAssertLessThanOrEqual(ImagePrompt.clipTokens(negative).count, ImagePrompt.clipBudget)
+        XCTAssertTrue(negative.hasPrefix("child, children, kid, teen"))
+    }
+
+    func testPetNameIsNotAMinorButMinorsStillAre() {
+        XCTAssertNotEqual(ImagePrompt.build(appearance: "", scene: "", request: "send me a pic, baby"), .refused)
+        XCTAssertEqual(ImagePrompt.build(appearance: "", scene: "", request: "a pic with a teenager"), .refused)
+    }
+
+    func testRequestTermsDropFiller() {
+        XCTAssertEqual(ImagePrompt.requestTerms("Can you send me a pic of you at the beach?"), "at beach")
+    }
+
+    func testReferenceNotUsedForFullBody() {
+        XCTAssertNil(LookReference.strength(closeness: 0.5, framing: .fullBody))
+        XCTAssertEqual(LookReference.strength(closeness: 0.5, framing: .closeUp)!, LookReference.strength(closeness: 0.5), accuracy: 0.0001)
+        XCTAssertGreaterThan(LookReference.strength(closeness: 0.5, framing: .waistUp)!, LookReference.strength(closeness: 0.5))
+    }
+}

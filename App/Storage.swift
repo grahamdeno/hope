@@ -18,6 +18,8 @@ final class ChatMessage {
     var imageScene: String?
     /// Set when the photo could not be made.
     var imageNote: String?
+    /// What he literally asked for when she sent this photo (framing, outfit, setting), kept for re-renders.
+    var imageRequest: String?
     /// A photo Graham attached: file name inside Application Support/Hope/Images.
     var attachmentFileName: String?
     /// What the vision model saw in his photo. Hidden context for her reply; never shown.
@@ -58,6 +60,13 @@ final class Relationship {
     var setupComplete: Bool = false
     /// The seed reused for every photo, so she keeps the same look.
     var lookSeed: Int?
+    /// "Her look from a photo": the reference image (inside Application Support/Hope/Images), used as the
+    /// starting image for every photo she sends.
+    var lookReferenceFileName: String?
+    /// The "How close to her look" slider, 0 (looser) to 1 (closer).
+    var lookCloseness: Double = 0.5
+    /// True once the reference has been offered after her first photo (or one was set).
+    var lookReferenceOffered: Bool = false
 
     init() {}
 
