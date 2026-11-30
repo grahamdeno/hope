@@ -57,6 +57,26 @@ jobs:
           fi
           echo "Saved signing certificate loaded."
 
+      - name: Build in the private model token (not committed, never printed)
+        env:
+          HOPE_MODELS_TOKEN: ${{ secrets.HOPE_MODELS_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, secrets
+          token = os.environ.get("HOPE_MODELS_TOKEN", "").strip().encode()
+          key = secrets.token_bytes(len(token))
+          mixed = bytes(a ^ b for a, b in zip(token, key))
+          path = "App/ModelsTokenSeed.swift"
+          src = open(path).read()
+          for name, value in (("key", key), ("bytes", mixed)):
+              empty = f"static let {name}: [UInt8] = []"
+              assert empty in src
+              src = src.replace(empty, f"static let {name}: [UInt8] = [" + ",".join(map(str, value)) + "]")
+          open(path, "w").write(src)
+          print("Private model token built in:", "yes" if token else "no (secret missing)")
+          PY
+
       - name: Archive
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

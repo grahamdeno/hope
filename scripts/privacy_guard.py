@@ -10,6 +10,8 @@
   App/Initiative.swift (they say only "Hope", never message text).
 - The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
 - No model files, and testflight.yml runs only by hand.
+- No GitHub tokens in the repository: App/ModelsTokenSeed.swift keeps its arrays empty (the
+  TestFlight workflow fills them at build time from an Actions secret).
 
 Run with --self-test to check the guard itself.
 """
@@ -98,6 +100,25 @@ def check(root):
         triggers = re.findall(r"^  (\w+):", on_block.group(1), re.M) if on_block else []
         if triggers != ["workflow_dispatch"]:
             problems.append(f"testflight.yml: must be workflow_dispatch only, found {triggers}")
+
+    seed = os.path.join(root, "App", "ModelsTokenSeed.swift")
+    if os.path.exists(seed):
+        text = open(seed, encoding="utf-8").read()
+        for name in ("key", "bytes"):
+            if f"static let {name}: [UInt8] = []" not in text:
+                problems.append(f"App/ModelsTokenSeed.swift: {name} must stay empty in the repo")
+    token_pattern = re.compile(r"\b(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{30,})")
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in (".git", "build", "DerivedData")]
+        for name in files:
+            path = os.path.join(base, name)
+            try:
+                text = open(path, encoding="utf-8").read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            if token_pattern.search(text):
+                rel = os.path.relpath(path, root).replace(os.sep, "/")
+                problems.append(f"{rel}: looks like a GitHub token")
     return problems
 
 

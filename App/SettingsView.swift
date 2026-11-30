@@ -419,6 +419,8 @@ struct PrivateModelSection: View {
                 LabeledContent("GitHub token", value: "Saved in Keychain")
                 Button("Remove token", role: .destructive) {
                     PrivateModelToken.remove()
+                    // A built-in token isn't put back after he removes it.
+                    UserDefaults.standard.set(true, forKey: "privateTokenRemovedByHim")
                     saved = false
                 }
             } else {
@@ -427,6 +429,7 @@ struct PrivateModelSection: View {
                     .autocorrectionDisabled()
                 Button("Save token") {
                     saved = PrivateModelToken.save(token)
+                    if saved { UserDefaults.standard.set(false, forKey: "privateTokenRemovedByHim") }
                     saveFailed = !saved
                     token = ""
                 }
