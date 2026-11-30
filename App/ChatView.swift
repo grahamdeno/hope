@@ -23,6 +23,7 @@ struct ChatView: View {
     @State private var pendingPhoto: Data?
     @State private var viewing: ViewedImage?
     @FocusState private var focused: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
     private var herName: String {
         let name = relationships.first?.profile.herName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -84,6 +85,15 @@ struct ChatView: View {
                                                         UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
                                                     }
                                                 }
+                                                Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
+                                                    chat.toggleHeart(message, context: context)
+                                                }
+                                                if message.imageFileName != nil {
+                                                    Button("More like this", systemImage: "square.on.square") {
+                                                        chat.moreLikeThis(message, context: context, modelStore: modelStore)
+                                                    }
+                                                    .disabled(chat.isBusy)
+                                                }
                                                 if message.imageSeed != nil {
                                                     Button("Keep this look", systemImage: "person.crop.circle.badge.checkmark") {
                                                         chat.keepLook(message, context: context)
@@ -107,6 +117,11 @@ struct ChatView: View {
                                             withTransaction(quiet) { proxy.scrollTo("bottom", anchor: .bottom) }
                                         }
                                             .contextMenu {
+                                                if message.role == .assistant {
+                                                    Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
+                                                        chat.toggleHeart(message, context: context)
+                                                    }
+                                                }
                                                 if !message.text.isEmpty {
                                                     Button("Copy", systemImage: "doc.on.doc") {
                                                         UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
@@ -127,6 +142,18 @@ struct ChatView: View {
                                             }
                                         }
                                     }
+                                }
+                                .overlay(alignment: .bottomLeading) {
+                                    if message.hearted {
+                                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                                            .padding(4).background(Color(white: 0.1), in: .circle)
+                                            .offset(x: -4, y: 6)
+                                            .accessibilityLabel("Hearted")
+                                    }
+                                }
+                                .onTapGesture(count: 2) {
+                                    // Double-tap hearts her messages and photos, like a tapback.
+                                    if message.role == .assistant { chat.toggleHeart(message, context: context) }
                                 }
                                 .id(message.id)
                             }
@@ -273,6 +300,25 @@ struct ChatView: View {
             .task {
                 _ = await chat.ensureLoaded(modelStore: modelStore, settings: settings)
             }
+            .task {
+                // While Hope is open: what she wrote first shows up on time, the next one gets ready
+                // while he's away from the keyboard, and older messages get their embeddings.
+                if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
+                while !Task.isCancelled {
+                    chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
+                    if !chat.isBusy { chat.backfillEmbeddings(context: context) }
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
+            .onChange(of: scenePhase) {
+                if scenePhase == .active {
+                    chat.deliverDue(context: context)
+                    InitiativeNotifications.clearBadge()
+                } else {
+                    chat.stopBackgroundWork()
+                }
+            }
+            .onChange(of: draft) { chat.stopBackgroundWork() }
         }
     }
 

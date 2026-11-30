@@ -5,6 +5,7 @@ import UIKit
 import ImageIO
 import CoreImage
 import UniformTypeIdentifiers
+import NaturalLanguage
 import HopeCore
 
 /// Drives the chat, the setup interview and memory upkeep. Everything stays on the device.
@@ -39,6 +40,16 @@ final class ChatController {
     private(set) var renderInfo: RenderInfo?
     /// Bumped for every render, so a render the watchdog gave up on can't clear a newer one's state.
     private var renderGeneration = 0
+    /// The recipe of the photo being made (set by makePicture), saved with it.
+    private var lastRecipe: PhotoRecipe?
+    /// The hidden note on his newest message, built once per message so every prompt for that turn
+    /// (reply, photo, memory, check) starts the same way.
+    private var turnNoteCache: (id: UUID, note: String)?
+    static let memoryBudget = 700
+    /// Her unprompted messages being written or drawn while the app is idle. Stopped the moment he
+    /// does anything, so it never holds up the chat.
+    private var backgroundTask: Task<Void, Never>?
+    private(set) var lastActivity = Date()
     private var timedOutRenders: Set<Int> = []
     /// The photo and memory prompts use a short form of the chat when the chat model has just been
     /// (re)loaded: reading the whole 8192-token chat from scratch takes minutes on a phone.
@@ -89,6 +100,7 @@ final class ChatController {
     // MARK: Loading
 
     func ensureLoaded(modelStore: ModelStore, settings: AppSettings) async -> Int? {
+        await yieldToHim()
         guard let url = modelStore.modelURL, let installed = modelStore.installed else {
             errorText = "The model is not installed."
             return nil
@@ -113,7 +125,10 @@ final class ChatController {
     func send(_ text: String, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, !isBusy else { return }
-        context.insert(ChatMessage(role: .user, text: clean))
+        stopBackgroundWork()
+        let message = ChatMessage(role: .user, text: clean)
+        Self.embed(message)
+        context.insert(message)
         try? context.save()
         reply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: true)
     }
@@ -127,6 +142,7 @@ final class ChatController {
     func regenerate(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         guard !isBusy else { return }
         while let last = Self.chatMessages(in: context).last, last.role == .assistant {
+            if !last.hearted { Self.recordRejected(last, context: context) }
             removeImageFile(last)
             context.delete(last)
             try? context.save()
@@ -172,6 +188,7 @@ final class ChatController {
             imageData: Self.imageURL(message).flatMap { try? Data(contentsOf: $0) },
             attachmentData: Self.attachmentURL(message).flatMap { try? Data(contentsOf: $0) }
         )
+        if message.role == .assistant, !message.hearted { Self.recordRejected(message, context: context) }
         removeImageFile(message)
         context.delete(message)
         try? context.save()
@@ -236,9 +253,9 @@ final class ChatController {
             await self.upkeepTask?.value
             guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else { return }
             let relationship = Relationship.current(in: context)
-            let turns = Self.promptTurns(Array(history[..<index]))
-            let prompt = PromptBuilder(userName: self.userName, contextTokens: tokens)
-                .build(profile: relationship.profile, facts: Self.facts(in: context).map(\.text), summary: relationship.summary, turns: turns)
+            let turns = self.noted(Self.promptTurns(Array(history[..<index])), history: Array(history[..<index]), context: context)
+            let prompt = self.builder(tokens: tokens, photos: false, relationship: relationship)
+                .build(profile: relationship.profile, facts: self.memoryLines(context: context), summary: relationship.summary, turns: turns)
             let live = self.live
             live.text = ""
             self.streamingID = message.id
@@ -285,6 +302,7 @@ final class ChatController {
 
     /// Her reply to everything so far. Runs inside `generationTask`.
     private func writeReply(context: ModelContext, modelStore: ModelStore, settings: AppSettings, countsAsTurn: Bool) async {
+        await self.backgroundTask?.value
         await self.upkeepTask?.value
         guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else {
             self.canRetry = true
@@ -293,9 +311,9 @@ final class ChatController {
             return
         }
         let relationship = Relationship.current(in: context)
-        let facts = Self.facts(in: context).map(\.text)
+        let facts = self.memoryLines(context: context)
         let history = Self.chatMessages(in: context)
-        let turns = Self.promptTurns(history)
+        let turns = self.noted(Self.promptTurns(history), history: history, context: context)
         let photos = modelStore.imageState == .ready
         self.photosInPrompt = photos
         // He asked for a photo in plain text: nudge her reply to include one, and make sure one is sent.
@@ -330,7 +348,7 @@ final class ChatController {
             return
         }
         self.promptCompact = false
-        let prompt = PromptBuilder(userName: self.userName, contextTokens: tokens, photosEnabled: photos)
+        let prompt = self.builder(tokens: tokens, photos: photos, relationship: relationship)
             .build(profile: relationship.profile, facts: facts, summary: relationship.summary, turns: turns)
 
         let answer = ChatMessage(role: .assistant, text: "")
@@ -366,6 +384,10 @@ final class ChatController {
         if countsAsTurn { relationship.completedTurns += 1 }
         try? context.save()
         self.streamingID = nil
+        // One last look before it stands: does it contradict who she is or what's pinned?
+        if photo == nil, !Task.isCancelled { await self.checkConsistency(answer, context: context, tokens: tokens) }
+        Self.embed(answer)
+        try? context.save()
         var scene = photos ? photo : nil
         var convertedCaption: String?
         if scene == nil, photos, PhotoIntent.describesPhoto(answer.text), !Task.isCancelled {
@@ -714,6 +736,7 @@ final class ChatController {
                 message.imageFileName = name
                 message.imageSeed = Int(useSeed)
                 message.imageNote = nil
+                message.recipeData = self.lastRecipe.flatMap { try? JSONEncoder().encode($0) }
                 UserDefaults.standard.set(true, forKey: "imageLoaded.\(kind.rawValue)")
                 modelStore.imageRenderSucceeded()
             } catch PictureError.refused {
@@ -778,12 +801,20 @@ final class ChatController {
     /// Used by her chat photos and by the Studio.
     func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
+        await yieldToHim()
         let relationship = Relationship.current(in: context)
         let extraParts = Self.extraDetailWords
         let shot = ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
+        let hearted = Self.heartedRecipes(in: context)
+        // A request much like one whose photo he hearted reuses that photo's seed, so it comes out alike.
+        let similar = request.flatMap { asked in
+            hearted.map { ($0, MemoryRanking.similarity($0.request, asked)) }.filter { $0.1 >= 0.6 }.max { $0.1 < $1.1 }?.0
+        }
         let useSeed: UInt32
         if let seed {
             useSeed = seed
+        } else if let similar {
+            useSeed = similar.seed
         } else if let saved = relationship.lookSeed {
             useSeed = UInt32(truncatingIfNeeded: saved)
         } else {
@@ -807,6 +838,16 @@ final class ChatController {
                 strength = Rooms.defaultStrength
             }
         }
+        // The intimate reference set guides likeness only when the request calls for it (a matching
+        // body part, a close-up of her face, an explicit full-body ask) and no room photo is in use.
+        var startNote = reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))"
+        if reference == nil, modelStore.canUseReference,
+           let ref = PrivateRef.pick(relationship.privateRefs, request: request, framing: shot.framing, extraParts: extraParts, seed: useSeed),
+           let start = Self.roomStartImage(ref.fileName, side: side) {
+            reference = start
+            strength = PrivateRef.strength
+            startNote = "intimate reference (\(ref.tag)), strength \(String(format: "%.2f", strength))"
+        }
         // Her look photos are not used as the starting image any more: image-to-image keeps the
         // reference's composition, so a face photo made every picture a headshot whatever he asked
         // for. Her look reaches the photo as words (the look tags read from her photos) instead.
@@ -816,12 +857,20 @@ final class ChatController {
             request: request,
             hasReference: reference != nil,
             illustrated: modelStore.imageSpec.illustrated,
-            extraParts: extraParts
+            extraParts: extraParts,
+            favored: HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
+            avoid: HeartBias.disfavored(rejected: Self.rejectedPrompts(in: context), hearted: hearted.map(\.prompt),
+                                        current: setScene + ", " + (request ?? "")),
+            style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly
         ) else { throw PictureError.refused }
         let spec = modelStore.imageSpec
+        lastRecipe = PhotoRecipe(
+            prompt: prompt, negative: negative, scene: scene, request: request ?? "", framing: shot.label, seed: useSeed,
+            model: spec.displayName, steps: spec.stepCount, guidance: spec.guidanceScale, size: spec.imageSize, roomID: room?.id
+        )
         PhotoDebugLog.add(PhotoDebugEntry(
             model: spec.displayName, framing: shot.label, request: request ?? "", prompt: prompt, negative: negative,
-            start: reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))",
+            start: startNote,
             steps: spec.stepCount, size: spec.imageSize
         ))
         // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
@@ -831,7 +880,8 @@ final class ChatController {
             spec: modelStore.imageSpec, folder: modelStore.imageFolder, prompt: prompt, negative: negative, seed: useSeed,
             reference: reference, strength: strength, progress: progress
         )
-        return (image, useSeed)
+        let touchUp = UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true
+        return (touchUp ? PhotoFinish.apply(image) : image, useSeed)
     }
 
     /// Studio: renders a picture with the chat's busy state, so chat and Studio never run models at once.
@@ -873,6 +923,7 @@ final class ChatController {
     }
 
     func newLook(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore) {
+        if !message.hearted { Self.recordRejected(message, context: context) }
         render(message, seed: UInt32.random(in: 1...UInt32.max), context: context, modelStore: modelStore)
     }
 
@@ -1100,20 +1151,41 @@ final class ChatController {
     /// instead of re-reading thousands of tokens for each caption, photo, fact and summary call.
     private func basePrompt(context: ModelContext, tokens: Int, instruction: String) -> [PromptMessage] {
         let relationship = Relationship.current(in: context)
-        let turns = Self.promptTurns(Self.chatMessages(in: context))
+        let history = Self.chatMessages(in: context)
+        let turns = noted(Self.promptTurns(history), history: history, context: context)
         let used = promptCompact ? min(tokens, Self.compactContext) : tokens
-        var prompt = PromptBuilder(userName: userName, contextTokens: used, photosEnabled: photosInPrompt)
-            .build(profile: relationship.profile, facts: Self.facts(in: context).map(\.text), summary: relationship.summary, turns: turns)
+        var prompt = builder(tokens: used, photos: photosInPrompt, relationship: relationship)
+            .build(profile: relationship.profile, facts: memoryLines(context: context), summary: relationship.summary, turns: turns)
         prompt.append(PromptMessage(role: .user, content: "[Memory note, not part of the conversation] " + instruction))
         return prompt
     }
 
+    /// Notes what's new, by kind and importance. An update or a contradiction replaces the old memory
+    /// (never a duplicate); pinned memories are never replaced by the model.
     private func updateFacts(context: ModelContext, tokens: Int) async {
-        let known = Self.facts(in: context).map(\.text)
-        let prompt = basePrompt(context: context, tokens: tokens, instruction: MemoryRules.factsInstruction(known: known, userName: userName))
+        let stored = Self.facts(in: context)
+        let known = stored.map(\.item)
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: MemoryRanking.instruction(known: known, userName: userName))
         guard let reply = try? await engine.complete(prompt) else { return }
-        for fact in MemoryRules.parseFacts(reply, known: known) {
-            context.insert(RememberedFact(text: fact))
+        var items = known
+        for parsed in MemoryRanking.parse(reply) {
+            let hinted = parsed.replaces.flatMap { known.indices.contains($0 - 1) ? known[$0 - 1].id : nil }
+            let target = hinted.flatMap { id in items.first { $0.id == id && !$0.pinned }?.id }
+            switch MemoryRanking.update(for: parsed.item, replacing: target, in: items) {
+            case .replace(let id):
+                guard let fact = stored.first(where: { $0.id == id }), !fact.pinned else { continue }
+                fact.text = parsed.item.text
+                fact.kind = parsed.item.kind
+                fact.importance = parsed.item.importance
+                fact.updatedAt = Date()
+                if let i = items.firstIndex(where: { $0.id == id }) { items[i] = fact.item }
+            case .duplicate(let id):
+                stored.first { $0.id == id }?.updatedAt = Date()
+            case .add:
+                let fact = RememberedFact(text: parsed.item.text, kind: parsed.item.kind, importance: parsed.item.importance)
+                context.insert(fact)
+                items.append(fact.item)
+            }
         }
         try? context.save()
     }
@@ -1165,6 +1237,11 @@ final class ChatController {
         try? FileManager.default.removeItem(at: Storage.imagesDirectory)
         try? context.delete(model: ChatMessage.self)
         try? context.delete(model: RememberedFact.self)
+        let pending = (try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []
+        InitiativeNotifications.cancel(pending.map(\.id))
+        try? context.delete(model: PendingMessage.self)
+        try? context.delete(model: RejectedPhoto.self)
+        turnNoteCache = nil
         try? context.delete(model: CaptionedPhoto.self)
         try? context.delete(model: Comic.self)
         try? context.delete(model: Room.self)
@@ -1403,5 +1480,347 @@ extension ChatController {
         case .ok(let seen): return seen
         case .refused: throw PictureError.refused
         }
+    }
+}
+
+// MARK: - Memory, voice, hearts
+
+extension ChatController {
+    /// The prompt builder with his core sheet and voice lines for her.
+    fileprivate func builder(tokens: Int, photos: Bool, relationship: Relationship) -> PromptBuilder {
+        var builder = PromptBuilder(userName: userName, contextTokens: tokens, photosEnabled: photos)
+        builder.coreSheet = relationship.coreSheet
+        builder.voiceExamples = relationship.voiceExamples
+        return builder
+    }
+
+    /// Pinned memories always, then the most important and recent ones that fit.
+    fileprivate func memoryLines(context: ModelContext) -> [String] {
+        MemoryRanking.lines(MemoryRanking.select(Self.facts(in: context).map(\.item), budgetTokens: Self.memoryBudget))
+    }
+
+    /// Adds the hidden note (time, plans, recalled moments, hearted replies) to his newest message.
+    fileprivate func noted(_ turns: [PromptMessage], history: [ChatMessage], context: ModelContext) -> [PromptMessage] {
+        guard let last = history.last, last.role == .user, var final = turns.last, final.role == .user else { return turns }
+        let note: String
+        if let cache = turnNoteCache, cache.id == last.id {
+            note = cache.note
+        } else {
+            note = makeNote(for: last, history: history, context: context)
+            turnNoteCache = (last.id, note)
+        }
+        final.content = note + final.content
+        return Array(turns.dropLast()) + [final]
+    }
+
+    private func makeNote(for message: ChatMessage, history: [ChatMessage], context: ModelContext) -> String {
+        let previousFromHim = history.dropLast().last { $0.role == .user && !$0.isSetup }?.createdAt
+        let time = TurnNote.timeLine(now: message.createdAt, lastFromHim: previousFromHim)
+        let plans = Self.facts(in: context).filter { $0.kind == .plan }.sorted { $0.updatedAt > $1.updatedAt }.prefix(3).map(\.text)
+        var recalled: [String] = []
+        var loved: [String] = []
+        if message.embeddingData == nil { Self.embed(message) }
+        if let data = message.embeddingData {
+            let query = Retrieval.decode(data)
+            // Older than what the prompt already holds.
+            let older = history.dropLast(40).filter { !$0.isSetup && $0.embeddingData != nil && !$0.text.isEmpty }
+            let byID = Dictionary(uniqueKeysWithValues: older.map { ($0.id, $0) })
+            let found = Retrieval.top(4, for: query, in: older.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.55)
+            let day = DateFormatter()
+            day.dateFormat = "MMM d"
+            recalled = found.compactMap { id, _ in
+                byID[id].map { m in "On \(day.string(from: m.createdAt)) \(m.role == .user ? "he said" : "you said"): \(m.text.prefix(220))" }
+            }
+            let hearts = history.filter { $0.role == .assistant && $0.hearted && $0.imageScene == nil && $0.embeddingData != nil && !$0.text.isEmpty }
+            let heartByID = Dictionary(uniqueKeysWithValues: hearts.map { ($0.id, $0) })
+            loved = Retrieval.top(2, for: query, in: hearts.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.3)
+                .compactMap { heartByID[$0.0].map { String($0.text.prefix(220)) } }
+        }
+        return TurnNote.build(time: time, plans: Array(plans), recalled: recalled, loved: loved)
+    }
+
+    /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.
+    fileprivate func checkConsistency(_ answer: ChatMessage, context: ModelContext, tokens: Int) async {
+        guard UserDefaults.standard.object(forKey: "consistencyCheck") as? Bool ?? true else { return }
+        let relationship = Relationship.current(in: context)
+        let hasPins = Self.facts(in: context).contains { $0.pinned }
+        guard !relationship.coreSheet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPins,
+              !answer.text.isEmpty else { return }
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: ConsistencyCheck.instruction(reply: answer.text))
+        guard let verdict = try? await engine.complete(prompt, maxTokens: 300), !Task.isCancelled else { return }
+        if case .revised(let text) = ConsistencyCheck.parse(verdict, original: answer.text) {
+            answer.text = text
+            try? context.save()
+        }
+    }
+
+    // MARK: Embeddings (on device)
+
+    private static let embedder = NLEmbedding.sentenceEmbedding(for: .english)
+
+    /// Stores the message's sentence embedding (Apple's on-device model). Skipped when unavailable.
+    static func embed(_ message: ChatMessage) {
+        let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let embedder, let vector = embedder.vector(for: String(text.prefix(1000))) else { return }
+        message.embeddingData = Retrieval.encode(vector.map(Float.init))
+    }
+
+    /// Embeds older messages a few at a time while the app is idle, so all of the chat can be recalled.
+    func backfillEmbeddings(context: ModelContext, limit: Int = 60) {
+        var descriptor = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.embeddingData == nil && !$0.isSetup })
+        descriptor.fetchLimit = limit
+        guard let missing = try? context.fetch(descriptor), !missing.isEmpty else { return }
+        for message in missing where !message.text.isEmpty { embed(message) }
+        try? context.save()
+    }
+
+    // MARK: Hearts
+
+    func toggleHeart(_ message: ChatMessage, context: ModelContext) {
+        message.hearted.toggle()
+        if message.hearted, message.embeddingData == nil { Self.embed(message) }
+        try? context.save()
+    }
+
+    /// Another photo like this one: same scene and request, a nearby new seed.
+    func moreLikeThis(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore) {
+        guard !isBusy, let scene = message.imageScene else { return }
+        let copy = ChatMessage(role: .assistant, text: "")
+        copy.imageScene = scene
+        copy.imageRequest = message.imageRequest
+        copy.imageRoomID = message.imageRoomID
+        context.insert(copy)
+        try? context.save()
+        render(copy, seed: UInt32.random(in: 1...UInt32.max), context: context, modelStore: modelStore)
+    }
+
+    static func heartedRecipes(in context: ModelContext) -> [PhotoRecipe] {
+        let descriptor = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.hearted && $0.recipeData != nil })
+        return ((try? context.fetch(descriptor)) ?? []).compactMap { $0.recipeData.flatMap { try? JSONDecoder().decode(PhotoRecipe.self, from: $0) } }
+    }
+
+    static func rejectedPrompts(in context: ModelContext) -> [String] {
+        var descriptor = FetchDescriptor<RejectedPhoto>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        descriptor.fetchLimit = 40
+        return ((try? context.fetch(descriptor)) ?? []).map(\.prompt)
+    }
+
+    /// A photo he deleted or had redone counts as a soft "less of this".
+    static func recordRejected(_ message: ChatMessage, context: ModelContext) {
+        guard let data = message.recipeData, let recipe = try? JSONDecoder().decode(PhotoRecipe.self, from: data) else { return }
+        context.insert(RejectedPhoto(prompt: recipe.prompt))
+    }
+}
+
+// MARK: - She writes first
+
+extension ChatController {
+    /// True inside her background work (texts and photos she prepares on her own).
+    @TaskLocal static var inBackground = false
+
+    /// Anything he starts stops her background work and waits for it to let go of the models, so
+    /// two models are never loaded at once.
+    func yieldToHim() async {
+        guard !Self.inBackground, let task = backgroundTask else { return }
+        stopBackgroundWork()
+        await task.value
+    }
+
+    /// Stops whatever she's preparing in the background (he's here now).
+    func stopBackgroundWork() {
+        lastActivity = Date()
+        backgroundTask?.cancel()
+    }
+
+    /// Plans today and tomorrow again (after a settings change): unwritten plans are replaced.
+    func replanInitiative(context: ModelContext) {
+        let pending = (try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []
+        let stale = pending.filter { $0.deliverAt > Date() }
+        InitiativeNotifications.cancel(stale.map(\.id))
+        for item in stale {
+            if let name = item.imageFileName { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name)) }
+            context.delete(item)
+        }
+        UserDefaults.standard.removeObject(forKey: "initiativePlannedDays")
+        try? context.save()
+        planInitiative(context: context)
+    }
+
+    private func planInitiative(context: ModelContext) {
+        let settings = InitiativeStore.settings
+        guard settings.enabled else { return }
+        var planned = Set(UserDefaults.standard.stringArray(forKey: "initiativePlannedDays") ?? [])
+        let key = DateFormatter()
+        key.dateFormat = "yyyy-MM-dd"
+        let pending = (try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []
+        let lastFromHim = Self.chatMessages(in: context).last { $0.role == .user }?.createdAt
+        let count = Self.chatMessages(in: context).count
+        var generator = SystemRandomNumberGenerator()
+        let now = Date()
+        for offset in 0...1 {
+            guard let day = Calendar.current.date(byAdding: .day, value: offset, to: now) else { continue }
+            let name = key.string(from: day)
+            guard !planned.contains(name) else { continue }
+            let slots = InitiativePlanner.plan(day: day, now: now, settings: settings, taken: pending.map(\.deliverAt),
+                                              lastFromHim: lastFromHim, random: &generator)
+            for slot in slots {
+                context.insert(PendingMessage(deliverAt: slot.date, kind: slot.kind.rawValue, chatCount: count))
+            }
+            planned.insert(name)
+        }
+        // Only the last few days are remembered.
+        let keep = (0...2).compactMap { Calendar.current.date(byAdding: .day, value: -$0 + 1, to: now) }.map { key.string(from: $0) }
+        UserDefaults.standard.set(Array(planned.filter { keep.contains($0) || $0 >= key.string(from: now) }), forKey: "initiativePlannedDays")
+        try? context.save()
+    }
+
+    /// Runs every minute while Hope is open: shows what's due, plans ahead, and writes (or draws) the
+    /// next one while he's away from the keyboard.
+    func initiativeTick(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        deliverDue(context: context)
+        guard InitiativeStore.settings.enabled else { return }
+        planInitiative(context: context)
+        let count = Self.chatMessages(in: context).count
+        let pending = ((try? context.fetch(FetchDescriptor<PendingMessage>(sortBy: [SortDescriptor(\.deliverAt)]))) ?? [])
+        // Written before the chat moved on: written again (unless it's about to go out).
+        for item in pending where item.ready && item.chatCount < count && item.deliverAt.timeIntervalSinceNow > 15 * 60 {
+            InitiativeNotifications.cancel([item.id])
+            if let name = item.imageFileName { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name)) }
+            item.ready = false
+            item.text = ""
+            item.imageFileName = nil
+        }
+        try? context.save()
+        guard backgroundTask == nil, !isBusy, Date().timeIntervalSince(lastActivity) > 120,
+              let next = pending.first(where: { !$0.ready && $0.deliverAt > Date() }) else { return }
+        let id = next.id
+        backgroundTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.backgroundTask = nil }
+            await Self.$inBackground.withValue(true) {
+            guard let item = ((try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []).first(where: { $0.id == id }) else { return }
+            if item.kindRaw == "photo" {
+                await self.preparePhoto(item, context: context, modelStore: modelStore, settings: settings)
+            } else {
+                await self.prepareText(item, context: context, modelStore: modelStore, settings: settings)
+            }
+            }
+        }
+    }
+
+    private func deliverAtText(_ date: Date) -> String {
+        date.formatted(.dateTime.weekday(.wide).hour().minute())
+    }
+
+    private func gapText(until date: Date, context: ModelContext) -> String? {
+        guard let last = Self.chatMessages(in: context).last(where: { $0.role == .user })?.createdAt else { return nil }
+        let gap = date.timeIntervalSince(last)
+        return gap > 8 * 3600 ? TurnNote.describe(gap) : nil
+    }
+
+    private func prepareText(_ item: PendingMessage, context: ModelContext, modelStore: ModelStore, settings: AppSettings) async {
+        guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings), !Task.isCancelled else { return }
+        promptCompact = !(await engine.isWarm)
+        let instruction = InitiativePlanner.textInstruction(deliverAt: deliverAtText(item.deliverAt),
+                                                           gap: gapText(until: item.deliverAt, context: context), userName: userName)
+        guard let written = try? await engine.complete(basePrompt(context: context, tokens: tokens, instruction: instruction), maxTokens: 120),
+              !Task.isCancelled else { return }
+        let text = ImagePrompt.extractMarker(written).text.trimmingCharacters(in: CharacterSet(charactersIn: " \n\"“”"))
+        guard !text.isEmpty else { return }
+        item.text = text
+        item.chatCount = Self.chatMessages(in: context).count
+        item.ready = true
+        try? context.save()
+        InitiativeNotifications.schedule(id: item.id, at: item.deliverAt)
+    }
+
+    private func preparePhoto(_ item: PendingMessage, context: ModelContext, modelStore: ModelStore, settings: AppSettings) async {
+        guard modelStore.imageState == .ready else { return }
+        let recent = Self.chatMessages(in: context).filter { $0.role == .assistant && $0.imageScene != nil && $0.imageFileName != nil }
+            .suffix(20).map { (scene: $0.imageScene ?? "", request: $0.imageRequest ?? "") }
+        let style = UserDefaults.standard.object(forKey: "surpriseExplicit") as? Bool ?? true
+            ? (UserDefaults.standard.string(forKey: "surpriseStyleWords") ?? "") : ""
+        var generator = SystemRandomNumberGenerator()
+        let choice = SurprisePhoto.pick(hearted: Self.heartedRecipes(in: context), recent: Array(recent), styleWords: style, random: &generator)
+        // Her caption first (chat model), then the photo (image model); never both in memory.
+        guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings), !Task.isCancelled else { return }
+        promptCompact = !(await engine.isWarm)
+        let instruction = InitiativePlanner.photoCaptionInstruction(scene: choice.scene, deliverAt: deliverAtText(item.deliverAt), userName: userName)
+        let caption = (try? await engine.complete(basePrompt(context: context, tokens: tokens, instruction: instruction), maxTokens: 60))
+            .map { ImagePrompt.cleanCaption($0) } ?? nil
+        guard !Task.isCancelled else { return }
+        do {
+            let (image, seed) = try await makePicture(scene: choice.scene, request: choice.request, seed: choice.seed,
+                                                      context: context, modelStore: modelStore) { _ in }
+            guard !Task.isCancelled, let data = UIImage(cgImage: image).pngData() else { return }
+            let name = "\(UUID().uuidString).png"
+            let url = Storage.imagesDirectory.appending(path: name)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            Storage.protect(url)
+            item.imageFileName = name
+            item.imageScene = choice.scene
+            item.imageRequest = choice.request
+            item.imageSeed = Int(seed)
+            item.recipeData = lastRecipe.flatMap { try? JSONEncoder().encode($0) }
+            item.text = caption ?? ""
+            item.chatCount = Self.chatMessages(in: context).count
+            item.ready = true
+            try? context.save()
+            InitiativeNotifications.schedule(id: item.id, at: item.deliverAt)
+        } catch {
+            // Refused or failed: this one is skipped; the next tick tries the next.
+            context.delete(item)
+            try? context.save()
+        }
+    }
+
+    /// Moves what's due into the chat, timestamped when it was meant to arrive.
+    func deliverDue(context: ModelContext) {
+        let now = Date()
+        let due = ((try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []).filter { $0.deliverAt <= now }
+        guard !due.isEmpty else { return }
+        for item in due.sorted(by: { $0.deliverAt < $1.deliverAt }) {
+            if item.ready {
+                let message = ChatMessage(role: .assistant, text: item.text, createdAt: item.deliverAt)
+                message.initiative = true
+                if item.kindRaw == "photo" {
+                    message.imageFileName = item.imageFileName
+                    message.imageScene = item.imageScene
+                    message.imageRequest = item.imageRequest
+                    message.imageSeed = item.imageSeed
+                    message.recipeData = item.recipeData
+                }
+                Self.embed(message)
+                context.insert(message)
+            }
+            context.delete(item)
+        }
+        InitiativeNotifications.cancel(due.map(\.id))
+        try? context.save()
+    }
+}
+
+// MARK: - Intimate reference
+
+extension ChatController {
+    /// Adds a photo to the intimate reference set (adult confirmed by him in the view first).
+    func addPrivateRef(_ data: Data, tag: String, context: ModelContext) throws {
+        let name = try Self.importStudioPhoto(data)
+        let relationship = Relationship.current(in: context)
+        relationship.privateRefs.append(PrivateRef(fileName: name, tag: tag))
+        try context.save()
+    }
+
+    func retagPrivateRef(_ ref: PrivateRef, tag: String, context: ModelContext) {
+        let relationship = Relationship.current(in: context)
+        relationship.privateRefs = relationship.privateRefs.map { $0.fileName == ref.fileName ? PrivateRef(fileName: $0.fileName, tag: tag) : $0 }
+        try? context.save()
+    }
+
+    func removePrivateRef(_ ref: PrivateRef, context: ModelContext) {
+        let relationship = Relationship.current(in: context)
+        relationship.privateRefs.removeAll { $0.fileName == ref.fileName }
+        try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: ref.fileName))
+        try? context.save()
     }
 }

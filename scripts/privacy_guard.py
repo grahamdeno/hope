@@ -5,7 +5,8 @@
   App/PrivateModel.swift (the one-time download of his private model from his own private GitHub
   release). Web URLs only point at huggingface.co in the model catalog and api.github.com in
   App/PrivateModel.swift.
-- No notifications, analytics, tracking, web views or cloud SDKs.
+- No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
+  App/Initiative.swift (they say only "Hope", never message text).
 - The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
 - No model files, and testflight.yml runs only by hand.
 
@@ -30,6 +31,8 @@ BANNED_IMPORTS = re.compile(
     re.M,
 )
 BANNED_CALLS = re.compile(r"\b(UNUserNotificationCenter|registerForRemoteNotifications|CKContainer|NSUbiquitous)\b")
+LOCAL_NOTIFICATIONS_ALLOWED = {"App/Initiative.swift"}
+REMOTE_NOTIFICATIONS = re.compile(r"\b(registerForRemoteNotifications|CKContainer|NSUbiquitous|UNNotificationServiceExtension)\b")
 
 
 def swift_files(root):
@@ -52,10 +55,19 @@ def check(root):
         for host in WEB_URL.findall(text):
             if host not in URL_ALLOWED.get(rel, set()):
                 problems.append(f"{rel}: web URL to {host}")
-        if BANNED_IMPORTS.search(text):
-            problems.append(f"{rel}: banned import")
-        if BANNED_CALLS.search(text):
-            problems.append(f"{rel}: notifications or cloud API")
+        if rel in LOCAL_NOTIFICATIONS_ALLOWED:
+            imports = BANNED_IMPORTS.findall(text)
+            if any(name != "UserNotifications" for name in imports):
+                problems.append(f"{rel}: banned import")
+            if REMOTE_NOTIFICATIONS.search(text):
+                problems.append(f"{rel}: push notifications or cloud API")
+            if any(v.strip() != '""' for v in re.findall(r"\.body\s*=([^\n]*)", text)) or re.search(r"\b(subtitle|attachments)\s*=", text):
+                problems.append(f"{rel}: notifications must not carry message text")
+        else:
+            if BANNED_IMPORTS.search(text):
+                problems.append(f"{rel}: banned import")
+            if BANNED_CALLS.search(text):
+                problems.append(f"{rel}: notifications or cloud API")
 
     pbx = os.path.join(root, "Hope.xcodeproj", "project.pbxproj")
     if os.path.exists(pbx):
