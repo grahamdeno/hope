@@ -35,7 +35,7 @@ public enum ImagePrompt {
     public static let referenceStyle = "soft illustrated style, gentle diffused light, painterly"
 
     /// How much of her is in the picture.
-    public enum Framing: String, Sendable, Equatable {
+    public enum Framing: String, Sendable, Equatable, Codable, CaseIterable {
         case closeUp, waistUp, fullBody
 
         public var keywords: String {
@@ -45,6 +45,15 @@ public enum ImagePrompt {
             case .fullBody: "full body shot, whole figure in frame"
             }
         }
+
+        /// What Graham sees when tagging a reference photo.
+        public var label: String {
+            switch self {
+            case .closeUp: "Close-up"
+            case .waistUp: "Waist up"
+            case .fullBody: "Full body"
+            }
+        }
     }
 
     /// Framing from his literal request first, then her scene description. Unspecified means full body.
@@ -52,7 +61,7 @@ public enum ImagePrompt {
         explicitFraming(request ?? "") ?? explicitFraming(scene) ?? .fullBody
     }
 
-    static func explicitFraming(_ text: String) -> Framing? {
+    public static func explicitFraming(_ text: String) -> Framing? {
         let lower = " " + text.lowercased() + " "
         func has(_ pattern: String) -> Bool { lower.range(of: pattern, options: .regularExpression) != nil }
         if has("\\b(full[ -]?body|full[ -]?length|head to toe|whole body|entire body|head-to-toe|from head to)\\b") { return .fullBody }
@@ -195,7 +204,8 @@ public enum ImagePrompt {
     with one line in this exact form: [photo: short visual description of the photo, under 30 words]. \
     Follow what he asked for. Say the framing first (full body, waist up, or close-up only if he asked \
     for your face), then outfit, setting, pose and lighting. Describe only what the camera sees. Every \
-    photo shows you as the adult woman you are.
+    photo shows you as the adult woman you are. That line is hidden from him: he only sees the photo, so \
+    never describe the photo anywhere else in your message.
     """
 
     public static let requestInstruction = """
@@ -204,17 +214,80 @@ public enum ImagePrompt {
     he asked for your face), then outfit, setting, pose and lighting. It shows you as the adult woman you are.
     """
 
-    /// Splits a reply into its text and the photo description, if any.
+    /// Bracketed photo descriptions in any of the forms the model uses: [photo: …], (image: …),
+    /// {selfie: …}, [sends a photo of …], [Photo description: …]. An unclosed one runs to the end.
+    static let bracketMarker = "[\\[\\(\\{]\\s*\\**\\s*(?:photo|image|pic|picture|selfie|snapshot|sends? (?:you |him )?(?:a |another )?(?:photo|pic|picture|selfie|snap))\\b[^\\]\\)\\}]*[\\]\\)\\}]?"
+    /// Roleplay narration about the photo: *sends you a selfie in …*, *snaps a pic of …*.
+    static let narratedMarker = "(?<![^\\s])\\*(?=\\S)[^*\\n]*\\b(?:photo|pic|picture|selfie|snapshot)s?\\b[^*\\n]*\\*?"
+    /// A whole line that is a description: "Photo: …", "Image description: …", "Prompt: …".
+    static let lineMarker = "(?m)^\\s*\\**\\s*(?:photo|image|picture|selfie|scene|prompt)(?: description)?\\s*\\**\\s*:.*$"
+
+    /// Splits a reply into its text and the photo description, if any. Every description-like part is
+    /// removed from the text (he never sees a description); the first one is the photo.
     public static func extractMarker(_ reply: String) -> (text: String, photo: String?) {
-        guard let range = reply.range(of: "\\[photo:[^\\]]*\\]?", options: [.regularExpression, .caseInsensitive]) else {
-            return (reply, nil)
-        }
-        var description = String(reply[range])
-        description = description.replacingOccurrences(of: "^\\[photo:", with: "", options: [.regularExpression, .caseInsensitive])
-        description = description.replacingOccurrences(of: "\\]$", with: "", options: .regularExpression)
         var text = reply
-        text.removeSubrange(range)
-        let photo = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (text.trimmingCharacters(in: .whitespacesAndNewlines), photo.isEmpty ? nil : photo)
+        var photo: String?
+        for pattern in [bracketMarker, lineMarker, narratedMarker] {
+            while let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
+                let found = cleanDescription(String(text[range]))
+                // Narration only counts as sending a photo when she sends or takes one
+                // ("*looks at your photo*" is just removed).
+                let sends = pattern != narratedMarker
+                    || found.range(of: "\\b(sends?|sending|snaps?|takes?|taking|attach(es)?|here'?s)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+                if photo == nil, sends, !found.isEmpty { photo = found }
+                text.removeSubrange(range)
+            }
+        }
+        text = text.replacingOccurrences(of: "[ \\t]+\\n", with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: "\\n{3,}", with: "\n\n", options: .regularExpression)
+        return (text.trimmingCharacters(in: .whitespacesAndNewlines), photo)
+    }
+
+    static func cleanDescription(_ raw: String) -> String {
+        var d = raw
+        d = d.replacingOccurrences(of: "^[\\s\\[\\(\\{*]+", with: "", options: .regularExpression)
+        d = d.replacingOccurrences(of: "[\\s\\]\\)\\}*]+$", with: "", options: .regularExpression)
+        d = d.replacingOccurrences(
+            of: "^(?:photo|image|pic|picture|selfie|snapshot|scene|prompt)(?: description)?\\s*:\\s*",
+            with: "", options: [.regularExpression, .caseInsensitive]
+        )
+        return d.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What the chat shows while her reply streams: no description, and no half-written opener
+    /// ("[pho", "*sends") that might turn into one. It appears once it is clearly ordinary text.
+    public static func visibleWhileStreaming(_ partial: String) -> String {
+        var text = extractMarker(partial).text
+        if let open = text.lastIndex(where: { "[({".contains($0) }) {
+            let tail = text[text.index(after: open)...]
+            if !tail.contains(where: { "])}".contains($0) }) && tail.count < 40 && !tail.contains("\n") {
+                text = String(text[..<open])
+            }
+        }
+        if text.filter({ $0 == "*" }).count % 2 == 1, let open = text.lastIndex(of: "*") {
+            let tail = text[text.index(after: open)...]
+            if tail.count < 40 && !tail.contains("\n") { text = String(text[..<open]) }
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A short caption for a photo she sends, written separately from the hidden image prompt.
+    public static func captionInstruction(scene: String) -> String {
+        """
+        You are sending him a photo of yourself. What it shows (he can see the photo, so do not describe \
+        it): \(scene). Write only the short message you send with it, in your own voice: one line, under \
+        15 words, playful or warm, the way you text. No brackets, no quotes, no description of the photo.
+        """
+    }
+
+    /// Cleans the model's caption: one line, no description markers or quotes, at most 140 characters.
+    /// Nil when nothing usable is left (or it mentions a minor).
+    public static func cleanCaption(_ raw: String) -> String? {
+        var text = extractMarker(raw).text
+        text = text.split(separator: "\n").first.map(String.init) ?? ""
+        text = text.trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”‘’"))
+        if text.count > 140 { text = String(text.prefix(140)).trimmingCharacters(in: .whitespaces) + "…" }
+        if text.isEmpty || mentionsMinor(text) { return nil }
+        return text
     }
 }

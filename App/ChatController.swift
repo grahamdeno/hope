@@ -3,6 +3,7 @@ import Observation
 import SwiftData
 import UIKit
 import ImageIO
+import CoreImage
 import UniformTypeIdentifiers
 import HopeCore
 
@@ -155,12 +156,17 @@ final class ChatController {
                 if !clean.isEmpty { scene = clean }
             }
         }
+        // The chat shows only the photo and a short caption she writes for it; the description stays hidden.
+        var caption: String?
+        if let scene, !Task.isCancelled {
+            caption = await self.writeCaption(scene: scene, context: context, tokens: tokens)
+        }
         self.isGenerating = false
         self.generationTask = nil
         if let scene, !Task.isCancelled {
             // His own words (framing, outfit, setting) go to the image prompt along with her description.
             let request = (history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
-            self.sendPhoto(scene: scene, request: request, context: context, modelStore: modelStore)
+            self.sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
         }
         self.scheduleUpkeep(context: context, tokens: tokens)
     }
@@ -168,9 +174,15 @@ final class ChatController {
     /// The prompt turns for the chat model. His photos come in as hidden context with his message.
     static func promptTurns(_ messages: [ChatMessage]) -> [PromptMessage] {
         messages.compactMap { message in
-            let content = message.role == .user
-                ? VisionPrompt.turnText(message: message.text, photoDescription: message.attachmentDescription)
-                : message.text
+            let content: String
+            if message.role == .user {
+                content = VisionPrompt.turnText(message: message.text, photoDescription: message.attachmentDescription)
+            } else if let scene = message.imageScene {
+                // Her photo, remembered in the same hidden form she uses to send one.
+                content = [message.text, "[photo: \(scene)]"].filter { !$0.isEmpty }.joined(separator: "\n")
+            } else {
+                content = message.text
+            }
             return content.isEmpty ? nil : PromptMessage(role: message.role, content: content)
         }
     }
@@ -277,16 +289,26 @@ final class ChatController {
             }
             let prompt = self.basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction, recent: 12)
             let scene = (try? await self.engine.complete(prompt)) ?? ""
+            let clean = (ImagePrompt.extractMarker(scene).photo ?? scene).trimmingCharacters(in: .whitespacesAndNewlines)
+            var caption: String?
+            if !clean.isEmpty { caption = await self.writeCaption(scene: clean, context: context, tokens: tokens) }
             self.isGenerating = false
             self.generationTask = nil
-            let clean = ImagePrompt.extractMarker(scene).photo ?? scene
             guard !clean.isEmpty, !Task.isCancelled else { return }
-            self.sendPhoto(scene: clean, context: context, modelStore: modelStore)
+            self.sendPhoto(scene: clean, caption: caption, context: context, modelStore: modelStore)
         }
     }
 
-    private func sendPhoto(scene: String, request: String? = nil, context: ModelContext, modelStore: ModelStore) {
-        let message = ChatMessage(role: .assistant, text: "")
+    /// A short in-character line to go with a photo, written by the chat model separately from the
+    /// hidden image prompt. Nil if it doesn't come out clean (the photo is then shown on its own).
+    private func writeCaption(scene: String, context: ModelContext, tokens: Int) async -> String? {
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.captionInstruction(scene: scene), recent: 6)
+        guard let written = try? await engine.complete(prompt) else { return nil }
+        return ImagePrompt.cleanCaption(written)
+    }
+
+    private func sendPhoto(scene: String, caption: String? = nil, request: String? = nil, context: ModelContext, modelStore: ModelStore) {
+        let message = ChatMessage(role: .assistant, text: caption ?? "")
         message.imageScene = scene
         message.imageRequest = request
         context.insert(message)
@@ -309,9 +331,19 @@ final class ChatController {
             }
             let relationship = Relationship.current(in: context)
             let shot = ImagePrompt.framing(request: message.imageRequest, scene: scene)
-            let referenceStrength = LookReference.strength(closeness: relationship.lookCloseness, framing: shot)
-            let reference = (modelStore.canUseReference && referenceStrength != nil) ? Self.lookReferenceImage(relationship) : nil
-            let strength = referenceStrength ?? LookReference.loosest
+            let useSeed: UInt32
+            if let seed {
+                useSeed = seed
+            } else if let saved = relationship.lookSeed {
+                useSeed = UInt32(truncatingIfNeeded: saved)
+            } else {
+                useSeed = UInt32.random(in: 1...UInt32.max)
+                relationship.lookSeed = Int(useSeed)
+            }
+            // The reference whose framing matches this photo; none fits means text-to-image with her seed.
+            let picked = modelStore.canUseReference ? LookReference.pick(relationship.lookRefs, for: shot, seed: useSeed) : nil
+            let reference = picked.flatMap { Self.startImage(for: $0, framing: shot) }
+            let strength = LookReference.strength(closeness: relationship.lookCloseness)
             guard case .ok(let prompt, let negative) = ImagePrompt.build(
                 appearance: relationship.profile.appearance,
                 scene: scene,
@@ -321,15 +353,6 @@ final class ChatController {
                 message.imageNote = "She can't send that photo."
                 try? context.save()
                 return
-            }
-            let useSeed: UInt32
-            if let seed {
-                useSeed = seed
-            } else if let saved = relationship.lookSeed {
-                useSeed = UInt32(truncatingIfNeeded: saved)
-            } else {
-                useSeed = UInt32.random(in: 1...UInt32.max)
-                relationship.lookSeed = Int(useSeed)
             }
             // The chat model leaves memory before the image model loads.
             await self.engine.unload()
@@ -381,59 +404,115 @@ final class ChatController {
         case failed(String)
     }
 
-    static func lookReferenceURL(_ relationship: Relationship) -> URL? {
-        relationship.lookReferenceFileName.map { Storage.imagesDirectory.appending(path: $0) }
+    static func lookRefURL(_ ref: LookRef) -> URL {
+        Storage.imagesDirectory.appending(path: ref.fileName)
     }
 
-    static func lookReferenceImage(_ relationship: Relationship) -> CGImage? {
-        guard let url = lookReferenceURL(relationship) else { return nil }
-        return UIImage(contentsOfFile: url.path)?.cgImage
+    /// The 512 x 512 start image for one reference. A close-up is cropped to a square around the
+    /// upper middle (where a face usually is); waist-up and full-body photos are fitted whole onto a
+    /// blurred copy of themselves, so her body isn't cropped away.
+    static func startImage(for ref: LookRef, framing: ImagePrompt.Framing) -> CGImage? {
+        guard let image = UIImage(contentsOfFile: lookRefURL(ref).path)?.cgImage else { return nil }
+        let side = CGFloat(LookReference.side)
+        let size = CGSize(width: side, height: side)
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let fill = max(side / w, side / h)
+        let fillRect = CGRect(x: (side - w * fill) / 2, y: framing == .closeUp ? min(0, (side - h * fill) / 3) : (side - h * fill) / 2,
+                              width: w * fill, height: h * fill)
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            let ui = UIImage(cgImage: image)
+            if framing == .closeUp {
+                ui.draw(in: fillRect)
+                return
+            }
+            if let blurred = blurred(image) {
+                UIImage(cgImage: blurred).draw(in: fillRect)
+            } else {
+                UIColor(white: 0.5, alpha: 1).setFill()
+                UIRectFill(CGRect(origin: .zero, size: size))
+            }
+            let fit = min(side / w, side / h)
+            ui.draw(in: CGRect(x: (side - w * fit) / 2, y: (side - h * fit) / 2, width: w * fit, height: h * fit))
+        }
+        return rendered.cgImage
     }
 
-    /// Stores her reference photo inside the app only: centre-cropped to a 512 x 512 square, re-encoded
-    /// (dropping location and other metadata), complete file protection. Never saved to Photos.
-    func setLookReference(_ data: Data, context: ModelContext) throws {
+    private static func blurred(_ image: CGImage) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(24.0, forKey: kCIInputRadiusKey)
+        guard let output = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return CIContext().createCGImage(output, from: input.extent)
+    }
+
+    /// Adds one reference photo, inside the app only: scaled to at most 1024 px, re-encoded (dropping
+    /// location and other metadata), complete file protection. Never saved to Photos. Returns its file name.
+    @discardableResult
+    func addLookReference(_ data: Data, framing: ImagePrompt.Framing? = nil, context: ModelContext) throws -> String {
+        let relationship = Relationship.current(in: context)
+        guard relationship.lookRefs.count < LookReference.maxReferences else { throw LookError.full }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
                   kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 1536,
-              ] as CFDictionary)
+                  kCGImageSourceThumbnailMaxPixelSize: 1024,
+              ] as CFDictionary),
+              let normalized = VisionImage.normalize(scaled, maxSide: 1024),
+              let jpeg = UIImage(cgImage: normalized).jpegData(compressionQuality: 0.92)
         else { throw VisionEngine.VisionError.unreadablePhoto }
-        let side = min(scaled.width, scaled.height)
-        let crop = CGRect(x: (scaled.width - side) / 2, y: (scaled.height - side) / 2, width: side, height: side)
-        guard let square = scaled.cropping(to: crop) else { throw VisionEngine.VisionError.unreadablePhoto }
-        let size = CGSize(width: LookReference.side, height: LookReference.side)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            UIImage(cgImage: square).draw(in: CGRect(origin: .zero, size: size))
-        }
-        guard let jpeg = resized.jpegData(compressionQuality: 0.92) else { throw VisionEngine.VisionError.unreadablePhoto }
-        let relationship = Relationship.current(in: context)
         let name = "her-look-\(UUID().uuidString).jpg"
         let url = Storage.imagesDirectory.appending(path: name)
         try jpeg.write(to: url, options: [.atomic, .completeFileProtection])
         Storage.protect(url)
-        if let old = Self.lookReferenceURL(relationship) { try? FileManager.default.removeItem(at: old) }
-        relationship.lookReferenceFileName = name
+        relationship.lookRefs.append(LookRef(fileName: name, framing: framing))
         relationship.lookReferenceOffered = true
         try? context.save()
+        return name
     }
 
-    func removeLookReference(context: ModelContext) {
+    enum LookError: LocalizedError {
+        case full
+        var errorDescription: String? { "She already has \(LookReference.maxReferences) photos for her look. Remove one first." }
+    }
+
+    func removeLookReference(_ fileName: String, context: ModelContext) {
         let relationship = Relationship.current(in: context)
-        if let url = Self.lookReferenceURL(relationship) { try? FileManager.default.removeItem(at: url) }
-        relationship.lookReferenceFileName = nil
+        try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: fileName))
+        relationship.lookRefs.removeAll { $0.fileName == fileName }
         try? context.save()
     }
 
-    /// With the vision model on the phone: writes her look from the reference photo into the profile
-    /// (he can edit it). The adult-only check applies: a reference that indicates a minor is deleted.
-    func describeLook(context: ModelContext, modelStore: ModelStore) async -> LookResult {
+    /// A hand tag always wins over the vision model's.
+    func tagLookReference(_ fileName: String, framing: ImagePrompt.Framing?, context: ModelContext) {
         let relationship = Relationship.current(in: context)
-        guard let photo = Self.lookReferenceURL(relationship) else { return .failed("No reference photo.") }
+        var refs = relationship.lookRefs
+        guard let i = refs.firstIndex(where: { $0.fileName == fileName }) else { return }
+        refs[i].framing = framing
+        refs[i].taggedByVision = false
+        relationship.lookRefs = refs
+        try? context.save()
+    }
+
+    enum LookResult: Equatable {
+        /// `look` is nil when the appearance wasn't (re)written.
+        case done(look: String?, tagged: Int)
+        /// One or more photos indicated a minor and were removed.
+        case refused(removed: Int)
+        case failed(String)
+    }
+
+    /// With the vision model on the phone, in one model load: tags each untagged photo by framing
+    /// (never overriding a hand tag), then writes her look from all the photos together (he can edit it).
+    /// The adult-only check applies to every answer: a photo that indicates a minor is deleted, and if
+    /// the combined answer indicates one, every reference is deleted and nothing is written.
+    func analyzeLook(context: ModelContext, modelStore: ModelStore, writeAppearance: Bool = true) async -> LookResult {
+        let relationship = Relationship.current(in: context)
+        let refs = relationship.lookRefs
+        guard !refs.isEmpty else { return .failed("No photos for her look yet.") }
         guard let urls = modelStore.visionURLs else { return .failed("The vision model is not on this phone.") }
         guard !isBusy else { return .failed("She's busy. Try again in a moment.") }
         isGenerating = true
@@ -445,23 +524,65 @@ final class ChatController {
         // Never more than one model in memory.
         await engine.unload()
         await images.unload()
-        let description: String
-        do {
-            description = try await vision.describe(photo: photo, model: urls.model, projector: urls.projector, instruction: VisionPrompt.appearanceInstruction)
-        } catch {
-            return .failed("She couldn't look at the photo: \(error.localizedDescription)")
+
+        let toTag = refs.filter { $0.framing == nil }
+        var jobs = toTag.map { VisionEngine.Job(photos: [Self.lookRefURL($0)], instruction: VisionPrompt.framingInstruction) }
+        if writeAppearance {
+            jobs.append(VisionEngine.Job(photos: refs.map(Self.lookRefURL), instruction: VisionPrompt.combinedAppearanceInstruction(count: refs.count)))
         }
-        switch VisionPrompt.check(description) {
-        case .ok(let look):
+        let answers: [Result<String, Error>]
+        do {
+            answers = try await vision.run(jobs, model: urls.model, projector: urls.projector)
+        } catch {
+            return .failed("She couldn't look at the photos: \(error.localizedDescription)")
+        }
+
+        var removed: [String] = []
+        var tags: [String: ImagePrompt.Framing] = [:]
+        var firstError: String?
+        for (ref, answer) in zip(toTag, answers) {
+            switch answer {
+            case .success(let text):
+                if case .refused = VisionPrompt.check(text) { removed.append(ref.fileName); continue }
+                if let framing = VisionPrompt.framingTag(text) { tags[ref.fileName] = framing }
+            case .failure(let error):
+                firstError = firstError ?? error.localizedDescription
+            }
+        }
+        var look: String?
+        if writeAppearance, let combined = answers.last, answers.count == jobs.count {
+            switch combined {
+            case .success(let text):
+                switch VisionPrompt.check(text) {
+                case .ok(let written): look = written
+                case .refused: removed = refs.map(\.fileName)
+                }
+            case .failure(let error):
+                firstError = firstError ?? error.localizedDescription
+            }
+        }
+        if !removed.isEmpty {
+            for name in removed { removeLookReference(name, context: context) }
+            return .refused(removed: removed.count)
+        }
+        var updated = relationship.lookRefs
+        for i in updated.indices {
+            if let tag = tags[updated[i].fileName], updated[i].framing == nil {
+                updated[i].framing = tag
+                updated[i].taggedByVision = true
+            }
+        }
+        relationship.lookRefs = updated
+        if let look {
             var profile = relationship.profile
             profile.appearance = look
             relationship.profile = profile
-            try? context.save()
-            return .written(look)
-        case .refused:
-            removeLookReference(context: context)
-            return .refused
         }
+        try? context.save()
+        if look == nil && tags.isEmpty, let firstError {
+            return .failed("She couldn't look at the photos: \(firstError)")
+        }
+        return .done(look: look, tagged: tags.count)
     }
 
     static func imageURL(_ message: ChatMessage) -> URL? {
@@ -557,7 +678,7 @@ final class ChatController {
         try? context.delete(model: RememberedFact.self)
         let relationship = Relationship.current(in: context)
         relationship.summary = ""
-        relationship.lookReferenceFileName = nil
+        relationship.lookRefs = []
         relationship.summaryUpdatedAt = nil
         relationship.summaryUpdatedAtTurn = 0
         relationship.completedTurns = 0

@@ -11,7 +11,7 @@ struct MessageBubble: View {
         HStack {
             if role == .user { Spacer(minLength: 48) }
             Group {
-                let shown = ImagePrompt.extractMarker(text).text
+                let shown = isStreaming ? ImagePrompt.visibleWhileStreaming(text) : ImagePrompt.extractMarker(text).text
                 if shown.isEmpty && isStreaming {
                     ProgressView().controlSize(.small)
                 } else if isStreaming {
@@ -61,34 +61,56 @@ struct TextRow: View {
     }
 }
 
-/// A photo she sent. Read from the app's own protected folder; it never leaves the app.
+/// A photo she sent, with the short caption she wrote for it. Her image description is never shown.
+/// Read from the app's own protected folder; it never leaves the app. Tap to open full screen.
 struct PhotoBubble: View {
     let message: ChatMessage
     let progress: Double?
+    @Environment(\.openImage) private var openImage
 
     var body: some View {
         HStack {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
-                if let url = ChatController.imageURL(message), let image = UIImage(contentsOfFile: url.path) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .clipShape(.rect(cornerRadius: 18))
-                        .opacity(progress == nil ? 1 : 0.35)
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
+                    if let url = ChatController.imageURL(message), let image = UIImage(contentsOfFile: url.path) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 240, height: 240)
+                            .clipShape(.rect(cornerRadius: 18))
+                            .opacity(progress == nil ? 1 : 0.35)
+                    }
+                    if let progress {
+                        ProgressRing(fraction: progress)
+                            .frame(width: 56, height: 56)
+                    } else if message.imageFileName == nil {
+                        Text(message.imageNote ?? "Photo")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding()
+                            .multilineTextAlignment(.center)
+                    }
                 }
-                if let progress {
-                    ProgressRing(fraction: progress)
-                        .frame(width: 56, height: 56)
-                } else if message.imageFileName == nil {
-                    Text(message.imageNote ?? "Photo")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding()
-                        .multilineTextAlignment(.center)
+                .frame(width: 240, height: 240)
+                .contentShape(.rect(cornerRadius: 18))
+                .onTapGesture {
+                    guard progress == nil, let url = ChatController.imageURL(message),
+                          FileManager.default.fileExists(atPath: url.path) else { return }
+                    openImage(ViewedImage(url: url, messageID: message.id))
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Opens the photo full screen")
+                let caption = ImagePrompt.extractMarker(message.text).text
+                if !caption.isEmpty {
+                    Text(caption)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color(white: 0.17), in: .rect(cornerRadius: 18))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: 240, alignment: .leading)
                 }
             }
-            .frame(width: 240, height: 240)
             Spacer(minLength: 48)
         }
     }

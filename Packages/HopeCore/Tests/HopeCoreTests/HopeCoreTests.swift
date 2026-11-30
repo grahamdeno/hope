@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 @testable import HopeCore
 
 final class PromptBuilderTests: XCTestCase {
@@ -319,9 +320,120 @@ final class ImageFramingTests: XCTestCase {
         XCTAssertEqual(ImagePrompt.requestTerms("Can you send me a pic of you at the beach?"), "at beach")
     }
 
-    func testReferenceNotUsedForFullBody() {
-        XCTAssertNil(LookReference.strength(closeness: 0.5, framing: .fullBody))
-        XCTAssertEqual(LookReference.strength(closeness: 0.5, framing: .closeUp)!, LookReference.strength(closeness: 0.5), accuracy: 0.0001)
-        XCTAssertGreaterThan(LookReference.strength(closeness: 0.5, framing: .waistUp)!, LookReference.strength(closeness: 0.5))
+    func testReferencePickedOnlyForMatchingFraming() {
+        let refs = [
+            LookRef(fileName: "a", framing: .closeUp),
+            LookRef(fileName: "b", framing: .fullBody),
+            LookRef(fileName: "c", framing: .fullBody),
+            LookRef(fileName: "d"),
+        ]
+        XCTAssertEqual(LookReference.pick(refs, for: .closeUp, seed: 7)?.fileName, "a")
+        XCTAssertNil(LookReference.pick(refs, for: .waistUp, seed: 7))
+        XCTAssertEqual(LookReference.pick(refs, for: .fullBody, seed: 2)?.fileName, "b")
+        XCTAssertEqual(LookReference.pick(refs, for: .fullBody, seed: 3)?.fileName, "c")
+        XCTAssertNil(LookReference.pick([LookRef(fileName: "d")], for: .fullBody, seed: 1))
+    }
+
+    func testFramingTagParsing() {
+        XCTAssertEqual(VisionPrompt.framingTag("AGES: 29\nFRAMING: full-body"), .fullBody)
+        XCTAssertEqual(VisionPrompt.framingTag("AGES: 29\n**FRAMING:** waist-up"), .waistUp)
+        XCTAssertEqual(VisionPrompt.framingTag("AGES: 29\nFRAMING: close-up"), .closeUp)
+        XCTAssertNil(VisionPrompt.framingTag("AGES: 29"))
+    }
+
+    func testCombinedAgesCheckedForEveryPhoto() {
+        XCTAssertEqual(VisionPrompt.check("AGES: 27, 16, 28\nShe has long hair."), .refused)
+        XCTAssertEqual(VisionPrompt.check("AGES: 27, 26, 28\nShe has long hair."), .ok("She has long hair."))
+    }
+}
+
+final class VisionImageTests: XCTestCase {
+    /// A generated test pattern: 16-bit RGBA with transparency, larger than the vision model's size.
+    private func syntheticImage(width: Int, height: Int) -> CGImage {
+        let space = CGColorSpace(name: CGColorSpace.extendedSRGB)!
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 16, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue
+        )!
+        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 0.5))
+        context.fill(CGRect(x: 0, y: 0, width: width / 2, height: height))
+        context.setFillColor(CGColor(red: 1, green: 0.5, blue: 0, alpha: 1))
+        context.fill(CGRect(x: width / 2, y: 0, width: width / 2, height: height))
+        return context.makeImage()!
+    }
+
+    func testNormalizesToEightBitRGBWithinGemmaSize() throws {
+        let source = syntheticImage(width: 3000, height: 2000)
+        XCTAssertEqual(source.bitsPerComponent, 16)
+        let image = try XCTUnwrap(VisionImage.normalize(source))
+        XCTAssertEqual(image.bitsPerComponent, 8)
+        XCTAssertEqual(max(image.width, image.height), VisionImage.gemmaSide)
+        XCTAssertEqual(image.width, 896)
+        XCTAssertEqual(image.height, 597)
+        XCTAssertFalse([.first, .last, .premultipliedFirst, .premultipliedLast].contains(image.alphaInfo))
+    }
+
+    func testSmallImagesAreNotUpscaled() throws {
+        let image = try XCTUnwrap(VisionImage.normalize(syntheticImage(width: 300, height: 400)))
+        XCTAssertEqual(image.width, 300)
+        XCTAssertEqual(image.height, 400)
+    }
+
+    func testRGBBytesArePackedForMtmd() throws {
+        let image = try XCTUnwrap(VisionImage.normalize(syntheticImage(width: 64, height: 32)))
+        let rgb = try XCTUnwrap(VisionImage.rgbBytes(image))
+        XCTAssertEqual(rgb.bytes.count, 64 * 32 * 3)
+        // Right half is opaque orange.
+        let i = (16 * 64 + 60) * 3
+        XCTAssertGreaterThan(rgb.bytes[i], 240)
+        XCTAssertLessThan(rgb.bytes[i + 2], 20)
+    }
+
+    func testGemmaPromptHasExactlyOneMarker() {
+        let prompt = VisionPrompt.gemmaPrompt(instruction: VisionPrompt.instruction, marker: "<__media__>")
+        XCTAssertEqual(prompt.components(separatedBy: "<__media__>").count, 2)
+        XCTAssertTrue(prompt.hasSuffix("<start_of_turn>model\n"))
+    }
+}
+
+final class PhotoMarkerTests: XCTestCase {
+    func testEveryDescriptionFormIsHidden() {
+        let forms = [
+            "TEXT_A [photo: SCENE_A]",
+            "TEXT_A (image: SCENE_A)",
+            "TEXT_A\n[Photo description: SCENE_A]",
+            "TEXT_A\n*sends you a selfie: SCENE_A*",
+            "TEXT_A\nPhoto: SCENE_A",
+            "TEXT_A [photo: SCENE_A",
+        ]
+        for form in forms {
+            let (text, photo) = ImagePrompt.extractMarker(form)
+            XCTAssertEqual(text, "TEXT_A", form)
+            XCTAssertNotNil(photo, form)
+            XCTAssertTrue(photo!.contains("SCENE_A"), form)
+        }
+    }
+
+    func testLookingAtHisPhotoIsNotSendingOne() {
+        let (text, photo) = ImagePrompt.extractMarker("TEXT_A *looks at your photo*")
+        XCTAssertEqual(text, "TEXT_A")
+        XCTAssertNil(photo)
+    }
+
+    func testPlainActionsStay() {
+        XCTAssertEqual(ImagePrompt.extractMarker("*smiles* TEXT_A").text, "*smiles* TEXT_A")
+        XCTAssertEqual(ImagePrompt.extractMarker("*smiles* love that photo").text, "*smiles* love that photo")
+    }
+
+    func testHalfWrittenMarkerHiddenWhileStreaming() {
+        XCTAssertEqual(ImagePrompt.visibleWhileStreaming("TEXT_A [pho"), "TEXT_A")
+        XCTAssertEqual(ImagePrompt.visibleWhileStreaming("TEXT_A [photo: SCENE"), "TEXT_A")
+        XCTAssertEqual(ImagePrompt.visibleWhileStreaming("TEXT_A *sm"), "TEXT_A")
+        XCTAssertEqual(ImagePrompt.visibleWhileStreaming("TEXT_A *smiles*"), "TEXT_A *smiles*")
+    }
+
+    func testCaptionCleanedToOneShortLine() {
+        XCTAssertEqual(ImagePrompt.cleanCaption("\"CAPTION_A\" [photo: SCENE_A]\nmore"), "CAPTION_A")
+        XCTAssertNil(ImagePrompt.cleanCaption("[photo: SCENE_A]"))
     }
 }

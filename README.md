@@ -17,22 +17,29 @@ A private iPhone app for one person. It is never released and is installed only 
   image is of an adult (fixed adult descriptors, minor terms refused and negative-prompted). Her look is a profile
   field plus a saved seed; "Keep this look" on any photo saves its seed. Photos stay inside the app.
 - Seeing his photos (optional): Gemma 3 4B it abliterated, Q4_K_M, with its f16 vision projector
-  (`bartowski/mlabonne_gemma-3-4b-it-abliterated-GGUF`, about 3.3 GB), through LocalLLMClient's llama.cpp multimodal
-  support. It's downloaded the first time he attaches a photo, or from Settings, with the same flow and checks. He can paste a photo, pick one
+  (`bartowski/mlabonne_gemma-3-4b-it-abliterated-GGUF`, about 3.3 GB), through llama.cpp's C API (the copy LocalLLMClient
+  ships), called directly so each photo is normalised to 8-bit sRGB at 896 px and every failure names its step. It's downloaded the first time he attaches a photo, or from Settings, with the same flow and checks. He can paste a photo, pick one
   or take one. The chat model unloads, the vision model describes the photo and unloads, then the chat model
   replies with the description as hidden context. A description that indicates anyone under 18 is refused and never
   passed on. His photos are scaled down, stripped of metadata and stored only inside the app.
-- Her look from a photo: in Settings > Persona (and offered once after her first photo) he can choose a reference
-  photo from Photos, Files or the clipboard. He confirms it's of an adult, and when the vision model is installed it's
-  checked as well, the same way as his photos. It's centre-cropped to 512 x 512 and kept only inside the app. Every
-  photo then starts from it with image-to-image (SD 1.5; strength 0.70 to 0.55 from the "How close to her look"
-  slider) and her saved seed. With the vision model installed, her written look is filled in from the photo and stays
-  editable. The SD 1.5 download now includes the VAE encoder (68 MB, fetched quietly on existing installs). Apple's
-  SDXL iOS build has no encoder, so SDXL uses the written look only.
+- Her look from photos: in Settings > Persona (and offered once after her first photo) he can add up to six
+  reference photos from Photos (multi-select), Files or the clipboard, and remove any. He confirms they're of an adult,
+  and when the vision model is installed each is checked as well, the same way as his photos. Each is tagged by
+  framing (close-up, waist up, full body): by the vision model when it's installed, otherwise by hand, and a hand tag
+  always wins. For every photo she sends, the reference tagged with the same framing as the request is the
+  image-to-image start (SD 1.5; strength 0.70 to 0.55 from the "How close to her look" slider), with her saved seed;
+  if none matches, it's text-to-image with the seed. A close-up is cropped square around the upper middle; waist-up and
+  full-body references are fitted whole onto a blurred copy so her body isn't cropped. With the vision model
+  installed, her written look is filled in from all the photos together and stays editable. The SD 1.5 download
+  includes the VAE encoder; Apple's SDXL iOS build has no encoder, so SDXL uses the written look only.
 - Image prompts follow his request: adult descriptors first, then framing taken from his words (full body by default,
   waist up, or close-up only when asked), then his request, her scene, her look and the style. The whole prompt stays
-  within CLIP's 77 tokens, so the request is never cut off. The reference photo isn't used for full-body shots and is
-  applied more loosely for waist-up ones, so it can't force a headshot.
+  within CLIP's 77 tokens, so the request is never cut off. Only a reference with matching framing is used, so a
+  close-up can't force a headshot.
+- Her photos in the chat show only the image and a short caption she writes for it (a separate chat-model call). The
+  image description stays hidden: it's stored for memory and removed from anything shown, in any form the model
+  writes it. Tap any image (hers or his) to view it full screen: pinch or double-tap to zoom, drag to pan, swipe down
+  or X to close, and "Keep this look" on hers. There is no share sheet and no Save to Photos.
 - Asking for a photo: there's no button. He asks in plain text ("send me a pic", "can I see you?"). `PhotoIntent` spots the
   request, nudges her reply to include a photo, and if her reply leaves it out, writes the photo description separately so one is always sent. The
   paperclip next to the text field attaches his own photo.
