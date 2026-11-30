@@ -322,7 +322,7 @@ final class ImageFramingTests: XCTestCase {
     func testNegativeKeepsAnatomyTerms() {
         let negative = ImagePrompt.negative(for: .fullBody, illustrated: true)
         for term in ["bad anatomy", "extra limbs", "fused fingers"] { XCTAssertTrue(negative.contains(term), term) }
-        XCTAssertTrue(ImageModelCatalog.all.allSatisfy { $0.karras && $0.stepCount >= 25 })
+        XCTAssertTrue(ImageModelCatalog.all.allSatisfy { $0.karras && $0.stepCount >= 20 })
     }
 
     func testIllustratedPromptKeepsAdultRules() {

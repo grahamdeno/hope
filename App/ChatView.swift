@@ -29,12 +29,31 @@ struct ChatView: View {
         return name.isEmpty ? "Hope" : name
     }
 
+    /// Which status is showing (not its live percentage), so the chat scrolls once per change.
+    private var statusPhase: String {
+        if chat.isRendering { return chat.renderInfo?.loading == false ? "steps" : "render" }
+        return statusText ?? ""
+    }
+
     /// One status line at a time, shown as the last row of the chat.
     private var statusText: String? {
         if chat.isLoadingModel { return "Waking her up…" }
         if chat.isLooking { return "She's looking at your photo…" }
         if chat.isPickingPhoto { return "She's picking a photo…" }
-        if chat.isRendering { return "She's taking the photo…" }
+        if chat.isRendering {
+            guard let info = chat.renderInfo else { return "She's taking the photo…" }
+            if info.loading {
+                return info.firstLoad
+                    ? "Getting her camera ready. The first photo with this model can take several minutes while the phone prepares it…"
+                    : "Getting her camera ready…"
+            }
+            let percent = Int((info.fraction * 100).rounded())
+            if let left = info.secondsLeft {
+                let minutes = Int((left / 60).rounded(.up))
+                return "She's taking the photo… \(percent)%, " + (left < 60 ? "under a minute left" : "about \(minutes) min left")
+            }
+            return "She's taking the photo… \(percent)%"
+        }
         // While her reply streams, the bubble itself shows it (and reading live text here would
         // redraw the whole chat on every token).
         if chat.isGenerating, chat.streamingID == nil { return "She's typing…" }
@@ -51,7 +70,8 @@ struct ChatView: View {
                                 Group {
                                     if message.imageScene != nil {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
-                                        PhotoBubble(message: message, progress: chat.renderProgress[message.id])
+                                        PhotoBubble(message: message, progress: chat.renderProgress[message.id],
+                                                    onRetry: chat.isBusy ? nil : { chat.retryPhoto(message, context: context, modelStore: modelStore) })
                                             .contextMenu {
                                                 if message.imageFileName != nil {
                                                     Button("Copy photo", systemImage: "doc.on.doc") {
@@ -124,9 +144,15 @@ struct ChatView: View {
                             if let status = statusText {
                                 // Inline at the end of the list, never over it: his last message
                                 // stays visible just above.
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        ProgressView()
+                                        Text(status).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    if chat.isRendering, let info = chat.renderInfo, !info.loading {
+                                        // Real step progress of the photo.
+                                        ProgressView(value: info.fraction).frame(maxWidth: 240)
+                                    }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 4)
@@ -149,7 +175,7 @@ struct ChatView: View {
                         nearBottom = true
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
-                    .onChange(of: statusText) {
+                    .onChange(of: statusPhase) {
                         // Any status (waking, typing, picking, rendering) keeps the end in view.
                         nearBottom = true
                         withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }

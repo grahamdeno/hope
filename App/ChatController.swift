@@ -35,6 +35,46 @@ final class ChatController {
     private(set) var renderProgress: [UUID: Double] = [:]
     private var renderTask: Task<Void, Never>?
     private let images = ImageEngine.shared
+    /// What the photo being made is doing right now, for the status row (stage, steps, time left).
+    private(set) var renderInfo: RenderInfo?
+    /// Bumped for every render, so a render the watchdog gave up on can't clear a newer one's state.
+    private var renderGeneration = 0
+    private var timedOutRenders: Set<Int> = []
+    /// The photo and memory prompts use a short form of the chat when the chat model has just been
+    /// (re)loaded: reading the whole 8192-token chat from scratch takes minutes on a phone.
+    private var promptCompact = false
+    private var pickTimedOut = false
+    /// Memory upkeep skipped on a photo turn (so the photo isn't held up); done on the next reply.
+    private var owedFacts = false
+    private var owedSummary = false
+
+    /// Tokens of chat history used when a photo prompt has to be read from scratch.
+    static let compactContext = 2560
+    /// Longest wait for her to pick a photo before it's stopped with Retry.
+    static let pickTimeout: Double = 180
+    /// Longest wait for the photo model to load (the first load of a model can take minutes while the
+    /// phone prepares it for the Neural Engine) and for any one step after that.
+    static let firstLoadTimeout: Double = 900
+    static let loadTimeout: Double = 300
+    static let stepTimeout: Double = 180
+
+    struct RenderInfo: Equatable {
+        var messageID: UUID
+        var firstLoad: Bool
+        var startedAt = Date()
+        /// When the first step came in, and how far along it was then.
+        var stepsStartedAt: Date?
+        var firstFraction = 0.0
+        var fraction = 0.0
+        var lastChange = Date()
+        var loading: Bool { fraction <= 0 }
+        /// Seconds left, from the pace of the steps so far (nil until a few steps are done).
+        var secondsLeft: Double? {
+            guard let start = stepsStartedAt, fraction - firstFraction >= 0.08, fraction < 1 else { return nil }
+            let pace = Date().timeIntervalSince(start) / (fraction - firstFraction)
+            return pace * (1 - fraction)
+        }
+    }
 
     var isBusy: Bool { isGenerating || isRendering }
 
@@ -270,6 +310,7 @@ final class ChatController {
                                   tokens: tokens, countsAsTurn: countsAsTurn)
             return
         }
+        self.promptCompact = false
         let prompt = PromptBuilder(userName: self.userName, contextTokens: tokens, photosEnabled: photos)
             .build(profile: relationship.profile, facts: facts, summary: relationship.summary, turns: turns)
 
@@ -331,7 +372,7 @@ final class ChatController {
         self.generationTask = nil
         // Memory upkeep is queued first; the render waits for it, so the chat model is never unloaded
         // in the middle of it and two models are never in memory together.
-        self.scheduleUpkeep(context: context, tokens: tokens)
+        self.scheduleUpkeep(context: context, tokens: tokens, deferred: scene != nil)
         if let scene, !Task.isCancelled {
             // His own words (framing, outfit, setting) go to the image prompt along with her description.
             let request = (history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
@@ -343,42 +384,56 @@ final class ChatController {
     /// then her caption, then the photo. Nothing but the photo and caption is shown.
     private func photoReply(request: String?, context: ModelContext, modelStore: ModelStore, tokens: Int, countsAsTurn: Bool) async {
         isPickingPhoto = true
+        let watchdog = startPickWatchdog()
         defer {
+            watchdog.cancel()
             isPickingPhoto = false
             isGenerating = false
             generationTask = nil
         }
-        // One call writes both the hidden description and her caption, on top of the same prompt
-        // as the chat, so only the new instruction is read.
+        // One call writes both the hidden description and her caption. When the chat model is warm it
+        // sits on top of the same prompt as the chat, so only the new instruction is read; right after
+        // a load it uses a short form of the chat instead of reading all of it from scratch.
+        promptCompact = !(await engine.isWarm)
         let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction)
         let written: String
         do {
             written = try await engine.complete(prompt, maxTokens: 160)
         } catch {
-            errorText = "She couldn't pick a photo: \(error.localizedDescription)"
+            if pickTimedOut {
+                errorText = "She took too long to pick a photo. Tap Retry."
+            } else if Task.isCancelled {
+                return
+            } else {
+                errorText = "She couldn't pick a photo: \(error.localizedDescription)"
+            }
             canRetry = true
             return
         }
         let parsed = ImagePrompt.parsePhotoReply(written)
         let scene = parsed.scene
         guard !scene.isEmpty, !Task.isCancelled else {
-            if !Task.isCancelled {
-                errorText = "She couldn't pick a photo."
+            if pickTimedOut {
+                errorText = "She took too long to pick a photo. Tap Retry."
+                canRetry = true
+            } else if !Task.isCancelled {
+                errorText = "She couldn't pick a photo. Tap Retry."
                 canRetry = true
             }
             return
         }
         var caption = parsed.caption
         if caption == nil { caption = await writeCaption(scene: scene, context: context, tokens: tokens) }
-        guard !Task.isCancelled else { return }
+        if pickTimedOut { caption = nil }
+        guard !Task.isCancelled || pickTimedOut else { return }
         let relationship = Relationship.current(in: context)
         if countsAsTurn { relationship.completedTurns += 1 }
         try? context.save()
         // Free the generation flags before rendering starts.
         isGenerating = false
         generationTask = nil
-        // Upkeep first; the render waits for it (see makePicture).
-        scheduleUpkeep(context: context, tokens: tokens)
+        // Memory upkeep waits for the next reply, so the photo isn't held up by it.
+        scheduleUpkeep(context: context, tokens: tokens, deferred: true)
         sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
     }
 
@@ -516,8 +571,21 @@ final class ChatController {
                 self.isGenerating = false
                 return
             }
+            self.isPickingPhoto = true
+            let watchdog = self.startPickWatchdog()
+            defer {
+                watchdog.cancel()
+                self.isPickingPhoto = false
+            }
+            self.promptCompact = !(await self.engine.isWarm)
             let prompt = self.basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction)
             let parsed = ImagePrompt.parsePhotoReply((try? await self.engine.complete(prompt, maxTokens: 160)) ?? "")
+            if self.pickTimedOut || parsed.scene.isEmpty {
+                self.errorText = self.pickTimedOut ? "She took too long to pick a photo. Try again." : "She couldn't pick a photo. Try again."
+                self.isGenerating = false
+                self.generationTask = nil
+                return
+            }
             let clean = parsed.scene
             var caption = parsed.caption
             if !clean.isEmpty, caption == nil { caption = await self.writeCaption(scene: clean, context: context, tokens: tokens) }
@@ -547,26 +615,77 @@ final class ChatController {
         render(message, seed: nil, context: context, modelStore: modelStore)
     }
 
-    /// Renders (or re-renders) a photo message. `seed` nil means her saved look.
-    func render(_ message: ChatMessage, seed: UInt32?, context: ModelContext, modelStore: ModelStore) {
-        guard !isBusy, let scene = message.imageScene else { return }
+    /// Renders (or re-renders) a photo message. `seed` nil means her saved look. Never silent: if it
+    /// can't start, fails, or stalls (watchdog), the photo shows why, with Try again; a model that
+    /// fails after a background switch hands over to the one that worked before.
+    func render(_ message: ChatMessage, seed: UInt32?, context: ModelContext, modelStore: ModelStore, isFallbackRetry: Bool = false) {
+        guard let scene = message.imageScene else { return }
+        guard !isBusy else {
+            if message.imageFileName == nil { message.imageNote = "She's busy right now. Tap Try again in a moment." }
+            try? context.save()
+            return
+        }
+        guard modelStore.imageState == .ready else {
+            if message.imageFileName == nil { message.imageNote = "The photo model isn't ready yet (see Settings > Model)." }
+            try? context.save()
+            return
+        }
         isRendering = true
         let id = message.id
+        renderGeneration += 1
+        let generation = renderGeneration
+        let kind = modelStore.imageKind
+        let firstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(kind.rawValue)")
         renderProgress[id] = 0
+        renderInfo = RenderInfo(messageID: id, firstLoad: firstLoad)
+        message.imageNote = nil
         renderTask = Task { [weak self] in
             guard let self else { return }
-            defer {
-                self.renderProgress[id] = nil
-                self.isRendering = false
-                self.renderTask = nil
+            // The watchdog: gives up on a model that never starts or a step that never ends.
+            let watchdog = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard let self, self.renderGeneration == generation, let info = self.renderInfo else { return }
+                    let waited = Date().timeIntervalSince(info.lastChange)
+                    let limit = info.loading ? (info.firstLoad ? Self.firstLoadTimeout : Self.loadTimeout) : Self.stepTimeout
+                    if waited > limit {
+                        self.timedOutRenders.insert(generation)
+                        let reason = info.loading ? "the photo model didn't start in \(Int(limit / 60)) minutes" : "a step took over \(Int(limit / 60)) minutes"
+                        self.renderTask?.cancel()
+                        self.finishRender(id: id)
+                        let switched = modelStore.imageRenderFailed(reason)
+                        message.imageNote = switched
+                            ? "The photo stalled (\(reason)). Switched back to the photo model that worked; tap Try again."
+                            : "The photo stalled (\(reason)). Tap Try again."
+                        try? context.save()
+                        return
+                    }
+                }
             }
+            defer {
+                watchdog.cancel()
+                if self.renderGeneration == generation { self.finishRender(id: id) }
+            }
+            var retryWithFallback = false
             do {
                 let (image, useSeed) = try await self.makePicture(
                     scene: scene, request: message.imageRequest, seed: seed, roomID: message.imageRoomID,
                     context: context, modelStore: modelStore
                 ) { fraction in
-                    Task { @MainActor [weak self] in self?.renderProgress[id] = fraction }
+                    Task { @MainActor [weak self] in
+                        guard let self, self.renderGeneration == generation else { return }
+                        self.renderProgress[id] = fraction
+                        guard var info = self.renderInfo else { return }
+                        if info.stepsStartedAt == nil {
+                            info.stepsStartedAt = Date()
+                            info.firstFraction = fraction
+                        }
+                        info.fraction = fraction
+                        info.lastChange = Date()
+                        self.renderInfo = info
+                    }
                 }
+                guard !self.timedOutRenders.contains(generation) else { return }
                 guard let data = UIImage(cgImage: image).pngData() else { throw ImageEngine.ImageError.noImage }
                 let name = "\(UUID().uuidString).png"
                 let url = Storage.imagesDirectory.appending(path: name)
@@ -576,16 +695,52 @@ final class ChatController {
                 message.imageFileName = name
                 message.imageSeed = Int(useSeed)
                 message.imageNote = nil
+                UserDefaults.standard.set(true, forKey: "imageLoaded.\(kind.rawValue)")
+                modelStore.imageRenderSucceeded()
             } catch PictureError.refused {
                 message.imageNote = "She can't send that photo."
             } catch {
-                if Task.isCancelled {
-                    message.imageNote = message.imageFileName == nil ? "Photo stopped." : nil
+                if self.timedOutRenders.contains(generation) {
+                    // The watchdog already said why.
+                } else if Task.isCancelled {
+                    message.imageNote = message.imageFileName == nil ? "Photo stopped. Tap Try again." : nil
+                } else if !isFallbackRetry, modelStore.imageRenderFailed(error.localizedDescription) {
+                    message.imageNote = "Trying the photo model that worked before…"
+                    retryWithFallback = true
                 } else {
-                    message.imageNote = "The photo didn't come out: \(error.localizedDescription)"
+                    message.imageNote = "The photo didn't come out: \(error.localizedDescription) Tap Try again."
                 }
             }
             try? context.save()
+            if retryWithFallback {
+                // Runs after this render has cleared its busy state.
+                Task { @MainActor [weak self] in
+                    self?.render(message, seed: seed, context: context, modelStore: modelStore, isFallbackRetry: true)
+                }
+            }
+        }
+    }
+
+    /// Try again on a photo that didn't come out, with the same look.
+    func retryPhoto(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore) {
+        render(message, seed: message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }, context: context, modelStore: modelStore)
+    }
+
+    private func finishRender(id: UUID) {
+        renderProgress[id] = nil
+        renderInfo = nil
+        isRendering = false
+        renderTask = nil
+    }
+
+    /// Stops the running generation if picking a photo takes longer than `pickTimeout`.
+    private func startPickWatchdog() -> Task<Void, Never> {
+        pickTimedOut = false
+        return Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.pickTimeout))
+            guard !Task.isCancelled, let self else { return }
+            self.pickTimedOut = true
+            self.generationTask?.cancel()
         }
     }
 
@@ -885,11 +1040,21 @@ final class ChatController {
 
     // MARK: Memory upkeep
 
-    private func scheduleUpkeep(context: ModelContext, tokens: Int) {
+    /// `deferred`: a photo is about to be made; what's due is remembered and done after the next reply.
+    private func scheduleUpkeep(context: ModelContext, tokens: Int, deferred: Bool = false) {
         let relationship = Relationship.current(in: context)
         let turns = relationship.completedTurns
-        let doFacts = MemoryRules.shouldExtractFacts(completedTurns: turns)
-        let doSummary = MemoryRules.shouldSummarize(completedTurns: turns) && relationship.summaryUpdatedAtTurn != turns
+        var doFacts = MemoryRules.shouldExtractFacts(completedTurns: turns)
+        var doSummary = MemoryRules.shouldSummarize(completedTurns: turns) && relationship.summaryUpdatedAtTurn != turns
+        if deferred {
+            owedFacts = owedFacts || doFacts
+            owedSummary = owedSummary || doSummary
+            return
+        }
+        doFacts = doFacts || owedFacts
+        doSummary = doSummary || owedSummary
+        owedFacts = false
+        owedSummary = false
         guard doFacts || doSummary else { return }
         upkeepTask = Task { [weak self] in
             guard let self else { return }
@@ -905,7 +1070,8 @@ final class ChatController {
     private func basePrompt(context: ModelContext, tokens: Int, instruction: String) -> [PromptMessage] {
         let relationship = Relationship.current(in: context)
         let turns = Self.promptTurns(Self.chatMessages(in: context))
-        var prompt = PromptBuilder(userName: userName, contextTokens: tokens, photosEnabled: photosInPrompt)
+        let used = promptCompact ? min(tokens, Self.compactContext) : tokens
+        var prompt = PromptBuilder(userName: userName, contextTokens: used, photosEnabled: photosInPrompt)
             .build(profile: relationship.profile, facts: Self.facts(in: context).map(\.text), summary: relationship.summary, turns: turns)
         prompt.append(PromptMessage(role: .user, content: "[Memory note, not part of the conversation] " + instruction))
         return prompt

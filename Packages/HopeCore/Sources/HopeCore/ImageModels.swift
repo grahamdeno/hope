@@ -118,7 +118,7 @@ public enum ImageModelCatalog {
             ImageModelFile(path: "vocab.json", sizeBytes: 862328, sha256: nil),
         ],
         imageSize: 768,
-        stepCount: 25,
+        stepCount: 20,
         guidanceScale: 7,
         karras: true
     )
@@ -169,7 +169,7 @@ public enum ImageModelCatalog {
             ImageModelFile(path: "vocab.json", sizeBytes: 1059962, sha256: nil),
         ],
         imageSize: 1024,
-        stepCount: 25,
+        stepCount: 20,
         guidanceScale: 6,
         karras: true,
         illustrated: true

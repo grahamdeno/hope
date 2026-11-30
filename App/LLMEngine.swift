@@ -56,6 +56,10 @@ actor LLMEngine {
         return settings.contextTokens
     }
 
+    /// True when the KV cache already holds a prompt (her last chat turn), so a prompt that starts
+    /// with the same text is read almost for free. False right after a (re)load.
+    var isWarm: Bool { (runner?.cachedCount ?? 0) > 0 }
+
     func unload() {
         // A generation in progress keeps its own reference; memory is freed when it ends.
         runner = nil
@@ -141,6 +145,7 @@ final class ChatRunner: @unchecked Sendable {
     private var cached: [llama_token] = []
     /// The last token sampled and not yet decoded.
     private var pendingToken: llama_token?
+    var cachedCount: Int { cached.count }
 
     init(url: URL, settings: LoadSettings) throws {
         initializeLlama()
@@ -268,6 +273,8 @@ final class ChatRunner: @unchecked Sendable {
         var start = common
         while start < prompt.count {
             let end = min(prompt.count, start + batchSize)
+            // A cancelled request (a timeout, or Stop) stops between chunks; what was read stays cached.
+            if Task.isCancelled { throw CancellationError() }
             var chunk = Array(prompt[start..<end])
             let result = chunk.withUnsafeMutableBufferPointer { buffer in
                 llama_decode(context, llama_batch_get_one(buffer.baseAddress, Int32(buffer.count)))
