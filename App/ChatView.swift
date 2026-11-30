@@ -24,6 +24,8 @@ struct ChatView: View {
     @State private var viewing: ViewedImage?
     @FocusState private var focused: Bool
     @Environment(\.scenePhase) private var scenePhase
+    /// A chat image just copied into Studio > Captioned photos, open in the caption editor.
+    @State private var captioning: CaptionedPhoto?
 
     private var herName: String {
         let name = relationships.first?.profile.herName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -85,6 +87,11 @@ struct ChatView: View {
                                                         UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
                                                     }
                                                 }
+                                                if let url = ChatController.imageURL(message) {
+                                                    Button("Send to Captions", systemImage: "text.below.photo") {
+                                                        captioning = ChatController.sendToCaptions(url, request: message.imageRequest ?? "", context: context)
+                                                    }
+                                                }
                                                 Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
                                                     chat.toggleHeart(message, context: context)
                                                 }
@@ -130,6 +137,11 @@ struct ChatView: View {
                                                 if message.attachmentFileName != nil {
                                                     Button("Copy photo", systemImage: "photo.on.rectangle") {
                                                         if let url = ChatController.attachmentURL(message) { UIPasteboard.general.image = UIImage(contentsOfFile: url.path) }
+                                                    }
+                                                    if let url = ChatController.attachmentURL(message) {
+                                                        Button("Send to Captions", systemImage: "text.below.photo") {
+                                                            captioning = ChatController.sendToCaptions(url, request: "", context: context)
+                                                        }
                                                     }
                                                 }
                                                 Button("Edit", systemImage: "pencil") {
@@ -277,6 +289,14 @@ struct ChatView: View {
                     ImageViewer(image: image, onKeepLook: keepLookAction(item), onClose: { viewing = nil })
                 } else {
                     Color.black.ignoresSafeArea().onAppear { viewing = nil }
+                }
+            }
+            .sheet(item: $captioning) { photo in
+                NavigationStack {
+                    CaptionEditor(photo: photo)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Done") { captioning = nil } }
+                        }
                 }
             }
             .sheet(item: $editing) { message in

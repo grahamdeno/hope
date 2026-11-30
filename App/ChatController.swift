@@ -1824,3 +1824,20 @@ extension ChatController {
         try? context.save()
     }
 }
+
+// MARK: - Send to Captions
+
+extension ChatController {
+    /// Copies a chat image (hers or his) into Studio > Captioned photos as a new entry and returns it.
+    /// The copy is a separate file in Hope's protected Images folder, so deleting the chat message
+    /// later doesn't touch it. Nothing leaves Hope.
+    static func sendToCaptions(_ url: URL, request: String, context: ModelContext) -> CaptionedPhoto? {
+        guard let data = try? Data(contentsOf: url), let name = try? importStudioPhoto(data) else { return nil }
+        let photo = CaptionedPhoto(request: request, caption: "", position: .bottom)
+        photo.imported = true
+        photo.plainFileName = name
+        context.insert(photo)
+        try? context.save()
+        return photo
+    }
+}
