@@ -20,8 +20,12 @@ final class ChatController {
     /// does not redraw while she types. The SwiftData message is written once, at the end.
     let live = LiveReply()
     private(set) var isRendering = false
+    /// Progress of the Studio picture being made, if any.
+    private(set) var studioProgress: Double?
     /// True while the vision model is looking at a photo he attached.
     private(set) var isLooking = false
+    /// Writing the hidden description and caption for a photo he asked for.
+    private(set) var isPickingPhoto = false
     /// The last reply failed; ChatView offers Retry.
     private(set) var canRetry = false
     private let vision = VisionEngine.shared
@@ -89,10 +93,126 @@ final class ChatController {
         try? context.save()
     }
 
+    /// A deleted message, held for a few seconds so Undo can put it back exactly where it was.
+    struct DeletedMessage {
+        let id: UUID
+        let roleRaw: String
+        let text: String
+        let createdAt: Date
+        let imageFileName: String?
+        let imageSeed: Int?
+        let imageScene: String?
+        let imageNote: String?
+        let imageRequest: String?
+        let attachmentFileName: String?
+        let attachmentDescription: String?
+        let attachmentNote: String?
+        /// The picture files' bytes, kept in memory only until the Undo window closes.
+        let imageData: Data?
+        let attachmentData: Data?
+    }
+
+    /// The message Undo would restore; cleared after about five seconds.
+    private(set) var undoable: DeletedMessage?
+    private var undoTask: Task<Void, Never>?
+
     func delete(_ message: ChatMessage, context: ModelContext) {
+        let snapshot = DeletedMessage(
+            id: message.id, roleRaw: message.roleRaw, text: message.text, createdAt: message.createdAt,
+            imageFileName: message.imageFileName, imageSeed: message.imageSeed, imageScene: message.imageScene,
+            imageNote: message.imageNote, imageRequest: message.imageRequest,
+            attachmentFileName: message.attachmentFileName, attachmentDescription: message.attachmentDescription,
+            attachmentNote: message.attachmentNote,
+            imageData: Self.imageURL(message).flatMap { try? Data(contentsOf: $0) },
+            attachmentData: Self.attachmentURL(message).flatMap { try? Data(contentsOf: $0) }
+        )
         removeImageFile(message)
         context.delete(message)
         try? context.save()
+        undoable = snapshot
+        undoTask?.cancel()
+        undoTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.undoable = nil
+        }
+    }
+
+    /// Puts the last deleted message back: same id, same time (so the same place), same picture.
+    func undoDelete(context: ModelContext) {
+        guard let d = undoable else { return }
+        undoable = nil
+        undoTask?.cancel()
+        let message = ChatMessage(role: ChatRole(rawValue: d.roleRaw) ?? .user, text: d.text, createdAt: d.createdAt)
+        message.id = d.id
+        message.imageSeed = d.imageSeed
+        message.imageScene = d.imageScene
+        message.imageNote = d.imageNote
+        message.imageRequest = d.imageRequest
+        message.attachmentDescription = d.attachmentDescription
+        message.attachmentNote = d.attachmentNote
+        func restore(_ name: String?, _ data: Data?) -> String? {
+            guard let name, let data else { return nil }
+            let url = Storage.imagesDirectory.appending(path: name)
+            guard (try? data.write(to: url, options: [.atomic, .completeFileProtection])) != nil else { return nil }
+            Storage.protect(url)
+            return name
+        }
+        message.imageFileName = restore(d.imageFileName, d.imageData)
+        message.attachmentFileName = restore(d.attachmentFileName, d.attachmentData)
+        context.insert(message)
+        try? context.save()
+    }
+
+    /// Regenerate any of her messages: a photo is drawn again with a new look; her latest reply is
+    /// written again as before; an earlier reply is rewritten in place from the conversation up to it.
+    func regenerate(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        guard !isBusy, message.role == .assistant else { return }
+        if message.imageScene != nil {
+            newLook(message, context: context, modelStore: modelStore)
+            return
+        }
+        let history = Self.chatMessages(in: context)
+        guard let index = history.firstIndex(where: { $0.id == message.id }) else { return }
+        if history[index...].allSatisfy({ $0.role == .assistant }) {
+            regenerate(context: context, modelStore: modelStore, settings: settings)
+            return
+        }
+        isGenerating = true
+        errorText = nil
+        generationTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.streamingID = nil
+                self.isGenerating = false
+                self.generationTask = nil
+            }
+            await self.upkeepTask?.value
+            guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else { return }
+            let relationship = Relationship.current(in: context)
+            let turns = Self.promptTurns(Array(history[..<index]))
+            let prompt = PromptBuilder(userName: self.userName, contextTokens: tokens)
+                .build(profile: relationship.profile, facts: Self.facts(in: context).map(\.text), summary: relationship.summary, turns: turns)
+            let live = self.live
+            live.text = ""
+            self.streamingID = message.id
+            let batcher = TokenBatcher()
+            do {
+                try await self.engine.stream(prompt) { token in
+                    if let chunk = await batcher.add(token) {
+                        await MainActor.run { live.text += chunk }
+                    }
+                }
+                live.text += await batcher.flush()
+                let text = ImagePrompt.extractMarker(live.text).text
+                if !text.isEmpty, !Task.isCancelled {
+                    message.text = text
+                    try? context.save()
+                }
+            } catch {
+                self.errorText = "She couldn't answer: \(error.localizedDescription)"
+            }
+        }
     }
 
     /// After a failed reply: sends his last message again as-is (no retyping). A photo she couldn't
@@ -129,15 +249,19 @@ final class ChatController {
         let relationship = Relationship.current(in: context)
         let facts = Self.facts(in: context).map(\.text)
         let history = Self.chatMessages(in: context)
-        var turns = Self.promptTurns(history)
+        let turns = Self.promptTurns(history)
         let photos = modelStore.imageState == .ready
         // He asked for a photo in plain text: nudge her reply to include one, and make sure one is sent.
         let lastFromHim = history.last { $0.role == .user }
         let wantsPhoto = photos && history.last?.role == .user
             && lastFromHim?.attachmentFileName == nil
             && PhotoIntent.isRequest(lastFromHim?.text ?? "")
-        if wantsPhoto, let index = turns.lastIndex(where: { $0.role == .user }) {
-            turns[index].content += "\n\n" + PhotoIntent.turnHint
+        if wantsPhoto {
+            // Decided in code, not left to the free chat: a constrained prompt writes the hidden image
+            // prompt, then a short caption, and the photo is always sent.
+            await self.photoReply(request: lastFromHim?.text, context: context, modelStore: modelStore,
+                                  tokens: tokens, countsAsTurn: countsAsTurn)
+            return
         }
         let prompt = PromptBuilder(userName: self.userName, contextTokens: tokens, photosEnabled: photos)
             .build(profile: relationship.profile, facts: facts, summary: relationship.summary, turns: turns)
@@ -176,12 +300,17 @@ final class ChatController {
         try? context.save()
         self.streamingID = nil
         var scene = photos ? photo : nil
-        if scene == nil, wantsPhoto, !Task.isCancelled {
-            // Her reply forgot the photo line: ask for just the photo description.
-            let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction, recent: 12)
+        if scene == nil, photos, PhotoIntent.describesPhoto(answer.text), !Task.isCancelled {
+            // She described a photo in words without the photo line: make it a real photo, and never
+            // show the description itself.
+            let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.sceneFromReplyInstruction(answer.text), recent: 6)
             if let written = try? await self.engine.complete(request, maxTokens: 120) {
-                let clean = (ImagePrompt.extractMarker(written).photo ?? written).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !clean.isEmpty { scene = clean }
+                let clean = Self.cleanScene(written)
+                if !clean.isEmpty {
+                    scene = clean
+                    context.delete(answer)
+                    try? context.save()
+                }
             }
         }
         // The chat shows only the photo and a short caption she writes for it; the description stays hidden.
@@ -197,6 +326,52 @@ final class ChatController {
             self.sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
         }
         self.scheduleUpkeep(context: context, tokens: tokens)
+    }
+
+    /// He asked for a photo: the hidden image prompt from a dedicated prompt (not the free chat),
+    /// then her caption, then the photo. Nothing but the photo and caption is shown.
+    private func photoReply(request: String?, context: ModelContext, modelStore: ModelStore, tokens: Int, countsAsTurn: Bool) async {
+        isPickingPhoto = true
+        defer {
+            isPickingPhoto = false
+            isGenerating = false
+            generationTask = nil
+        }
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction, recent: 12)
+        let written: String
+        do {
+            written = try await engine.complete(prompt, maxTokens: 120)
+        } catch {
+            errorText = "She couldn't pick a photo: \(error.localizedDescription)"
+            canRetry = true
+            return
+        }
+        let scene = Self.cleanScene(written)
+        guard !scene.isEmpty, !Task.isCancelled else {
+            if !Task.isCancelled {
+                errorText = "She couldn't pick a photo."
+                canRetry = true
+            }
+            return
+        }
+        let caption = await writeCaption(scene: scene, context: context, tokens: tokens)
+        guard !Task.isCancelled else { return }
+        let relationship = Relationship.current(in: context)
+        if countsAsTurn { relationship.completedTurns += 1 }
+        try? context.save()
+        // Free the generation flags before rendering starts.
+        isGenerating = false
+        generationTask = nil
+        sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
+        scheduleUpkeep(context: context, tokens: tokens)
+    }
+
+    /// The model's photo description, without any marker, quotes or label.
+    static func cleanScene(_ written: String) -> String {
+        let (text, photo) = ImagePrompt.extractMarker(written)
+        let raw = photo ?? text
+        return raw.split(separator: "\n").first.map(String.init)?
+            .trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”*")) ?? ""
     }
 
     /// The prompt turns for the chat model. His photos come in as hidden context with his message.
@@ -367,39 +542,9 @@ final class ChatController {
                 self.isRendering = false
                 self.renderTask = nil
             }
-            let relationship = Relationship.current(in: context)
-            let shot = ImagePrompt.framing(request: message.imageRequest, scene: scene)
-            let useSeed: UInt32
-            if let seed {
-                useSeed = seed
-            } else if let saved = relationship.lookSeed {
-                useSeed = UInt32(truncatingIfNeeded: saved)
-            } else {
-                useSeed = UInt32.random(in: 1...UInt32.max)
-                relationship.lookSeed = Int(useSeed)
-            }
-            // The reference whose framing matches this photo; none fits means text-to-image with her seed.
-            let picked = modelStore.canUseReference ? LookReference.pick(relationship.lookRefs, for: shot, seed: useSeed) : nil
-            let reference = picked.flatMap { Self.startImage(for: $0, framing: shot) }
-            let strength = LookReference.strength(closeness: relationship.lookCloseness)
-            guard case .ok(let prompt, let negative) = ImagePrompt.build(
-                appearance: relationship.profile.appearance,
-                scene: scene,
-                request: message.imageRequest,
-                hasReference: reference != nil
-            ) else {
-                message.imageNote = "She can't send that photo."
-                try? context.save()
-                return
-            }
-            // The chat model leaves memory before the image model loads.
-            await self.engine.unload()
-            let spec = modelStore.imageSpec
-            let folder = modelStore.imageFolder
             do {
-                let image = try await self.images.render(
-                    spec: spec, folder: folder, prompt: prompt, negative: negative, seed: useSeed,
-                    reference: reference, strength: strength
+                let (image, useSeed) = try await self.makePicture(
+                    scene: scene, request: message.imageRequest, seed: seed, context: context, modelStore: modelStore
                 ) { fraction in
                     Task { @MainActor [weak self] in self?.renderProgress[id] = fraction }
                 }
@@ -412,6 +557,8 @@ final class ChatController {
                 message.imageFileName = name
                 message.imageSeed = Int(useSeed)
                 message.imageNote = nil
+            } catch PictureError.refused {
+                message.imageNote = "She can't send that photo."
             } catch {
                 if Task.isCancelled {
                     message.imageNote = message.imageFileName == nil ? "Photo stopped." : nil
@@ -421,6 +568,77 @@ final class ChatController {
             }
             try? context.save()
         }
+    }
+
+    enum PictureError: LocalizedError {
+        case refused
+        var errorDescription: String? { "She can't make that picture. Everyone in it has to be an adult." }
+    }
+
+    /// One picture of her: framing from the request, the matching look reference (if any), her saved
+    /// seed unless `seed` is given, and the adult-only prompt rules. The chat model leaves memory first.
+    /// Used by her chat photos and by the Studio.
+    func makePicture(scene: String, request: String?, seed: UInt32?, context: ModelContext, modelStore: ModelStore,
+                     progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
+        let relationship = Relationship.current(in: context)
+        let shot = ImagePrompt.framing(request: request, scene: scene)
+        let useSeed: UInt32
+        if let seed {
+            useSeed = seed
+        } else if let saved = relationship.lookSeed {
+            useSeed = UInt32(truncatingIfNeeded: saved)
+        } else {
+            useSeed = UInt32.random(in: 1...UInt32.max)
+            relationship.lookSeed = Int(useSeed)
+        }
+        // The reference whose framing matches this photo; none fits means text-to-image with her seed.
+        let picked = modelStore.canUseReference ? LookReference.pick(relationship.lookRefs, for: shot, seed: useSeed) : nil
+        let reference = picked.flatMap { Self.startImage(for: $0, framing: shot) }
+        let strength = LookReference.strength(closeness: relationship.lookCloseness)
+        guard case .ok(let prompt, let negative) = ImagePrompt.build(
+            appearance: relationship.profile.appearance,
+            scene: scene,
+            request: request,
+            hasReference: reference != nil
+        ) else { throw PictureError.refused }
+        // The chat model leaves memory before the image model loads.
+        await engine.unload()
+        let image = try await images.render(
+            spec: modelStore.imageSpec, folder: modelStore.imageFolder, prompt: prompt, negative: negative, seed: useSeed,
+            reference: reference, strength: strength, progress: progress
+        )
+        return (image, useSeed)
+    }
+
+    /// Studio: renders a picture with the chat's busy state, so chat and Studio never run models at once.
+    func studioPicture(scene: String, request: String?, seed: UInt32?, context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
+        guard !isBusy else { throw StudioBusy() }
+        isRendering = true
+        studioProgress = 0
+        defer {
+            isRendering = false
+            studioProgress = nil
+        }
+        return try await makePicture(scene: scene, request: request, seed: seed, context: context, modelStore: modelStore) { fraction in
+            Task { @MainActor [weak self] in
+                if self?.studioProgress != nil { self?.studioProgress = fraction }
+            }
+        }
+    }
+
+    /// Studio: a short piece of text from her (a caption, a script), with her persona as the system prompt.
+    func studioText(instruction: String, maxTokens: Int, context: ModelContext, modelStore: ModelStore, settings: AppSettings) async throws -> String {
+        guard !isBusy else { throw StudioBusy() }
+        isGenerating = true
+        defer { isGenerating = false }
+        guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings) else { throw StudioBusy(message: errorText ?? "She couldn't wake up.") }
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction, recent: 0)
+        return try await engine.complete(prompt, maxTokens: maxTokens)
+    }
+
+    struct StudioBusy: LocalizedError {
+        var message = "She's busy in the chat. Try again in a moment."
+        var errorDescription: String? { message }
     }
 
     /// Saves this photo's seed as her look for every photo after it.
@@ -708,6 +926,7 @@ final class ChatController {
         try? FileManager.default.removeItem(at: Storage.imagesDirectory)
         try? context.delete(model: ChatMessage.self)
         try? context.delete(model: RememberedFact.self)
+        try? context.delete(model: CaptionedPhoto.self)
         let relationship = Relationship.current(in: context)
         relationship.summary = ""
         relationship.lookRefs = []

@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UIKit
+import HopeCore
 
 /// The one chat.
 struct ChatView: View {
@@ -37,8 +38,20 @@ struct ChatView: View {
                             ForEach(messages) { message in
                                 Group {
                                     if message.imageScene != nil {
+                                        SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
                                         PhotoBubble(message: message, progress: chat.renderProgress[message.id])
                                             .contextMenu {
+                                                if message.imageFileName != nil {
+                                                    Button("Copy photo", systemImage: "doc.on.doc") {
+                                                        // Copies to the clipboard only; Hope itself never saves or shares it.
+                                                        if let url = ChatController.imageURL(message) { UIPasteboard.general.image = UIImage(contentsOfFile: url.path) }
+                                                    }
+                                                }
+                                                if !message.text.isEmpty {
+                                                    Button("Copy text", systemImage: "doc.on.doc") {
+                                                        UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
+                                                    }
+                                                }
                                                 if message.imageSeed != nil {
                                                     Button("Keep this look", systemImage: "person.crop.circle.badge.checkmark") {
                                                         chat.keepLook(message, context: context)
@@ -52,7 +65,9 @@ struct ChatView: View {
                                                     chat.delete(message, context: context)
                                                 }
                                             }
+                                        }
                                     } else {
+                                        SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
                                         TextRow(message: message, isStreaming: chat.streamingID == message.id, live: chat.live) {
                                             guard nearBottom else { return }
                                             var quiet = Transaction()
@@ -60,6 +75,16 @@ struct ChatView: View {
                                             withTransaction(quiet) { proxy.scrollTo("bottom", anchor: .bottom) }
                                         }
                                             .contextMenu {
+                                                if !message.text.isEmpty {
+                                                    Button("Copy", systemImage: "doc.on.doc") {
+                                                        UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
+                                                    }
+                                                }
+                                                if message.attachmentFileName != nil {
+                                                    Button("Copy photo", systemImage: "photo.on.rectangle") {
+                                                        if let url = ChatController.attachmentURL(message) { UIPasteboard.general.image = UIImage(contentsOfFile: url.path) }
+                                                    }
+                                                }
                                                 Button("Edit", systemImage: "pencil") {
                                                     editText = message.text
                                                     editing = message
@@ -68,6 +93,7 @@ struct ChatView: View {
                                                     chat.delete(message, context: context)
                                                 }
                                             }
+                                        }
                                     }
                                 }
                                 .id(message.id)
@@ -116,11 +142,30 @@ struct ChatView: View {
                     }
                     .padding(.horizontal)
                 }
+                if chat.undoable != nil {
+                    HStack {
+                        Text("Message deleted").font(.footnote)
+                        Spacer()
+                        Button("Undo") {
+                            withAnimation { chat.undoDelete(context: context) }
+                        }
+                        .font(.footnote.bold())
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(Color(white: 0.14), in: .capsule)
+                    .padding(.horizontal)
+                    .padding(.bottom, 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if showLookOffer {
                     LookReferenceOffer()
                 }
                 if chat.isLooking {
                     ProgressView("She's looking at your photo…").font(.footnote).padding(.bottom, 4)
+                }
+                if chat.isPickingPhoto {
+                    ProgressView("She's picking a photo…").font(.footnote).padding(.bottom, 4)
                 }
                 if chat.isLoadingModel {
                     ProgressView("Waking her up…").font(.footnote).padding(.bottom, 4)
@@ -176,6 +221,12 @@ struct ChatView: View {
                 _ = await chat.ensureLoaded(modelStore: modelStore, settings: settings)
             }
         }
+    }
+
+    /// Regenerate is offered on her messages only, and not while she's busy.
+    private func regenerateAction(_ message: ChatMessage) -> (() -> Void)? {
+        guard message.role == .assistant, !chat.isBusy else { return nil }
+        return { chat.regenerate(message, context: context, modelStore: modelStore, settings: settings) }
     }
 
     private func keepLookAction(_ item: ViewedImage) -> (() -> Void)? {

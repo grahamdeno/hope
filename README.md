@@ -40,8 +40,11 @@ A private iPhone app for one person. It is never released and is installed only 
   image description stays hidden: it's stored for memory and removed from anything shown, in any form the model
   writes it. Tap any image (hers or his) to view it full screen: pinch or double-tap to zoom, drag to pan, swipe down
   or X to close, and "Keep this look" on hers. There is no share sheet and no Save to Photos.
-- Asking for a photo: there's no button. He asks in plain text ("send me a pic", "can I see you?"). `PhotoIntent` spots the
-  request, nudges her reply to include a photo, and if her reply leaves it out, writes the photo description separately so one is always sent. The
+- Asking for a photo: there's no button. He asks in plain text ("send me a pic", "show me", "let me see that outfit").
+  `PhotoIntent` spots the request in his message in code, and then the free chat is skipped: a dedicated prompt writes
+  the hidden image description, a second one writes her short caption, and the photo is always sent. If one of her
+  ordinary replies describes a photo in words ("here's a selfie of me…"), it's turned into a real photo and the
+  description is never shown. The
   paperclip next to the text field attaches his own photo.
 - Prompts are measured with the model's own tokenizer and chat template. Each reply gets up to 512 tokens and the
   prompt is trimmed to fit (oldest turns, then the summary, then the oldest facts), so prompt + reply never exceed
@@ -49,6 +52,14 @@ A private iPhone app for one person. It is never released and is installed only 
   last message again as-is. The chat model runs on llama.cpp's C API with an 8-bit KV cache, so phones with about
   1.3 GB to spare after the weights get 8192 tokens of context (else 4096), and the cache reuses the longest common
   prefix of the previous prompt.
+- Studio tab, outside the chat: Captioned photos. He describes a photo and the words to put on it (kept verbatim), or
+  lets her write them; picks top or bottom; generates and regenerates. The words are drawn onto the finished picture
+  (bold white, black outline, wrapped and sized to fit) because Stable Diffusion can't draw text; caption words and
+  quotes are removed from every image prompt. Editing the caption redraws it without rendering again. The gallery lives
+  inside the app only, with no export.
+- Chat gestures: swipe left on a message for Regenerate (hers) and Delete; a full swipe deletes. Undo appears for about
+  five seconds and puts the message (and its picture) back in place. Long-press adds Copy for text and pictures (the
+  clipboard is the only way a picture leaves Hope; there's still no Save to Photos or share sheet).
 - A short setup chat fills the persona profile on the phone; it can be edited in Settings.
 - Memory: every message is saved (SwiftData, complete file protection), a running summary every 20 turns, and an
   editable "She remembers" list. Prompts are system prompt, remembered facts, summary, then recent turns.

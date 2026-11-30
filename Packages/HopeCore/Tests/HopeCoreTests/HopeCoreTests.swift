@@ -495,3 +495,67 @@ final class PromptFitTests: XCTestCase {
         XCTAssertNil(PromptFit.fit([PromptMessage(role: .user, content: "A")], limit: 2, count: words))
     }
 }
+
+final class CaptionOverlayTests: XCTestCase {
+    func testTextNeverReachesTheImagePrompt() {
+        let request = "full body at the beach with a caption \"CAPTION_A\""
+        guard case .ok(let prompt, _) = ImagePrompt.build(appearance: "", scene: "SCENE_A", request: request) else {
+            return XCTFail("refused")
+        }
+        XCTAssertFalse(prompt.lowercased().contains("caption"))
+        XCTAssertFalse(prompt.contains("CAPTION_A"))
+        XCTAssertTrue(prompt.contains("beach"))
+    }
+
+    func testSaysPhrasesRemoved() {
+        XCTAssertEqual(ImagePrompt.withoutText("waist up in a cafe, that says WORD_A"), "waist up in a cafe")
+        XCTAssertEqual(ImagePrompt.withoutText("in a red dress with the words WORD_A"), "in a red dress")
+    }
+
+    func testMinorCheckStillSeesCaptionText() {
+        XCTAssertEqual(ImagePrompt.build(appearance: "", scene: "SCENE_A", request: "with a caption \"teen\""), .refused)
+    }
+
+    func testVerbatimKeepsHisWords() {
+        XCTAssertEqual(CaptionOverlay.verbatim("  \"CAPTION_A, word_b!\"  "), "CAPTION_A, word_b!")
+        XCTAssertEqual(CaptionOverlay.verbatim(String(repeating: "A", count: 300)).count, CaptionOverlay.maxLength)
+    }
+
+    func testFontShrinksWithMoreWords() {
+        let short = CaptionOverlay.startingFontSize(width: 512, text: "A B")
+        let long = CaptionOverlay.startingFontSize(width: 512, text: "A B C D E F G H I J K L")
+        XCTAssertGreaterThan(short, long)
+        XCTAssertGreaterThanOrEqual(long, 512 * 0.045)
+    }
+}
+
+final class PhotoIntentMoreTests: XCTestCase {
+    func testMoreRequestsAreCaught() {
+        for text in [
+            "send me one", "send another", "show me your new dress", "let me see", "show me",
+            "what are you wearing? show me", "can I see what you're wearing", "pic pls", "selfie?",
+            "Send me a picture of you at the beach", "I want a photo", "lemme see that outfit",
+        ] {
+            XCTAssertTrue(PhotoIntent.isRequest(text), text)
+        }
+    }
+
+    func testNonRequestsStayText() {
+        for text in [
+            "show me how to do it", "what are you wearing tonight", "don't send a pic", "I saw a photo of a cat online",
+            "let me see what you mean", "no more selfies",
+        ] {
+            XCTAssertFalse(PhotoIntent.isRequest(text), text)
+        }
+    }
+
+    func testHerDescriptionsOfPhotosAreCaught() {
+        for reply in ["Here's a selfie of me in the kitchen", "*sends you a pic*", "In this photo I'm on the couch",
+                      "I took a quick pic for you", "here is my photo"] {
+            XCTAssertTrue(PhotoIntent.describesPhoto(reply), reply)
+        }
+        for reply in ["I love that photo you sent", "Tell me about your day", "*smiles*"] {
+            XCTAssertFalse(PhotoIntent.describesPhoto(reply), reply)
+        }
+    }
+}

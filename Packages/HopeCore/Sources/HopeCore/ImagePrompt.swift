@@ -120,6 +120,21 @@ public enum ImagePrompt {
         return words.prefix(16).joined(separator: " ")
     }
 
+    /// Removes quoted text and "with a caption…", "that says…", "with the words…" phrases, so the image
+    /// model is never asked to draw letters.
+    public static func withoutText(_ text: String) -> String {
+        var t = text
+        t = t.replacingOccurrences(of: "\"[^\"]*\"?|“[^”]*”?", with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(
+            of: "\\b(with|and|plus|add|adding|put|including)?\\s*(a|an|the|some)?\\s*(caption|captions|text|words|writing|lettering|title|meme text|subtitle)\\b[^,.;]*",
+            with: " ", options: [.regularExpression, .caseInsensitive]
+        )
+        t = t.replacingOccurrences(of: "\\b(that|which)?\\s*(says|saying|reads|reading|written)\\b[^,.;]*", with: " ", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: "\\s+([,.;])", with: "$1", options: .regularExpression)
+        t = t.replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
+        return t.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;")))
+    }
+
     /// Addressing her as "baby" or "babe" is not about a minor; only that use is removed before the check.
     static func withoutPetNames(_ text: String) -> String {
         text.replacingOccurrences(of: "(^|[,.!?]\\s*)(baby|babe)\\b|\\b(baby|babe)\\s*([,.!?]|$)", with: "$1$4", options: [.regularExpression, .caseInsensitive])
@@ -174,9 +189,13 @@ public enum ImagePrompt {
     /// No portrait or headshot words unless he asked for them.
     public static func build(appearance: String, scene: String, request: String? = nil, hasReference: Bool = false) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
-        let scene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
-        let request = (request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if mentionsMinor(appearance) || mentionsMinor(scene) || mentionsMinor(withoutPetNames(request)) { return .refused }
+        let fullScene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullRequest = (request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // The check sees everything, including any caption text.
+        if mentionsMinor(appearance) || mentionsMinor(fullScene) || mentionsMinor(withoutPetNames(fullRequest)) { return .refused }
+        // Stable Diffusion can't draw text, so caption words and quotes never reach it.
+        let scene = withoutText(fullScene)
+        let request = withoutText(fullRequest)
         let shot = framing(request: request, scene: scene)
 
         var parts = [adultPrefix, shot.keywords]
@@ -221,6 +240,15 @@ public enum ImagePrompt {
     static let narratedMarker = "(?<![^\\s])\\*(?=\\S)[^*\\n]*\\b(?:photo|pic|picture|selfie|snapshot)s?\\b[^*\\n]*\\*?"
     /// A whole line that is a description: "Photo: …", "Image description: …", "Prompt: …".
     static let lineMarker = "(?m)^\\s*\\**\\s*(?:photo|image|picture|selfie|scene|prompt)(?: description)?\\s*\\**\\s*:.*$"
+
+    /// Her reply described a photo in words: turn it into the hidden image prompt.
+    public static func sceneFromReplyInstruction(_ reply: String) -> String {
+        """
+        You just told him about a photo you're sending: "\(reply)". Reply with only a short visual description \
+        of that photo, under 30 words: framing first (full body, waist up, or close-up only if it's of your face), \
+        then outfit, setting, pose and lighting. It shows you as the adult woman you are. No other words.
+        """
+    }
 
     /// Splits a reply into its text and the photo description, if any. Every description-like part is
     /// removed from the text (he never sees a description); the first one is the photo.
