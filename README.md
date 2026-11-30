@@ -6,6 +6,11 @@ A private iPhone app for one person. It is never released and is installed only 
 - Runs a GGUF model on the device with llama.cpp through `tattn/LocalLLMClient` (pinned to a commit).
 - On first launch it downloads the model once from Hugging Face into Application Support (excluded from backup),
   checks its size and SHA-256, and then makes no network calls. A Files import is the fallback.
+- Optional: a private photo model from your own private GitHub repository's latest release
+  (Settings > Model > Private model). You paste a fine-grained read-only token once; it stays in
+  the Keychain on this phone only and is used only for that download. Every file is checked
+  against the release's manifest, then compiled on the phone. No model files or tokens are in this repo.
+- Comics: tap a drawn comic in the library to read it full screen; swipe pages, pinch to zoom.
   - 8 GB phones: Llama 3.1 8B Lexi Uncensored V2, Q4_K_M (`bartowski/Llama-3.1-8B-Lexi-Uncensored-V2-GGUF`).
   - Smaller phones: Llama 3.2 3B Instruct abliterated, Q4_K_M (`QuantFactory/Llama-3.2-3B-Instruct-abliterated-GGUF`).
   - Context 8192 tokens, 4096 when memory is tight. Temperature 0.8, top-p 0.9, repeat penalty 1.1. The chat
