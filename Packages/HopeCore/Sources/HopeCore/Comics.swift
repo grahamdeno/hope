@@ -60,20 +60,41 @@ public enum Comics {
         public var x, y, width, height: Double
     }
 
-    /// Pages are drawn at this aspect ratio (width / height), like a printed comic.
-    public static let pageAspect = 2.0 / 3.0
+    /// Pages are drawn at this aspect ratio (width / height): 1414 x 2000, like a printed comic page.
+    public static let pageAspect = 1414.0 / 2000.0
     public static let maxPages = 12
+    public static let defaultPageCount = 8
+
+    /// The locked comic look: one model, one sampler setup and fixed neutral style words, so every
+    /// panel of every comic matches.
+    public enum Look {
+        public static let modelKind = ImageModelSpec.Kind.wai17
+        public static let stepCount = 24
+        public static let guidance: Float = 6.0
+        public static let styleTags = "anime comic art, crisp clean lineart, soft cel shading, gentle painterly gradients, warm vibrant saturated palette, glossy detailed eyes, bright high-key lighting, clean simple background"
+        public static let negative = "photo, photorealistic, 3d render, blurry, sketch, rough lines, monochrome, muddy colors, dark lighting, text, watermark, signature, speech bubble"
+        public static func spec(from base: ImageModelSpec) -> ImageModelSpec {
+            var spec = base
+            spec.stepCount = stepCount
+            spec.guidanceScale = guidance
+            spec.karras = true
+            return spec
+        }
+    }
 
     /// Someone in the comic besides her. Always an adult.
     public struct Character: Codable, Equatable, Sendable, Identifiable {
         public var id: UUID
         public var name: String
         public var look: String
+        /// Fixed per character, so they look the same in every panel.
+        public var seed: Int?
 
-        public init(id: UUID = UUID(), name: String, look: String) {
+        public init(id: UUID = UUID(), name: String, look: String, seed: Int? = nil) {
             self.id = id
             self.name = name
             self.look = look
+            self.seed = seed
         }
     }
 
@@ -184,7 +205,12 @@ public enum Comics {
         }
         var scene = panel.scene
         for c in present {
-            scene = scene.replacingOccurrences(of: c.name, with: "an adult (\(c.look))", options: .caseInsensitive)
+            if scene.localizedCaseInsensitiveContains(c.name) {
+                scene = scene.replacingOccurrences(of: c.name, with: "an adult (\(c.look))", options: .caseInsensitive)
+            } else {
+                // Only named as the speaker: they're in the panel too, with their fixed look.
+                scene += ", with an adult (\(c.look))"
+            }
         }
         return "comic book panel, \(scene)"
     }
@@ -192,5 +218,92 @@ public enum Comics {
     /// A short line about a written page, for the next page's context.
     public static func storyLine(_ panels: [Panel]) -> String {
         panels.map(\.scene).filter { !$0.isEmpty }.joined(separator: "; ")
+    }
+
+    // MARK: One-prompt comics
+
+    /// The plan for a whole comic from one story prompt: title, cast with fixed look tags, and one
+    /// line per page.
+    public struct Outline: Equatable, Sendable {
+        public var title: String
+        public var cast: [Character]
+        public var pages: [(panels: Int, summary: String)]
+        public static func == (a: Outline, b: Outline) -> Bool {
+            a.title == b.title && a.cast == b.cast && a.pages.map(\.panels) == b.pages.map(\.panels) && a.pages.map(\.summary) == b.pages.map(\.summary)
+        }
+    }
+
+    public static func outlineInstruction(prompt: String, pageCount: Int, herName: String) -> String {
+        let her = herName.isEmpty ? "you" : "you (\(herName))"
+        return """
+        You're planning an adult comic with him from this story idea: \(prompt). The cast is \(her) plus anyone \
+        else the story needs; everyone is an adult over 18. Reply in exactly this form and nothing else:
+        TITLE: a short title
+        CHARACTER: name | fixed look tags (adult, hair, eyes, build, outfit), under 20 words
+        (one CHARACTER line per other cast member; don't list yourself)
+        PAGE n | PANELS: 1 to 6 | SUMMARY: what happens on the page, under 25 words
+        Write exactly \(pageCount) PAGE lines. Never include anyone under 18.
+        """
+    }
+
+    public static func parseOutline(_ text: String, pageCount: Int) -> Outline {
+        var title = ""
+        var cast: [Character] = []
+        var pages: [(panels: Int, summary: String)] = []
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: CharacterSet(charactersIn: " *-#"))
+            let upper = line.uppercased()
+            if upper.hasPrefix("TITLE:") {
+                title = line.dropFirst(6).trimmingCharacters(in: CharacterSet(charactersIn: " *\"“”"))
+            } else if upper.hasPrefix("CHARACTER:") {
+                let parts = line.dropFirst(10).split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                guard let name = parts.first, !name.isEmpty, cast.count < 6 else { continue }
+                cast.append(Character(name: name, look: parts.count > 1 ? parts[1] : ""))
+            } else if upper.hasPrefix("PAGE") {
+                var panels = 4
+                var summary = ""
+                for field in line.split(separator: "|").dropFirst() {
+                    let kv = field.split(separator: ":", maxSplits: 1)
+                    guard kv.count == 2 else { continue }
+                    let key = kv[0].trimmingCharacters(in: .whitespaces).uppercased()
+                    let value = kv[1].trimmingCharacters(in: .whitespaces)
+                    if key == "PANELS", let n = Int(value.filter(\.isNumber).prefix(1)) { panels = min(max(n, 1), 6) }
+                    if key == "SUMMARY" { summary = value }
+                }
+                pages.append((panels, summary))
+            }
+        }
+        // Exactly the asked number of pages; missing ones get four panels and no summary.
+        let count = min(max(pageCount, 1), maxPages)
+        if pages.count > count { pages = Array(pages.prefix(count)) }
+        while pages.count < count { pages.append((4, "")) }
+        return Outline(title: title, cast: cast, pages: pages)
+    }
+
+    /// Layout for a page with `panels` panels.
+    public static func layout(panels: Int) -> Layout {
+        Layout.allCases.first { $0.panelCount == min(max(panels, 1), 6) } ?? .four
+    }
+
+    /// The cast members who appear in a panel (by name in its scene or as its speaker).
+    public static func present(in panel: Panel, others: [Character]) -> [Character] {
+        others.filter { c in
+            !c.name.isEmpty && (panel.scene.localizedCaseInsensitiveContains(c.name) || panel.speaker.localizedCaseInsensitiveContains(c.name))
+        }
+    }
+
+    /// Which seed a panel uses: hers when she's in it (nil = her saved look seed), otherwise the
+    /// fixed seed of the first other character in it.
+    public static func panelSeed(_ panel: Panel, others: [Character], herName: String) -> UInt32? {
+        guard let first = present(in: panel, others: others).first else { return nil }
+        if !herName.isEmpty, panel.scene.localizedCaseInsensitiveContains(herName) || panel.speaker.localizedCaseInsensitiveContains(herName) {
+            return nil
+        }
+        return first.seed.map { UInt32(truncatingIfNeeded: $0) }
+    }
+
+    /// The cover: her and the cast in one striking scene from the story, framed for a title.
+    public static func coverScene(title: String, summary: String) -> String {
+        "comic book cover, dynamic composition, characters in the foreground, \(summary.isEmpty ? title : summary), space at the top for the title"
     }
 }

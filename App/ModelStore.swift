@@ -693,6 +693,20 @@ final class ModelStore {
 
     func cancelPrivateInstall() {
         imageTask?.cancel()
+        // Stopped by him: not started again on its own (Settings can still start it).
+        UserDefaults.standard.set(true, forKey: "privateAutoInstallStopped")
+    }
+
+    /// With a token in the Keychain (built in or his), the private illustrated model is fetched and
+    /// installed on its own once the chat and the current photo model are ready. The current photo
+    /// model keeps working (and stays as the fallback) until the new one has made a photo.
+    func autoInstallPrivateModelIfNeeded() {
+        ModelsTokenSeed.seedKeychainIfNeeded()
+        guard everythingReady, canUseSDXL, privateInstall == nil,
+              !Self.imageFilesPresent(ImageModelCatalog.privateModel),
+              !UserDefaults.standard.bool(forKey: "privateAutoInstallStopped"),
+              PrivateModelToken.read() != nil else { return }
+        installPrivateModel()
     }
 
     // MARK: Vision model (seeing his photos)

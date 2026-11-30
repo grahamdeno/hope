@@ -30,6 +30,12 @@ public struct PromptBuilder: Sendable {
     public var replyReserve: Int
     /// Adds the instruction for sending photos.
     public var photosEnabled: Bool
+    /// Her core identity sheet, written by him on the phone. Read on every turn, never summarized or trimmed.
+    public var coreSheet: String = ""
+    /// Lines he wrote on the phone showing how she texts.
+    public var voiceExamples: [String] = []
+    /// Most tokens the voice examples may take.
+    public static let voiceBudget = 250
 
     public init(userName: String = "Graham", contextTokens: Int, replyReserve: Int = 768, photosEnabled: Bool = false) {
         self.photosEnabled = photosEnabled
@@ -53,6 +59,11 @@ public struct PromptBuilder: Sendable {
             lines.append("You are \(name), \(userName)'s wife, talking with him in a private chat on his phone.")
         }
         lines.append("Stay in character as her at all times. Write only her side of the conversation.")
+        if !coreSheet.trimmed.isEmpty {
+            lines.append("")
+            lines.append("Who you are (always true; never contradict it):")
+            lines.append(coreSheet.trimmed)
+        }
         lines.append("")
         lines.append("Rules that always apply:")
         for rule in Self.fixedRules { lines.append("- \(rule)") }
@@ -71,6 +82,22 @@ public struct PromptBuilder: Sendable {
             lines.append("")
             lines.append("\(title):")
             lines.append(body.trimmed)
+        }
+        let examples = voiceExamples.map(\.trimmed).filter { !$0.isEmpty }
+        if !examples.isEmpty {
+            var used = 0
+            var kept: [String] = []
+            for line in examples {
+                let cost = Self.estimateTokens(line)
+                if used + cost > Self.voiceBudget { break }
+                used += cost
+                kept.append("- " + line)
+            }
+            if !kept.isEmpty {
+                lines.append("")
+                lines.append("Examples of how you text, written by \(userName) (match the voice; don't repeat them word for word):")
+                lines.append(contentsOf: kept)
+            }
         }
         if photosEnabled {
             lines.append("")

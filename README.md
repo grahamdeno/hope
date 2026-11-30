@@ -86,6 +86,33 @@ A private iPhone app for one person. It is never released and is installed only 
 - A short setup chat fills the persona profile on the phone; it can be edited in Settings.
 - Memory: every message is saved (SwiftData, complete file protection), a running summary every 20 turns, and an
   editable "She remembers" list. Prompts are system prompt, remembered facts, summary, then recent turns.
-- Optional Face ID lock; the app covers its screen in the app switcher; no notifications.
+- Memory upgrade: a pinned core identity sheet (Settings > Memory) read on every turn and never summarized; typed
+  memories (about him, shared moments, inside jokes, preferences, current mood, plans) with importance and recency
+  decay, pin/edit/delete, and updates that replace an old memory instead of duplicating it; on-device sentence
+  embeddings (NaturalLanguage) to recall earlier messages; his own example lines of her voice plus replies he hearted;
+  an optional check of each reply against the core sheet and pinned memories; date, time, time since he last wrote and
+  upcoming plans. Per-turn notes go on his latest message, so the cached prompt prefix stays reusable.
+- Hearts: double-tap or long-press her messages and photos. Hearted photos keep their full recipe (prompt, framing,
+  seed, model, settings) and nudge later photos; similar requests reuse a hearted seed; "More like this" varies one.
+  Deleted or redone photos become soft negatives.
+- She writes first (Settings > She writes first): texts and photos she prepares while Hope is open and delivers at
+  random times inside his hours. Local notifications only, titled "Hope" with no message text. Photo style words for
+  these live only on the phone.
+- Photo style: Painterly (default, close likeness without the near-photo look) or Realistic; a light on-device face
+  touch-up and film grain (Vision + Core Image, not a learned restorer).
+- Captions library: "Send to Captions" on any chat image (hers or his) copies it in and opens the caption editor.
+  Make a GIF from 2 to 20 library pictures or a same-seed variation sequence (frame time, loops, caption on every
+  frame, ImageIO); save a GIF or image from a link he types or pastes (fetched only when he taps Download, checked to
+  be an image, link kept as a note) or paste a GIF; GIFs play animated and can be captioned. Hearts in the library feed
+  the same photo preferences as chat hearts; images without a recipe get neutral style tags read on the phone.
+- Comics: a locked comic look (the illustrated model, fixed steps and guidance, neutral style tags, 1414 x 2000
+  pages with a page border). One-prompt comics: a story and a page count (8 by default); she plans the title and cast
+  (fixed look tags and a fixed seed per character), writes every page, then draws the cover (with title lettering)
+  and every panel in the background with progress per page. Any panel can be redrawn or its words changed.
+- Private model token: TestFlight builds carry a read-only token from an Actions secret (filled in at build time,
+  never committed) that moves into the Keychain on first launch; the illustrated model then installs on its own.
+- Intimate reference (Settings > Model): Face ID locked, adult-only confirmed photos with neutral tags, used as a
+  starting image only when a request calls for that tag. Never leaves the phone.
+- Optional Face ID lock; the app covers its screen in the app switcher; no push notifications (only the local ones below).
 
 See CLAUDE.md for the upload table and the rules.

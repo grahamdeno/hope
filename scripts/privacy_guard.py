@@ -4,10 +4,14 @@
 - Network APIs appear only in App/ModelStore.swift (the one-time model download) and
   App/PrivateModel.swift (the one-time download of his private model from his own private GitHub
   release). Web URLs only point at huggingface.co in the model catalog and api.github.com in
-  App/PrivateModel.swift.
-- No notifications, analytics, tracking, web views or cloud SDKs.
+  App/PrivateModel.swift. App/LinkImageDownload.swift fetches a GIF or image from a link he types,
+  only when he taps Download, and holds no URL literals.
+- No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
+  App/Initiative.swift (they say only "Hope", never message text).
 - The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
 - No model files, and testflight.yml runs only by hand.
+- No GitHub tokens in the repository: App/ModelsTokenSeed.swift keeps its arrays empty (the
+  TestFlight workflow fills them at build time from an Actions secret).
 
 Run with --self-test to check the guard itself.
 """
@@ -16,7 +20,7 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
@@ -30,6 +34,8 @@ BANNED_IMPORTS = re.compile(
     re.M,
 )
 BANNED_CALLS = re.compile(r"\b(UNUserNotificationCenter|registerForRemoteNotifications|CKContainer|NSUbiquitous)\b")
+LOCAL_NOTIFICATIONS_ALLOWED = {"App/Initiative.swift"}
+REMOTE_NOTIFICATIONS = re.compile(r"\b(registerForRemoteNotifications|CKContainer|NSUbiquitous|UNNotificationServiceExtension)\b")
 
 
 def swift_files(root):
@@ -52,10 +58,19 @@ def check(root):
         for host in WEB_URL.findall(text):
             if host not in URL_ALLOWED.get(rel, set()):
                 problems.append(f"{rel}: web URL to {host}")
-        if BANNED_IMPORTS.search(text):
-            problems.append(f"{rel}: banned import")
-        if BANNED_CALLS.search(text):
-            problems.append(f"{rel}: notifications or cloud API")
+        if rel in LOCAL_NOTIFICATIONS_ALLOWED:
+            imports = BANNED_IMPORTS.findall(text)
+            if any(name != "UserNotifications" for name in imports):
+                problems.append(f"{rel}: banned import")
+            if REMOTE_NOTIFICATIONS.search(text):
+                problems.append(f"{rel}: push notifications or cloud API")
+            if any(v.strip() != '""' for v in re.findall(r"\.body\s*=([^\n]*)", text)) or re.search(r"\b(subtitle|attachments)\s*=", text):
+                problems.append(f"{rel}: notifications must not carry message text")
+        else:
+            if BANNED_IMPORTS.search(text):
+                problems.append(f"{rel}: banned import")
+            if BANNED_CALLS.search(text):
+                problems.append(f"{rel}: notifications or cloud API")
 
     pbx = os.path.join(root, "Hope.xcodeproj", "project.pbxproj")
     if os.path.exists(pbx):
@@ -85,6 +100,25 @@ def check(root):
         triggers = re.findall(r"^  (\w+):", on_block.group(1), re.M) if on_block else []
         if triggers != ["workflow_dispatch"]:
             problems.append(f"testflight.yml: must be workflow_dispatch only, found {triggers}")
+
+    seed = os.path.join(root, "App", "ModelsTokenSeed.swift")
+    if os.path.exists(seed):
+        text = open(seed, encoding="utf-8").read()
+        for name in ("key", "bytes"):
+            if f"static let {name}: [UInt8] = []" not in text:
+                problems.append(f"App/ModelsTokenSeed.swift: {name} must stay empty in the repo")
+    token_pattern = re.compile(r"\b(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{30,})")
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in (".git", "build", "DerivedData")]
+        for name in files:
+            path = os.path.join(base, name)
+            try:
+                text = open(path, encoding="utf-8").read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            if token_pattern.search(text):
+                rel = os.path.relpath(path, root).replace(os.sep, "/")
+                problems.append(f"{rel}: looks like a GitHub token")
     return problems
 
 

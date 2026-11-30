@@ -29,6 +29,7 @@ struct SettingsView: View {
                         }
                     }
                     NavigationLink("Rooms") { RoomsView() }
+                    NavigationLink("She writes first") { InitiativeSettingsView() }
                 }
                 Section("Temperature") {
                     VStack(alignment: .leading) {
@@ -116,14 +117,24 @@ struct MemoryView: View {
     @State private var confirmClear = false
     @State private var newFact = ""
 
+    private var sortedFacts: [RememberedFact] {
+        facts.sorted { a, b in
+            a.pinned != b.pinned ? a.pinned : MemoryRanking.score(a.item) > MemoryRanking.score(b.item)
+        }
+    }
+
     var body: some View {
         Form {
-            Section("She remembers") {
-                ForEach(facts) { fact in
+            if let relationship = relationships.first {
+                CoreEditor(relationship: relationship)
+            }
+            Section {
+                ForEach(sortedFacts) { fact in
                     FactRow(fact: fact)
                 }
                 .onDelete { offsets in
-                    for index in offsets { context.delete(facts[index]) }
+                    let list = sortedFacts
+                    for index in offsets { context.delete(list[index]) }
                     try? context.save()
                 }
                 HStack {
@@ -136,6 +147,10 @@ struct MemoryView: View {
                         newFact = ""
                     }
                 }
+            } header: {
+                Text("She remembers")
+            } footer: {
+                Text("Pinned memories are always in her mind; the rest fade with time by importance. New notes that update or contradict one replace it.")
             }
             if let relationship = relationships.first {
                 Section {
@@ -163,9 +178,66 @@ private struct FactRow: View {
     @Environment(\.modelContext) private var context
     @Bindable var fact: RememberedFact
     var body: some View {
-        TextField("Fact", text: $fact.text, axis: .vertical)
-            .onSubmit { try? context.save() }
-            .onDisappear { try? context.save() }
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Memory", text: $fact.text, axis: .vertical)
+                .onSubmit { touch() }
+            HStack {
+                Picker("Kind", selection: Binding(get: { fact.kind }, set: { fact.kind = $0; touch() })) {
+                    ForEach(MemoryKind.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .font(.caption)
+                Spacer()
+                Stepper("\(fact.importance)", value: Binding(get: { fact.importance }, set: { fact.importance = $0; touch() }), in: 1...5)
+                    .font(.caption)
+                    .fixedSize()
+                    .accessibilityLabel("Importance \(fact.importance) of 5")
+                Button {
+                    fact.pinned.toggle()
+                    touch()
+                } label: {
+                    Image(systemName: fact.pinned ? "pin.fill" : "pin")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(fact.pinned ? "Unpin" : "Pin")
+            }
+        }
+        .onDisappear { try? context.save() }
+    }
+
+    private func touch() {
+        fact.updatedAt = Date()
+        try? context.save()
+    }
+}
+
+private struct CoreEditor: View {
+    @Environment(\.modelContext) private var context
+    @Bindable var relationship: Relationship
+    @AppStorage("consistencyCheck") private var consistencyCheck = true
+    var body: some View {
+        Section {
+            TextField("Who she is, in your words", text: $relationship.coreSheet, axis: .vertical)
+                .lineLimit(4...30)
+        } header: {
+            Text("Core identity")
+        } footer: {
+            Text("Read on every turn and never summarized away.")
+        }
+        Section {
+            TextField("One line per example", text: $relationship.voiceExamplesText, axis: .vertical)
+                .lineLimit(3...20)
+        } header: {
+            Text("How she texts")
+        } footer: {
+            Text("Example lines in her voice. Replies of hers you heart are used the same way when they fit.")
+        }
+        Section {
+            Toggle("Check replies against her core and pinned memories", isOn: $consistencyCheck)
+        } footer: {
+            Text("Before a reply stands, she rereads it and fixes anything that contradicts them. Adds a moment per reply.")
+        }
+        .onDisappear { try? context.save() }
     }
 }
 
@@ -180,6 +252,8 @@ private struct SummaryEditor: View {
 }
 
 struct ModelSettingsView: View {
+    @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
+    @AppStorage("faceTouchUp") private var faceTouchUp = true
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("loadedContextTokens") private var loadedContext = 0
     @State private var confirmReplace = false
@@ -223,6 +297,11 @@ struct ModelSettingsView: View {
                 if case .failed = modelStore.imageState {
                     Button("Try the photo download again") { modelStore.retryImage() }
                 }
+                Picker("Photo style", selection: $imageStyle) {
+                    ForEach(ImagePrompt.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                Toggle("Face touch-up and film grain", isOn: $faceTouchUp)
+                NavigationLink("Intimate reference") { PrivateReferenceView() }
                 NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
                 if let note = modelStore.imageFallbackNote {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
@@ -340,6 +419,8 @@ struct PrivateModelSection: View {
                 LabeledContent("GitHub token", value: "Saved in Keychain")
                 Button("Remove token", role: .destructive) {
                     PrivateModelToken.remove()
+                    // A built-in token isn't put back after he removes it.
+                    UserDefaults.standard.set(true, forKey: "privateTokenRemovedByHim")
                     saved = false
                 }
             } else {
@@ -348,6 +429,7 @@ struct PrivateModelSection: View {
                     .autocorrectionDisabled()
                 Button("Save token") {
                     saved = PrivateModelToken.save(token)
+                    if saved { UserDefaults.standard.set(false, forKey: "privateTokenRemovedByHim") }
                     saveFailed = !saved
                     token = ""
                 }

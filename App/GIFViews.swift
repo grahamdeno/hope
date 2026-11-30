@@ -1,0 +1,317 @@
+import SwiftUI
+import SwiftData
+import UIKit
+import UniformTypeIdentifiers
+import HopeCore
+
+/// Studio > Captioned photos > Make a GIF: 2 to 20 pictures from the library, or a sequence of
+/// variations of one of her photos (same seed, one small change per frame). Frame timing, looping
+/// and a caption on every frame. The GIF is written into Hope's protected library only.
+struct GIFMakerView: View {
+    var onMade: (CaptionedPhoto) -> Void
+
+    @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @Environment(ModelStore.self) private var modelStore
+    @Query(filter: #Predicate<CaptionedPhoto> { $0.isAnimated == false }, sort: \CaptionedPhoto.createdAt, order: .reverse)
+    private var photos: [CaptionedPhoto]
+
+    enum Mode: String, CaseIterable { case library = "From the library", variations = "Variations" }
+    @State private var mode: Mode = .library
+    @State private var selected: [UUID] = []
+    @State private var base: UUID?
+    @AppStorage("gifVariationLines") private var variationLines = ""
+    @State private var frameCount = 4
+    @State private var delay = 0.4
+    @State private var loops = 0
+    @State private var caption = ""
+    @State private var position: CaptionOverlay.Position = .bottom
+    @State private var style: CaptionOverlay.Style = .outline
+    @State private var working: String?
+    @State private var status: String?
+    @State private var task: Task<Void, Never>?
+
+    private let columns = [GridItem(.adaptive(minimum: 80), spacing: 4)]
+    private var madeHere: [CaptionedPhoto] { photos.filter { !$0.imported && $0.seed != nil && !$0.request.isEmpty } }
+    private var changes: [String] {
+        variationLines.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+    private var canMake: Bool {
+        guard working == nil else { return false }
+        switch mode {
+        case .library: return (2...20).contains(selected.count)
+        case .variations: return base != nil && modelStore.imageState == .ready && !chat.isBusy
+        }
+    }
+
+    var body: some View {
+        Form {
+            Picker("Frames", selection: $mode) {
+                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .listRowBackground(Color.clear)
+
+            if mode == .library {
+                Section {
+                    LazyVGrid(columns: columns, spacing: 4) {
+                        ForEach(photos) { photo in
+                            Button { toggle(photo.id) } label: {
+                                StudioThumb(fileName: photo.plainFileName ?? photo.fileName)
+                                    .overlay(alignment: .topTrailing) {
+                                        if let index = selected.firstIndex(of: photo.id) {
+                                            Text("\(index + 1)").font(.caption.bold()).foregroundStyle(.white)
+                                                .frame(width: 22, height: 22).background(.tint, in: .circle).padding(4)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(selected.contains(photo.id) ? "Frame \((selected.firstIndex(of: photo.id) ?? 0) + 1)" : "Add as a frame")
+                        }
+                    }
+                } header: {
+                    Text("Pick 2 to 20, in order (\(selected.count) picked)")
+                }
+            } else {
+                Section {
+                    if madeHere.isEmpty {
+                        Text("Make a photo of her here first; its seed keeps every frame alike.").foregroundStyle(.secondary)
+                    }
+                    LazyVGrid(columns: columns, spacing: 4) {
+                        ForEach(madeHere) { photo in
+                            Button { base = photo.id } label: {
+                                StudioThumb(fileName: photo.plainFileName ?? photo.fileName)
+                                    .overlay {
+                                        if base == photo.id { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3) }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Stepper("Frames: \(frameCount)", value: $frameCount, in: 2...12)
+                    TextField("One small change per frame (optional)", text: $variationLines, axis: .vertical)
+                        .lineLimit(2...8)
+                } header: {
+                    Text("Same seed, a small change per frame")
+                } footer: {
+                    Text("Each frame keeps her seed and the photo's description; the lines you write here (kept on this phone only) are used in turn. Rendering takes a while per frame.")
+                }
+            }
+
+            Section("Timing") {
+                VStack(alignment: .leading) {
+                    Text("Each frame: \(delay.formatted(.number.precision(.fractionLength(2)))) s")
+                    Slider(value: $delay, in: 0.05...2, step: 0.05)
+                }
+                Stepper(loops == 0 ? "Loops forever" : "Plays \(loops) time\(loops == 1 ? "" : "s")", value: $loops, in: 0...10)
+            }
+            Section("Caption (on every frame)") {
+                TextField("Words to put on it", text: $caption, axis: .vertical).lineLimit(1...3)
+                Picker("Placement", selection: $position) {
+                    ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Style", selection: $style) {
+                    ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section {
+                if let working {
+                    HStack {
+                        ProgressView()
+                        Text(working)
+                        Spacer()
+                        Button("Stop") { task?.cancel() }
+                    }
+                } else {
+                    Button("Make GIF") { make() }.disabled(!canMake)
+                }
+                if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+            } footer: {
+                Text("Kept inside Hope only, never saved to Photos or shared.")
+            }
+        }
+        .navigationTitle("Make a GIF")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { task?.cancel() }
+    }
+
+    private func toggle(_ id: UUID) {
+        if let index = selected.firstIndex(of: id) {
+            selected.remove(at: index)
+        } else if selected.count < 20 {
+            selected.append(id)
+        }
+    }
+
+    private func url(_ name: String) -> URL { Storage.imagesDirectory.appending(path: name) }
+
+    private func make() {
+        status = nil
+        let words = CaptionOverlay.verbatim(caption)
+        if ImagePrompt.mentionsMinor(words) {
+            status = "She can't make that. Everyone has to be an adult."
+            return
+        }
+        task = Task {
+            defer { working = nil }
+            var frames: [CGImage] = []
+            var request = ""
+            switch mode {
+            case .library:
+                working = "Putting the frames together…"
+                for id in selected {
+                    guard let photo = photos.first(where: { $0.id == id }),
+                          let name = photo.plainFileName ?? photo.fileName,
+                          let data = try? Data(contentsOf: url(name)),
+                          let image = GIFTools.frames(data, maxSide: 1024)?.images.first else { continue }
+                    frames.append(image)
+                }
+            case .variations:
+                guard let photo = photos.first(where: { $0.id == base }), let seed = photo.seed else { return }
+                request = photo.request
+                let lines = changes
+                for index in 0..<frameCount {
+                    if Task.isCancelled { return }
+                    working = "Frame \(index + 1) of \(frameCount)…"
+                    let change = lines.isEmpty ? "" : lines[index % lines.count]
+                    let description = change.isEmpty ? photo.request : photo.request + ", " + change
+                    do {
+                        let (image, _) = try await chat.studioPicture(scene: description, request: description,
+                                                                      seed: UInt32(truncatingIfNeeded: seed), context: context, modelStore: modelStore)
+                        frames.append(image)
+                    } catch {
+                        status = "Frame \(index + 1) didn't come out: \(error.localizedDescription)"
+                        return
+                    }
+                }
+            }
+            guard frames.count >= 2, !Task.isCancelled else {
+                if frames.count < 2 { status = "At least two frames are needed." }
+                return
+            }
+            working = "Writing the GIF…"
+            let gifFrames = GIFTools.Frames(images: GIFTools.fitted(frames), delays: Array(repeating: delay, count: frames.count), loops: loops)
+            let delayValue = delay, loopsValue = loops, position = position, style = style
+            let result: (plain: Data, captioned: Data?)? = await Task.detached(priority: .userInitiated) {
+                guard let plain = GIFTools.encode(gifFrames) else { return nil }
+                let captioned = words.isEmpty ? nil : GIFTools.captioned(plain, text: words, position: position, style: style)
+                return (plain, captioned)
+            }.value
+            guard let result, let plainName = try? GIFTools.write(result.plain) else {
+                status = "The GIF couldn't be written."
+                return
+            }
+            let made = CaptionedPhoto(request: request, caption: words, position: position)
+            made.style = style
+            made.imported = true
+            made.isAnimated = true
+            made.frameDelay = delayValue
+            made.loops = loopsValue
+            made.plainFileName = plainName
+            made.fileName = result.captioned.flatMap { try? GIFTools.write($0) }
+            context.insert(made)
+            try? context.save()
+            onMade(made)
+        }
+    }
+}
+
+/// Studio > Captioned photos > GIF from a link: he pastes or types a link (or pastes a GIF itself),
+/// and it's downloaded only when he taps Download. It must really be an image; it's kept in Hope's
+/// protected library with the link as a note, plays animated, and can be captioned.
+struct GIFFromLinkView: View {
+    var onSaved: (CaptionedPhoto) -> Void
+
+    @Environment(\.modelContext) private var context
+    @State private var link = ""
+    @State private var downloading = false
+    @State private var status: String?
+    @State private var pending: (data: Data, kind: ImageImport.Kind, source: String?)?
+    @State private var confirmAdult = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("https://…", text: $link, axis: .vertical)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                HStack(spacing: 16) {
+                    Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+                    Spacer()
+                    Button(downloading ? "Downloading…" : "Download") { download() }
+                        .disabled(downloading || ImageImport.link(link) == nil)
+                }
+                .buttonStyle(.borderless)
+                if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+            } footer: {
+                Text("Nothing is fetched until you tap Download, and only from this link. Use the direct link to a GIF or image file. It's kept inside Hope only, never saved to Photos or shared.")
+            }
+        }
+        .navigationTitle("GIF from a link")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Add this to your library?", isPresented: $confirmAdult, titleVisibility: .visible) {
+            Button("Yes, anyone in it is an adult (18+)") { save() }
+            Button("Cancel", role: .cancel) { pending = nil }
+        } message: {
+            Text("Only images where everyone is an adult.")
+        }
+    }
+
+    private func paste() {
+        let board = UIPasteboard.general
+        if let gif = board.data(forPasteboardType: UTType.gif.identifier), ImageImport.kind(gif) == .gif {
+            pending = (gif, .gif, nil)
+            confirmAdult = true
+        } else if let url = board.url {
+            link = url.absoluteString
+        } else if let text = board.string {
+            link = text
+        } else if let image = board.image, let png = image.pngData() {
+            pending = (png, .png, nil)
+            confirmAdult = true
+        } else {
+            status = "There's no link or GIF on the clipboard."
+        }
+    }
+
+    private func download() {
+        downloading = true
+        status = nil
+        let text = link
+        Task {
+            defer { downloading = false }
+            do {
+                let result = try await LinkImageDownload.fetch(text)
+                pending = (result.data, result.kind, result.url.absoluteString)
+                confirmAdult = true
+            } catch {
+                status = error.localizedDescription
+            }
+        }
+    }
+
+    private func save() {
+        guard let pending else { return }
+        self.pending = nil
+        let photo = CaptionedPhoto(request: "", caption: "", position: .bottom)
+        photo.imported = true
+        photo.sourceURL = pending.source
+        do {
+            if pending.kind == .gif, GIFTools.frameCount(pending.data) > 1 {
+                photo.isAnimated = true
+                photo.plainFileName = try GIFTools.write(pending.data)
+            } else {
+                photo.plainFileName = try ChatController.importStudioPhoto(pending.data)
+            }
+        } catch {
+            status = "That image couldn't be read."
+            return
+        }
+        context.insert(photo)
+        try? context.save()
+        onSaved(photo)
+    }
+}

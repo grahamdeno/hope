@@ -27,8 +27,13 @@ struct ComicsListView: View {
                             StudioThumb(fileName: comic.fileNames.first).frame(width: 56)
                             VStack(alignment: .leading) {
                                 Text(comic.title.isEmpty ? "Untitled" : comic.title).font(.headline)
-                                Text("\(comic.pages.count) page\(comic.pages.count == 1 ? "" : "s")" + (readable ? " · Tap to read" : " · Not drawn yet"))
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                if let job = ComicJobs.shared.progress[comic.id] {
+                                    Text(job.phase).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                                    ProgressView(value: job.fraction).tint(.pink)
+                                } else {
+                                    Text("\(comic.pages.count) page\(comic.pages.count == 1 ? "" : "s")" + (readable ? " · Tap to read" : " · Not drawn yet"))
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
                             }
                             Spacer()
                         }
@@ -54,7 +59,7 @@ struct ComicsListView: View {
         .navigationDestination(for: Comic.self) { ComicEditor(comic: $0) }
         .navigationDestination(item: $opened) { ComicEditor(comic: $0) }
         .fullScreenCover(item: $reading) { comic in
-            ComicReader(pages: comic.pages, title: comic.title) { reading = nil }
+            ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName) { reading = nil }
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -71,6 +76,7 @@ struct ComicsListView: View {
     }
 
     private func delete(_ comic: Comic) {
+        ComicJobs.shared.stop(comic)
         for name in comic.fileNames {
             try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name))
         }
@@ -83,7 +89,16 @@ struct ComicsListView: View {
 struct NewComicSheet: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(ChatController.self) private var chat
+    @Environment(ModelStore.self) private var modelStore
+    @Environment(AppSettings.self) private var settings
+    @Query private var relationships: [Relationship]
     let onCreate: (Comic) -> Void
+
+    enum Mode: String, CaseIterable { case prompt = "One prompt", manual = "Step by step" }
+    @State private var mode: Mode = .prompt
+    @State private var story = ""
+    @State private var pageCount = Comics.defaultPageCount
 
     @State private var title = ""
     @State private var premise = ""
@@ -94,6 +109,22 @@ struct NewComicSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Picker("How", selection: $mode) {
+                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                if mode == .prompt {
+                    Section {
+                        TextField("The story, in a sentence or two", text: $story, axis: .vertical).lineLimit(3...8)
+                        Stepper("Pages: \(pageCount)", value: $pageCount, in: 1...Comics.maxPages)
+                    } footer: {
+                        Text("She plans it (title, cast with fixed looks, pages), writes every panel, then draws the cover and all panels in the comic look, in the background. You can redo any panel or change its words after.")
+                    }
+                    if let problem {
+                        Text(problem).foregroundStyle(.red).font(.footnote)
+                    }
+                } else {
                 Section("Comic") {
                     TextField("Title", text: $title)
                     TextField("Premise: what happens", text: $premise, axis: .vertical).lineLimit(2...6)
@@ -115,17 +146,35 @@ struct NewComicSheet: View {
                 if let problem {
                     Text(problem).foregroundStyle(.red).font(.footnote)
                 }
+                }
             }
             .navigationTitle("New comic")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") { create() }
-                        .disabled(premise.trimmingCharacters(in: .whitespaces).isEmpty || layouts.isEmpty)
+                    Button(mode == .prompt ? "Make it" : "Create") { mode == .prompt ? createFromPrompt() : create() }
+                        .disabled(mode == .prompt ? story.trimmingCharacters(in: .whitespaces).isEmpty
+                                  : (premise.trimmingCharacters(in: .whitespaces).isEmpty || layouts.isEmpty))
                 }
             }
         }
+    }
+
+    private func createFromPrompt() {
+        let clean = story.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !Comics.mentionsMinor([clean]) else {
+            problem = "Everyone in a comic has to be an adult."
+            return
+        }
+        let comic = Comic(title: "", premise: clean)
+        comic.storyPrompt = clean
+        context.insert(comic)
+        try? context.save()
+        ComicJobs.shared.makeFromPrompt(comic, prompt: clean, pageCount: pageCount,
+                                        herName: relationships.first?.profile.herName ?? "",
+                                        chat: chat, context: context, modelStore: modelStore, settings: settings)
+        onCreate(comic)
     }
 
     private func create() {
@@ -187,7 +236,9 @@ struct ComicEditor: View {
     @State private var reading = false
     @State private var stopRequested = false
 
-    private var busy: Bool { working != nil || chat.isBusy }
+    private var job: ComicJobs.Progress? { ComicJobs.shared.progress[comic.id] }
+    private var jobRunning: Bool { ComicJobs.shared.isRunning(comic) }
+    private var busy: Bool { working != nil || chat.isBusy || jobRunning }
 
     var body: some View {
         Form {
@@ -199,10 +250,30 @@ struct ComicEditor: View {
             Section {
                 Button("Write the script with her") { writeScript() }
                     .disabled(busy || premise.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("Draw all missing panels") { drawAll() }
+                Button("Draw the cover and all missing panels") { drawAll() }
                     .disabled(busy || modelStore.imageState != .ready)
+                Button(comic.coverFileName == nil ? "Draw the cover" : "Redraw the cover") {
+                    ComicJobs.shared.redrawCover(comic, chat: chat, context: context, modelStore: modelStore)
+                }
+                .disabled(busy || modelStore.imageState != .ready)
                 Button("Read") { reading = true }
                     .disabled(pages.isEmpty)
+                if let job {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(job.phase).font(.footnote)
+                            Spacer()
+                            Button("Stop") { ComicJobs.shared.stop(comic) }.font(.footnote)
+                        }
+                        ProgressView(value: job.fraction).tint(.pink)
+                        if chat.studioProgress != nil, let page = job.page {
+                            ProgressView(value: chat.studioProgress ?? 0) {
+                                Text(page == 0 ? "Cover" : "Page \(page)").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .tint(.secondary)
+                        }
+                    }
+                }
                 if let working {
                     HStack {
                         ProgressView()
@@ -215,7 +286,7 @@ struct ComicEditor: View {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
                 }
             } footer: {
-                Text("Made on this phone and kept inside Hope, with no export. Everyone in it is an adult.")
+                Text("Made on this phone and kept inside Hope, with no export. Everyone in it is an adult. Drawn in the comic look (the illustrated model when it's on the phone).")
             }
             ForEach($pages) { $page in
                 Section {
@@ -226,7 +297,7 @@ struct ComicEditor: View {
                     ForEach($page.panels) { $panel in
                         PanelEditor(panel: $panel,
                                     number: (page.panels.firstIndex(where: { $0.id == panel.id }) ?? 0) + 1,
-                                    progress: drawing == panel.id ? (chat.studioProgress ?? 0) : nil,
+                                    progress: ComicJobs.shared.drawingPanel == panel.id ? (chat.studioProgress ?? 0) : nil,
                                     canDraw: !busy && modelStore.imageState == .ready) { regenerate in
                             draw(panelID: panel.id, newSeed: regenerate)
                         }
@@ -254,8 +325,9 @@ struct ComicEditor: View {
         .onChange(of: premise) { save() }
         .onChange(of: others) { save() }
         .onChange(of: pages) { save() }
+        .onChange(of: ComicJobs.shared.revision[comic.id]) { reloadFromComic() }
         .fullScreenCover(isPresented: $reading) {
-            ComicReader(pages: pages, title: title) { reading = false }
+            ComicReader(pages: pages, title: title, cover: comic.coverFileName) { reading = false }
         }
     }
 
@@ -270,8 +342,18 @@ struct ComicEditor: View {
         pages = comic.pages
     }
 
+    /// The background job changed the saved comic: show it (his own edits are paused while it runs).
+    private func reloadFromComic() {
+        loaded = false
+        title = comic.title
+        premise = comic.premise
+        others = comic.others
+        pages = comic.pages
+        DispatchQueue.main.async { loaded = true }
+    }
+
     private func save() {
-        guard loaded else { return }
+        guard loaded, !jobRunning else { return }
         comic.title = title
         comic.premise = premise
         comic.others = others
@@ -341,71 +423,15 @@ struct ComicEditor: View {
     }
 
     private func drawAll() {
-        stopRequested = false
+        save()
         status = nil
-        let missing = pages.flatMap(\.panels).filter { $0.fileName == nil && !$0.scene.isEmpty }.map(\.id)
-        guard !missing.isEmpty else {
-            status = "Every panel with a scene is drawn."
-            return
-        }
-        Task {
-            defer { working = nil }
-            for (n, id) in missing.enumerated() {
-                if stopRequested { break }
-                working = "Drawing panel \(n + 1) of \(missing.count)…"
-                await drawPanel(id, newSeed: false)
-            }
-        }
+        ComicJobs.shared.drawAll(comic, chat: chat, context: context, modelStore: modelStore)
     }
 
     private func draw(panelID: UUID, newSeed: Bool) {
+        save()
         status = nil
-        Task {
-            working = "Drawing…"
-            defer { working = nil }
-            await drawPanel(panelID, newSeed: newSeed)
-        }
-    }
-
-    private func locate(_ id: UUID) -> (Int, Int)? {
-        for p in pages.indices {
-            if let i = pages[p].panels.firstIndex(where: { $0.id == id }) { return (p, i) }
-        }
-        return nil
-    }
-
-    /// One panel: the chat model is out of memory before Stable Diffusion loads (makePicture does
-    /// that); her look references and seed keep her consistent from panel to panel.
-    private func drawPanel(_ id: UUID, newSeed: Bool) async {
-        guard let (p, i) = locate(id) else { return }
-        let panel = pages[p].panels[i]
-        guard !Comics.mentionsMinor(panel), !Comics.mentionsMinor(others.flatMap { [$0.name, $0.look] }) else {
-            pages[p].panels[i].note = "That panel can't be drawn: everyone has to be an adult."
-            return
-        }
-        drawing = id
-        defer { drawing = nil }
-        let seed: UInt32? = newSeed ? UInt32.random(in: 1...UInt32.max) : panel.seed.map { UInt32(truncatingIfNeeded: $0) }
-        do {
-            let (image, used) = try await chat.studioPicture(
-                scene: Comics.panelScene(panel, others: others), request: panel.framing.keywords,
-                seed: seed, context: context, modelStore: modelStore
-            )
-            guard let data = UIImage(cgImage: image).pngData() else { throw ImageEngine.ImageError.noImage }
-            let name = "comic-\(UUID().uuidString).png"
-            let url = Storage.imagesDirectory.appending(path: name)
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
-            Storage.protect(url)
-            guard let (p2, i2) = locate(id) else { try? FileManager.default.removeItem(at: url); return }
-            if let old = pages[p2].panels[i2].fileName {
-                try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: old))
-            }
-            pages[p2].panels[i2].fileName = name
-            pages[p2].panels[i2].seed = Int(used)
-            pages[p2].panels[i2].note = nil
-        } catch {
-            if let (p2, i2) = locate(id) { pages[p2].panels[i2].note = error.localizedDescription }
-        }
+        ComicJobs.shared.drawPanel(comic, panelID: panelID, newSeed: newSeed, chat: chat, context: context, modelStore: modelStore)
     }
 }
 
@@ -464,6 +490,7 @@ struct ComicPageView: View {
                         .overlay(Rectangle().stroke(Color.black, lineWidth: max(2, geo.size.width / 160)))
                         .offset(x: rect.minX, y: rect.minY)
                 }
+                ComicPageBorder(width: geo.size.width)
             }
         }
         .aspectRatio(Comics.pageAspect, contentMode: .fit)
@@ -539,18 +566,23 @@ struct BubbleShape: Shape {
 struct ComicReader: View {
     let pages: [Comics.Page]
     var title: String = ""
+    /// The cover picture; with one, the cover (title lettering over it) is the first page.
+    var cover: String? = nil
     let onClose: () -> Void
     @State private var selection = 0
     @State private var rendered: [UUID: UIImage] = [:]
     @State private var showChrome = true
+    private static let coverID = UUID()
+
+    private var sheetIDs: [UUID] { (cover == nil ? [] : [Self.coverID]) + pages.map(\.id) }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             TabView(selection: $selection) {
-                ForEach(Array(pages.enumerated()), id: \.element.id) { index, page in
+                ForEach(Array(sheetIDs.enumerated()), id: \.element) { index, id in
                     Group {
-                        if let image = rendered[page.id] {
+                        if let image = rendered[id] {
                             ZoomableImage(image: image) { withAnimation { showChrome.toggle() } }
                         } else {
                             ProgressView().tint(.white)
@@ -581,7 +613,7 @@ struct ComicReader: View {
         }
         .overlay(alignment: .bottom) {
             if showChrome, !pages.isEmpty {
-                Text("Page \(selection + 1) of \(pages.count)")
+                Text(cover != nil && selection == 0 ? "Cover" : "Page \(selection + (cover == nil ? 1 : 0)) of \(pages.count)")
                     .font(.footnote.bold()).foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(.white.opacity(0.15), in: .capsule)
@@ -595,16 +627,27 @@ struct ComicReader: View {
 
     /// Draws this page and its neighbors, and lets go of pages far away.
     private func renderAround(_ index: Int) {
-        let keep = Set((index - 1...index + 1).filter { pages.indices.contains($0) }.map { pages[$0].id })
+        let ids = sheetIDs
+        let keep = Set((index - 1...index + 1).filter { ids.indices.contains($0) }.map { ids[$0] })
         for id in rendered.keys where !keep.contains(id) { rendered[id] = nil }
-        for i in index - 1...index + 1 where pages.indices.contains(i) && rendered[pages[i].id] == nil {
-            if let image = render(pages[i]) { rendered[pages[i].id] = image }
+        for i in index - 1...index + 1 where ids.indices.contains(i) && rendered[ids[i]] == nil {
+            if let image = render(ids[i]) { rendered[ids[i]] = image }
         }
     }
 
-    /// The page as one image, only for this in-app reader (never saved or shared).
-    @MainActor private func render(_ page: Comics.Page) -> UIImage? {
-        let renderer = ImageRenderer(content: ComicPageView(page: page).frame(width: 1080, height: 1620))
+    /// The page as one image, only for this in-app reader (never saved or shared). Pages are
+    /// 1414 x 2000 in proportion.
+    @MainActor private func render(_ id: UUID) -> UIImage? {
+        let size = CGSize(width: 1080, height: 1080 / Comics.pageAspect)
+        let content: AnyView
+        if id == Self.coverID, let cover {
+            content = AnyView(ComicCoverView(title: title, fileName: cover).frame(width: size.width, height: size.height))
+        } else if let page = pages.first(where: { $0.id == id }) {
+            content = AnyView(ComicPageView(page: page).frame(width: size.width, height: size.height))
+        } else {
+            return nil
+        }
+        let renderer = ImageRenderer(content: content)
         renderer.scale = 2
         return renderer.uiImage
     }
@@ -694,4 +737,50 @@ struct ZoomedPage: Identifiable {
     let image: UIImage
     let id = UUID()
     init(_ image: UIImage) { self.image = image }
+}
+
+/// The decorative page frame: a thin double rule in the page margin.
+struct ComicPageBorder: View {
+    let width: CGFloat
+    var body: some View {
+        let inset = width * 0.007
+        ZStack {
+            Rectangle().stroke(Color.black, lineWidth: max(1.5, width / 260)).padding(inset)
+            Rectangle().stroke(Color(red: 0.85, green: 0.35, blue: 0.45), lineWidth: max(1, width / 400)).padding(inset * 2.2)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The cover: the cover picture full bleed, bold stylized title lettering at the top, page border.
+struct ComicCoverView: View {
+    let title: String
+    let fileName: String
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                Color.black
+                if let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: fileName).path) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height).clipped()
+                }
+                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .center)
+                Text(title.isEmpty ? "Untitled" : title.uppercased())
+                    .font(.system(size: geo.size.width / 9, weight: .black, design: .rounded))
+                    .italic()
+                    .foregroundStyle(LinearGradient(colors: [Color(red: 1, green: 0.85, blue: 0.3), Color(red: 1, green: 0.45, blue: 0.5)],
+                                                    startPoint: .top, endPoint: .bottom))
+                    .shadow(color: .black, radius: 0, x: geo.size.width / 160, y: geo.size.width / 160)
+                    .shadow(color: .black.opacity(0.6), radius: geo.size.width / 80)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.4)
+                    .lineLimit(3)
+                    .padding(.horizontal, geo.size.width * 0.06)
+                    .padding(.top, geo.size.height * 0.05)
+                ComicPageBorder(width: geo.size.width)
+            }
+        }
+        .aspectRatio(Comics.pageAspect, contentMode: .fit)
+    }
 }

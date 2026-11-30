@@ -27,7 +27,7 @@ public enum ImagePrompt {
     /// The default negative prompt (for a full or waist-up shot), already within CLIP's budget.
     public static var negative: String { negative(for: .fullBody) }
 
-    public static func negative(for framing: Framing, illustrated: Bool = false) -> String {
+    public static func negative(for framing: Framing, illustrated: Bool = false, avoid: [String] = []) -> String {
         let youth = negativeMinorTerms + (illustrated ? negativeIllustratedYouthTerms : [])
         let framingTerms: [String]
         switch framing {
@@ -35,7 +35,9 @@ public enum ImagePrompt {
         case .detail: framingTerms = ["headshot", "face focus", "portrait"]
         case .waistUp, .fullBody: framingTerms = negativeFramingTerms + ["portrait", "face focus"]
         }
-        let terms = youth + framingTerms + negativeQualityTerms
+        // Minor terms always first; his soft negatives (from photos he threw away) come after the
+        // framing terms and before the generic quality terms.
+        let terms = youth + framingTerms + avoid + negativeQualityTerms
         return fit(terms, budget: clipBudget)
     }
 
@@ -48,6 +50,14 @@ public enum ImagePrompt {
 
     /// Default look: a clean, natural photo. No framing words; framing comes from the request.
     public static let photoStyle = "natural light, sharp focus, detailed, photo"
+    /// The look of her photos, picked in Settings. Painterly (the default) keeps a close likeness
+    /// without the uncanny-valley look of near-photos; Realistic is a plain photo.
+    public enum Style: String, Codable, Sendable, CaseIterable {
+        case painterly, realistic
+        public var label: String { self == .painterly ? "Painterly (close likeness)" : "Realistic" }
+    }
+    public static let painterlyStyle = "semi-realistic, painterly, artistic, soft brushwork, detailed face, natural skin texture"
+
     /// With her reference photo set: a softer illustrated look that sits well with image-to-image.
     public static let referenceStyle = "soft illustrated style, gentle diffused light, painterly"
 
@@ -305,7 +315,9 @@ public enum ImagePrompt {
     /// adult descriptors, her appearance (uncapped), framing, his request, her scene description, then style.
     /// No portrait or headshot words unless he asked for them.
     public static func build(appearance: String, scene: String, request: String? = nil, hasReference: Bool = false,
-                             illustrated: Bool = false, extraParts: [String] = []) -> Outcome {
+                             illustrated: Bool = false, extraParts: [String] = [], favored: [String] = [],
+                             avoid: [String] = [], style artStyle: Style = .painterly,
+                             styleOverride: String? = nil) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullScene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullRequest = (request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -340,10 +352,20 @@ public enum ImagePrompt {
         let lookCap = shot == .detail ? 12 : appearanceCap
         add(look, cap: min(lookCap, clipBudget - used() - askedRoom - 3))
         add(asked, cap: 20)
+        // What he hearted before, lightly: a few words, after his own request.
+        let liked = favored.filter { !mentionsMinor($0) }.joined(separator: ", ")
+        add(liked, cap: 8)
         add(setScene, cap: 22)
-        let style = illustrated ? illustratedStyle : (hasReference ? referenceStyle : photoStyle)
+        var style: String
+        switch (illustrated, artStyle) {
+        case (true, .painterly): style = illustratedStyle + ", semi-realistic, painterly"
+        case (true, .realistic): style = illustratedStyle + ", realistic"
+        case (false, .painterly): style = hasReference ? referenceStyle : painterlyStyle
+        case (false, .realistic): style = hasReference ? referenceStyle : photoStyle
+        }
+        if let styleOverride { style = styleOverride }
         if used() + clipCount(style) + 1 <= clipBudget { parts.append(style) }
-        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated))
+        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }))
     }
 
     // MARK: Photo markers in her replies

@@ -23,6 +23,9 @@ struct ChatView: View {
     @State private var pendingPhoto: Data?
     @State private var viewing: ViewedImage?
     @FocusState private var focused: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    /// A chat image just copied into Studio > Captioned photos, open in the caption editor.
+    @State private var captioning: CaptionedPhoto?
 
     private var herName: String {
         let name = relationships.first?.profile.herName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -40,20 +43,8 @@ struct ChatView: View {
         if chat.isLoadingModel { return "Waking her up…" }
         if chat.isLooking { return "She's looking at your photo…" }
         if chat.isPickingPhoto { return "She's picking a photo…" }
-        if chat.isRendering {
-            guard let info = chat.renderInfo else { return "She's taking the photo…" }
-            if info.loading {
-                return info.firstLoad
-                    ? "Getting her camera ready. The first photo with this model can take several minutes while the phone prepares it…"
-                    : "Getting her camera ready…"
-            }
-            let percent = Int((info.fraction * 100).rounded())
-            if let left = info.secondsLeft {
-                let minutes = Int((left / 60).rounded(.up))
-                return "She's taking the photo… \(percent)%, " + (left < 60 ? "under a minute left" : "about \(minutes) min left")
-            }
-            return "She's taking the photo… \(percent)%"
-        }
+        // While a photo renders, its placeholder card shows the progress (ring, percent, time left).
+        if chat.isRendering { return nil }
         // While her reply streams, the bubble itself shows it (and reading live text here would
         // redraw the whole chat on every token).
         if chat.isGenerating, chat.streamingID == nil { return "She's typing…" }
@@ -71,6 +62,7 @@ struct ChatView: View {
                                     if message.imageScene != nil {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
                                         PhotoBubble(message: message, progress: chat.renderProgress[message.id],
+                                                    info: chat.renderInfo?.messageID == message.id ? chat.renderInfo : nil,
                                                     onRetry: chat.isBusy ? nil : { chat.retryPhoto(message, context: context, modelStore: modelStore) })
                                             .contextMenu {
                                                 if message.imageFileName != nil {
@@ -83,6 +75,20 @@ struct ChatView: View {
                                                     Button("Copy text", systemImage: "doc.on.doc") {
                                                         UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
                                                     }
+                                                }
+                                                if let url = ChatController.imageURL(message) {
+                                                    Button("Send to Captions", systemImage: "text.below.photo") {
+                                                        captioning = ChatController.sendToCaptions(url, request: message.imageRequest ?? "", recipeData: message.recipeData, context: context)
+                                                    }
+                                                }
+                                                Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
+                                                    chat.toggleHeart(message, context: context)
+                                                }
+                                                if message.imageFileName != nil {
+                                                    Button("More like this", systemImage: "square.on.square") {
+                                                        chat.moreLikeThis(message, context: context, modelStore: modelStore)
+                                                    }
+                                                    .disabled(chat.isBusy)
                                                 }
                                                 if message.imageSeed != nil {
                                                     Button("Keep this look", systemImage: "person.crop.circle.badge.checkmark") {
@@ -107,6 +113,11 @@ struct ChatView: View {
                                             withTransaction(quiet) { proxy.scrollTo("bottom", anchor: .bottom) }
                                         }
                                             .contextMenu {
+                                                if message.role == .assistant {
+                                                    Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
+                                                        chat.toggleHeart(message, context: context)
+                                                    }
+                                                }
                                                 if !message.text.isEmpty {
                                                     Button("Copy", systemImage: "doc.on.doc") {
                                                         UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
@@ -115,6 +126,11 @@ struct ChatView: View {
                                                 if message.attachmentFileName != nil {
                                                     Button("Copy photo", systemImage: "photo.on.rectangle") {
                                                         if let url = ChatController.attachmentURL(message) { UIPasteboard.general.image = UIImage(contentsOfFile: url.path) }
+                                                    }
+                                                    if let url = ChatController.attachmentURL(message) {
+                                                        Button("Send to Captions", systemImage: "text.below.photo") {
+                                                            captioning = ChatController.sendToCaptions(url, request: "", context: context)
+                                                        }
                                                     }
                                                 }
                                                 Button("Edit", systemImage: "pencil") {
@@ -127,6 +143,18 @@ struct ChatView: View {
                                             }
                                         }
                                     }
+                                }
+                                .overlay(alignment: .bottomLeading) {
+                                    if message.hearted {
+                                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                                            .padding(4).background(Color(white: 0.1), in: .circle)
+                                            .offset(x: -4, y: 6)
+                                            .accessibilityLabel("Hearted")
+                                    }
+                                }
+                                .onTapGesture(count: 2) {
+                                    // Double-tap hearts her messages and photos, like a tapback.
+                                    if message.role == .assistant { chat.toggleHeart(message, context: context) }
                                 }
                                 .id(message.id)
                             }
@@ -148,14 +176,11 @@ struct ChatView: View {
                                     // Her side, like a texting app: a gray bubble with three pulsing dots.
                                     TypingBubble()
                                         .accessibilityLabel(status)
-                                    // Photo states say what's happening, small, under the bubble.
-                                    if chat.isPickingPhoto || chat.isRendering || chat.isLooking || chat.isLoadingModel {
+                                    // Waking up and looking at his photo get a small label; typing and
+                                    // photo picking are just the dots (photo progress lives in its card).
+                                    if chat.isLooking || chat.isLoadingModel {
                                         Text(status).font(.caption).foregroundStyle(.secondary)
                                             .frame(maxWidth: 260, alignment: .leading)
-                                    }
-                                    if chat.isRendering, let info = chat.renderInfo, !info.loading {
-                                        // Real step progress of the photo.
-                                        ProgressView(value: info.fraction).frame(maxWidth: 200).tint(.secondary)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -228,7 +253,7 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stop() }, attach: attachControls)
+                }, onStop: { chat.stop() }, attach: attachControls, allowsQueue: true)
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
@@ -252,6 +277,14 @@ struct ChatView: View {
                     Color.black.ignoresSafeArea().onAppear { viewing = nil }
                 }
             }
+            .sheet(item: $captioning) { photo in
+                NavigationStack {
+                    CaptionEditor(photo: photo)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Done") { captioning = nil } }
+                        }
+                }
+            }
             .sheet(item: $editing) { message in
                 NavigationStack {
                     TextEditor(text: $editText)
@@ -273,6 +306,25 @@ struct ChatView: View {
             .task {
                 _ = await chat.ensureLoaded(modelStore: modelStore, settings: settings)
             }
+            .task {
+                // While Hope is open: what she wrote first shows up on time, the next one gets ready
+                // while he's away from the keyboard, and older messages get their embeddings.
+                if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
+                while !Task.isCancelled {
+                    chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
+                    if !chat.isBusy { chat.backfillEmbeddings(context: context) }
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
+            .onChange(of: scenePhase) {
+                if scenePhase == .active {
+                    chat.deliverDue(context: context)
+                    InitiativeNotifications.clearBadge()
+                } else {
+                    chat.stopBackgroundWork()
+                }
+            }
+            .onChange(of: draft) { chat.stopBackgroundWork() }
         }
     }
 

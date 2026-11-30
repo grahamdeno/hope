@@ -11,6 +11,10 @@ final class Comic {
     var premise: String = ""
     var castData: Data = Data()
     var pagesData: Data = Data()
+    /// The cover picture (title lettering is drawn over it in the reader).
+    var coverFileName: String?
+    /// The one story prompt it was made from, if any.
+    var storyPrompt: String?
 
     init(title: String, premise: String) {
         self.title = title
@@ -27,7 +31,7 @@ final class Comic {
         set { pagesData = (try? JSONEncoder().encode(newValue)) ?? Data() }
     }
 
-    var fileNames: [String] { pages.flatMap { $0.panels.compactMap(\.fileName) } }
+    var fileNames: [String] { [coverFileName].compactMap { $0 } + pages.flatMap { $0.panels.compactMap(\.fileName) } }
 }
 
 /// A captioned photo made in the Studio. Never part of the chat.
@@ -50,6 +54,19 @@ final class CaptionedPhoto {
     var imported: Bool = false
     /// What the vision model saw in an imported photo. Hidden; only used to write her caption.
     var seenDescription: String?
+    /// An animated GIF (made here, pasted, or saved from a link); both files are GIFs.
+    var isAnimated: Bool = false
+    /// The link a GIF was saved from, kept as a note for him only.
+    var sourceURL: String?
+    /// For GIFs made here: seconds per frame and loop count (0 = forever).
+    var frameDelay: Double = 0.4
+    var loops: Int = 0
+    /// Hearted in the library: feeds the same preferences as hearts in the chat.
+    var hearted: Bool = false
+    /// Neutral style/pose/framing/setting tags read on the phone, for images without a recipe.
+    var styleTags: String?
+    /// The full recipe when the picture was made by Hope (PhotoRecipe JSON).
+    var recipeData: Data?
 
     init(request: String, caption: String, position: CaptionOverlay.Position) {
         self.request = request
@@ -94,6 +111,14 @@ final class ChatMessage {
     var attachmentDescription: String?
     /// Set when she could not look at his photo.
     var attachmentNote: String?
+    /// He hearted it. Hearted replies become voice examples; hearted photos steer future photos.
+    var hearted: Bool = false
+    /// On-device sentence embedding of the text (Float32), for finding it again when it matters.
+    var embeddingData: Data?
+    /// Everything her photo was made with (PhotoRecipe JSON), so it can be made again or varied.
+    var recipeData: Data?
+    /// She wrote this first, unprompted.
+    var initiative: Bool = false
 
     init(role: ChatRole, text: String, isSetup: Bool = false, createdAt: Date = Date()) {
         self.roleRaw = role.rawValue
@@ -110,10 +135,66 @@ final class RememberedFact {
     var id: UUID = UUID()
     var text: String = ""
     var createdAt: Date = Date()
+    /// MemoryKind raw value.
+    var kindRaw: String = MemoryKind.aboutHim.rawValue
+    /// 1 (minor) to 5 (core).
+    var importance: Int = 3
+    /// Pinned memories are always in the prompt and never fade.
+    var pinned: Bool = false
+    /// Last time it was learned or confirmed (recency decay counts from here).
+    var updatedAt: Date = Date()
 
-    init(text: String) {
+    init(text: String, kind: MemoryKind = .aboutHim, importance: Int = 3, pinned: Bool = false) {
         self.text = text
+        self.kindRaw = kind.rawValue
+        self.importance = importance
+        self.pinned = pinned
     }
+
+    var kind: MemoryKind {
+        get { MemoryKind(rawValue: kindRaw) ?? .aboutHim }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    var item: MemoryItem {
+        MemoryItem(id: id, text: text, kind: kind, importance: importance, pinned: pinned, updatedAt: updatedAt)
+    }
+}
+
+/// A message or photo she has ready to send first, at `deliverAt`. Made while the app is open;
+/// shown in the chat (timestamped at delivery) once that time comes. The notification says only "Hope".
+@Model
+final class PendingMessage {
+    var id: UUID = UUID()
+    var deliverAt: Date = Date()
+    var createdAt: Date = Date()
+    /// "text" or "photo".
+    var kindRaw: String = "text"
+    var text: String = ""
+    var imageFileName: String?
+    var imageScene: String?
+    var imageRequest: String?
+    var imageSeed: Int?
+    var recipeData: Data?
+    /// How many chat messages there were when it was written; newer chat makes it stale.
+    var chatCount: Int = 0
+    var ready: Bool = false
+
+    init(deliverAt: Date, kind: String, chatCount: Int) {
+        self.deliverAt = deliverAt
+        self.kindRaw = kind
+        self.chatCount = chatCount
+    }
+}
+
+/// The recipe of a photo he deleted or had redone: a soft "less of this" for future photos.
+@Model
+final class RejectedPhoto {
+    var id: UUID = UUID()
+    var createdAt: Date = Date()
+    var prompt: String = ""
+
+    init(prompt: String) { self.prompt = prompt }
 }
 
 /// A room in his house: a name and up to `Rooms.maxPhotos` photos of it (file names inside
@@ -154,14 +235,29 @@ final class Relationship {
     var lookReferenceFileName: String?
     /// "Her look from a photo", several: JSON list of LookRef (file name + framing tag).
     var lookRefsData: Data?
+    /// The Face ID-locked intimate reference set (file names and neutral tags only).
+    var privateRefsData: Data?
     /// The "How close to her look" slider, 0 (looser) to 1 (closer).
     var lookCloseness: Double = 0.5
     /// True once the reference has been offered after her first photo (or one was set).
     var lookReferenceOffered: Bool = false
+    /// Her core identity sheet, written by him. Read on every turn, never summarized away.
+    var coreSheet: String = ""
+    /// Lines he wrote showing how she texts, one per line.
+    var voiceExamplesText: String = ""
+
+    var voiceExamples: [String] {
+        voiceExamplesText.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
 
     init() {}
 
     /// Her reference photos. A single reference from an earlier build shows up here as a close-up.
+    var privateRefs: [PrivateRef] {
+        get { privateRefsData.flatMap { try? JSONDecoder().decode([PrivateRef].self, from: $0) } ?? [] }
+        set { privateRefsData = try? JSONEncoder().encode(newValue) }
+    }
+
     var lookRefs: [LookRef] {
         get {
             if let lookRefsData, let refs = try? JSONDecoder().decode([LookRef].self, from: lookRefsData) {
@@ -247,7 +343,8 @@ enum Storage {
     }
 
     static func makeContainer() -> ModelContainer {
-        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self])
+        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self,
+                             PendingMessage.self, RejectedPhoto.self])
         let storeURL = directory.appending(path: "Hope.store")
         let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
         do {
