@@ -1,0 +1,77 @@
+import SwiftUI
+import UIKit
+import HopeCore
+
+struct MessageBubble: View {
+    let text: String
+    let role: ChatRole
+    var isStreaming = false
+
+    var body: some View {
+        HStack {
+            if role == .user { Spacer(minLength: 48) }
+            Group {
+                let shown = ImagePrompt.extractMarker(text).text
+                if shown.isEmpty && isStreaming {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(shown)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(role == .user ? Color.pink.opacity(0.85) : Color(white: 0.17), in: .rect(cornerRadius: 18))
+            .foregroundStyle(.white)
+            if role != .user { Spacer(minLength: 48) }
+        }
+    }
+}
+
+/// A photo she sent. Read from the app's own protected folder; it never leaves the app.
+struct PhotoBubble: View {
+    let message: ChatMessage
+    let progress: Double?
+
+    var body: some View {
+        HStack {
+            ZStack {
+                RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
+                if let url = ChatController.imageURL(message), let image = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .clipShape(.rect(cornerRadius: 18))
+                        .opacity(progress == nil ? 1 : 0.35)
+                }
+                if let progress {
+                    ProgressRing(fraction: progress)
+                        .frame(width: 56, height: 56)
+                } else if message.imageFileName == nil {
+                    Text(message.imageNote ?? "Photo")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding()
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .frame(width: 240, height: 240)
+            Spacer(minLength: 48)
+        }
+    }
+}
+
+struct ProgressRing: View {
+    let fraction: Double
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.white.opacity(0.2), lineWidth: 5)
+            Circle()
+                .trim(from: 0, to: max(0.02, fraction))
+                .stroke(Color.pink, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 0.2), value: fraction)
+        }
+        .accessibilityLabel("Photo \(Int(fraction * 100)) percent")
+    }
+}

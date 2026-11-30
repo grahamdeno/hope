@@ -1,0 +1,85 @@
+import Foundation
+import CoreML
+import CoreGraphics
+import StableDiffusion
+import HopeCore
+
+/// Renders images on the device with Core ML Stable Diffusion. Loaded only while it renders;
+/// the chat model is unloaded first, and this is unloaded before the chat model loads again.
+actor ImageEngine {
+    static let shared = ImageEngine()
+
+    private var pipeline: (any StableDiffusionPipelineProtocol)?
+    private var loadedKind: ImageModelSpec.Kind?
+
+    enum ImageError: LocalizedError {
+        case notInstalled, noImage
+        var errorDescription: String? {
+            switch self {
+            case .notInstalled: "The image model is not installed."
+            case .noImage: "The image did not come out."
+            }
+        }
+    }
+
+    private func load(kind: ImageModelSpec.Kind, folder: URL) throws -> any StableDiffusionPipelineProtocol {
+        if let pipeline, loadedKind == kind { return pipeline }
+        unload()
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuAndNeuralEngine
+        let made: any StableDiffusionPipelineProtocol
+        switch kind {
+        case .sd15:
+            made = try StableDiffusionPipeline(
+                resourcesAt: folder,
+                controlNet: [],
+                configuration: config,
+                disableSafety: true,
+                reduceMemory: true
+            )
+        case .sdxl:
+            made = try StableDiffusionXLPipeline(resourcesAt: folder, configuration: config, reduceMemory: true)
+        }
+        try made.loadResources()
+        pipeline = made
+        loadedKind = kind
+        return made
+    }
+
+    func unload() {
+        pipeline?.unloadResources()
+        pipeline = nil
+        loadedKind = nil
+    }
+
+    /// Renders one image. `progress` gets 0...1; returning false from `shouldContinue` stops it.
+    func render(
+        spec: ImageModelSpec,
+        folder: URL,
+        prompt: String,
+        negative: String,
+        seed: UInt32,
+        progress: @escaping @Sendable (Double) -> Void
+    ) throws -> CGImage {
+        let pipeline = try load(kind: spec.kind, folder: folder)
+        defer { unload() }
+        var config = PipelineConfiguration(prompt: prompt)
+        config.negativePrompt = negative
+        config.seed = seed
+        config.stepCount = spec.stepCount
+        config.guidanceScale = 7.0
+        config.schedulerType = .dpmSolverMultistepScheduler
+        config.disableSafety = true
+        if spec.kind == .sdxl {
+            config.decoderScaleFactor = 0.13025
+            config.originalSize = Float32(spec.imageSize)
+            config.targetSize = Float32(spec.imageSize)
+        }
+        let images = try pipeline.generateImages(configuration: config) { step in
+            progress(Double(step.step + 1) / Double(max(step.stepCount, 1)))
+            return !Task.isCancelled
+        }
+        guard let image = images.compactMap({ $0 }).first else { throw ImageError.noImage }
+        return image
+    }
+}

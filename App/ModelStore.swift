@@ -1,0 +1,412 @@
+import Foundation
+import Observation
+import CryptoKit
+import LocalLLMClientUtility
+import HopeCore
+
+/// Owns the model file: the one-time download from Hugging Face, the check, Files import and
+/// replacement. This is the only part of the app that uses the network, and only until the
+/// file has been checked.
+@MainActor
+@Observable
+final class ModelStore {
+    enum State: Equatable {
+        case missing
+        case downloading(Double)
+        case checking
+        case ready
+        case failed(String)
+    }
+
+    private(set) var state: State = .missing
+    /// The image model, downloaded right after the chat model.
+    private(set) var imageState: State = .missing
+    private(set) var imageKind: ImageModelSpec.Kind = .sd15
+    let canUseSDXL = ImageModelCatalog.canUseSDXL(physicalMemory: ProcessInfo.processInfo.physicalMemory)
+    private var imageTask: Task<Void, Never>?
+    private(set) var installed: InstalledModel?
+    let recommended: ModelSpec = ModelCatalog.pick(physicalMemory: ProcessInfo.processInfo.physicalMemory)
+
+    private var downloadTask: Task<Void, Never>?
+
+    struct InstalledModel: Codable, Equatable {
+        var fileName: String
+        var displayName: String
+        var sizeBytes: Int64
+        var checkedAt: Date
+        var source: String
+    }
+
+    /// Application Support/Hope/Models, excluded from backup.
+    static var modelsRoot: URL {
+        let url = Storage.directory.appending(path: "Models", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        Storage.protect(url)
+        return url
+    }
+
+    private static var markerURL: URL { modelsRoot.appending(path: "installed.json") }
+    private static var importedRoot: URL {
+        let url = modelsRoot.appending(path: "imported", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    init() {
+        if let raw = UserDefaults.standard.string(forKey: "imageKind"), let kind = ImageModelSpec.Kind(rawValue: raw) {
+            imageKind = kind
+        }
+        if Self.imageMarkerKind() == imageKind {
+            imageState = .ready
+        } else if UserDefaults.standard.bool(forKey: "imageDownloadStarted") {
+            startImageDownload()
+        }
+        if let data = try? Data(contentsOf: Self.markerURL),
+           let model = try? JSONDecoder().decode(InstalledModel.self, from: data),
+           let url = Self.fileURL(for: model),
+           FileManager.default.fileExists(atPath: url.path) {
+            installed = model
+            state = .ready
+        } else if UserDefaults.standard.bool(forKey: "downloadStarted") {
+            // A background download may still be running from a previous launch; reattach.
+            startDownload()
+        }
+    }
+
+    var modelURL: URL? {
+        installed.flatMap(Self.fileURL(for:))
+    }
+
+    private static func downloader(for spec: ModelSpec) -> FileDownloader {
+        FileDownloader(
+            source: .huggingFace(id: spec.repo, globs: [spec.fileName]),
+            destination: modelsRoot,
+            configuration: .background(withIdentifier: "com.grahamdeno.hope.model")
+        )
+    }
+
+    private static func fileURL(for model: InstalledModel) -> URL? {
+        if model.source == "files" {
+            return importedRoot.appending(path: model.fileName)
+        }
+        guard let spec = ModelCatalog.spec(forFileName: model.fileName) else { return nil }
+        return downloader(for: spec).destination.appending(path: spec.fileName)
+    }
+
+    // MARK: Download
+
+    func startDownload() {
+        guard downloadTask == nil else { return }
+        let spec = recommended
+        UserDefaults.standard.set(true, forKey: "downloadStarted")
+        state = .downloading(0)
+        downloadTask = Task { [weak self] in
+            await self?.runDownload(spec)
+        }
+    }
+
+    private func runDownload(_ spec: ModelSpec) async {
+        let downloader = Self.downloader(for: spec)
+        try? FileManager.default.createDirectory(at: downloader.destination, withIntermediateDirectories: true)
+        Storage.protect(downloader.destination)
+        var attempt = 0
+        while !Task.isCancelled {
+            do {
+                try await downloader.download { [weak self] fraction in
+                    await MainActor.run {
+                        guard let self, case .downloading = self.state else { return }
+                        self.state = .downloading(min(max(fraction, 0), 1))
+                    }
+                }
+                break
+            } catch {
+                attempt += 1
+                if Task.isCancelled { break }
+                if attempt >= 5 {
+                    state = .failed("The download stopped: \(error.localizedDescription)")
+                    downloadTask = nil
+                    return
+                }
+                // Background transfers resume on their own; a hard failure retries here.
+                try? await Task.sleep(for: .seconds(Double(attempt * 5)))
+            }
+        }
+        if Task.isCancelled { downloadTask = nil; return }
+        let file = downloader.destination.appending(path: spec.fileName)
+        await check(file: file, spec: spec, source: "huggingface")
+        downloadTask = nil
+    }
+
+    private func check(file: URL, spec: ModelSpec?, source: String) async {
+        state = .checking
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<Int64, ModelCheckError> in
+            ModelCheck.verify(file: file, expected: spec)
+        }.value
+        switch result {
+        case .success(let size):
+            Storage.protect(file)
+            let model = InstalledModel(
+                fileName: file.lastPathComponent,
+                displayName: spec?.displayName ?? file.deletingPathExtension().lastPathComponent,
+                sizeBytes: size,
+                checkedAt: Date(),
+                source: source
+            )
+            if let data = try? JSONEncoder().encode(model) {
+                try? data.write(to: Self.markerURL, options: [.atomic, .completeFileProtection])
+            }
+            UserDefaults.standard.set(false, forKey: "downloadStarted")
+            installed = model
+            state = .ready
+            if imageState != .ready { startImageDownload() }
+        case .failure(let error):
+            try? FileManager.default.removeItem(at: file)
+            state = .failed(error.message)
+        }
+    }
+
+    // MARK: Files import and replace
+
+    func importFromFiles(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        state = .checking
+        let destination = Self.importedRoot.appending(path: url.lastPathComponent)
+        do {
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.copyItem(at: url, to: destination)
+        } catch {
+            state = .failed("Could not copy the file: \(error.localizedDescription)")
+            return
+        }
+        let previous = installed
+        await check(file: destination, spec: ModelCatalog.spec(forFileName: url.lastPathComponent), source: "files")
+        if state == .ready, let previous, let current = installed,
+           Self.fileURL(for: previous) != Self.fileURL(for: current) {
+            remove(previous)
+        }
+    }
+
+    /// Removes the current model and returns to the download screen.
+    func replace() {
+        downloadTask?.cancel()
+        downloadTask = nil
+        if let installed { remove(installed) }
+        try? FileManager.default.removeItem(at: Self.markerURL)
+        UserDefaults.standard.set(false, forKey: "downloadStarted")
+        installed = nil
+        state = .missing
+    }
+
+    private func remove(_ model: InstalledModel) {
+        if let url = Self.fileURL(for: model) {
+            try? FileManager.default.removeItem(at: url)
+            if model.source != "files" {
+                try? FileManager.default.removeItem(at: url.deletingLastPathComponent().appending(path: ".filesmeta"))
+            }
+        }
+    }
+
+    func retry() {
+        state = .missing
+        startDownload()
+    }
+
+    /// True when both models are on the phone.
+    var everythingReady: Bool { state == .ready && imageState == .ready }
+
+    // MARK: Image model
+
+    static var imageRoot: URL {
+        let url = modelsRoot.appending(path: "Image", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// Where the compiled resources for a kind live once checked.
+    static func imageFolder(_ kind: ImageModelSpec.Kind) -> URL {
+        imageRoot.appending(path: kind.rawValue, directoryHint: .isDirectory)
+    }
+
+    var imageSpec: ImageModelSpec { ImageModelCatalog.spec(imageKind) }
+    var imageFolder: URL { Self.imageFolder(imageKind) }
+
+    private static var imageMarkerURL: URL { imageRoot.appending(path: "installed.txt") }
+
+    private static func imageMarkerKind() -> ImageModelSpec.Kind? {
+        guard let raw = try? String(contentsOf: imageMarkerURL, encoding: .utf8) else { return nil }
+        let kind = ImageModelSpec.Kind(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let kind, FileManager.default.fileExists(atPath: imageFolder(kind).path) else { return nil }
+        return kind
+    }
+
+    /// Switches the image model (Settings). Downloads the other one once, then removes the old one.
+    func useImageModel(_ kind: ImageModelSpec.Kind) {
+        guard kind != imageKind || imageState != .ready else { return }
+        if kind == .sdxl && !canUseSDXL { return }
+        imageTask?.cancel()
+        imageTask = nil
+        imageKind = kind
+        UserDefaults.standard.set(kind.rawValue, forKey: "imageKind")
+        imageState = .missing
+        startImageDownload()
+    }
+
+    func retryImage() {
+        imageState = .missing
+        startImageDownload()
+    }
+
+    func startImageDownload() {
+        guard imageTask == nil else { return }
+        let spec = imageSpec
+        UserDefaults.standard.set(true, forKey: "imageDownloadStarted")
+        imageState = .downloading(0)
+        imageTask = Task { [weak self] in
+            await self?.runImageDownload(spec)
+        }
+    }
+
+    /// Each file gets its own staging folder: compiled Core ML models repeat file names
+    /// (`weight.bin`, `coremldata.bin`), and FileDownloader keys its check by file name.
+    private func runImageDownload(_ spec: ImageModelSpec) async {
+        let final = Self.imageFolder(spec.kind)
+        let staging = Self.imageRoot.appending(path: "staging-\(spec.kind.rawValue)", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: final, withIntermediateDirectories: true)
+        Storage.protect(final)
+        let total = Double(spec.sizeBytes)
+        var done: Int64 = 0
+        for (index, file) in spec.files.enumerated() {
+            if Task.isCancelled { imageTask = nil; return }
+            let target = final.appending(path: file.path)
+            if ImageFileCheck.sizeMatches(target, file) {
+                done += file.sizeBytes
+                imageState = .downloading(Double(done) / total)
+                continue
+            }
+            let root = staging.appending(path: String(index), directoryHint: .isDirectory)
+            let downloader = FileDownloader(
+                source: .huggingFace(id: spec.repo, globs: [spec.remoteFolder + "/" + file.path]),
+                destination: root,
+                configuration: .background(withIdentifier: "com.grahamdeno.hope.image.\(spec.kind.rawValue).\(index)")
+            )
+            let base = done
+            var attempt = 0
+            while true {
+                do {
+                    try await downloader.download { [weak self] fraction in
+                        await MainActor.run {
+                            guard let self, case .downloading = self.imageState else { return }
+                            self.imageState = .downloading((Double(base) + fraction * Double(file.sizeBytes)) / total)
+                        }
+                    }
+                    break
+                } catch {
+                    attempt += 1
+                    if Task.isCancelled { imageTask = nil; return }
+                    if attempt >= 5 {
+                        imageState = .failed("The image model download stopped: \(error.localizedDescription)")
+                        imageTask = nil
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(Double(attempt * 5)))
+                }
+            }
+            let downloaded = downloader.destination.appending(path: spec.remoteFolder + "/" + file.path)
+            try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: target)
+            do {
+                try FileManager.default.moveItem(at: downloaded, to: target)
+            } catch {
+                imageState = .failed("Could not save the image model: \(error.localizedDescription)")
+                imageTask = nil
+                return
+            }
+            try? FileManager.default.removeItem(at: root)
+            done += file.sizeBytes
+        }
+        imageState = .checking
+        let ok = await Task.detached(priority: .userInitiated) {
+            spec.files.allSatisfy { ImageFileCheck.verify(final.appending(path: $0.path), $0) }
+        }.value
+        guard ok else {
+            try? FileManager.default.removeItem(at: final)
+            imageState = .failed("The image model did not pass its check. Try again.")
+            imageTask = nil
+            return
+        }
+        try? FileManager.default.removeItem(at: staging)
+        for other in [ImageModelSpec.Kind.sd15, .sdxl] where other != spec.kind {
+            try? FileManager.default.removeItem(at: Self.imageFolder(other))
+        }
+        try? spec.kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
+        Storage.protect(Self.imageMarkerURL)
+        protectTree(final)
+        UserDefaults.standard.set(false, forKey: "imageDownloadStarted")
+        imageState = .ready
+        imageTask = nil
+    }
+
+    private func protectTree(_ url: URL) {
+        Storage.protect(url)
+        let items = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+        for item in items { Storage.protect(item) }
+    }
+}
+
+enum ImageFileCheck {
+    nonisolated static func sizeMatches(_ url: URL, _ file: ImageModelFile) -> Bool {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? -1
+        return size == file.sizeBytes
+    }
+
+    nonisolated static func verify(_ url: URL, _ file: ImageModelFile) -> Bool {
+        guard sizeMatches(url, file) else { return false }
+        guard let expected = file.sha256 else { return true }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk: Data? = autoreleasepool { try? handle.read(upToCount: 8 * 1024 * 1024) }
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined() == expected
+    }
+}
+
+struct ModelCheckError: Error {
+    let message: String
+}
+
+enum ModelCheck {
+    /// Confirms the file is a GGUF and, for a known model, that its size and SHA-256 match
+    /// what Hugging Face publishes.
+    nonisolated static func verify(file: URL, expected: ModelSpec?) -> Result<Int64, ModelCheckError> {
+        guard let handle = try? FileHandle(forReadingFrom: file) else {
+            return .failure(ModelCheckError(message: "The model file is missing."))
+        }
+        defer { try? handle.close() }
+        let magic = (try? handle.read(upToCount: 4)) ?? Data()
+        guard magic == Data("GGUF".utf8) else {
+            return .failure(ModelCheckError(message: "That file is not a GGUF model."))
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
+        guard let expected else { return .success(size) }
+        guard size == expected.sizeBytes else {
+            return .failure(ModelCheckError(message: "The model file is the wrong size. Try again."))
+        }
+        try? handle.seek(toOffset: 0)
+        var hasher = SHA256()
+        while true {
+            let chunk: Data? = autoreleasepool { try? handle.read(upToCount: 8 * 1024 * 1024) }
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard digest == expected.sha256 else {
+            return .failure(ModelCheckError(message: "The model file did not pass its check. Try again."))
+        }
+        return .success(size)
+    }
+}

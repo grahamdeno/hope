@@ -1,0 +1,128 @@
+import Foundation
+import SwiftData
+import HopeCore
+
+@Model
+final class ChatMessage {
+    var id: UUID = UUID()
+    var roleRaw: String = ChatRole.user.rawValue
+    var text: String = ""
+    var createdAt: Date = Date()
+    /// True for the setup interview, which is kept out of the main chat and the prompt.
+    var isSetup: Bool = false
+    /// A photo she sent: file name inside Application Support/Hope/Images.
+    var imageFileName: String?
+    /// The seed the photo was rendered with, for "Keep this look".
+    var imageSeed: Int?
+    /// The scene the photo shows; kept on the phone only, so the photo can be rendered again.
+    var imageScene: String?
+    /// Set when the photo could not be made.
+    var imageNote: String?
+
+    init(role: ChatRole, text: String, isSetup: Bool = false, createdAt: Date = Date()) {
+        self.roleRaw = role.rawValue
+        self.text = text
+        self.isSetup = isSetup
+        self.createdAt = createdAt
+    }
+
+    var role: ChatRole { ChatRole(rawValue: roleRaw) ?? .user }
+}
+
+@Model
+final class RememberedFact {
+    var id: UUID = UUID()
+    var text: String = ""
+    var createdAt: Date = Date()
+
+    init(text: String) {
+        self.text = text
+    }
+}
+
+/// One row: the running summary, the persona profile and memory bookkeeping.
+@Model
+final class Relationship {
+    var summary: String = ""
+    var summaryUpdatedAt: Date?
+    var summaryUpdatedAtTurn: Int = 0
+    var completedTurns: Int = 0
+    var profileData: Data = Data()
+    var setupAnswered: Int = 0
+    var setupComplete: Bool = false
+    /// The seed reused for every photo, so she keeps the same look.
+    var lookSeed: Int?
+
+    init() {}
+
+    var profile: PersonaProfile {
+        get { (try? JSONDecoder().decode(PersonaProfile.self, from: profileData)) ?? PersonaProfile() }
+        set { profileData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    static func current(in context: ModelContext) -> Relationship {
+        if let existing = try? context.fetch(FetchDescriptor<Relationship>()).first {
+            return existing
+        }
+        let fresh = Relationship()
+        context.insert(fresh)
+        try? context.save()
+        return fresh
+    }
+}
+
+enum Storage {
+    /// Application Support/Hope/Images. Photos stay inside the app; they never go to Photos.
+    static var imagesDirectory: URL {
+        let url = directory.appending(path: "Images", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(
+            at: url,
+            withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete]
+        )
+        protect(url)
+        return url
+    }
+
+    /// Application Support/Hope, protected with complete file protection and kept out of backups.
+    static var directory: URL {
+        let base = URL.applicationSupportDirectory.appending(path: "Hope", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(
+            at: base,
+            withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete]
+        )
+        protect(base)
+        return base
+    }
+
+    static func protect(_ url: URL) {
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var target = url
+        try? target.setResourceValues(values)
+    }
+
+    static func makeContainer() -> ModelContainer {
+        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self])
+        let storeURL = directory.appending(path: "Hope.store")
+        let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
+        do {
+            let container = try ModelContainer(for: schema, configurations: [config])
+            protectStoreFiles()
+            return container
+        } catch {
+            fatalError("Could not open the on-device store: \(error)")
+        }
+    }
+
+    /// The store and its -wal/-shm companions get complete protection too.
+    static func protectStoreFiles() {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        for item in items where item.lastPathComponent.hasPrefix("Hope.store") {
+            protect(item)
+        }
+    }
+}

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Checks Hope's on-device promise in CI.
+
+- Network APIs appear only in App/ModelStore.swift (the one-time model download), and web
+  URLs only point at huggingface.co, in the model catalog.
+- No notifications, analytics, tracking, web views or cloud SDKs.
+- The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
+- No model files, and testflight.yml runs only by hand.
+
+Run with --self-test to check the guard itself.
+"""
+import os
+import re
+import sys
+import tempfile
+
+NETWORK_ALLOWED = {"App/ModelStore.swift"}
+ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
+URL_ALLOWED = {"Packages/HopeCore/Sources/HopeCore/ModelChoice.swift"}
+
+NETWORK = re.compile(r"\b(URLSession|URLRequest|NWConnection|NWPathMonitor|CFNetwork|dataTask|uploadTask|WKWebView|SFSafariViewController)\b")
+WEB_URL = re.compile(r"https?://([A-Za-z0-9.-]+)")
+BANNED_IMPORTS = re.compile(
+    r"^\s*import\s+(UserNotifications|WebKit|SafariServices|CloudKit|FirebaseCore|Firebase\w*|Amplitude|Mixpanel|Sentry|AppTrackingTransparency|AdSupport|StoreKit)\b",
+    re.M,
+)
+BANNED_CALLS = re.compile(r"\b(UNUserNotificationCenter|registerForRemoteNotifications|CKContainer|NSUbiquitous)\b")
+
+
+def swift_files(root):
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("build", "DerivedData")]
+        for name in files:
+            if name.endswith(".swift"):
+                path = os.path.join(base, name)
+                yield os.path.relpath(path, root).replace(os.sep, "/"), path
+
+
+def check(root):
+    problems = []
+    for rel, path in swift_files(root):
+        if rel.startswith("Packages/HopeCore/Tests/"):
+            continue
+        text = open(path, encoding="utf-8").read()
+        if NETWORK.search(text) and rel not in NETWORK_ALLOWED:
+            problems.append(f"{rel}: network API outside the model download")
+        for host in WEB_URL.findall(text):
+            if rel not in URL_ALLOWED or host != "huggingface.co":
+                problems.append(f"{rel}: web URL to {host}")
+        if BANNED_IMPORTS.search(text):
+            problems.append(f"{rel}: banned import")
+        if BANNED_CALLS.search(text):
+            problems.append(f"{rel}: notifications or cloud API")
+
+    pbx = os.path.join(root, "Hope.xcodeproj", "project.pbxproj")
+    if os.path.exists(pbx):
+        text = open(pbx, encoding="utf-8").read()
+        remotes = re.findall(r'repositoryURL = "([^"]+)"', text)
+        if sorted(remotes) != sorted(ALLOWED_PACKAGES):
+            problems.append(f"project.pbxproj: remote packages must be {ALLOWED_PACKAGES}, found {remotes}")
+        pinned = re.findall(r"kind = revision;\s*revision = [0-9a-f]{40};", text)
+        if len(pinned) != len(remotes) or re.search(r"kind = (upToNext|exact|branch|range)", text):
+            problems.append("project.pbxproj: every remote package must be pinned to a commit")
+    else:
+        problems.append("Hope.xcodeproj/project.pbxproj is missing")
+
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            rel = os.path.relpath(os.path.join(base, name), root).replace(os.sep, "/")
+            if name.lower().endswith((".gguf", ".safetensors", ".bin", ".mlmodelc", ".mlpackage")):
+                problems.append(f"{rel}: model files are never committed")
+            if name.lower().endswith((".png", ".jpg", ".jpeg", ".heic", ".webp", ".gif")) and not rel.startswith("App/Assets.xcassets/AppIcon.appiconset/"):
+                problems.append(f"{rel}: no images in the repo besides the app icon")
+
+    tf = os.path.join(root, ".github", "workflows", "testflight.yml")
+    if os.path.exists(tf):
+        text = open(tf, encoding="utf-8").read()
+        on_block = re.search(r"^on:\s*\n((?:[ \t]+.*\n)+)", text, re.M)
+        triggers = re.findall(r"^  (\w+):", on_block.group(1), re.M) if on_block else []
+        if triggers != ["workflow_dispatch"]:
+            problems.append(f"testflight.yml: must be workflow_dispatch only, found {triggers}")
+    return problems
+
+
+def self_test():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, "App"))
+        os.makedirs(os.path.join(tmp, "Hope.xcodeproj"))
+        os.makedirs(os.path.join(tmp, ".github", "workflows"))
+        open(os.path.join(tmp, "Hope.xcodeproj", "project.pbxproj"), "w").write(
+            "".join(
+                f'repositoryURL = "{u}";\n requirement = {{ kind = revision;\n revision = ' + "a" * 40 + "; };\n"
+                for u in ALLOWED_PACKAGES
+            )
+        )
+        open(os.path.join(tmp, ".github", "workflows", "testflight.yml"), "w").write("on:\n  workflow_dispatch:\n")
+        open(os.path.join(tmp, "App", "Good.swift"), "w").write("import SwiftUI\n")
+        assert check(tmp) == [], check(tmp)
+        open(os.path.join(tmp, "App", "Bad.swift"), "w").write(
+            'import UserNotifications\nlet s = URLSession.shared\nlet u = "https://example.com"\n'
+        )
+        problems = check(tmp)
+        assert any("network API" in p for p in problems), problems
+        assert any("web URL" in p for p in problems), problems
+        assert any("banned import" in p for p in problems), problems
+        open(os.path.join(tmp, ".github", "workflows", "testflight.yml"), "w").write(
+            "on:\n  workflow_dispatch:\n  push:\n"
+        )
+        assert any("testflight.yml" in p for p in check(tmp))
+    print("Guard self-test passed.")
+
+
+if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        self_test()
+        sys.exit(0)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    found = check(root)
+    for p in found:
+        print("FAIL", p)
+    if found:
+        sys.exit(1)
+    print("On-device promise holds.")
