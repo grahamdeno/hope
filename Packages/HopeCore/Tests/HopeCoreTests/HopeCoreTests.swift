@@ -239,7 +239,7 @@ final class LookReferenceTests: XCTestCase {
         }
         XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix))
         XCTAssertTrue(prompt.contains(ImagePrompt.referenceStyle))
-        XCTAssertTrue(negative.contains("harsh lighting"))
+        XCTAssertTrue(negative.contains("bad anatomy"))
         XCTAssertTrue(negative.contains("teen"))
     }
 }
