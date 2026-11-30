@@ -2,6 +2,34 @@ import Foundation
 import SwiftData
 import HopeCore
 
+/// A comic made in the Studio. Pages and cast are kept as JSON; pictures live in Application Support/Hope/Images.
+@Model
+final class Comic {
+    var id: UUID = UUID()
+    var createdAt: Date = Date()
+    var title: String = ""
+    var premise: String = ""
+    var castData: Data = Data()
+    var pagesData: Data = Data()
+
+    init(title: String, premise: String) {
+        self.title = title
+        self.premise = premise
+    }
+
+    var others: [Comics.Character] {
+        get { (try? JSONDecoder().decode([Comics.Character].self, from: castData)) ?? [] }
+        set { castData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    var pages: [Comics.Page] {
+        get { (try? JSONDecoder().decode([Comics.Page].self, from: pagesData)) ?? [] }
+        set { pagesData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    var fileNames: [String] { pages.flatMap { $0.panels.compactMap(\.fileName) } }
+}
+
 /// A captioned photo made in the Studio. Never part of the chat.
 @Model
 final class CaptionedPhoto {
@@ -164,7 +192,7 @@ enum Storage {
     }
 
     static func makeContainer() -> ModelContainer {
-        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self])
+        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self])
         let storeURL = directory.appending(path: "Hope.store")
         let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
         do {

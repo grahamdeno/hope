@@ -557,5 +557,56 @@ final class PhotoIntentMoreTests: XCTestCase {
         for reply in ["I love that photo you sent", "Tell me about your day", "*smiles*"] {
             XCTAssertFalse(PhotoIntent.describesPhoto(reply), reply)
         }
+final class ComicsTests: XCTestCase {
+    func testLayoutsHaveTheirPanelCountsAndStayOnThePage() {
+        for layout in Comics.Layout.allCases {
+            let frames = layout.frames()
+            XCTAssertEqual(frames.count, layout.panelCount, layout.rawValue)
+            XCTAssertEqual(layout.rows.reduce(0, +), layout.panelCount)
+            for f in frames {
+                XCTAssertGreaterThan(f.width, 0)
+                XCTAssertGreaterThanOrEqual(f.x, 0)
+                XCTAssertLessThanOrEqual(f.x + f.width, 1.0001)
+                XCTAssertLessThanOrEqual(f.y + f.height, 1.0001)
+            }
+        }
+        XCTAssertEqual(Comics.Layout.splash.frames().first!.width, 0.96, accuracy: 0.0001)
+    }
+
+    func testScriptParsing() {
+        let text = """
+        Here you go:
+        PANEL 1 | FRAMING: full-body | SCENE: SCENE_A | SPEAKER: NAME_A | DIALOGUE: LINE_A | CAPTION: none
+        **PANEL 2** | FRAMING: close-up | SCENE: SCENE_B | SPEAKER: none | DIALOGUE: none | CAPTION: CAPTION_B
+        """
+        let panels = Comics.parseScript(text)
+        XCTAssertEqual(panels.count, 2)
+        XCTAssertEqual(panels[0].framing, .fullBody)
+        XCTAssertEqual(panels[0].scene, "SCENE_A")
+        XCTAssertEqual(panels[0].dialogue, "LINE_A")
+        XCTAssertEqual(panels[0].caption, "")
+        XCTAssertEqual(panels[1].framing, .closeUp)
+        XCTAssertEqual(panels[1].speaker, "")
+        XCTAssertEqual(panels[1].caption, "CAPTION_B")
+    }
+
+    func testPageAlwaysHasLayoutPanelCount() {
+        var page = Comics.Page(layout: .four)
+        XCTAssertEqual(page.panels.count, 4)
+        page.layout = .two
+        page.fitPanels()
+        XCTAssertEqual(page.panels.count, 2)
+    }
+
+    func testMinorsRefusedAnywhereInAPanel() {
+        XCTAssertTrue(Comics.mentionsMinor(Comics.Panel(scene: "SCENE_A", dialogue: "a teenager")))
+        XCTAssertFalse(Comics.mentionsMinor(Comics.Panel(scene: "SCENE_A", dialogue: "LINE_A, babe")))
+    }
+
+    func testPanelSceneDescribesOthersAsAdults() {
+        let other = Comics.Character(name: "NAME_B", look: "LOOK_B")
+        let scene = Comics.panelScene(Comics.Panel(scene: "NAME_B at a bar"), others: [other])
+        XCTAssertTrue(scene.contains("an adult (LOOK_B)"))
+        XCTAssertFalse(scene.contains("NAME_B"))
     }
 }
