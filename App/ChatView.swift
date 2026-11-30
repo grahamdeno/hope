@@ -145,13 +145,17 @@ struct ChatView: View {
                                 // Inline at the end of the list, never over it: his last message
                                 // stays visible just above.
                                 VStack(alignment: .leading, spacing: 6) {
-                                    HStack(spacing: 8) {
-                                        ProgressView()
-                                        Text(status).font(.footnote).foregroundStyle(.secondary)
+                                    // Her side, like a texting app: a gray bubble with three pulsing dots.
+                                    TypingBubble()
+                                        .accessibilityLabel(status)
+                                    // Photo states say what's happening, small, under the bubble.
+                                    if chat.isPickingPhoto || chat.isRendering || chat.isLooking || chat.isLoadingModel {
+                                        Text(status).font(.caption).foregroundStyle(.secondary)
+                                            .frame(maxWidth: 260, alignment: .leading)
                                     }
                                     if chat.isRendering, let info = chat.renderInfo, !info.loading {
                                         // Real step progress of the photo.
-                                        ProgressView(value: info.fraction).frame(maxWidth: 240)
+                                        ProgressView(value: info.fraction).frame(maxWidth: 200).tint(.secondary)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,5 +306,28 @@ struct ChatView: View {
 
     private var canRegenerate: Bool {
         !chat.isBusy && messages.last?.role == .assistant
+    }
+}
+
+/// Three dots pulsing in turn inside a gray bubble, on her side of the chat.
+struct TypingBubble: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { index in
+                    let phase = (t * 2.4 - Double(index) * 0.35).truncatingRemainder(dividingBy: 2.4)
+                    let pulse = max(0, sin(min(phase, .pi)))
+                    Circle()
+                        .fill(Color.white.opacity(0.35 + 0.5 * pulse))
+                        .frame(width: 8, height: 8)
+                        .scaleEffect(0.8 + 0.25 * pulse)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Color(white: 0.17), in: .rect(cornerRadius: 18))
+        }
+        .accessibilityElement(children: .ignore)
     }
 }
