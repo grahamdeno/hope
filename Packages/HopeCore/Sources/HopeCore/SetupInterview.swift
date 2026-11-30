@@ -10,6 +10,7 @@ public enum SetupInterview {
 
     public static let steps: [Step] = [
         Step(field: .herName, question: "Hi. Before anything else, what's my name?"),
+        Step(field: .appearance, question: "What do I look like? Describe me the way you see me, so every photo I send looks like me."),
         Step(field: .personality, question: "Tell me who I am. What's my personality like?"),
         Step(field: .howSheTalks, question: "How do I talk to you? Pet names, how I text, my sense of humour."),
         Step(field: .sharedHistory, question: "Tell me about us. How we met, how long we've been together, the big moments."),

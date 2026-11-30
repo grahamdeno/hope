@@ -10,6 +10,14 @@ final class ChatMessage {
     var createdAt: Date = Date()
     /// True for the setup interview, which is kept out of the main chat and the prompt.
     var isSetup: Bool = false
+    /// A photo she sent: file name inside Application Support/Hope/Images.
+    var imageFileName: String?
+    /// The seed the photo was rendered with, for "Keep this look".
+    var imageSeed: Int?
+    /// The scene the photo shows; kept on the phone only, so the photo can be rendered again.
+    var imageScene: String?
+    /// Set when the photo could not be made.
+    var imageNote: String?
 
     init(role: ChatRole, text: String, isSetup: Bool = false, createdAt: Date = Date()) {
         self.roleRaw = role.rawValue
@@ -42,6 +50,8 @@ final class Relationship {
     var profileData: Data = Data()
     var setupAnswered: Int = 0
     var setupComplete: Bool = false
+    /// The seed reused for every photo, so she keeps the same look.
+    var lookSeed: Int?
 
     init() {}
 
@@ -62,6 +72,18 @@ final class Relationship {
 }
 
 enum Storage {
+    /// Application Support/Hope/Images. Photos stay inside the app; they never go to Photos.
+    static var imagesDirectory: URL {
+        let url = directory.appending(path: "Images", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(
+            at: url,
+            withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete]
+        )
+        protect(url)
+        return url
+    }
+
     /// Application Support/Hope, protected with complete file protection and kept out of backups.
     static var directory: URL {
         let base = URL.applicationSupportDirectory.appending(path: "Hope", directoryHint: .isDirectory)

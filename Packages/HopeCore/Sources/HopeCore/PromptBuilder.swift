@@ -28,8 +28,11 @@ public struct PromptBuilder: Sendable {
     public var contextTokens: Int
     /// Tokens kept free for her reply.
     public var replyReserve: Int
+    /// Adds the instruction for sending photos.
+    public var photosEnabled: Bool
 
-    public init(userName: String = "Graham", contextTokens: Int, replyReserve: Int = 768) {
+    public init(userName: String = "Graham", contextTokens: Int, replyReserve: Int = 768, photosEnabled: Bool = false) {
+        self.photosEnabled = photosEnabled
         self.userName = userName
         self.contextTokens = contextTokens
         self.replyReserve = replyReserve
@@ -55,6 +58,7 @@ public struct PromptBuilder: Sendable {
         for rule in Self.fixedRules { lines.append("- \(rule)") }
 
         let sections: [(String, String)] = [
+            ("How you look", profile.appearance),
             ("Your personality", profile.personality),
             ("How you talk", profile.howSheTalks),
             ("Your shared history", profile.sharedHistory),
@@ -67,6 +71,10 @@ public struct PromptBuilder: Sendable {
             lines.append("")
             lines.append("\(title):")
             lines.append(body.trimmed)
+        }
+        if photosEnabled {
+            lines.append("")
+            lines.append(ImagePrompt.markerInstruction)
         }
         return lines.joined(separator: "\n")
     }

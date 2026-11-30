@@ -47,9 +47,17 @@ struct Composer: View {
     let isGenerating: Bool
     let onSend: () -> Void
     let onStop: () -> Void
+    var onPhoto: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            if let onPhoto, !isGenerating {
+                Button(action: onPhoto) {
+                    Image(systemName: "camera.fill").font(.system(size: 20))
+                }
+                .padding(.bottom, 6)
+                .accessibilityLabel("Ask her for a photo")
+            }
             TextField("Message", text: $text, axis: .vertical)
                 .lineLimit(1...6)
                 .focused(focused)

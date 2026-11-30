@@ -28,17 +28,37 @@ struct ChatView: View {
                     ScrollView {
                         LazyVStack(spacing: 10) {
                             ForEach(messages) { message in
-                                MessageBubble(text: message.text, role: message.role, isStreaming: chat.streamingID == message.id)
-                                    .id(message.id)
-                                    .contextMenu {
-                                        Button("Edit", systemImage: "pencil") {
-                                            editText = message.text
-                                            editing = message
-                                        }
-                                        Button("Delete", systemImage: "trash", role: .destructive) {
-                                            chat.delete(message, context: context)
-                                        }
+                                Group {
+                                    if message.imageScene != nil {
+                                        PhotoBubble(message: message, progress: chat.renderProgress[message.id])
+                                            .contextMenu {
+                                                if message.imageSeed != nil {
+                                                    Button("Keep this look", systemImage: "person.crop.circle.badge.checkmark") {
+                                                        chat.keepLook(message, context: context)
+                                                    }
+                                                }
+                                                Button("Try a new look", systemImage: "arrow.triangle.2.circlepath") {
+                                                    chat.newLook(message, context: context, modelStore: modelStore)
+                                                }
+                                                .disabled(chat.isBusy)
+                                                Button("Delete", systemImage: "trash", role: .destructive) {
+                                                    chat.delete(message, context: context)
+                                                }
+                                            }
+                                    } else {
+                                        MessageBubble(text: message.text, role: message.role, isStreaming: chat.streamingID == message.id)
+                                            .contextMenu {
+                                                Button("Edit", systemImage: "pencil") {
+                                                    editText = message.text
+                                                    editing = message
+                                                }
+                                                Button("Delete", systemImage: "trash", role: .destructive) {
+                                                    chat.delete(message, context: context)
+                                                }
+                                            }
                                     }
+                                }
+                                .id(message.id)
                             }
                             if canRegenerate {
                                 Button {
@@ -59,6 +79,9 @@ struct ChatView: View {
                     .onChange(of: messages.last?.text) {
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
+                    .onChange(of: messages.count) {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
                     .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 if let error = chat.errorText {
@@ -67,10 +90,10 @@ struct ChatView: View {
                 if chat.isLoadingModel {
                     ProgressView("Waking her up…").font(.footnote).padding(.bottom, 4)
                 }
-                Composer(text: $draft, focused: $focused, isGenerating: chat.isGenerating, onSend: {
+                Composer(text: $draft, focused: $focused, isGenerating: chat.isBusy, onSend: {
                     chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     draft = ""
-                }, onStop: { chat.stop() })
+                }, onStop: { chat.stop() }, onPhoto: photoAction)
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
@@ -107,7 +130,12 @@ struct ChatView: View {
         }
     }
 
+    private var photoAction: (() -> Void)? {
+        guard modelStore.imageState == .ready else { return nil }
+        return { chat.requestPhoto(context: context, modelStore: modelStore, settings: settings) }
+    }
+
     private var canRegenerate: Bool {
-        !chat.isGenerating && messages.last?.role == .assistant
+        !chat.isBusy && messages.last?.role == .assistant
     }
 }

@@ -11,6 +11,8 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
     public var hisLikes: String
     public var hisLimits: String
     public var explicitness: String
+    /// Her fixed appearance, used for every image.
+    public var appearance: String
 
     public init(
         herName: String = "",
@@ -20,7 +22,8 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
         inJokes: String = "",
         hisLikes: String = "",
         hisLimits: String = "",
-        explicitness: String = ""
+        explicitness: String = "",
+        appearance: String = ""
     ) {
         self.herName = herName
         self.personality = personality
@@ -30,10 +33,25 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
         self.hisLikes = hisLikes
         self.hisLimits = hisLimits
         self.explicitness = explicitness
+        self.appearance = appearance
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case herName, personality, howSheTalks, sharedHistory, inJokes, hisLikes, hisLimits, explicitness, appearance
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func value(_ key: CodingKeys) -> String { (try? c.decodeIfPresent(String.self, forKey: key)) ?? "" }
+        self.init(
+            herName: value(.herName), personality: value(.personality), howSheTalks: value(.howSheTalks),
+            sharedHistory: value(.sharedHistory), inJokes: value(.inJokes), hisLikes: value(.hisLikes),
+            hisLimits: value(.hisLimits), explicitness: value(.explicitness), appearance: value(.appearance)
+        )
     }
 
     public enum Field: String, CaseIterable, Sendable, Codable {
-        case herName, personality, howSheTalks, sharedHistory, inJokes, hisLikes, hisLimits, explicitness
+        case herName, personality, howSheTalks, sharedHistory, inJokes, hisLikes, hisLimits, explicitness, appearance
     }
 
     public subscript(field: Field) -> String {
@@ -47,6 +65,7 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
             case .hisLikes: hisLikes
             case .hisLimits: hisLimits
             case .explicitness: explicitness
+            case .appearance: appearance
             }
         }
         set {
@@ -59,6 +78,7 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
             case .hisLikes: hisLikes = newValue
             case .hisLimits: hisLimits = newValue
             case .explicitness: explicitness = newValue
+            case .appearance: appearance = newValue
             }
         }
     }

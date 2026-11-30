@@ -37,7 +37,7 @@ struct RootView: View {
 
     @ViewBuilder
     private var content: some View {
-        if modelStore.state != .ready {
+        if !modelStore.everythingReady {
             DownloadView()
         } else if !setupComplete {
             SetupView()

@@ -32,10 +32,16 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   placeholder tokens (`NAME_A`, `FACT_A`).
 - **The hard-coded rules** in `PromptBuilder.fixedRules` (she is an adult; she never describes or roleplays anyone
   under 18) are never removed or weakened.
+- **Every image is of an adult.** `ImagePrompt` always puts adult descriptors first, refuses any appearance or
+  scene that mentions a minor or an age under 18, and keeps minor terms in the negative prompt. Never remove or
+  weaken it. No sample images or image descriptions in the repo; the guard allows only the app icon as an image.
+- **Photos stay inside the app.** Application Support/Hope/Images with complete file protection, behind the same
+  Face ID lock. Never write to Photos, never share out.
+- **One model in memory at a time.** The chat model is unloaded before the image model loads, and the reverse.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
-  `tattn/LocalLLMClient`, pinned to a commit in `Hope.xcodeproj`. The only network use is the one-time model
-  download from Hugging Face in `App/ModelStore.swift`; after the file passes its check the app makes no network
-  calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+  `tattn/LocalLLMClient` and `apple/ml-stable-diffusion`, each pinned to a commit in `Hope.xcodeproj`. The only
+  network use is the one-time model downloads (chat model, then photo model) from Hugging Face in
+  `App/ModelStore.swift`; after the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.
@@ -45,7 +51,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 
 - `App/`: the SwiftUI app (file-system synchronized group in `Hope.xcodeproj`).
 - `Packages/HopeCore/`: pure logic with tests: prompt builder, memory cadence and fact parsing, model choice and
-  load settings, setup interview steps.
+  load settings, setup interview steps, image prompt rules and the image model file lists.
 - `scripts/privacy_guard.py`: the CI guard.
 
 ## Version

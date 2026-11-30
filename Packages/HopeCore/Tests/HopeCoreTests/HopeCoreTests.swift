@@ -94,3 +94,43 @@ final class SetupInterviewTests: XCTestCase {
         XCTAssertNil(SetupInterview.nextStep(after: SetupInterview.steps.count))
     }
 }
+
+final class ImagePromptTests: XCTestCase {
+    func testAdultPrefixAlwaysFirst() {
+        guard case .ok(let prompt, let negative) = ImagePrompt.build(appearance: "LOOK_A", scene: "SCENE_A") else {
+            return XCTFail("refused")
+        }
+        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix))
+        XCTAssertTrue(prompt.contains("LOOK_A"))
+        XCTAssertTrue(prompt.contains("SCENE_A"))
+        XCTAssertTrue(negative.contains("child"))
+        XCTAssertTrue(negative.contains("teen"))
+    }
+
+    func testRefusesMinorTermsAndAges() {
+        for text in ["a teen at the beach", "TEENAGER", "she is 16 years old", "a 15-year-old", "aged 12", "17yo", "schoolgirl outfit"] {
+            XCTAssertEqual(ImagePrompt.build(appearance: "", scene: text), .refused, text)
+            XCTAssertEqual(ImagePrompt.build(appearance: text, scene: "SCENE_A"), .refused, text)
+        }
+    }
+
+    func testAllowsAdultAges() {
+        for text in ["she is 34 years old", "aged 29", "a 41-year-old"] {
+            XCTAssertNotEqual(ImagePrompt.build(appearance: text, scene: "SCENE_A"), .refused, text)
+        }
+    }
+
+    func testExtractsPhotoMarker() {
+        let (text, photo) = ImagePrompt.extractMarker("TEXT_A\n[photo: SCENE_A]")
+        XCTAssertEqual(text, "TEXT_A")
+        XCTAssertEqual(photo, "SCENE_A")
+        XCTAssertNil(ImagePrompt.extractMarker("TEXT_A").photo)
+    }
+
+    func testImageCatalogSizes() {
+        XCTAssertLessThan(ImageModelCatalog.sd15.sizeBytes, 1_100_000_000)
+        XCTAssertTrue(ImageModelCatalog.sd15.files.contains { $0.path.hasPrefix("Unet.mlmodelc/") })
+        XCTAssertTrue(ImageModelCatalog.sdxl.files.contains { $0.path.hasPrefix("UnetChunk1.mlmodelc/") })
+        XCTAssertFalse(ImageModelCatalog.canUseSDXL(physicalMemory: 5_900_000_000))
+    }
+}

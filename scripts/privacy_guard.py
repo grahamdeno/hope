@@ -4,7 +4,7 @@
 - Network APIs appear only in App/ModelStore.swift (the one-time model download), and web
   URLs only point at huggingface.co, in the model catalog.
 - No notifications, analytics, tracking, web views or cloud SDKs.
-- The only remote package is tattn/LocalLLMClient, pinned to a commit.
+- The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
 - No model files, and testflight.yml runs only by hand.
 
 Run with --self-test to check the guard itself.
@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 NETWORK_ALLOWED = {"App/ModelStore.swift"}
+ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
 URL_ALLOWED = {"Packages/HopeCore/Sources/HopeCore/ModelChoice.swift"}
 
 NETWORK = re.compile(r"\b(URLSession|URLRequest|NWConnection|NWPathMonitor|CFNetwork|dataTask|uploadTask|WKWebView|SFSafariViewController)\b")
@@ -55,18 +56,22 @@ def check(root):
     if os.path.exists(pbx):
         text = open(pbx, encoding="utf-8").read()
         remotes = re.findall(r'repositoryURL = "([^"]+)"', text)
-        if remotes != ["https://github.com/tattn/LocalLLMClient"]:
-            problems.append(f"project.pbxproj: remote packages must be LocalLLMClient only, found {remotes}")
-        if not re.search(r"kind = revision;\s*revision = [0-9a-f]{40};", text):
-            problems.append("project.pbxproj: LocalLLMClient must be pinned to a commit")
+        if sorted(remotes) != sorted(ALLOWED_PACKAGES):
+            problems.append(f"project.pbxproj: remote packages must be {ALLOWED_PACKAGES}, found {remotes}")
+        pinned = re.findall(r"kind = revision;\s*revision = [0-9a-f]{40};", text)
+        if len(pinned) != len(remotes) or re.search(r"kind = (upToNext|exact|branch|range)", text):
+            problems.append("project.pbxproj: every remote package must be pinned to a commit")
     else:
         problems.append("Hope.xcodeproj/project.pbxproj is missing")
 
     for base, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for name in files:
-            if name.lower().endswith((".gguf", ".safetensors", ".bin")):
-                problems.append(f"{os.path.relpath(os.path.join(base, name), root)}: model files are never committed")
+            rel = os.path.relpath(os.path.join(base, name), root).replace(os.sep, "/")
+            if name.lower().endswith((".gguf", ".safetensors", ".bin", ".mlmodelc", ".mlpackage")):
+                problems.append(f"{rel}: model files are never committed")
+            if name.lower().endswith((".png", ".jpg", ".jpeg", ".heic", ".webp", ".gif")) and not rel.startswith("App/Assets.xcassets/AppIcon.appiconset/"):
+                problems.append(f"{rel}: no images in the repo besides the app icon")
 
     tf = os.path.join(root, ".github", "workflows", "testflight.yml")
     if os.path.exists(tf):
@@ -84,8 +89,10 @@ def self_test():
         os.makedirs(os.path.join(tmp, "Hope.xcodeproj"))
         os.makedirs(os.path.join(tmp, ".github", "workflows"))
         open(os.path.join(tmp, "Hope.xcodeproj", "project.pbxproj"), "w").write(
-            'repositoryURL = "https://github.com/tattn/LocalLLMClient";\n requirement = { kind = revision;\n revision = '
-            + "a" * 40 + "; };"
+            "".join(
+                f'repositoryURL = "{u}";\n requirement = {{ kind = revision;\n revision = ' + "a" * 40 + "; };\n"
+                for u in ALLOWED_PACKAGES
+            )
         )
         open(os.path.join(tmp, ".github", "workflows", "testflight.yml"), "w").write("on:\n  workflow_dispatch:\n")
         open(os.path.join(tmp, "App", "Good.swift"), "w").write("import SwiftUI\n")

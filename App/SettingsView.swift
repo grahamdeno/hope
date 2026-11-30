@@ -46,6 +46,7 @@ struct PersonaEditor: View {
 
     private let labels: [(PersonaProfile.Field, String)] = [
         (.herName, "Her name"),
+        (.appearance, "Her look (used for every photo)"),
         (.personality, "Her personality"),
         (.howSheTalks, "How she talks"),
         (.sharedHistory, "Your shared history"),
@@ -63,6 +64,14 @@ struct PersonaEditor: View {
                         .lineLimit(1...10)
                 }
             }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Button("Reset her photo look") {
+                Relationship.current(in: context).lookSeed = nil
+                try? context.save()
+            }
+            .font(.footnote)
+            .padding(.bottom, 8)
         }
         .navigationTitle("Persona")
         .onAppear {
@@ -160,7 +169,7 @@ struct ModelSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Status") {
+            Section("Chat model") {
                 LabeledContent("State", value: stateText)
                 if let installed = modelStore.installed {
                     LabeledContent("Model", value: installed.displayName)
@@ -168,6 +177,25 @@ struct ModelSettingsView: View {
                     LabeledContent("Checked", value: installed.checkedAt.formatted(date: .abbreviated, time: .shortened))
                 }
                 LabeledContent("This phone gets", value: modelStore.recommended.displayName)
+            }
+            Section {
+                LabeledContent("State", value: text(for: modelStore.imageState))
+                LabeledContent("Model", value: modelStore.imageSpec.displayName)
+                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.imageSpec.sizeBytes, countStyle: .file))
+                if modelStore.canUseSDXL {
+                    Picker("Photo model", selection: imageKind) {
+                        Text("Standard (SD 1.5)").tag(ImageModelSpec.Kind.sd15)
+                        Text("SDXL (larger, slower)").tag(ImageModelSpec.Kind.sdxl)
+                    }
+                    .disabled(isImageBusy)
+                }
+                if case .failed = modelStore.imageState {
+                    Button("Try the photo download again") { modelStore.retryImage() }
+                }
+            } header: {
+                Text("Photos")
+            } footer: {
+                Text("Switching downloads the other photo model once, then removes the old one. Photos are rendered on this phone and stay inside Hope.")
             }
             Section {
                 Button("Replace model", role: .destructive) { confirmReplace = true }
@@ -192,6 +220,32 @@ struct ModelSettingsView: View {
                     await modelStore.importFromFiles(url)
                 }
             }
+        }
+    }
+
+    private var imageKind: Binding<ImageModelSpec.Kind> {
+        Binding(get: { modelStore.imageKind }, set: { kind in
+            Task {
+                await ImageEngine.shared.unload()
+                modelStore.useImageModel(kind)
+            }
+        })
+    }
+
+    private var isImageBusy: Bool {
+        switch modelStore.imageState {
+        case .downloading, .checking: true
+        default: false
+        }
+    }
+
+    private func text(for state: ModelStore.State) -> String {
+        switch state {
+        case .ready: "Ready"
+        case .missing: "Not installed"
+        case .downloading(let f): "Downloading \(Int(f * 100))%"
+        case .checking: "Checking"
+        case .failed(let m): m
         }
     }
 
