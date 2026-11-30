@@ -4,9 +4,39 @@ import Foundation
 /// because Stable Diffusion can't draw letters.
 public enum CaptionOverlay {
     public enum Position: String, Codable, Sendable, CaseIterable {
-        case top, bottom
+        case top, middle, bottom
 
-        public var label: String { self == .top ? "Top" : "Bottom" }
+        public var label: String {
+            switch self {
+            case .top: "Top"
+            case .middle: "Middle"
+            case .bottom: "Bottom"
+            }
+        }
+    }
+
+    /// How the words look: bold white with a black outline, white on a dark subtitle bar, or
+    /// lighter white text with a soft shadow.
+    public enum Style: String, Codable, Sendable, CaseIterable {
+        case outline, bar, soft
+
+        public var label: String {
+            switch self {
+            case .outline: "Outline"
+            case .bar: "Bar"
+            case .soft: "Soft"
+            }
+        }
+    }
+
+    /// For her to write a caption on one of his own photos, from what the vision model saw in it.
+    public static func writeOnPhotoInstruction(seen: String, hint: String) -> String {
+        let extra = hint.trimmingCharacters(in: .whitespacesAndNewlines)
+        return """
+        He's putting a caption on one of his photos. What's in it: \(seen)\(extra.isEmpty ? "" : ". What he wants: \(extra)"). \
+        Write only the caption text that goes on the photo, in your voice: under 10 words, punchy, playful \
+        or warm. No quotes, no hashtags, no description of the photo.
+        """
     }
 
     /// Longest caption kept.

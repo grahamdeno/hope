@@ -1161,3 +1161,50 @@ extension ChatController {
         }.cgImage
     }
 }
+
+// MARK: Studio: his own photos
+
+extension ChatController {
+    /// One of his photos for the captions library, inside the app only: at most 2048 px, re-encoded
+    /// (no location or other metadata), complete file protection. Never saved to Photos.
+    nonisolated static func importStudioPhoto(_ data: Data) throws -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 2048,
+              ] as CFDictionary),
+              let normalized = VisionImage.normalize(scaled, maxSide: 2048),
+              let jpeg = UIImage(cgImage: normalized).jpegData(compressionQuality: 0.92)
+        else { throw VisionEngine.VisionError.unreadablePhoto }
+        let name = "studio-import-\(UUID().uuidString).jpg"
+        let url = Storage.imagesDirectory.appending(path: name)
+        try jpeg.write(to: url, options: [.atomic, .completeFileProtection])
+        Storage.protect(url)
+        return name
+    }
+
+    /// The vision model reads one of his photos (with the adult check), for her caption. Uses the
+    /// chat's busy state, and the chat and image models leave memory first.
+    func studioSee(_ fileName: String, modelStore: ModelStore) async throws -> String {
+        guard let urls = modelStore.visionURLs else {
+            throw StudioBusy(message: "Download \"Seeing your photos\" in Settings > Model so she can see it.")
+        }
+        guard !isBusy else { throw StudioBusy() }
+        isGenerating = true
+        isLooking = true
+        defer {
+            isLooking = false
+            isGenerating = false
+        }
+        await upkeepTask?.value
+        await engine.unload()
+        await images.unload()
+        let text = try await vision.describe(photo: Storage.imagesDirectory.appending(path: fileName),
+                                             model: urls.model, projector: urls.projector)
+        switch VisionPrompt.check(text) {
+        case .ok(let seen): return seen
+        case .refused: throw PictureError.refused
+        }
+    }
+}

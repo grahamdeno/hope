@@ -67,6 +67,12 @@ A private iPhone app for one person. It is never released and is installed only 
   0.55-0.70), so the room stays and she's added in. This works on SD 1.5 and WAI-Illustrious; Apple's SDXL has no
   VAE encoder, so there it uses only the room's name. Room photos must show nobody: he confirms that when adding
   them, and when the vision model is on the phone it removes any photo with a person in it.
+- Captioned photos also take his own photos: from Photos (multi-select), Files, or Paste (for example an image
+  copied in Safari, without going through Photos). They're re-encoded without metadata and kept in Application
+  Support/Hope/Images with complete file protection. "Let her write it" has the on-device vision model read the
+  photo (with the adult check; a photo that may show someone under 18 is deleted), then the chat model writes the
+  caption. Text, placement (top, middle, bottom) and style (outline, bar, soft) can be edited, and the photo is
+  re-drawn without changing the original.
 - Studio: Comics. A title, a premise, a cast (her plus anyone else, all adults) and page layouts (splash, or 2 to 6
   panel grids). She drafts the script page by page (framing, scene, speaker, dialogue, caption per panel), all editable.
   Each panel is drawn with her look references and seed, and can be regenerated; dialogue and narration are drawn on
