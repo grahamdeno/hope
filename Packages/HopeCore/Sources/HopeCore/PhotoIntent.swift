@@ -14,8 +14,11 @@ public enum PhotoIntent {
         let lower = " " + text.lowercased().replacingOccurrences(of: "’", with: "'") + " "
         func has(_ pattern: String) -> Bool { lower.range(of: pattern, options: .regularExpression) != nil }
 
-        // "don't send a pic", "no more photos", "stop sending selfies"
-        if has("\\b(don't|dont|do not|no|stop|never|without)\\b[^.?!]{0,24}\\b(\(photoNouns)|send|sending)\\b") {
+        // "don't send a pic", "no more photos", "stop sending selfies", "I don't want a photo".
+        // The negation has to govern the photo words directly: at most two words in between, no
+        // comma and no "and", so "don't be shy, send me a pic" and "stop teasing and send a photo"
+        // are still requests.
+        if has("\\b(don't|dont|do not|no|stop|never|quit)\\s+((?!and\\b|then\\b|just\\b|but\\b)[a-z']+\\s+){0,2}(\(photoNouns)|send|sending|show|showing|take|taking)\\b") {
             return false
         }
         let noun = has("\\b(\(photoNouns))\\b")
@@ -24,6 +27,13 @@ public enum PhotoIntent {
             return true
         }
         if noun && lower.trimmingCharacters(in: .whitespaces).hasSuffix("?") && lower.split(separator: " ").count <= 6 {
+            return true
+        }
+        // A bare "selfie", "pic of you", "a photo for me": short and about a photo, not a compliment
+        // on one she already sent ("nice pic", "love that photo").
+        let words = lower.split { !$0.isLetter && $0 != "'" }
+        if noun && words.count <= 4
+            && !has("\\b(nice|great|cute|love|loved|lovely|beautiful|gorgeous|hot|amazing|wow|that|this|those|these|the|your|my|old|saw)\\b") {
             return true
         }
         // "send me one", "send another", "send something"

@@ -38,6 +38,9 @@ final class ChatController {
 
     private var generationTask: Task<Void, Never>?
     private var upkeepTask: Task<Void, Never>?
+    /// Whether her last chat prompt had the photo rules, so the memory and photo prompts built after
+    /// it start with exactly the same text and the engine reuses what it already read.
+    private var photosInPrompt = false
     private let engine = LLMEngine.shared
     private let userName = "Graham"
 
@@ -54,6 +57,7 @@ final class ChatController {
         await images.unload()
         do {
             let tokens = try await engine.prepare(modelURL: url, sizeBytes: installed.sizeBytes, temperature: Float(settings.temperature))
+            UserDefaults.standard.set(tokens, forKey: "loadedContextTokens")
             errorText = nil
             return tokens
         } catch {
@@ -251,6 +255,7 @@ final class ChatController {
         let history = Self.chatMessages(in: context)
         let turns = Self.promptTurns(history)
         let photos = modelStore.imageState == .ready
+        self.photosInPrompt = photos
         // He asked for a photo in plain text: nudge her reply to include one, and make sure one is sent.
         let lastFromHim = history.last { $0.role == .user }
         let wantsPhoto = photos && history.last?.role == .user
@@ -300,32 +305,36 @@ final class ChatController {
         try? context.save()
         self.streamingID = nil
         var scene = photos ? photo : nil
+        var convertedCaption: String?
         if scene == nil, photos, PhotoIntent.describesPhoto(answer.text), !Task.isCancelled {
             // She described a photo in words without the photo line: make it a real photo, and never
             // show the description itself.
-            let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.sceneFromReplyInstruction(answer.text), recent: 6)
-            if let written = try? await self.engine.complete(request, maxTokens: 120) {
-                let clean = Self.cleanScene(written)
-                if !clean.isEmpty {
-                    scene = clean
+            let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.sceneFromReplyInstruction(answer.text))
+            if let written = try? await self.engine.complete(request, maxTokens: 160) {
+                let parsed = ImagePrompt.parsePhotoReply(written)
+                if !parsed.scene.isEmpty {
+                    scene = parsed.scene
+                    convertedCaption = parsed.caption
                     context.delete(answer)
                     try? context.save()
                 }
             }
         }
         // The chat shows only the photo and a short caption she writes for it; the description stays hidden.
-        var caption: String?
-        if let scene, !Task.isCancelled {
+        var caption = convertedCaption
+        if let scene, caption == nil, !Task.isCancelled {
             caption = await self.writeCaption(scene: scene, context: context, tokens: tokens)
         }
         self.isGenerating = false
         self.generationTask = nil
+        // Memory upkeep is queued first; the render waits for it, so the chat model is never unloaded
+        // in the middle of it and two models are never in memory together.
+        self.scheduleUpkeep(context: context, tokens: tokens)
         if let scene, !Task.isCancelled {
             // His own words (framing, outfit, setting) go to the image prompt along with her description.
             let request = (history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
             self.sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
         }
-        self.scheduleUpkeep(context: context, tokens: tokens)
     }
 
     /// He asked for a photo: the hidden image prompt from a dedicated prompt (not the free chat),
@@ -337,16 +346,19 @@ final class ChatController {
             isGenerating = false
             generationTask = nil
         }
-        let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction, recent: 12)
+        // One call writes both the hidden description and her caption, on top of the same prompt
+        // as the chat, so only the new instruction is read.
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction)
         let written: String
         do {
-            written = try await engine.complete(prompt, maxTokens: 120)
+            written = try await engine.complete(prompt, maxTokens: 160)
         } catch {
             errorText = "She couldn't pick a photo: \(error.localizedDescription)"
             canRetry = true
             return
         }
-        let scene = Self.cleanScene(written)
+        let parsed = ImagePrompt.parsePhotoReply(written)
+        let scene = parsed.scene
         guard !scene.isEmpty, !Task.isCancelled else {
             if !Task.isCancelled {
                 errorText = "She couldn't pick a photo."
@@ -354,7 +366,8 @@ final class ChatController {
             }
             return
         }
-        let caption = await writeCaption(scene: scene, context: context, tokens: tokens)
+        var caption = parsed.caption
+        if caption == nil { caption = await writeCaption(scene: scene, context: context, tokens: tokens) }
         guard !Task.isCancelled else { return }
         let relationship = Relationship.current(in: context)
         if countsAsTurn { relationship.completedTurns += 1 }
@@ -362,8 +375,9 @@ final class ChatController {
         // Free the generation flags before rendering starts.
         isGenerating = false
         generationTask = nil
-        sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
+        // Upkeep first; the render waits for it (see makePicture).
         scheduleUpkeep(context: context, tokens: tokens)
+        sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
     }
 
     /// The model's photo description, without any marker, quotes or label.
@@ -500,11 +514,11 @@ final class ChatController {
                 self.isGenerating = false
                 return
             }
-            let prompt = self.basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction, recent: 12)
-            let scene = (try? await self.engine.complete(prompt, maxTokens: 120)) ?? ""
-            let clean = (ImagePrompt.extractMarker(scene).photo ?? scene).trimmingCharacters(in: .whitespacesAndNewlines)
-            var caption: String?
-            if !clean.isEmpty { caption = await self.writeCaption(scene: clean, context: context, tokens: tokens) }
+            let prompt = self.basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction)
+            let parsed = ImagePrompt.parsePhotoReply((try? await self.engine.complete(prompt, maxTokens: 160)) ?? "")
+            let clean = parsed.scene
+            var caption = parsed.caption
+            if !clean.isEmpty, caption == nil { caption = await self.writeCaption(scene: clean, context: context, tokens: tokens) }
             self.isGenerating = false
             self.generationTask = nil
             guard !clean.isEmpty, !Task.isCancelled else { return }
@@ -515,7 +529,7 @@ final class ChatController {
     /// A short in-character line to go with a photo, written by the chat model separately from the
     /// hidden image prompt. Nil if it doesn't come out clean (the photo is then shown on its own).
     private func writeCaption(scene: String, context: ModelContext, tokens: Int) async -> String? {
-        let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.captionInstruction(scene: scene), recent: 6)
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.captionInstruction(scene: scene))
         guard let written = try? await engine.complete(prompt, maxTokens: 60) else { return nil }
         return ImagePrompt.cleanCaption(written)
     }
@@ -593,15 +607,17 @@ final class ChatController {
         }
         // The reference whose framing matches this photo; none fits means text-to-image with her seed.
         let picked = modelStore.canUseReference ? LookReference.pick(relationship.lookRefs, for: shot, seed: useSeed) : nil
-        let reference = picked.flatMap { Self.startImage(for: $0, framing: shot) }
+        let reference = picked.flatMap { Self.startImage(for: $0, framing: shot, side: modelStore.imageSpec.imageSize) }
         let strength = LookReference.strength(closeness: relationship.lookCloseness)
         guard case .ok(let prompt, let negative) = ImagePrompt.build(
             appearance: relationship.profile.appearance,
             scene: scene,
             request: request,
-            hasReference: reference != nil
+            hasReference: reference != nil,
+            illustrated: modelStore.imageSpec.illustrated
         ) else { throw PictureError.refused }
-        // The chat model leaves memory before the image model loads.
+        // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
+        await upkeepTask?.value
         await engine.unload()
         let image = try await images.render(
             spec: modelStore.imageSpec, folder: modelStore.imageFolder, prompt: prompt, negative: negative, seed: useSeed,
@@ -632,7 +648,7 @@ final class ChatController {
         isGenerating = true
         defer { isGenerating = false }
         guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings) else { throw StudioBusy(message: errorText ?? "She couldn't wake up.") }
-        let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction, recent: 0)
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction)
         return try await engine.complete(prompt, maxTokens: maxTokens)
     }
 
@@ -661,9 +677,9 @@ final class ChatController {
     /// The 512 x 512 start image for one reference. A close-up is cropped to a square around the
     /// upper middle (where a face usually is); waist-up and full-body photos are fitted whole onto a
     /// blurred copy of themselves, so her body isn't cropped away.
-    static func startImage(for ref: LookRef, framing: ImagePrompt.Framing) -> CGImage? {
+    static func startImage(for ref: LookRef, framing: ImagePrompt.Framing, side pixels: Int = LookReference.side) -> CGImage? {
         guard let image = UIImage(contentsOfFile: lookRefURL(ref).path)?.cgImage else { return nil }
-        let side = CGFloat(LookReference.side)
+        let side = CGFloat(pixels)
         let size = CGSize(width: side, height: side)
         let w = CGFloat(image.width), h = CGFloat(image.height)
         let format = UIGraphicsImageRendererFormat()
@@ -771,7 +787,8 @@ final class ChatController {
             isLooking = false
             isGenerating = false
         }
-        // Never more than one model in memory.
+        // Never more than one model in memory, and never unloaded under memory upkeep.
+        await upkeepTask?.value
         await engine.unload()
         await images.unload()
 
@@ -860,18 +877,21 @@ final class ChatController {
         }
     }
 
-    private func basePrompt(context: ModelContext, tokens: Int, instruction: String, recent: Int) -> [PromptMessage] {
+    /// Her chat prompt exactly as she last read it (same rules, same turns, same cut), plus one
+    /// instruction at the end. The engine keeps what it already read and only reads the instruction,
+    /// instead of re-reading thousands of tokens for each caption, photo, fact and summary call.
+    private func basePrompt(context: ModelContext, tokens: Int, instruction: String) -> [PromptMessage] {
         let relationship = Relationship.current(in: context)
-        let turns = Self.promptTurns(Self.chatMessages(in: context)).suffix(recent)
-        var prompt = PromptBuilder(userName: userName, contextTokens: tokens, replyReserve: 1024)
-            .build(profile: relationship.profile, facts: Self.facts(in: context).map(\.text), summary: relationship.summary, turns: Array(turns))
+        let turns = Self.promptTurns(Self.chatMessages(in: context))
+        var prompt = PromptBuilder(userName: userName, contextTokens: tokens, photosEnabled: photosInPrompt)
+            .build(profile: relationship.profile, facts: Self.facts(in: context).map(\.text), summary: relationship.summary, turns: turns)
         prompt.append(PromptMessage(role: .user, content: "[Memory note, not part of the conversation] " + instruction))
         return prompt
     }
 
     private func updateFacts(context: ModelContext, tokens: Int) async {
         let known = Self.facts(in: context).map(\.text)
-        let prompt = basePrompt(context: context, tokens: tokens, instruction: MemoryRules.factsInstruction(known: known, userName: userName), recent: MemoryRules.factsEvery * 2)
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: MemoryRules.factsInstruction(known: known, userName: userName))
         guard let reply = try? await engine.complete(prompt) else { return }
         for fact in MemoryRules.parseFacts(reply, known: known) {
             context.insert(RememberedFact(text: fact))
@@ -881,7 +901,7 @@ final class ChatController {
 
     private func updateSummary(context: ModelContext, tokens: Int) async {
         let relationship = Relationship.current(in: context)
-        let prompt = basePrompt(context: context, tokens: tokens, instruction: MemoryRules.summaryInstruction(previous: relationship.summary, userName: userName), recent: MemoryRules.summaryEvery * 2)
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: MemoryRules.summaryInstruction(previous: relationship.summary, userName: userName))
         guard let reply = try? await engine.complete(prompt), !reply.isEmpty else { return }
         relationship.summary = reply
         relationship.summaryUpdatedAt = Date()

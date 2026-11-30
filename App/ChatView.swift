@@ -29,6 +29,18 @@ struct ChatView: View {
         return name.isEmpty ? "Hope" : name
     }
 
+    /// One status line at a time, shown as the last row of the chat.
+    private var statusText: String? {
+        if chat.isLoadingModel { return "Waking her up…" }
+        if chat.isLooking { return "She's looking at your photo…" }
+        if chat.isPickingPhoto { return "She's picking a photo…" }
+        if chat.isRendering { return "She's taking the photo…" }
+        // While her reply streams, the bubble itself shows it (and reading live text here would
+        // redraw the whole chat on every token).
+        if chat.isGenerating, chat.streamingID == nil { return "She's typing…" }
+        return nil
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -109,6 +121,18 @@ struct ChatView: View {
                                 .tint(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            if let status = statusText {
+                                // Inline at the end of the list, never over it: his last message
+                                // stays visible just above.
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 4)
+                                .id("status")
+                                .transition(.opacity)
+                            }
                             Color.clear.frame(height: 1).id("bottom")
                         }
                         .padding()
@@ -124,6 +148,11 @@ struct ChatView: View {
                         // A new message (his or hers) always brings the bottom into view, once.
                         nearBottom = true
                         proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                    .onChange(of: statusText) {
+                        // Any status (waking, typing, picking, rendering) keeps the end in view.
+                        nearBottom = true
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                     .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
@@ -160,15 +189,6 @@ struct ChatView: View {
                 }
                 if showLookOffer {
                     LookReferenceOffer()
-                }
-                if chat.isLooking {
-                    ProgressView("She's looking at your photo…").font(.footnote).padding(.bottom, 4)
-                }
-                if chat.isPickingPhoto {
-                    ProgressView("She's picking a photo…").font(.footnote).padding(.bottom, 4)
-                }
-                if chat.isLoadingModel {
-                    ProgressView("Waking her up…").font(.footnote).padding(.bottom, 4)
                 }
                 Composer(text: $draft, focused: $focused, isGenerating: chat.isBusy, onSend: {
                     if let photo = pendingPhoto {

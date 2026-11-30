@@ -191,6 +191,27 @@ enum Storage {
         try? target.setResourceValues(values)
     }
 
+    /// Downloaded model weights only (never his data): readable after the first unlock, so the chat,
+    /// vision and image models, which are read from disk while they run, don't fail when the phone
+    /// locks mid-reply. The store, persona, chat and every image keep complete protection.
+    static func protectModel(_ url: URL) {
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path
+        )
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var target = url
+        try? target.setResourceValues(values)
+    }
+
+    /// Moves model files saved by earlier builds (complete protection) to the model class. Runs while
+    /// the app is open, so the phone is unlocked.
+    static func relaxModelProtection(under root: URL) {
+        protectModel(root)
+        guard let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return }
+        for case let item as URL in items { protectModel(item) }
+    }
+
     static func makeContainer() -> ModelContainer {
         let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self])
         let storeURL = directory.appending(path: "Hope.store")

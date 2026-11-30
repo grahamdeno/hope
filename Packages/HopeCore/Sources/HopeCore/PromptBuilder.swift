@@ -109,20 +109,25 @@ public struct PromptBuilder: Sendable {
 
     /// Keeps the newest turns that fit in `budget`, dropping the oldest first. The prompt never
     /// starts with an assistant turn, since some templates reject that.
+    /// The cut is made in whole steps of `PromptFit.windowStep` messages counted from the start of the
+    /// conversation, so the first kept turn stays the same for several turns in a row and every
+    /// prompt built from the same conversation (her reply, a photo, memory upkeep) shares its start.
     public static func fit(turns: [PromptMessage], budget: Int) -> [PromptMessage] {
-        var kept: [PromptMessage] = []
+        guard !turns.isEmpty else { return [] }
         var used = 0
-        for turn in turns.reversed() {
-            let cost = estimateTokens(turn.content)
+        var newestFit = turns.count
+        for index in turns.indices.reversed() {
+            let cost = estimateTokens(turns[index].content)
             if used + cost > budget { break }
             used += cost
-            kept.append(turn)
+            newestFit = index
         }
-        kept.reverse()
-        while let first = kept.first, first.role == .assistant, kept.count > 1 {
-            kept.removeFirst()
+        var start = 0
+        if newestFit > 0 {
+            start = min(turns.count - 1, PromptFit.windowSteps(newestFit) * PromptFit.windowStep)
         }
-        return kept
+        while start < turns.count - 1, turns[start].role == .assistant { start += 1 }
+        return Array(turns[start...])
     }
 }
 

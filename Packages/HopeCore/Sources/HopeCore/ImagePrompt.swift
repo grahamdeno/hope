@@ -15,19 +15,30 @@ public enum ImagePrompt {
     ]
     /// Keeps the camera from defaulting to a face crop unless he asked for one.
     static let negativeFramingTerms = ["close-up", "headshot", "cropped head", "cut off"]
+    /// Anatomy first (the "mutant" failures), then image quality. Whatever doesn't fit CLIP's budget
+    /// is dropped from the end.
     static let negativeQualityTerms = [
-        "deformed", "disfigured", "bad anatomy", "bad hands", "extra fingers", "extra limbs", "mutated",
-        "blurry", "lowres", "low quality", "jpeg artifacts", "harsh lighting", "overexposed", "oversaturated",
-        "plastic skin", "watermark", "text", "logo",
+        "bad anatomy", "extra limbs", "fused fingers", "deformed", "mutated", "disfigured", "extra arms",
+        "extra legs", "missing limbs", "extra fingers", "bad hands", "malformed hands", "long neck",
+        "two heads", "duplicate", "blurry", "lowres", "low quality", "jpeg artifacts", "watermark", "text",
+        "logo", "oversaturated", "plastic skin",
     ]
 
     /// The default negative prompt (for a full or waist-up shot), already within CLIP's budget.
     public static var negative: String { negative(for: .fullBody) }
 
-    public static func negative(for framing: Framing) -> String {
-        let terms = negativeMinorTerms + (framing == .closeUp ? [] : negativeFramingTerms) + negativeQualityTerms
+    public static func negative(for framing: Framing, illustrated: Bool = false) -> String {
+        let youth = negativeMinorTerms + (illustrated ? negativeIllustratedYouthTerms : [])
+        let terms = youth + (framing == .closeUp ? [] : negativeFramingTerms) + negativeQualityTerms
         return fit(terms, budget: clipBudget)
     }
+
+    /// Illustrated (anime-style) models lean toward youthful faces, so they get extra youth terms
+    /// right after the minor terms, and a mature-adult tag in the prompt.
+    static let negativeIllustratedYouthTerms = ["chibi", "youthful", "school uniform"]
+    public static let illustratedAdultTags = "mature female"
+    /// The quality tags Illustrious models are trained with, in place of the photo style words.
+    public static let illustratedStyle = "masterpiece, best quality, amazing quality"
 
     /// Default look: a clean, natural photo. No framing words; framing comes from the request.
     public static let photoStyle = "natural light, sharp focus, detailed, photo"
@@ -74,6 +85,8 @@ public enum ImagePrompt {
 
     /// CLIP's limit is 77 tokens including the start and end tokens.
     public static let clipBudget = 75
+    /// Most CLIP tokens her look may take, so his request and the pose still fit after it.
+    public static let appearanceCap = 30
 
     /// A conservative stand-in for CLIP's tokenizer: every word is at least one token, long words count
     /// as two, and punctuation counts as one. Real counts are equal or lower, so text that fits here fits CLIP.
@@ -185,9 +198,10 @@ public enum ImagePrompt {
     }
 
     /// Builds the prompt in priority order so nothing important is cut by CLIP's 77-token limit:
-    /// adult descriptors, framing, his request, her scene description, her appearance, then style.
+    /// adult descriptors, her appearance (uncapped), framing, his request, her scene description, then style.
     /// No portrait or headshot words unless he asked for them.
-    public static func build(appearance: String, scene: String, request: String? = nil, hasReference: Bool = false) -> Outcome {
+    public static func build(appearance: String, scene: String, request: String? = nil, hasReference: Bool = false,
+                             illustrated: Bool = false) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullScene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullRequest = (request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -198,7 +212,9 @@ public enum ImagePrompt {
         let request = withoutText(fullRequest)
         let shot = framing(request: request, scene: scene)
 
-        var parts = [adultPrefix, shot.keywords]
+        // Her look comes right after the adult prefix and is never capped, so CLIP's cut always falls
+        // on the scene, not on who she is. Only room for the framing words is held back.
+        var parts = illustrated ? [adultPrefix, illustratedAdultTags] : [adultPrefix]
         func used() -> Int { clipCount(parts.joined(separator: ", ")) }
         func add(_ text: String, cap: Int) {
             guard !text.isEmpty else { return }
@@ -207,12 +223,18 @@ public enum ImagePrompt {
             let piece = clipWords(text, budget: room)
             if !piece.isEmpty { parts.append(piece) }
         }
-        add(requestTerms(request), cap: 20)
+        // His own words (outfit, setting) keep their room too, since he asked for them.
+        let asked = requestTerms(request)
+        let askedRoom = asked.isEmpty ? 0 : min(20, clipCount(asked)) + 1
+        // Her look is never cut to 18 tokens, but it can't crowd out what he asked for either: up to
+        // `appearanceCap`, minus room for the framing and his request.
+        add(appearance, cap: min(appearanceCap, clipBudget - used() - clipCount(shot.keywords) - askedRoom - 3))
+        parts.append(shot.keywords)
+        add(asked, cap: 20)
         add(scene, cap: 22)
-        add(appearance, cap: 18)
-        let style = hasReference ? referenceStyle : photoStyle
+        let style = illustrated ? illustratedStyle : (hasReference ? referenceStyle : photoStyle)
         if used() + clipCount(style) + 1 <= clipBudget { parts.append(style) }
-        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot))
+        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated))
     }
 
     // MARK: Photo markers in her replies
@@ -228,10 +250,35 @@ public enum ImagePrompt {
     """
 
     public static let requestInstruction = """
-    He asked you for a photo. Reply with only a short visual description of the photo you send him, \
-    under 30 words, following what he asked for: framing first (full body, waist up, or close-up only if \
-    he asked for your face), then outfit, setting, pose and lighting. It shows you as the adult woman you are.
+    He asked you for a photo. Answer in exactly two lines and nothing else.
+    PHOTO: a short visual description of the photo you send him, under 30 words, following what he asked \
+    for: framing first (full body, waist up, or close-up only if he asked for your face), then outfit, \
+    setting, pose and lighting. It shows you as the adult woman you are. He never sees this line.
+    TEXT: the short message you send with it, in your own voice, one line under 15 words, playful or warm. \
+    It does not describe the photo, since he can see it.
     """
+
+    /// The two lines from `requestInstruction` / `sceneFromReplyInstruction`: the hidden description
+    /// and her caption. One call instead of two. A reply without labels is read as just the description.
+    public static func parsePhotoReply(_ raw: String) -> (scene: String, caption: String?) {
+        var scene = ""
+        var caption: String?
+        for line in raw.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: CharacterSet(charactersIn: " *\t"))
+            let lower = trimmed.lowercased()
+            if let label = ["photo:", "description:", "image:"].first(where: lower.hasPrefix), scene.isEmpty {
+                scene = String(trimmed.dropFirst(label.count))
+            } else if let label = ["text:", "message:", "caption:"].first(where: lower.hasPrefix), caption == nil {
+                caption = cleanCaption(String(trimmed.dropFirst(label.count)))
+            }
+        }
+        if scene.isEmpty {
+            let (text, photo) = extractMarker(raw)
+            scene = (photo ?? text).split(separator: "\n").first.map(String.init) ?? ""
+        }
+        scene = scene.trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”*[]"))
+        return (scene, caption)
+    }
 
     /// Bracketed photo descriptions in any of the forms the model uses: [photo: …], (image: …),
     /// {selfie: …}, [sends a photo of …], [Photo description: …]. An unclosed one runs to the end.
@@ -244,9 +291,12 @@ public enum ImagePrompt {
     /// Her reply described a photo in words: turn it into the hidden image prompt.
     public static func sceneFromReplyInstruction(_ reply: String) -> String {
         """
-        You just told him about a photo you're sending: "\(reply)". Reply with only a short visual description \
-        of that photo, under 30 words: framing first (full body, waist up, or close-up only if it's of your face), \
-        then outfit, setting, pose and lighting. It shows you as the adult woman you are. No other words.
+        You just told him about a photo you're sending: "\(reply)". Answer in exactly two lines and nothing else.
+        PHOTO: a short visual description of that photo, under 30 words: framing first (full body, waist up, \
+        or close-up only if it's of your face), then outfit, setting, pose and lighting. It shows you as the \
+        adult woman you are. He never sees this line.
+        TEXT: the short message you send with it, in your own voice, one line under 15 words. It does not \
+        describe the photo, since he can see it.
         """
     }
 

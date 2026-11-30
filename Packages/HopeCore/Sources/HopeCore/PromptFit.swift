@@ -13,6 +13,11 @@ public enum PromptFit {
     public static let replyTokens = 512
     /// Extra tokens kept free on top of the reply, for rounding in the template.
     public static let margin = 32
+    /// Old turns are cut in steps of this many messages (four exchanges), never one at a time.
+    public static let windowStep = 8
+
+    /// How many whole steps cover `dropped` messages.
+    static func windowSteps(_ dropped: Int) -> Int { (dropped + windowStep - 1) / windowStep }
 
     /// The most prompt tokens allowed for a reply of `replyTokens` in a context of `contextTokens`.
     public static func promptLimit(contextTokens: Int, replyTokens: Int = replyTokens) -> Int {
@@ -30,12 +35,25 @@ public enum PromptFit {
         let firstTurn = hasSystem ? 1 : 0
 
         // 1. Oldest turns first, keeping the last message. Never start the turns on an assistant turn.
-        while prompt.count - firstTurn > 1 {
-            prompt.remove(at: firstTurn)
-            while prompt.count - firstTurn > 1, prompt[firstTurn].role == .assistant {
-                prompt.remove(at: firstTurn)
+        // Found by binary search (a handful of counts, not one per turn), and cut in whole steps of
+        // `windowStep` messages, so the start of the kept turns stays put for several turns and the
+        // engine can keep reusing what it already read.
+        let last = prompt.count - 1
+        if last > firstTurn {
+            let head = Array(prompt[..<firstTurn])
+            func from(_ start: Int) -> [PromptMessage] { head + prompt[start...] }
+            func valid(_ start: Int) -> Bool { start == last || prompt[start].role != .assistant }
+            var lo = firstTurn + 1, hi = last
+            if count(from(hi)) <= limit {
+                while lo < hi {
+                    let mid = (lo + hi) / 2
+                    if count(from(mid)) <= limit { hi = mid } else { lo = mid + 1 }
+                }
+                var start = min(last, firstTurn + windowSteps(lo - firstTurn) * windowStep)
+                while !valid(start) { start += 1 }
+                return from(start)
             }
-            if count(prompt) <= limit { return prompt }
+            prompt = from(last)
         }
 
         guard hasSystem else { return shortenLast(prompt, limit: limit, count: count) }

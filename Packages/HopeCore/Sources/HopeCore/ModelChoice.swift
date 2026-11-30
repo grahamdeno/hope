@@ -17,8 +17,19 @@ public struct ModelSpec: Sendable, Equatable, Identifiable {
 }
 
 public enum ModelCatalog {
-    /// Llama 3.1 8B Lexi Uncensored V2, Q4_K_M (GGUF file type 15), about 4.9 GB.
+    /// Llama 3.1 8B Lexi Uncensored V2, IQ4_XS, about 4.45 GB: about 0.47 GB smaller than Q4_K_M at
+    /// nearly the same quality, which leaves room for the 8192-token context on a ~6 GB app limit.
     public static let standard = ModelSpec(
+        displayName: "Llama 3.1 8B Lexi Uncensored V2 (IQ4_XS)",
+        repo: "bartowski/Llama-3.1-8B-Lexi-Uncensored-V2-GGUF",
+        fileName: "Llama-3.1-8B-Lexi-Uncensored-V2-IQ4_XS.gguf",
+        sizeBytes: 4_447_667_488,
+        sha256: "b7dc7ca8e50fce1d7541873ec066b0e528f1d7590e37b9f5f3a173219c81927a"
+    )
+
+    /// The same model at Q4_K_M (about 4.9 GB), what earlier builds downloaded. Still recognised, and
+    /// replaced by `standard` in the background.
+    public static let legacyStandard = ModelSpec(
         displayName: "Llama 3.1 8B Lexi Uncensored V2 (Q4_K_M)",
         repo: "bartowski/Llama-3.1-8B-Lexi-Uncensored-V2-GGUF",
         fileName: "Llama-3.1-8B-Lexi-Uncensored-V2-Q4_K_M.gguf",
@@ -35,7 +46,7 @@ public enum ModelCatalog {
         sha256: "e1f2b428e316d8bd1cb5ca13e9649329e299d951fbcee6b3cd0e9f1d646c9fa7"
     )
 
-    public static let all = [standard, compact]
+    public static let all = [standard, compact, legacyStandard]
 
     /// An 8 GB iPhone reports a little under 8,000,000,000 bytes of physical memory, so the
     /// line sits at 7 GB. Anything below it gets the 3B model.
@@ -47,6 +58,11 @@ public enum ModelCatalog {
 
     public static func spec(forFileName name: String) -> ModelSpec? {
         all.first { $0.fileName == name }
+    }
+
+    /// The model an installed file should be replaced with, if any (Q4_K_M 8B to IQ4_XS 8B).
+    public static func upgrade(from fileName: String) -> ModelSpec? {
+        fileName == legacyStandard.fileName ? standard : nil
     }
 }
 
@@ -72,7 +88,8 @@ public struct LoadSettings: Sendable, Equatable {
         let headroom = Int64(availableMemory) - modelBytes
         // The KV cache is 8-bit: 8192 tokens for an 8B Llama is about 0.55 GB, plus about 0.4 GB of
         // compute buffers and a safety margin. (With the old f16 cache the bar was 1.8 GB, which an
-        // iPhone 17 Pro's ~6.5 GB app limit minus the 4.9 GB model missed, so it ran at 4096.)
+        // iPhone 17 Pro's ~6.5 GB app limit minus the 4.9 GB model missed, so it ran at 4096. The
+        // 4.45 GB IQ4_XS file leaves about 1.5 GB under a ~6 GB limit, enough for 8192.)
         return headroom >= 1_300_000_000 ? fullContext : tightContext
     }
 
