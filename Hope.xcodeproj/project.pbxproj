@@ -303,7 +303,7 @@
 			repositoryURL = "https://github.com/apple/ml-stable-diffusion";
 			requirement = {
 				kind = revision;
-				revision = ea2805dc1945be20561c77e5f6d1d9a5a637cda2;
+				revision = 5a170d29cf38e674b80541d7ce22929c6a11cdde;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
