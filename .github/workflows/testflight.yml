@@ -8,8 +8,8 @@ on:
 # TestFlight for the Hope app record (bundle id com.grahamdeno.hope), for internal testing
 # only. Does not add external testers, submit for Beta App Review or App Review, or release.
 #
-# Signing reuses one saved Apple Development certificate ("Apple Development: Graham DeNoyer",
-# expires 2027-11-25), loaded from the BUILD_CERT_P12 secret into a temporary keychain, so a run does
+# Signing reuses one saved Apple Development certificate ("Apple Development: Created via API (D4LY2W8ZB5)",
+# certificate ID MUZ538D9PK, expires 2027-11-30), loaded from the BUILD_CERT_P12 secret into a temporary keychain, so a run does
 # not create a development certificate while that one is valid. After archiving, the run fails if the
 # app was signed with any other certificate. The keychain is deleted at the end of every run.
 jobs:
@@ -51,7 +51,7 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
           rm -f "$CERT"
           IDS=$(security find-identity -v -p codesigning "$KEYCHAIN")
-          if ! grep -q "Apple Development: Graham DeNoyer" <<<"$IDS"; then
+          if ! grep -q "Apple Development: Created via API (D4LY2W8ZB5)" <<<"$IDS"; then
             echo "The saved certificate did not load. Stopping so no new certificate is created."
             exit 1
           fi
@@ -84,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           SIGNED=$(codesign -dvv "$RUNNER_TEMP/Hope.xcarchive/Products/Applications/"*.app 2>&1)
-          if ! grep -q "Authority=Apple Development: Graham DeNoyer (9Q379Q3GY4)" <<<"$SIGNED"; then
+          if ! grep -q "Authority=Apple Development: Created via API (D4LY2W8ZB5)" <<<"$SIGNED"; then
             echo "The archive was not signed with the saved certificate. Stopping before upload."
             grep "Authority=" <<<"$SIGNED" || true
             exit 1
