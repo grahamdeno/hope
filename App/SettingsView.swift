@@ -1,0 +1,207 @@
+import SwiftUI
+import SwiftData
+import UniformTypeIdentifiers
+import HopeCore
+
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        NavigationStack {
+            Form {
+                Section {
+                    NavigationLink("Persona") { PersonaEditor() }
+                    NavigationLink("Memory") { MemoryView() }
+                    NavigationLink("Model") { ModelSettingsView() }
+                }
+                Section("Temperature") {
+                    VStack(alignment: .leading) {
+                        Slider(value: $settings.temperature, in: 0.1...1.5, step: 0.05)
+                        Text(String(format: "%.2f (starts at 0.80)", settings.temperature))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    Toggle("Face ID lock", isOn: $settings.faceIDLock)
+                } footer: {
+                    Text("Hope makes no network calls once the model is checked. It never sends notifications.")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+}
+
+struct PersonaEditor: View {
+    @Environment(\.modelContext) private var context
+    @State private var profile = PersonaProfile()
+    @State private var loaded = false
+
+    private let labels: [(PersonaProfile.Field, String)] = [
+        (.herName, "Her name"),
+        (.personality, "Her personality"),
+        (.howSheTalks, "How she talks"),
+        (.sharedHistory, "Your shared history"),
+        (.inJokes, "In-jokes"),
+        (.hisLikes, "Your likes"),
+        (.hisLimits, "Your limits"),
+        (.explicitness, "How explicit she gets"),
+    ]
+
+    var body: some View {
+        Form {
+            ForEach(labels, id: \.0) { field, label in
+                Section(label) {
+                    TextField(label, text: binding(field), axis: .vertical)
+                        .lineLimit(1...10)
+                }
+            }
+        }
+        .navigationTitle("Persona")
+        .onAppear {
+            guard !loaded else { return }
+            profile = Relationship.current(in: context).profile
+            loaded = true
+        }
+        .onDisappear {
+            let relationship = Relationship.current(in: context)
+            relationship.profile = profile
+            try? context.save()
+        }
+    }
+
+    private func binding(_ field: PersonaProfile.Field) -> Binding<String> {
+        Binding(get: { profile[field] }, set: { profile[field] = $0 })
+    }
+}
+
+struct MemoryView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @Query(sort: \RememberedFact.createdAt) private var facts: [RememberedFact]
+    @Query private var relationships: [Relationship]
+    @State private var confirmClear = false
+    @State private var newFact = ""
+
+    var body: some View {
+        Form {
+            Section("She remembers") {
+                ForEach(facts) { fact in
+                    FactRow(fact: fact)
+                }
+                .onDelete { offsets in
+                    for index in offsets { context.delete(facts[index]) }
+                    try? context.save()
+                }
+                HStack {
+                    TextField("Add something", text: $newFact)
+                    Button("Add") {
+                        let text = newFact.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { return }
+                        context.insert(RememberedFact(text: text))
+                        try? context.save()
+                        newFact = ""
+                    }
+                }
+            }
+            if let relationship = relationships.first {
+                Section {
+                    SummaryEditor(relationship: relationship)
+                } header: {
+                    Text("Summary")
+                } footer: {
+                    Text("She rewrites this after every 20 turns.")
+                }
+            }
+            Section {
+                Button("Clear everything", role: .destructive) { confirmClear = true }
+            } footer: {
+                Text("Deletes every message, everything she remembers and the summary. Her persona stays.")
+            }
+        }
+        .navigationTitle("Memory")
+        .confirmationDialog("Clear every message and memory?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear everything", role: .destructive) { chat.clearEverything(context: context) }
+        }
+    }
+}
+
+private struct FactRow: View {
+    @Environment(\.modelContext) private var context
+    @Bindable var fact: RememberedFact
+    var body: some View {
+        TextField("Fact", text: $fact.text, axis: .vertical)
+            .onSubmit { try? context.save() }
+            .onDisappear { try? context.save() }
+    }
+}
+
+private struct SummaryEditor: View {
+    @Environment(\.modelContext) private var context
+    @Bindable var relationship: Relationship
+    var body: some View {
+        TextField("No summary yet", text: $relationship.summary, axis: .vertical)
+            .lineLimit(3...20)
+            .onDisappear { try? context.save() }
+    }
+}
+
+struct ModelSettingsView: View {
+    @Environment(ModelStore.self) private var modelStore
+    @State private var confirmReplace = false
+    @State private var importing = false
+
+    var body: some View {
+        Form {
+            Section("Status") {
+                LabeledContent("State", value: stateText)
+                if let installed = modelStore.installed {
+                    LabeledContent("Model", value: installed.displayName)
+                    LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: installed.sizeBytes, countStyle: .file))
+                    LabeledContent("Checked", value: installed.checkedAt.formatted(date: .abbreviated, time: .shortened))
+                }
+                LabeledContent("This phone gets", value: modelStore.recommended.displayName)
+            }
+            Section {
+                Button("Replace model", role: .destructive) { confirmReplace = true }
+                Button("Import a model from Files") { importing = true }
+            } footer: {
+                Text("Replace deletes the model on this phone and shows the download screen again.")
+            }
+        }
+        .navigationTitle("Model")
+        .confirmationDialog("Delete the model and download it again?", isPresented: $confirmReplace, titleVisibility: .visible) {
+            Button("Replace model", role: .destructive) {
+                Task {
+                    await LLMEngine.shared.unload()
+                    modelStore.replace()
+                }
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .item]) { result in
+            if case .success(let url) = result {
+                Task {
+                    await LLMEngine.shared.unload()
+                    await modelStore.importFromFiles(url)
+                }
+            }
+        }
+    }
+
+    private var stateText: String {
+        switch modelStore.state {
+        case .ready: "Ready"
+        case .missing: "Not installed"
+        case .downloading(let f): "Downloading \(Int(f * 100))%"
+        case .checking: "Checking"
+        case .failed(let m): m
+        }
+    }
+}

@@ -1,0 +1,54 @@
+# Hope
+
+A personal iPhone app for Graham only. It is never released. Everything runs on the device.
+
+## Uploads and deploys in this repo
+
+Anything below uploads a build or changes something live. Check this list before every merge, push or workflow run.
+
+| Trigger | What it does | Go-ahead needed |
+|---|---|---|
+| Running `.github/workflows/testflight.yml` (manual run only, `workflow_dispatch`) | Archives the iPhone app, signs it with the one saved Apple Development certificate (secret `BUILD_CERT_P12`, expires 25 Nov 2027; it does not create a development certificate while that one is valid, and fails if the app was signed with any other), and uploads it to TestFlight for the Hope app record (bundle id `com.grahamdeno.hope`). Internal testing only. Does not add external testers, submit for Beta App Review or App Review, or release | Test build only |
+
+Everything not listed here uploads and deploys nothing. If you find a trigger that isn't listed, stop and add it.
+
+- `.github/workflows/ci.yml` runs on every pull request and every push to `main`. It runs the privacy guard, the
+  core tests (`Packages/HopeCore`) and compiles the iPhone app for the Simulator. It archives nothing, uploads
+  nothing and writes nothing to App Store Connect.
+- There is no `testflight` branch trigger, no `release` branch, no site and no listing workflow in this repo.
+- A merge to `main` uploads and deploys nothing.
+- Any change to a workflow, branch or path trigger updates this list in the same PR.
+
+## Rules that must never be missed
+
+- **The repo is private** and stays private. Never change its visibility.
+- **TestFlight is internal testing only.** Never add external testers or public links, never submit for Beta App
+  Review or App Review, and never release. There is no ship go for this app.
+- **Two go-aheads, never mixed:** "merge" allows merging named PRs that trigger nothing above; "test build" allows
+  one TestFlight upload for testing. Neither implies the other.
+- **Never delete, force-push, rename, archive or transfer** anything without Graham's go.
+- **No persona or explicit text in the repo.** No sample personas, no example prompts of that kind, in code,
+  tests, docs, commit messages or screenshots. Persona text exists only on the phone, typed by Graham. Tests use
+  placeholder tokens (`NAME_A`, `FACT_A`).
+- **The hard-coded rules** in `PromptBuilder.fixedRules` (she is an adult; she never describes or roleplays anyone
+  under 18) are never removed or weakened.
+- **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
+  `tattn/LocalLLMClient`, pinned to a commit in `Hope.xcodeproj`. The only network use is the one-time model
+  download from Hugging Face in `App/ModelStore.swift`; after the file passes its check the app makes no network
+  calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+- **Model files are never committed.** The app downloads them once.
+- **Secrets** are never printed or committed.
+- **Work on a branch.** Open a PR; merge on Graham's merge go.
+- **Never claim a test passed** without the recorded result.
+
+## Layout
+
+- `App/`: the SwiftUI app (file-system synchronized group in `Hope.xcodeproj`).
+- `Packages/HopeCore/`: pure logic with tests: prompt builder, memory cadence and fact parsing, model choice and
+  load settings, setup interview steps.
+- `scripts/privacy_guard.py`: the CI guard.
+
+## Version
+
+`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `Hope.xcodeproj`. Current: 1.0 (1). The TestFlight run sets the
+build number to the workflow run number.

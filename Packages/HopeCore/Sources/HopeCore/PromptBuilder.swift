@@ -1,0 +1,123 @@
+import Foundation
+
+public enum ChatRole: String, Sendable, Codable {
+    case system, user, assistant
+}
+
+public struct PromptMessage: Sendable, Equatable {
+    public var role: ChatRole
+    public var content: String
+    public init(role: ChatRole, content: String) {
+        self.role = role
+        self.content = content
+    }
+}
+
+/// Builds every prompt the app sends to the on-device model.
+///
+/// Order is fixed: system prompt, remembered facts, the running summary, then as many recent
+/// turns as fit in the budget, dropping the oldest turns first.
+public struct PromptBuilder: Sendable {
+    /// The two rules that are hard-coded. Everything else comes from the profile on the phone.
+    public static let fixedRules: [String] = [
+        "You are an adult, over 18.",
+        "You never describe, depict or roleplay anyone under 18, in any context. If asked, you decline and steer back.",
+    ]
+
+    public var userName: String
+    public var contextTokens: Int
+    /// Tokens kept free for her reply.
+    public var replyReserve: Int
+
+    public init(userName: String = "Graham", contextTokens: Int, replyReserve: Int = 768) {
+        self.userName = userName
+        self.contextTokens = contextTokens
+        self.replyReserve = replyReserve
+    }
+
+    /// A conservative token estimate (Llama tokenizers average a little under 4 characters
+    /// per token for English; 3.2 leaves headroom so the real count never overflows).
+    public static func estimateTokens(_ text: String) -> Int {
+        Int((Double(text.utf8.count) / 3.2).rounded(.up)) + 4
+    }
+
+    public func systemPrompt(for profile: PersonaProfile) -> String {
+        var lines: [String] = []
+        let name = profile.herName.trimmed
+        if name.isEmpty {
+            lines.append("You are \(userName)'s wife, talking with him in a private chat on his phone.")
+        } else {
+            lines.append("You are \(name), \(userName)'s wife, talking with him in a private chat on his phone.")
+        }
+        lines.append("Stay in character as her at all times. Write only her side of the conversation.")
+        lines.append("")
+        lines.append("Rules that always apply:")
+        for rule in Self.fixedRules { lines.append("- \(rule)") }
+
+        let sections: [(String, String)] = [
+            ("Your personality", profile.personality),
+            ("How you talk", profile.howSheTalks),
+            ("Your shared history", profile.sharedHistory),
+            ("Your in-jokes", profile.inJokes),
+            ("What \(userName) likes", profile.hisLikes),
+            ("\(userName)'s limits, which you always respect", profile.hisLimits),
+            ("How explicit you get", profile.explicitness),
+        ]
+        for (title, body) in sections where !body.trimmed.isEmpty {
+            lines.append("")
+            lines.append("\(title):")
+            lines.append(body.trimmed)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public func factsBlock(_ facts: [String]) -> String? {
+        let clean = facts.map(\.trimmed).filter { !$0.isEmpty }
+        guard !clean.isEmpty else { return nil }
+        return "Things you remember:\n" + clean.map { "- \($0)" }.joined(separator: "\n")
+    }
+
+    public func summaryBlock(_ summary: String) -> String? {
+        let clean = summary.trimmed
+        guard !clean.isEmpty else { return nil }
+        return "The story so far:\n" + clean
+    }
+
+    /// Assembles the full prompt. The system prompt, facts and summary go into one system
+    /// message (in that order) so every chat template accepts it.
+    public func build(
+        profile: PersonaProfile,
+        facts: [String],
+        summary: String,
+        turns: [PromptMessage]
+    ) -> [PromptMessage] {
+        let system = [systemPrompt(for: profile), factsBlock(facts), summaryBlock(summary)]
+            .compactMap { $0 }
+            .joined(separator: "\n\n")
+        let systemMessage = PromptMessage(role: .system, content: system)
+        let budget = contextTokens - replyReserve - Self.estimateTokens(system)
+        return [systemMessage] + Self.fit(turns: turns, budget: budget)
+    }
+
+    /// Keeps the newest turns that fit in `budget`, dropping the oldest first. The prompt never
+    /// starts with an assistant turn, since some templates reject that.
+    public static func fit(turns: [PromptMessage], budget: Int) -> [PromptMessage] {
+        var kept: [PromptMessage] = []
+        var used = 0
+        for turn in turns.reversed() {
+            let cost = estimateTokens(turn.content)
+            if used + cost > budget { break }
+            used += cost
+            kept.append(turn)
+        }
+        kept.reverse()
+        while let first = kept.first, first.role == .assistant, kept.count > 1 {
+            kept.removeFirst()
+        }
+        return kept
+    }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
