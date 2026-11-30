@@ -348,12 +348,12 @@ final class ImageFramingTests: XCTestCase {
 }
 
 final class VisionImageTests: XCTestCase {
-    /// A generated test pattern: 16-bit RGBA with transparency, larger than the vision model's size.
+    /// A generated test pattern: 16-bit Display P3 RGBA with transparency, larger than the vision model's size.
     private func syntheticImage(width: Int, height: Int) -> CGImage {
-        let space = CGColorSpace(name: CGColorSpace.extendedSRGB)!
+        let space = CGColorSpace(name: CGColorSpace.displayP3)!
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 16, bytesPerRow: 0, space: space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
         context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 0.5))
         context.fill(CGRect(x: 0, y: 0, width: width / 2, height: height))
