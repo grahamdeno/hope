@@ -60,6 +60,11 @@ A private iPhone app for one person. It is never released and is installed only 
 - Chat gestures: swipe left on a message for Regenerate (hers) and Delete; a full swipe deletes. Undo appears for about
   five seconds and puts the message (and its picture) back in place. Long-press adds Copy for text and pictures (the
   clipboard is the only way a picture leaves Hope; there's still no Save to Photos or share sheet).
+- Studio: Comics. A title, a premise, a cast (her plus anyone else, all adults) and page layouts (splash, or 2 to 6
+  panel grids). She drafts the script page by page (framing, scene, speaker, dialogue, caption per panel), all editable.
+  Each panel is drawn with her look references and seed, and can be regenerated; dialogue and narration are drawn on
+  top as bubbles and caption boxes, never by Stable Diffusion. Swipe through pages, tap for full screen. Every text in a
+  comic goes through the adult-only check. Kept inside the app only, with no export.
 - A short setup chat fills the persona profile on the phone; it can be edited in Settings.
 - Memory: every message is saved (SwiftData, complete file protection), a running summary every 20 turns, and an
   editable "She remembers" list. Prompts are system prompt, remembered facts, summary, then recent turns.

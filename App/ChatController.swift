@@ -927,6 +927,7 @@ final class ChatController {
         try? context.delete(model: ChatMessage.self)
         try? context.delete(model: RememberedFact.self)
         try? context.delete(model: CaptionedPhoto.self)
+        try? context.delete(model: Comic.self)
         let relationship = Relationship.current(in: context)
         relationship.summary = ""
         relationship.lookRefs = []

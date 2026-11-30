@@ -13,6 +13,11 @@ struct StudioView: View {
                 } label: {
                     Label("Captioned photos", systemImage: "text.below.photo")
                 }
+                NavigationLink {
+                    ComicsListView()
+                } label: {
+                    Label("Comics", systemImage: "rectangle.split.2x2")
+                }
             }
             .navigationTitle("Studio")
         }
