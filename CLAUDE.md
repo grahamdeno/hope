@@ -35,12 +35,16 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - **Every image is of an adult.** `ImagePrompt` always puts adult descriptors first, refuses any appearance or
   scene that mentions a minor or an age under 18, and keeps minor terms in the negative prompt. Never remove or
   weaken it. No sample images or image descriptions in the repo; the guard allows only the app icon as an image.
+- **Her vision check is hard-coded.** `VisionPrompt.check` refuses any description of his photo that gives an age
+  under 18 or mentions a minor; a refused photo is deleted and nothing is passed to the chat model. Never remove or
+  weaken it.
 - **Photos stay inside the app.** Application Support/Hope/Images with complete file protection, behind the same
-  Face ID lock. Never write to Photos, never share out.
-- **One model in memory at a time.** The chat model is unloaded before the image model loads, and the reverse.
+  Face ID lock. This covers both her photos and the ones he attaches. Never write to Photos, never share out.
+- **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
+  before another loads.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient` and `apple/ml-stable-diffusion`, each pinned to a commit in `Hope.xcodeproj`. The only
-  network use is the one-time model downloads (chat model, then photo model) from Hugging Face in
+  network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`; after the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.

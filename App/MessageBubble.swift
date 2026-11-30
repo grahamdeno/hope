@@ -43,8 +43,21 @@ struct TextRow: View {
     var onGrow: () -> Void = {}
 
     var body: some View {
-        MessageBubble(text: isStreaming ? live.text : message.text, role: message.role, isStreaming: isStreaming)
-            .onChange(of: isStreaming ? live.text.count : -1) { onGrow() }
+        VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
+            if let url = ChatController.attachmentURL(message) {
+                AttachmentThumb(url: url)
+            }
+            if let note = message.attachmentNote {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            if isStreaming || !message.text.isEmpty {
+                MessageBubble(text: isStreaming ? live.text : message.text, role: message.role, isStreaming: isStreaming)
+            }
+        }
+        .onChange(of: isStreaming ? live.text.count : -1) { onGrow() }
     }
 }
 

@@ -48,9 +48,57 @@ struct Composer: View {
     let onSend: () -> Void
     let onStop: () -> Void
     var onPhoto: (() -> Void)? = nil
+    /// Set in the main chat, so he can attach a photo for her to see.
+    var attach: AttachControls? = nil
+    @State private var showTray = false
+    @State private var askVision = false
+
+    private var hasPhoto: Bool { attach?.pendingPhoto.wrappedValue != nil }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let attach {
+                if case .downloading(let fraction) = attach.visionState {
+                    ProgressView(value: fraction) {
+                        Text("Getting her ready to see photos… \(Int(fraction * 100))%").font(.footnote)
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 6)
+                } else if attach.visionState == .checking {
+                    ProgressView("Checking the vision model…").font(.footnote).padding(.top, 6)
+                } else if case .failed(let message) = attach.visionState {
+                    Text(message).font(.footnote).foregroundStyle(.red).padding(.horizontal).padding(.top, 6)
+                }
+                if let data = attach.pendingPhoto.wrappedValue {
+                    PendingPhotoView(data: data) { attach.pendingPhoto.wrappedValue = nil }
+                } else if showTray && attach.visionState == .ready && !isGenerating {
+                    AttachTray(pendingPhoto: attach.pendingPhoto) { showTray = false }
+                }
+            }
+            row
+        }
+        .confirmationDialog("Let her see your photos?", isPresented: $askVision, titleVisibility: .visible) {
+            Button("Download (\(attach?.visionSizeText ?? ""), Wi-Fi)") { attach?.onNeedVision() }
+        } message: {
+            Text("This downloads a vision model once. After that, photos are looked at on this phone only and stay inside Hope.")
+        }
+    }
+
+    private var row: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            if let attach, !isGenerating {
+                Button {
+                    switch attach.visionState {
+                    case .ready: showTray.toggle()
+                    case .missing, .failed: askVision = true
+                    case .downloading, .checking: break
+                    }
+                } label: {
+                    Image(systemName: "photo.badge.plus").font(.system(size: 20))
+                }
+                .padding(.bottom, 6)
+                .accessibilityLabel("Attach a photo")
+            }
             if let onPhoto, !isGenerating {
                 Button(action: onPhoto) {
                     Image(systemName: "camera.fill").font(.system(size: 20))
@@ -73,7 +121,7 @@ struct Composer: View {
                 Button(action: onSend) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
                 }
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !(hasPhoto && attach?.visionState == .ready))
                 .accessibilityLabel("Send")
             }
         }

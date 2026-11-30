@@ -18,6 +18,12 @@ final class ChatMessage {
     var imageScene: String?
     /// Set when the photo could not be made.
     var imageNote: String?
+    /// A photo Graham attached: file name inside Application Support/Hope/Images.
+    var attachmentFileName: String?
+    /// What the vision model saw in his photo. Hidden context for her reply; never shown.
+    var attachmentDescription: String?
+    /// Set when she could not look at his photo.
+    var attachmentNote: String?
 
     init(role: ChatRole, text: String, isSetup: Bool = false, createdAt: Date = Date()) {
         self.roleRaw = role.rawValue

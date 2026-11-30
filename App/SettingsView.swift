@@ -198,6 +198,25 @@ struct ModelSettingsView: View {
                 Text("Switching downloads the other photo model once, then removes the old one. Photos are rendered on this phone and stay inside Hope.")
             }
             Section {
+                LabeledContent("State", value: text(for: modelStore.visionState))
+                LabeledContent("Model", value: modelStore.visionSpec.displayName)
+                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.visionSpec.sizeBytes, countStyle: .file))
+                switch modelStore.visionState {
+                case .missing:
+                    Button("Download") { modelStore.startVisionDownload() }
+                case .failed:
+                    Button("Try the download again") { modelStore.retryVision() }
+                case .ready:
+                    Button("Remove", role: .destructive) { modelStore.removeVision() }
+                case .downloading, .checking:
+                    EmptyView()
+                }
+            } header: {
+                Text("Seeing your photos")
+            } footer: {
+                Text("Optional. Lets her look at photos you attach. The photo is described on this phone, then she replies. Your photos stay inside Hope and are never saved to Photos.")
+            }
+            Section {
                 Button("Replace model", role: .destructive) { confirmReplace = true }
                 Button("Import a model from Files") { importing = true }
             } footer: {

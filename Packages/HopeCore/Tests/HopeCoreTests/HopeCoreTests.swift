@@ -169,3 +169,42 @@ final class StreamThrottleTests: XCTestCase {
         XCTAssertEqual(out, tokens.joined())
     }
 }
+
+final class VisionPromptTests: XCTestCase {
+    func testAdultAgesPassAndAgesLineIsRemoved() {
+        XCTAssertEqual(VisionPrompt.check("AGES: 34, 41\nTwo people at a table."), .ok("Two people at a table."))
+    }
+
+    func testNoPeoplePasses() {
+        XCTAssertEqual(VisionPrompt.check("AGES: none\nA mug on a desk."), .ok("A mug on a desk."))
+    }
+
+    func testAnyAgeUnder18IsRefused() {
+        XCTAssertEqual(VisionPrompt.check("AGES: 30, 12\nPeople in a room."), .refused)
+        XCTAssertEqual(VisionPrompt.check("AGES: 16-20\nA person outside."), .refused)
+    }
+
+    func testMinorWordsAnywhereAreRefused() {
+        XCTAssertEqual(VisionPrompt.check("AGES: 35\nA woman and a child in a park."), .refused)
+        XCTAssertEqual(VisionPrompt.check("AGES: teen\nA person."), .refused)
+        XCTAssertEqual(VisionPrompt.check("A teenager on a bench."), .refused)
+    }
+
+    func testEmptyIsRefused() {
+        XCTAssertEqual(VisionPrompt.check("   "), .refused)
+        XCTAssertEqual(VisionPrompt.check("AGES: none"), .refused)
+    }
+
+    func testTurnText() {
+        XCTAssertEqual(VisionPrompt.turnText(message: "hi", photoDescription: nil), "hi")
+        XCTAssertTrue(VisionPrompt.turnText(message: "", photoDescription: "A mug.").contains("A mug."))
+        XCTAssertTrue(VisionPrompt.turnText(message: "look", photoDescription: "A mug.").hasPrefix("look\n\n"))
+    }
+
+    func testCatalogFiles() {
+        let spec = VisionCatalog.current
+        XCTAssertEqual(spec.model.repo, spec.projector.repo)
+        XCTAssertTrue(spec.projector.fileName.hasPrefix("mmproj-"))
+        XCTAssertEqual(spec.sizeBytes, 3_341_145_408)
+    }
+}

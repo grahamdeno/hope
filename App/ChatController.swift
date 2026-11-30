@@ -2,6 +2,8 @@ import Foundation
 import Observation
 import SwiftData
 import UIKit
+import ImageIO
+import UniformTypeIdentifiers
 import HopeCore
 
 /// Drives the chat, the setup interview and memory upkeep. Everything stays on the device.
@@ -17,6 +19,9 @@ final class ChatController {
     /// does not redraw while she types. The SwiftData message is written once, at the end.
     let live = LiveReply()
     private(set) var isRendering = false
+    /// True while the vision model is looking at a photo he attached.
+    private(set) var isLooking = false
+    private let vision = VisionEngine.shared
     /// Render progress (0...1) by message id, for the progress ring.
     private(set) var renderProgress: [UUID: Double] = [:]
     private var renderTask: Task<Void, Never>?
@@ -91,48 +96,149 @@ final class ChatController {
         isGenerating = true
         errorText = nil
         generationTask = Task { [weak self] in
-            guard let self else { return }
-            await self.upkeepTask?.value
-            guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else {
-                self.isGenerating = false
-                return
-            }
-            let relationship = Relationship.current(in: context)
-            let facts = Self.facts(in: context).map(\.text)
-            let turns = Self.chatMessages(in: context).filter { !$0.text.isEmpty }.map { PromptMessage(role: $0.role, content: $0.text) }
-            let photos = modelStore.imageState == .ready
-            let prompt = PromptBuilder(userName: self.userName, contextTokens: tokens, photosEnabled: photos)
-                .build(profile: relationship.profile, facts: facts, summary: relationship.summary, turns: turns)
+            await self?.writeReply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: countsAsTurn)
+        }
+    }
 
-            let answer = ChatMessage(role: .assistant, text: "")
-            context.insert(answer)
-            self.live.text = ""
-            self.streamingID = answer.id
-            let batcher = TokenBatcher()
-            let live = self.live
-            do {
-                try await self.engine.stream(prompt) { token in
-                    if let chunk = await batcher.add(token) {
-                        await MainActor.run { live.text += chunk }
-                    }
-                }
-            } catch {
-                self.errorText = "She couldn't answer: \(error.localizedDescription)"
-            }
-            live.text += await batcher.flush()
-            let (text, photo) = ImagePrompt.extractMarker(live.text)
-            answer.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if answer.text.isEmpty { context.delete(answer) }
-            if countsAsTurn { relationship.completedTurns += 1 }
-            try? context.save()
-            self.streamingID = nil
+    /// Her reply to everything so far. Runs inside `generationTask`.
+    private func writeReply(context: ModelContext, modelStore: ModelStore, settings: AppSettings, countsAsTurn: Bool) async {
+        await self.upkeepTask?.value
+        guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else {
             self.isGenerating = false
             self.generationTask = nil
-            self.scheduleUpkeep(context: context, tokens: tokens)
-            if let photo, photos {
-                self.sendPhoto(scene: photo, context: context, modelStore: modelStore)
-            }
+            return
         }
+        let relationship = Relationship.current(in: context)
+        let facts = Self.facts(in: context).map(\.text)
+        let turns = Self.promptTurns(Self.chatMessages(in: context))
+        let photos = modelStore.imageState == .ready
+        let prompt = PromptBuilder(userName: self.userName, contextTokens: tokens, photosEnabled: photos)
+            .build(profile: relationship.profile, facts: facts, summary: relationship.summary, turns: turns)
+
+        let answer = ChatMessage(role: .assistant, text: "")
+        context.insert(answer)
+        self.live.text = ""
+        self.streamingID = answer.id
+        let batcher = TokenBatcher()
+        let live = self.live
+        do {
+            try await self.engine.stream(prompt) { token in
+                if let chunk = await batcher.add(token) {
+                    await MainActor.run { live.text += chunk }
+                }
+            }
+        } catch {
+            self.errorText = "She couldn't answer: \(error.localizedDescription)"
+        }
+        live.text += await batcher.flush()
+        let (text, photo) = ImagePrompt.extractMarker(live.text)
+        answer.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if answer.text.isEmpty { context.delete(answer) }
+        if countsAsTurn { relationship.completedTurns += 1 }
+        try? context.save()
+        self.streamingID = nil
+        self.isGenerating = false
+        self.generationTask = nil
+        self.scheduleUpkeep(context: context, tokens: tokens)
+        if let photo, photos {
+            self.sendPhoto(scene: photo, context: context, modelStore: modelStore)
+        }
+    }
+
+    /// The prompt turns for the chat model. His photos come in as hidden context with his message.
+    static func promptTurns(_ messages: [ChatMessage]) -> [PromptMessage] {
+        messages.compactMap { message in
+            let content = message.role == .user
+                ? VisionPrompt.turnText(message: message.text, photoDescription: message.attachmentDescription)
+                : message.text
+            return content.isEmpty ? nil : PromptMessage(role: message.role, content: content)
+        }
+    }
+
+    // MARK: His photos
+
+    /// Graham sends a photo (with or without text). The chat model leaves memory, the vision model
+    /// describes the photo and leaves memory, then the chat model replies with the description as
+    /// hidden context. A description that indicates a minor is refused and never passed on.
+    func send(_ text: String, photo: Data, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isBusy, let urls = modelStore.visionURLs else { return }
+        let fileName: String
+        do {
+            fileName = try Self.saveAttachment(photo)
+        } catch {
+            errorText = "Could not keep that photo: \(error.localizedDescription)"
+            return
+        }
+        let message = ChatMessage(role: .user, text: clean)
+        message.attachmentFileName = fileName
+        context.insert(message)
+        try? context.save()
+        isGenerating = true
+        isLooking = true
+        errorText = nil
+        generationTask = Task { [weak self] in
+            guard let self else { return }
+            await self.upkeepTask?.value
+            // Never more than one model in memory.
+            await self.engine.unload()
+            await self.images.unload()
+            let description: String?
+            do {
+                description = try await self.vision.describe(
+                    photo: Storage.imagesDirectory.appending(path: fileName),
+                    model: urls.model,
+                    projector: urls.projector
+                )
+            } catch {
+                description = nil
+                self.errorText = "She couldn't look at the photo: \(error.localizedDescription)"
+            }
+            self.isLooking = false
+            if Task.isCancelled {
+                self.isGenerating = false
+                self.generationTask = nil
+                return
+            }
+            if let description {
+                switch VisionPrompt.check(description) {
+                case .ok(let seen):
+                    message.attachmentDescription = seen
+                case .refused:
+                    // Hard rule: not passed on, and the photo is not kept.
+                    self.removeImageFile(message)
+                    message.attachmentFileName = nil
+                    message.attachmentNote = "She can't look at that photo."
+                }
+                try? context.save()
+            }
+            guard message.attachmentDescription != nil || !clean.isEmpty else {
+                self.isGenerating = false
+                self.generationTask = nil
+                return
+            }
+            await self.writeReply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: true)
+        }
+    }
+
+    /// Stores his photo inside the app only: scaled down, re-encoded (which drops location and
+    /// other metadata) and written with complete file protection. Never saved to Photos.
+    nonisolated static func saveAttachment(_ data: Data) throws -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: VisionCatalog.maxPixelSide,
+              ] as CFDictionary),
+              let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.85)
+        else { throw VisionEngine.VisionError.unreadablePhoto }
+        let name = "his-\(UUID().uuidString).jpg"
+        try jpeg.write(to: Storage.imagesDirectory.appending(path: name), options: [.atomic, .completeFileProtection])
+        return name
+    }
+
+    static func attachmentURL(_ message: ChatMessage) -> URL? {
+        message.attachmentFileName.map { Storage.imagesDirectory.appending(path: $0) }
     }
 
     // MARK: Photos
@@ -240,6 +346,7 @@ final class ChatController {
 
     private func removeImageFile(_ message: ChatMessage) {
         if let url = Self.imageURL(message) { try? FileManager.default.removeItem(at: url) }
+        if let url = Self.attachmentURL(message) { try? FileManager.default.removeItem(at: url) }
     }
 
     // MARK: Memory upkeep
@@ -260,7 +367,7 @@ final class ChatController {
 
     private func basePrompt(context: ModelContext, tokens: Int, instruction: String, recent: Int) -> [PromptMessage] {
         let relationship = Relationship.current(in: context)
-        let turns = Self.chatMessages(in: context).filter { !$0.text.isEmpty }.suffix(recent).map { PromptMessage(role: $0.role, content: $0.text) }
+        let turns = Self.promptTurns(Self.chatMessages(in: context)).suffix(recent)
         var prompt = PromptBuilder(userName: userName, contextTokens: tokens, replyReserve: 1024)
             .build(profile: relationship.profile, facts: Self.facts(in: context).map(\.text), summary: relationship.summary, turns: Array(turns))
         prompt.append(PromptMessage(role: .user, content: "[Memory note, not part of the conversation] " + instruction))

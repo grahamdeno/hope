@@ -17,6 +17,8 @@ struct ChatView: View {
     /// True while the newest text is on screen. Streaming only keeps the view pinned to the
     /// bottom in that case, so scrolling up to read earlier messages is never yanked back.
     @State private var nearBottom = true
+    /// A photo he is about to send.
+    @State private var pendingPhoto: Data?
     @FocusState private var focused: Bool
 
     private var herName: String {
@@ -100,13 +102,21 @@ struct ChatView: View {
                 if let error = chat.errorText {
                     Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal)
                 }
+                if chat.isLooking {
+                    ProgressView("She's looking at your photo…").font(.footnote).padding(.bottom, 4)
+                }
                 if chat.isLoadingModel {
                     ProgressView("Waking her up…").font(.footnote).padding(.bottom, 4)
                 }
                 Composer(text: $draft, focused: $focused, isGenerating: chat.isBusy, onSend: {
-                    chat.send(draft, context: context, modelStore: modelStore, settings: settings)
+                    if let photo = pendingPhoto {
+                        chat.send(draft, photo: photo, context: context, modelStore: modelStore, settings: settings)
+                        pendingPhoto = nil
+                    } else {
+                        chat.send(draft, context: context, modelStore: modelStore, settings: settings)
+                    }
                     draft = ""
-                }, onStop: { chat.stop() }, onPhoto: photoAction)
+                }, onStop: { chat.stop() }, onPhoto: photoAction, attach: attachControls)
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
@@ -146,6 +156,15 @@ struct ChatView: View {
     private var photoAction: (() -> Void)? {
         guard modelStore.imageState == .ready else { return nil }
         return { chat.requestPhoto(context: context, modelStore: modelStore, settings: settings) }
+    }
+
+    private var attachControls: AttachControls {
+        AttachControls(
+            pendingPhoto: $pendingPhoto,
+            visionState: modelStore.visionState,
+            visionSizeText: ByteCountFormatter.string(fromByteCount: modelStore.visionSpec.sizeBytes, countStyle: .file),
+            onNeedVision: { modelStore.startVisionDownload() }
+        )
     }
 
     private var canRegenerate: Bool {
