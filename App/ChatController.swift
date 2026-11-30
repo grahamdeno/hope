@@ -91,10 +91,126 @@ final class ChatController {
         try? context.save()
     }
 
+    /// A deleted message, held for a few seconds so Undo can put it back exactly where it was.
+    struct DeletedMessage {
+        let id: UUID
+        let roleRaw: String
+        let text: String
+        let createdAt: Date
+        let imageFileName: String?
+        let imageSeed: Int?
+        let imageScene: String?
+        let imageNote: String?
+        let imageRequest: String?
+        let attachmentFileName: String?
+        let attachmentDescription: String?
+        let attachmentNote: String?
+        /// The picture files' bytes, kept in memory only until the Undo window closes.
+        let imageData: Data?
+        let attachmentData: Data?
+    }
+
+    /// The message Undo would restore; cleared after about five seconds.
+    private(set) var undoable: DeletedMessage?
+    private var undoTask: Task<Void, Never>?
+
     func delete(_ message: ChatMessage, context: ModelContext) {
+        let snapshot = DeletedMessage(
+            id: message.id, roleRaw: message.roleRaw, text: message.text, createdAt: message.createdAt,
+            imageFileName: message.imageFileName, imageSeed: message.imageSeed, imageScene: message.imageScene,
+            imageNote: message.imageNote, imageRequest: message.imageRequest,
+            attachmentFileName: message.attachmentFileName, attachmentDescription: message.attachmentDescription,
+            attachmentNote: message.attachmentNote,
+            imageData: Self.imageURL(message).flatMap { try? Data(contentsOf: $0) },
+            attachmentData: Self.attachmentURL(message).flatMap { try? Data(contentsOf: $0) }
+        )
         removeImageFile(message)
         context.delete(message)
         try? context.save()
+        undoable = snapshot
+        undoTask?.cancel()
+        undoTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.undoable = nil
+        }
+    }
+
+    /// Puts the last deleted message back: same id, same time (so the same place), same picture.
+    func undoDelete(context: ModelContext) {
+        guard let d = undoable else { return }
+        undoable = nil
+        undoTask?.cancel()
+        let message = ChatMessage(role: ChatRole(rawValue: d.roleRaw) ?? .user, text: d.text, createdAt: d.createdAt)
+        message.id = d.id
+        message.imageSeed = d.imageSeed
+        message.imageScene = d.imageScene
+        message.imageNote = d.imageNote
+        message.imageRequest = d.imageRequest
+        message.attachmentDescription = d.attachmentDescription
+        message.attachmentNote = d.attachmentNote
+        func restore(_ name: String?, _ data: Data?) -> String? {
+            guard let name, let data else { return nil }
+            let url = Storage.imagesDirectory.appending(path: name)
+            guard (try? data.write(to: url, options: [.atomic, .completeFileProtection])) != nil else { return nil }
+            Storage.protect(url)
+            return name
+        }
+        message.imageFileName = restore(d.imageFileName, d.imageData)
+        message.attachmentFileName = restore(d.attachmentFileName, d.attachmentData)
+        context.insert(message)
+        try? context.save()
+    }
+
+    /// Regenerate any of her messages: a photo is drawn again with a new look; her latest reply is
+    /// written again as before; an earlier reply is rewritten in place from the conversation up to it.
+    func regenerate(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        guard !isBusy, message.role == .assistant else { return }
+        if message.imageScene != nil {
+            newLook(message, context: context, modelStore: modelStore)
+            return
+        }
+        let history = Self.chatMessages(in: context)
+        guard let index = history.firstIndex(where: { $0.id == message.id }) else { return }
+        if history[index...].allSatisfy({ $0.role == .assistant }) {
+            regenerate(context: context, modelStore: modelStore, settings: settings)
+            return
+        }
+        isGenerating = true
+        errorText = nil
+        generationTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.streamingID = nil
+                self.isGenerating = false
+                self.generationTask = nil
+            }
+            await self.upkeepTask?.value
+            guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else { return }
+            let relationship = Relationship.current(in: context)
+            let turns = Self.promptTurns(Array(history[..<index]))
+            let prompt = PromptBuilder(userName: self.userName, contextTokens: tokens)
+                .build(profile: relationship.profile, facts: Self.facts(in: context).map(\.text), summary: relationship.summary, turns: turns)
+            let live = self.live
+            live.text = ""
+            self.streamingID = message.id
+            let batcher = TokenBatcher()
+            do {
+                try await self.engine.stream(prompt) { token in
+                    if let chunk = await batcher.add(token) {
+                        await MainActor.run { live.text += chunk }
+                    }
+                }
+                live.text += await batcher.flush()
+                let text = ImagePrompt.extractMarker(live.text).text
+                if !text.isEmpty, !Task.isCancelled {
+                    message.text = text
+                    try? context.save()
+                }
+            } catch {
+                self.errorText = "She couldn't answer: \(error.localizedDescription)"
+            }
+        }
     }
 
     /// After a failed reply: sends his last message again as-is (no retyping). A photo she couldn't

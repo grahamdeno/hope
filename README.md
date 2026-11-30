@@ -54,6 +54,9 @@ A private iPhone app for one person. It is never released and is installed only 
   (bold white, black outline, wrapped and sized to fit) because Stable Diffusion can't draw text; caption words and
   quotes are removed from every image prompt. Editing the caption redraws it without rendering again. The gallery lives
   inside the app only, with no export.
+- Chat gestures: swipe left on a message for Regenerate (hers) and Delete; a full swipe deletes. Undo appears for about
+  five seconds and puts the message (and its picture) back in place. Long-press adds Copy for text and pictures (the
+  clipboard is the only way a picture leaves Hope; there's still no Save to Photos or share sheet).
 - A short setup chat fills the persona profile on the phone; it can be edited in Settings.
 - Memory: every message is saved (SwiftData, complete file protection), a running summary every 20 turns, and an
   editable "She remembers" list. Prompts are system prompt, remembered facts, summary, then recent turns.
