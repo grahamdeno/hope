@@ -49,10 +49,15 @@ struct Composer: View {
     let onStop: () -> Void
     /// Set in the main chat, so he can attach a photo for her to see.
     var attach: AttachControls? = nil
+    /// The main chat never locks the composer: what he sends while she's busy is queued.
+    var allowsQueue = false
     @State private var showTray = false
     @State private var askVision = false
 
     private var hasPhoto: Bool { attach?.pendingPhoto.wrappedValue != nil }
+    private var canSend: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (hasPhoto && attach?.visionState == .ready)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,7 +75,7 @@ struct Composer: View {
                 }
                 if let data = attach.pendingPhoto.wrappedValue {
                     PendingPhotoView(data: data) { attach.pendingPhoto.wrappedValue = nil }
-                } else if showTray && attach.visionState == .ready && !isGenerating {
+                } else if showTray && attach.visionState == .ready && (allowsQueue || !isGenerating) {
                     AttachTray(pendingPhoto: attach.pendingPhoto) { showTray = false }
                 }
             }
@@ -85,7 +90,7 @@ struct Composer: View {
 
     private var row: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            if let attach, !isGenerating {
+            if let attach, allowsQueue || !isGenerating {
                 Button {
                     switch attach.visionState {
                     case .ready: showTray.toggle()
@@ -104,7 +109,7 @@ struct Composer: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .background(Color(white: 0.14), in: .rect(cornerRadius: 20))
-            if isGenerating {
+            if isGenerating && !(allowsQueue && canSend) {
                 Button(action: onStop) {
                     Image(systemName: "stop.circle.fill").font(.system(size: 32))
                 }
@@ -113,7 +118,7 @@ struct Composer: View {
                 Button(action: onSend) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
                 }
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !(hasPhoto && attach?.visionState == .ready))
+                .disabled(!canSend)
                 .accessibilityLabel("Send")
             }
         }

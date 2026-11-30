@@ -12,7 +12,7 @@ import HopeCore
 @MainActor
 @Observable
 final class ChatController {
-    private(set) var isGenerating = false
+    private(set) var isGenerating = false { didSet { if !isGenerating { drainSoon() } } }
     private(set) var isLoadingModel = false
     private(set) var errorText: String?
     /// The id of the message being written right now.
@@ -20,7 +20,14 @@ final class ChatController {
     /// The reply as it streams. Only the streaming bubble reads it, so the rest of the chat
     /// does not redraw while she types. The SwiftData message is written once, at the end.
     let live = LiveReply()
-    private(set) var isRendering = false
+    private(set) var isRendering = false { didSet { if !isRendering { drainSoon() } } }
+    /// He wrote while she was busy: his messages are already in the chat, and she answers them all
+    /// together as soon as she's free.
+    private(set) var replyQueued = false
+    /// Photos paused so she could answer him; they pick up again (same seed) once she has.
+    private var pausedRenders: [(id: UUID, seed: UInt32?)] = []
+    private var queueEnv: (context: ModelContext, modelStore: ModelStore, settings: AppSettings)?
+    private var drainScheduled = false
     /// Progress of the Studio picture being made, if any.
     private(set) var studioProgress: Double?
     /// True while the vision model is looking at a photo he attached.
@@ -35,6 +42,8 @@ final class ChatController {
     /// Render progress (0...1) by message id, for the progress ring.
     private(set) var renderProgress: [UUID: Double] = [:]
     private var renderTask: Task<Void, Never>?
+    /// The seed the current render was asked for (nil = her saved look), so a paused one resumes alike.
+    private var renderSeed: UInt32?
     private let images = ImageEngine.shared
     /// What the photo being made is doing right now, for the status row (stage, steps, time left).
     private(set) var renderInfo: RenderInfo?
@@ -124,18 +133,85 @@ final class ChatController {
 
     func send(_ text: String, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, !isBusy else { return }
+        guard !clean.isEmpty else { return }
         stopBackgroundWork()
         let message = ChatMessage(role: .user, text: clean)
         Self.embed(message)
         context.insert(message)
         try? context.save()
+        guard !queueIfBusy(context: context, modelStore: modelStore, settings: settings) else { return }
         reply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: true)
+    }
+
+    /// Never makes him wait to type. While she's writing, his message waits for her to finish and
+    /// is answered with any others right after. While a photo renders, the photo is paused (two
+    /// models never fit in memory together) so she can answer now, unless it's nearly done, in which
+    /// case she answers the moment it is. Returns true when the reply was queued.
+    private func queueIfBusy(context: ModelContext, modelStore: ModelStore, settings: AppSettings) -> Bool {
+        queueEnv = (context, modelStore, settings)
+        if isGenerating {
+            replyQueued = true
+            return true
+        }
+        if isRendering {
+            let nearlyDone = (renderInfo?.fraction ?? 0) >= 0.6 || (renderInfo?.secondsLeft ?? .infinity) < 45
+            guard !nearlyDone, let id = renderInfo?.messageID,
+                  let message = Self.chatMessages(in: context).first(where: { $0.id == id }) else {
+                replyQueued = true
+                return true
+            }
+            pausedRenders.append((id, renderSeed ?? message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }))
+            renderTask?.cancel()
+            // The reply starts once the paused render has let go of the image model.
+            replyQueued = true
+            return true
+        }
+        return false
+    }
+
+    /// When she's free: queued messages first (answered together), then any paused photo.
+    private func drainSoon() {
+        guard !drainScheduled, replyQueued || !pausedRenders.isEmpty else { return }
+        drainScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.drainScheduled = false
+            guard !self.isBusy, let env = self.queueEnv else { return }
+            if self.replyQueued {
+                self.replyQueued = false
+                let history = Self.chatMessages(in: env.context)
+                guard history.last?.role == .user else { return self.drainSoon() }
+                let unanswered = history.reversed().prefix { $0.role == .user }
+                if let photo = unanswered.first(where: { $0.attachmentFileName != nil && $0.attachmentDescription == nil }),
+                   let urls = env.modelStore.visionURLs {
+                    self.lookThenReply(photo, urls: urls, context: env.context, modelStore: env.modelStore, settings: env.settings)
+                } else {
+                    self.reply(context: env.context, modelStore: env.modelStore, settings: env.settings, countsAsTurn: true)
+                }
+                return
+            }
+            let paused = self.pausedRenders.removeFirst()
+            if let message = Self.chatMessages(in: env.context).first(where: { $0.id == paused.id }), message.imageFileName == nil {
+                self.render(message, seed: paused.seed, context: env.context, modelStore: env.modelStore)
+            } else {
+                self.drainSoon()
+            }
+        }
     }
 
     func stop() {
         generationTask?.cancel()
         renderTask?.cancel()
+        replyQueued = false
+        if let env = queueEnv {
+            for paused in pausedRenders {
+                if let message = Self.chatMessages(in: env.context).first(where: { $0.id == paused.id }), message.imageFileName == nil {
+                    message.imageNote = "Photo stopped. Tap Try again."
+                }
+            }
+            try? env.context.save()
+        }
+        pausedRenders = []
     }
 
     /// Writes a new version of her last reply.
@@ -509,7 +585,8 @@ final class ChatController {
     /// hidden context. A description that indicates a minor is refused and never passed on.
     func send(_ text: String, photo: Data, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isBusy, let urls = modelStore.visionURLs else { return }
+        guard let urls = modelStore.visionURLs else { return }
+        stopBackgroundWork()
         let fileName: String
         do {
             fileName = try Self.saveAttachment(photo)
@@ -521,6 +598,7 @@ final class ChatController {
         message.attachmentFileName = fileName
         context.insert(message)
         try? context.save()
+        guard !queueIfBusy(context: context, modelStore: modelStore, settings: settings) else { return }
         lookThenReply(message, urls: urls, context: context, modelStore: modelStore, settings: settings)
     }
 
@@ -679,6 +757,7 @@ final class ChatController {
         let firstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(kind.rawValue)")
         renderProgress[id] = 0
         renderInfo = RenderInfo(messageID: id, firstLoad: firstLoad)
+        renderSeed = seed
         message.imageNote = nil
         renderTask = Task { [weak self] in
             guard let self else { return }
@@ -744,6 +823,8 @@ final class ChatController {
             } catch {
                 if self.timedOutRenders.contains(generation) {
                     // The watchdog already said why.
+                } else if Task.isCancelled, self.pausedRenders.contains(where: { $0.id == id }) {
+                    message.imageNote = "Paused while she answers you; it picks up right after."
                 } else if Task.isCancelled {
                     message.imageNote = message.imageFileName == nil ? "Photo stopped. Tap Try again." : nil
                 } else if !isFallbackRetry, modelStore.imageRenderFailed(error.localizedDescription) {

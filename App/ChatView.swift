@@ -253,7 +253,7 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stop() }, attach: attachControls)
+                }, onStop: { chat.stop() }, attach: attachControls, allowsQueue: true)
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
