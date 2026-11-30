@@ -59,6 +59,8 @@ actor ImageEngine {
         prompt: String,
         negative: String,
         seed: UInt32,
+        reference: CGImage? = nil,
+        strength: Float = LookReference.loosest,
         progress: @escaping @Sendable (Double) -> Void
     ) throws -> CGImage {
         let pipeline = try load(kind: spec.kind, folder: folder)
@@ -67,9 +69,14 @@ actor ImageEngine {
         config.negativePrompt = negative
         config.seed = seed
         config.stepCount = spec.stepCount
-        config.guidanceScale = 7.0
+        config.guidanceScale = 7.5
         config.schedulerType = .dpmSolverMultistepScheduler
         config.disableSafety = true
+        if let reference, spec.supportsReference {
+            // Her look from a photo: image-to-image from the reference, same saved seed.
+            config.startingImage = reference
+            config.strength = strength
+        }
         if spec.kind == .sdxl {
             config.decoderScaleFactor = 0.13025
             config.originalSize = Float32(spec.imageSize)

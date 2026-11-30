@@ -21,13 +21,15 @@ public struct ImageModelSpec: Sendable, Equatable, Identifiable {
     /// Output size in pixels (square).
     public let imageSize: Int
     public let stepCount: Int
+    /// True when the model includes the VAE encoder that image-to-image needs ("Her look from a photo").
+    public var supportsReference: Bool { files.contains { $0.path.hasPrefix("VAEEncoder.mlmodelc/") } }
 
     public var sizeBytes: Int64 { files.reduce(0) { $0 + $1.sizeBytes } }
 }
 
 public enum ImageModelCatalog {
     /// Stable Diffusion 1.5, 6-bit palettized, compiled for the Neural Engine (split einsum v2), 512 x 512.
-    /// The safety checker and image encoder are not downloaded; Hope renders text-to-image only.
+    /// The safety checker is not downloaded. The VAE encoder is, for image-to-image from her reference photo.
     public static let sd15 = ImageModelSpec(
         kind: .sd15,
         displayName: "Stable Diffusion 1.5 (palettized, 512 x 512)",
@@ -49,6 +51,11 @@ public enum ImageModelCatalog {
             ImageModelFile(path: "VAEDecoder.mlmodelc/metadata.json", sizeBytes: 2472, sha256: nil),
             ImageModelFile(path: "VAEDecoder.mlmodelc/model.mil", sizeBytes: 181386, sha256: nil),
             ImageModelFile(path: "VAEDecoder.mlmodelc/weights/weight.bin", sizeBytes: 98993280, sha256: "bde01e1323a5e756198ef2ae52331f04f9c3043df796b0ccc7ca541321c0fde3"),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/analytics/coremldata.bin", sizeBytes: 207, sha256: "0911ab2348b7f2c228b1ffd421fbf834751773e5d3174a3dffa8584255b31ec7"),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/coremldata.bin", sizeBytes: 761, sha256: "d1038a67b5829a8ab067ccabee5fb542117ba733bd516216225f3dd7e80143d7"),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/metadata.json", sizeBytes: 2460, sha256: nil),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/model.mil", sizeBytes: 139736, sha256: nil),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/weights/weight.bin", sizeBytes: 68338112, sha256: "a1cf43e550e49a14d795b3402f07ece9a7cfbf405734dd73ce30881a8df6d771"),
             ImageModelFile(path: "merges.txt", sizeBytes: 524657, sha256: nil),
             ImageModelFile(path: "vocab.json", sizeBytes: 862328, sha256: nil),
         ],
@@ -57,6 +64,7 @@ public enum ImageModelCatalog {
     )
 
     /// Stable Diffusion XL base, compiled for iOS (split einsum, chunked UNet). For 8 GB phones only.
+    /// Apple's iOS build has no VAE encoder, so SDXL uses her written look only, not the reference photo.
     public static let sdxl = ImageModelSpec(
         kind: .sdxl,
         displayName: "Stable Diffusion XL (iOS build)",

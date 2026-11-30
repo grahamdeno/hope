@@ -53,6 +53,14 @@ public enum VisionPrompt {
     Be factual and specific. Do not guess names.
     """
 
+    /// For "Her look from a photo": a short appearance description he can edit.
+    public static let appearanceInstruction = """
+    Describe the appearance of the main person in this photo so an artist could draw her. First line, exactly: \
+    "AGES: " followed by her apparent age in years, or "AGES: none" if there is no person. Then one short \
+    paragraph under 60 words: hair (colour, length, style), eyes, face, skin tone, build and usual style of \
+    clothing. Only what is visible. No names.
+    """
+
     public enum Outcome: Equatable, Sendable {
         /// The description to pass to the chat model, without the AGES line.
         case ok(String)
@@ -101,5 +109,22 @@ public enum VisionPrompt {
         guard let photoDescription, !photoDescription.isEmpty else { return message }
         let context = hiddenContext(photoDescription)
         return message.isEmpty ? context : message + "\n\n" + context
+    }
+}
+
+/// "Her look from a photo": how closely each generated photo follows her reference image.
+public enum LookReference {
+    /// Square side the reference is cropped and resized to (SD 1.5 renders 512 x 512).
+    public static let side = 512
+    /// Image-to-image strength range. Lower keeps more of the reference.
+    public static let strongest: Float = 0.55
+    public static let loosest: Float = 0.70
+    /// The "How close to her look" slider starts in the middle.
+    public static let defaultCloseness = 0.5
+
+    /// Maps the slider (0 looser ... 1 closer) to image-to-image strength (0.70 ... 0.55).
+    public static func strength(closeness: Double) -> Float {
+        let c = Float(min(max(closeness, 0), 1))
+        return loosest - (loosest - strongest) * c
     }
 }

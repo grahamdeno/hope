@@ -11,8 +11,17 @@ public enum ImagePrompt {
     public static let negative = [
         "child", "children", "kid", "teen", "teenager", "minor", "underage", "young-looking",
         "childlike", "baby face", "school uniform", "petite child body",
-        "lowres", "blurry", "bad anatomy", "extra limbs", "deformed", "watermark", "text",
+        "deformed", "disfigured", "distorted face", "asymmetric eyes", "bad anatomy", "bad proportions",
+        "extra limbs", "extra fingers", "missing fingers", "fused fingers", "mutated hands", "long neck",
+        "blurry", "out of focus", "lowres", "low quality", "jpeg artifacts", "noise", "grainy",
+        "harsh lighting", "overexposed", "underexposed", "oversaturated", "flat lighting",
+        "cartoon", "3d render", "plastic skin", "watermark", "signature", "text", "logo", "frame",
     ].joined(separator: ", ")
+
+    /// Default look: a clean, natural photo.
+    public static let photoStyle = "natural soft light, sharp focus, detailed skin, high quality photo"
+    /// With her reference photo set: a softer, illustrated portrait look that sits well with image-to-image.
+    public static let referenceStyle = "soft portrait, gentle diffused light, soft focus background, delicate illustrated style, painterly, high quality"
 
     /// Words that make a request refused outright.
     static let blockedTerms: [String] = [
@@ -53,11 +62,12 @@ public enum ImagePrompt {
         text.split(whereSeparator: \.isWhitespace).prefix(words).joined(separator: " ")
     }
 
-    public static func build(appearance: String, scene: String) -> Outcome {
+    public static func build(appearance: String, scene: String, hasReference: Bool = false) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         let scene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
         if mentionsMinor(appearance) || mentionsMinor(scene) { return .refused }
-        let parts = [adultPrefix, clip(appearance, words: 30), clip(scene, words: 30), "high quality photo"]
+        let style = hasReference ? referenceStyle : photoStyle
+        let parts = [adultPrefix, clip(appearance, words: 25), clip(scene, words: 25), style]
             .filter { !$0.isEmpty }
         return .ok(prompt: parts.joined(separator: ", "), negative: negative)
     }

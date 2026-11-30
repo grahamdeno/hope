@@ -208,3 +208,48 @@ final class VisionPromptTests: XCTestCase {
         XCTAssertEqual(spec.sizeBytes, 3_341_145_408)
     }
 }
+
+final class LookReferenceTests: XCTestCase {
+    func testStrengthRange() {
+        XCTAssertEqual(LookReference.strength(closeness: 0), 0.70, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: 1), 0.55, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: 5), 0.55, accuracy: 0.0001)
+        XCTAssertEqual(LookReference.strength(closeness: -1), 0.70, accuracy: 0.0001)
+    }
+
+    func testOnlySD15SupportsReference() {
+        XCTAssertTrue(ImageModelCatalog.sd15.supportsReference)
+        XCTAssertFalse(ImageModelCatalog.sdxl.supportsReference)
+    }
+
+    func testReferenceStyleAndNegative() {
+        guard case .ok(let prompt, let negative) = ImagePrompt.build(appearance: "", scene: "", hasReference: true) else {
+            return XCTFail("expected ok")
+        }
+        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix))
+        XCTAssertTrue(prompt.contains(ImagePrompt.referenceStyle))
+        XCTAssertTrue(negative.contains("harsh lighting"))
+        XCTAssertTrue(negative.contains("teen"))
+    }
+}
+
+final class PhotoIntentTests: XCTestCase {
+    func testRecognisesRequests() {
+        for text in [
+            "Send me a pic", "can I see a photo of you?", "selfie?", "take a selfie for me",
+            "I want a picture", "show me you", "let me see you", "Pic?", "could you send a photo",
+            "show me what you're wearing", "I'd love a photo of you right now", "send another pic",
+        ] {
+            XCTAssertTrue(PhotoIntent.isRequest(text), text)
+        }
+    }
+
+    func testIgnoresNonRequests() {
+        for text in [
+            "Don't send a photo", "no more pics tonight", "I took a photo of the sunset yesterday",
+            "how was your day?", "stop sending selfies", "I saw that movie", "see you later",
+        ] {
+            XCTAssertFalse(PhotoIntent.isRequest(text), text)
+        }
+    }
+}

@@ -119,7 +119,7 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stop() }, onPhoto: photoAction, attach: attachControls)
+                }, onStop: { chat.stop() }, attach: attachControls)
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
@@ -154,11 +154,6 @@ struct ChatView: View {
                 _ = await chat.ensureLoaded(modelStore: modelStore, settings: settings)
             }
         }
-    }
-
-    private var photoAction: (() -> Void)? {
-        guard modelStore.imageState == .ready else { return nil }
-        return { chat.requestPhoto(context: context, modelStore: modelStore, settings: settings) }
     }
 
     private var attachControls: AttachControls {

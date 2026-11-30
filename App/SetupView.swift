@@ -47,7 +47,6 @@ struct Composer: View {
     let isGenerating: Bool
     let onSend: () -> Void
     let onStop: () -> Void
-    var onPhoto: (() -> Void)? = nil
     /// Set in the main chat, so he can attach a photo for her to see.
     var attach: AttachControls? = nil
     @State private var showTray = false
@@ -94,17 +93,10 @@ struct Composer: View {
                     case .downloading, .checking: break
                     }
                 } label: {
-                    Image(systemName: "photo.badge.plus").font(.system(size: 20))
+                    Image(systemName: "paperclip").font(.system(size: 20))
                 }
                 .padding(.bottom, 6)
                 .accessibilityLabel("Attach a photo")
-            }
-            if let onPhoto, !isGenerating {
-                Button(action: onPhoto) {
-                    Image(systemName: "camera.fill").font(.system(size: 20))
-                }
-                .padding(.bottom, 6)
-                .accessibilityLabel("Ask her for a photo")
             }
             TextField("Message", text: $text, axis: .vertical)
                 .lineLimit(1...6)

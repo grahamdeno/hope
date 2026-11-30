@@ -58,6 +58,13 @@ final class Relationship {
     var setupComplete: Bool = false
     /// The seed reused for every photo, so she keeps the same look.
     var lookSeed: Int?
+    /// "Her look from a photo": the reference image (inside Application Support/Hope/Images), used as the
+    /// starting image for every photo she sends.
+    var lookReferenceFileName: String?
+    /// The "How close to her look" slider, 0 (looser) to 1 (closer).
+    var lookCloseness: Double = 0.5
+    /// True once the reference has been offered after her first photo (or one was set).
+    var lookReferenceOffered: Bool = false
 
     init() {}
 
