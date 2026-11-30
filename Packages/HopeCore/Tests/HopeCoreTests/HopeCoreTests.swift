@@ -743,3 +743,18 @@ final class RoomsTests: XCTestCase {
         XCTAssertTrue(Rooms.setting("Kitchen").hasPrefix("in this kitchen"))
     }
 }
+
+final class CaptionImportTests: XCTestCase {
+    func testStylesAndPositions() {
+        XCTAssertEqual(CaptionOverlay.Style.allCases.count, 3)
+        XCTAssertEqual(CaptionOverlay.Position.allCases, [.top, .middle, .bottom])
+        XCTAssertEqual(CaptionOverlay.Position(rawValue: "bottom"), .bottom)
+    }
+
+    func testWriteOnPhotoInstructionCarriesWhatWasSeen() {
+        let text = CaptionOverlay.writeOnPhotoInstruction(seen: "SEEN_A", hint: "HINT_A")
+        XCTAssertTrue(text.contains("SEEN_A"))
+        XCTAssertTrue(text.contains("HINT_A"))
+        XCTAssertFalse(CaptionOverlay.writeOnPhotoInstruction(seen: "SEEN_A", hint: " ").contains("What he wants"))
+    }
+}

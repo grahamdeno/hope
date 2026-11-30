@@ -44,6 +44,12 @@ final class CaptionedPhoto {
     var plainFileName: String?
     /// The picture with the caption drawn on. Both live in Application Support/Hope/Images.
     var fileName: String?
+    /// "outline", "bar" or "soft" (CaptionOverlay.Style).
+    var styleRaw: String = CaptionOverlay.Style.outline.rawValue
+    /// True for one of his own photos (from Photos or Files) rather than one made here.
+    var imported: Bool = false
+    /// What the vision model saw in an imported photo. Hidden; only used to write her caption.
+    var seenDescription: String?
 
     init(request: String, caption: String, position: CaptionOverlay.Position) {
         self.request = request
@@ -54,6 +60,11 @@ final class CaptionedPhoto {
     var position: CaptionOverlay.Position {
         get { CaptionOverlay.Position(rawValue: positionRaw) ?? .bottom }
         set { positionRaw = newValue.rawValue }
+    }
+
+    var style: CaptionOverlay.Style {
+        get { CaptionOverlay.Style(rawValue: styleRaw) ?? .outline }
+        set { styleRaw = newValue.rawValue }
     }
 }
 
