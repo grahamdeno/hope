@@ -43,20 +43,8 @@ struct ChatView: View {
         if chat.isLoadingModel { return "Waking her up…" }
         if chat.isLooking { return "She's looking at your photo…" }
         if chat.isPickingPhoto { return "She's picking a photo…" }
-        if chat.isRendering {
-            guard let info = chat.renderInfo else { return "She's taking the photo…" }
-            if info.loading {
-                return info.firstLoad
-                    ? "Getting her camera ready. The first photo with this model can take several minutes while the phone prepares it…"
-                    : "Getting her camera ready…"
-            }
-            let percent = Int((info.fraction * 100).rounded())
-            if let left = info.secondsLeft {
-                let minutes = Int((left / 60).rounded(.up))
-                return "She's taking the photo… \(percent)%, " + (left < 60 ? "under a minute left" : "about \(minutes) min left")
-            }
-            return "She's taking the photo… \(percent)%"
-        }
+        // While a photo renders, its placeholder card shows the progress (ring, percent, time left).
+        if chat.isRendering { return nil }
         // While her reply streams, the bubble itself shows it (and reading live text here would
         // redraw the whole chat on every token).
         if chat.isGenerating, chat.streamingID == nil { return "She's typing…" }
@@ -74,6 +62,7 @@ struct ChatView: View {
                                     if message.imageScene != nil {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
                                         PhotoBubble(message: message, progress: chat.renderProgress[message.id],
+                                                    info: chat.renderInfo?.messageID == message.id ? chat.renderInfo : nil,
                                                     onRetry: chat.isBusy ? nil : { chat.retryPhoto(message, context: context, modelStore: modelStore) })
                                             .contextMenu {
                                                 if message.imageFileName != nil {
@@ -187,14 +176,11 @@ struct ChatView: View {
                                     // Her side, like a texting app: a gray bubble with three pulsing dots.
                                     TypingBubble()
                                         .accessibilityLabel(status)
-                                    // Photo states say what's happening, small, under the bubble.
-                                    if chat.isPickingPhoto || chat.isRendering || chat.isLooking || chat.isLoadingModel {
+                                    // Waking up and looking at his photo get a small label; typing and
+                                    // photo picking are just the dots (photo progress lives in its card).
+                                    if chat.isLooking || chat.isLoadingModel {
                                         Text(status).font(.caption).foregroundStyle(.secondary)
                                             .frame(maxWidth: 260, alignment: .leading)
-                                    }
-                                    if chat.isRendering, let info = chat.renderInfo, !info.loading {
-                                        // Real step progress of the photo.
-                                        ProgressView(value: info.fraction).frame(maxWidth: 200).tint(.secondary)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)

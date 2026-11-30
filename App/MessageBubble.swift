@@ -66,6 +66,8 @@ struct TextRow: View {
 struct PhotoBubble: View {
     let message: ChatMessage
     let progress: Double?
+    /// Live details of this photo's render (loading, percent, time left), when it's the one rendering.
+    var info: ChatController.RenderInfo? = nil
     /// Shown as Try again on a photo that didn't come out.
     var onRetry: (() -> Void)? = nil
     @Environment(\.openImage) private var openImage
@@ -84,8 +86,7 @@ struct PhotoBubble: View {
                             .opacity(progress == nil ? 1 : 0.35)
                     }
                     if let progress {
-                        ProgressRing(fraction: progress)
-                            .frame(width: 56, height: 56)
+                        RenderProgressCard(progress: info?.fraction ?? progress, info: info)
                     } else if message.imageFileName == nil {
                         VStack(spacing: 10) {
                             Text(message.imageNote ?? "Photo")
@@ -137,5 +138,50 @@ struct ProgressRing: View {
                 .animation(.linear(duration: 0.2), value: fraction)
         }
         .accessibilityLabel("Photo \(Int(fraction * 100)) percent")
+    }
+}
+
+/// The photo placeholder while she takes it: a ring that fills to the real step percent, with the
+/// percent inside and the time left (or "getting her camera ready") just under it.
+struct RenderProgressCard: View {
+    let progress: Double
+    let info: ChatController.RenderInfo?
+
+    private var loading: Bool { info?.loading ?? (progress <= 0) }
+
+    private var detail: String {
+        guard let info else { return "Taking the photo" }
+        if info.loading {
+            return info.firstLoad ? "Getting her camera ready.\nThe first photo with this model can take several minutes." : "Getting her camera ready"
+        }
+        guard let left = info.secondsLeft else { return "Taking the photo" }
+        if left < 60 { return "under a minute" }
+        return "about \(Int((left / 60).rounded(.up))) min"
+    }
+
+    var body: some View {
+        // Redrawn every few seconds so the time left keeps counting down between steps.
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
+            VStack(spacing: 10) {
+                ZStack {
+                    ProgressRing(fraction: loading ? 0 : progress)
+                    if loading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("\(Int((progress * 100).rounded()))%")
+                            .font(.callout.monospacedDigit().bold())
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 72, height: 72)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(loading ? detail : "Taking the photo, \(Int((progress * 100).rounded())) percent, \(detail)")
     }
 }
