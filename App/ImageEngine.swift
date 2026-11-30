@@ -52,7 +52,8 @@ actor ImageEngine {
         loadedKind = nil
     }
 
-    /// Renders one image. `progress` gets 0...1; returning false from `shouldContinue` stops it.
+    /// Renders one image. `progress` gets 0...1; cancelling the task stops it. `latentsFinite` (CI only)
+    /// hears after each step whether the latents are free of NaN and infinity.
     func render(
         spec: ImageModelSpec,
         folder: URL,
@@ -61,7 +62,8 @@ actor ImageEngine {
         seed: UInt32,
         reference: CGImage? = nil,
         strength: Float = LookReference.loosest,
-        progress: @escaping @Sendable (Double) -> Void
+        progress: @escaping @Sendable (Double) -> Void,
+        latentsFinite: (@Sendable (Bool) -> Void)? = nil
     ) throws -> CGImage {
         let pipeline = try load(kind: spec.kind, folder: folder)
         defer { unload() }
@@ -86,6 +88,10 @@ actor ImageEngine {
         }
         let images = try pipeline.generateImages(configuration: config) { step in
             progress(Double(step.step + 1) / Double(max(step.stepCount, 1)))
+            // Only the CI check asks for this (it reads every latent value).
+            if let latentsFinite {
+                latentsFinite(step.currentLatentSamples.allSatisfy { $0.scalars.allSatisfy(\.isFinite) })
+            }
             return !Task.isCancelled
         }
         guard let image = images.compactMap({ $0 }).first else { throw ImageError.noImage }
