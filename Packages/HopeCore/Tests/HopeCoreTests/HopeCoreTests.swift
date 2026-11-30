@@ -705,3 +705,41 @@ final class ComicsTests: XCTestCase {
         XCTAssertFalse(scene.contains("NAME_B"))
     }
 }
+
+final class RoomsTests: XCTestCase {
+    func testDefaultRooms() {
+        XCTAssertEqual(Rooms.defaultNames, ["Bedroom", "Kitchen", "Living Room"])
+        XCTAssertEqual(Rooms.maxPhotos, 5)
+        XCTAssertTrue((Rooms.strongest...Rooms.loosest).contains(Rooms.defaultStrength))
+        XCTAssertGreaterThanOrEqual(Rooms.strongest, 0.55)
+        XCTAssertLessThanOrEqual(Rooms.loosest, 0.70)
+    }
+
+    func testRequestNamesARoom() {
+        let names = ["Bedroom", "Kitchen", "Living Room", "Guest Bedroom"]
+        XCTAssertEqual(Rooms.named(in: "send me a pic in the kitchen", names: names), 1)
+        XCTAssertEqual(Rooms.named(in: "selfie on the couch in the living room?", names: names), 2)
+        XCTAssertEqual(Rooms.named(in: "full body in our livingroom", names: names), 2)
+        XCTAssertEqual(Rooms.named(in: "a photo in the guest bedroom", names: names), 3)
+        XCTAssertEqual(Rooms.named(in: "pic from the BEDROOM", names: names), 0)
+        XCTAssertNil(Rooms.named(in: "send me a pic at the beach", names: names))
+        XCTAssertNil(Rooms.named(in: "kitchenette", names: names))
+    }
+
+    func testPhotoChoiceIsStable() {
+        XCTAssertNil(Rooms.photoIndex(count: 0, seed: 7))
+        XCTAssertEqual(Rooms.photoIndex(count: 3, seed: 7), Rooms.photoIndex(count: 3, seed: 7))
+        XCTAssertEqual(Rooms.photoIndex(count: 3, seed: 7), 1)
+    }
+
+    func testNamesAndPeople() {
+        XCTAssertNil(Rooms.cleanName("   "))
+        XCTAssertEqual(Rooms.cleanName("  Office \nmore"), "Office")
+        XCTAssertEqual(Rooms.cleanName(String(repeating: "A", count: 60))?.count, 40)
+        XCTAssertEqual(Rooms.peopleCount("PEOPLE: 0"), 0)
+        XCTAssertEqual(Rooms.peopleCount("people: 2"), 2)
+        XCTAssertEqual(Rooms.peopleCount("PEOPLE: none"), 0)
+        XCTAssertNil(Rooms.peopleCount("It's a kitchen."))
+        XCTAssertTrue(Rooms.setting("Kitchen").hasPrefix("in this kitchen"))
+    }
+}

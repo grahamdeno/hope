@@ -75,6 +75,8 @@ final class ChatMessage {
     var imageNote: String?
     /// What he literally asked for when she sent this photo (framing, outfit, setting), kept for re-renders.
     var imageRequest: String?
+    /// The room this photo is set in (its photo is the starting image), kept for re-renders.
+    var imageRoomID: UUID?
     /// A photo Graham attached: file name inside Application Support/Hope/Images.
     var attachmentFileName: String?
     /// What the vision model saw in his photo. Hidden context for her reply; never shown.
@@ -100,6 +102,27 @@ final class RememberedFact {
 
     init(text: String) {
         self.text = text
+    }
+}
+
+/// A room in his house: a name and up to `Rooms.maxPhotos` photos of it (file names inside
+/// Application Support/Hope/Images, complete file protection, never in Photos or the repo).
+@Model
+final class Room {
+    var id: UUID = UUID()
+    var name: String = ""
+    var order: Int = 0
+    var createdAt: Date = Date()
+    var photosData: Data?
+
+    init(name: String, order: Int) {
+        self.name = name
+        self.order = order
+    }
+
+    var photos: [String] {
+        get { photosData.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [] }
+        set { photosData = try? JSONEncoder().encode(newValue) }
     }
 }
 
@@ -213,7 +236,7 @@ enum Storage {
     }
 
     static func makeContainer() -> ModelContainer {
-        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self])
+        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self])
         let storeURL = directory.appending(path: "Hope.store")
         let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
         do {

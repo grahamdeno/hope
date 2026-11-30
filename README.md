@@ -60,6 +60,13 @@ A private iPhone app for one person. It is never released and is installed only 
 - Chat gestures: swipe left on a message for Regenerate (hers) and Delete; a full swipe deletes. Undo appears for about
   five seconds and puts the message (and its picture) back in place. Long-press adds Copy for text and pictures (the
   clipboard is the only way a picture leaves Hope; there's still no Save to Photos or share sheet).
+- Rooms (Settings > Rooms): rooms in his house, starting with Bedroom, Kitchen and Living Room, plus "Add space"
+  for his own (rename and delete too). Each has up to 5 photos, kept in Application Support/Hope/Images with
+  complete file protection, never in Photos, never in the repo. When his photo request names a room, or he picks
+  one with the house button in the chat, the room's photo is the img2img starting image (strength 0.62, range
+  0.55-0.70), so the room stays and she's added in. This works on SD 1.5 and WAI-Illustrious; Apple's SDXL has no
+  VAE encoder, so there it uses only the room's name. Room photos must show nobody: he confirms that when adding
+  them, and when the vision model is on the phone it removes any photo with a person in it.
 - Studio: Comics. A title, a premise, a cast (her plus anyone else, all adults) and page layouts (splash, or 2 to 6
   panel grids). She drafts the script page by page (framing, scene, speaker, dialogue, caption per panel), all editable.
   Each panel is drawn with her look references and seed, and can be regenerated; dialogue and narration are drawn on

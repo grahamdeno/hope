@@ -26,6 +26,8 @@ final class ChatController {
     private(set) var isLooking = false
     /// Writing the hidden description and caption for a photo he asked for.
     private(set) var isPickingPhoto = false
+    /// The room he picked in the chat for her photos; nil means "the room his message names, if any".
+    var selectedRoomID: UUID?
     /// The last reply failed; ChatView offers Retry.
     private(set) var canRetry = false
     private let vision = VisionEngine.shared
@@ -538,6 +540,8 @@ final class ChatController {
         let message = ChatMessage(role: .assistant, text: caption ?? "")
         message.imageScene = scene
         message.imageRequest = request
+        // The room he picked, or the one his request names; kept so a re-render uses the same room.
+        message.imageRoomID = Self.room(for: request, scene: scene, picked: selectedRoomID, context: context)?.id
         context.insert(message)
         try? context.save()
         render(message, seed: nil, context: context, modelStore: modelStore)
@@ -558,7 +562,8 @@ final class ChatController {
             }
             do {
                 let (image, useSeed) = try await self.makePicture(
-                    scene: scene, request: message.imageRequest, seed: seed, context: context, modelStore: modelStore
+                    scene: scene, request: message.imageRequest, seed: seed, roomID: message.imageRoomID,
+                    context: context, modelStore: modelStore
                 ) { fraction in
                     Task { @MainActor [weak self] in self?.renderProgress[id] = fraction }
                 }
@@ -592,7 +597,7 @@ final class ChatController {
     /// One picture of her: framing from the request, the matching look reference (if any), her saved
     /// seed unless `seed` is given, and the adult-only prompt rules. The chat model leaves memory first.
     /// Used by her chat photos and by the Studio.
-    func makePicture(scene: String, request: String?, seed: UInt32?, context: ModelContext, modelStore: ModelStore,
+    func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         let relationship = Relationship.current(in: context)
         let shot = ImagePrompt.framing(request: request, scene: scene)
@@ -606,12 +611,29 @@ final class ChatController {
             relationship.lookSeed = Int(useSeed)
         }
         // The reference whose framing matches this photo; none fits means text-to-image with her seed.
-        let picked = modelStore.canUseReference ? LookReference.pick(relationship.lookRefs, for: shot, seed: useSeed) : nil
-        let reference = picked.flatMap { Self.startImage(for: $0, framing: shot, side: modelStore.imageSpec.imageSize) }
-        let strength = LookReference.strength(closeness: relationship.lookCloseness)
+        let side = modelStore.imageSpec.imageSize
+        // A room wins over her look photo: its photo is the starting image, kept mostly as it is, and
+        // she is added into it. Without a room photo (or a model that can start from one) the room's
+        // name still sets the scene.
+        let room = roomID.flatMap { Self.room(id: $0, context: context) }
+            ?? Self.room(for: request, scene: scene, picked: nil, context: context)
+        var reference: CGImage?
+        var strength = LookReference.strength(closeness: relationship.lookCloseness)
+        var setScene = scene
+        if let room {
+            setScene = Rooms.setting(room.name) + ", " + scene
+            if modelStore.canUseReference, let index = Rooms.photoIndex(count: room.photos.count, seed: useSeed) {
+                reference = Self.roomStartImage(room.photos[index], side: side)
+                strength = Rooms.defaultStrength
+            }
+        }
+        if reference == nil {
+            let picked = modelStore.canUseReference ? LookReference.pick(relationship.lookRefs, for: shot, seed: useSeed) : nil
+            reference = picked.flatMap { Self.startImage(for: $0, framing: shot, side: side) }
+        }
         guard case .ok(let prompt, let negative) = ImagePrompt.build(
             appearance: relationship.profile.appearance,
-            scene: scene,
+            scene: setScene,
             request: request,
             hasReference: reference != nil,
             illustrated: modelStore.imageSpec.illustrated
@@ -627,7 +649,7 @@ final class ChatController {
     }
 
     /// Studio: renders a picture with the chat's busy state, so chat and Studio never run models at once.
-    func studioPicture(scene: String, request: String?, seed: UInt32?, context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
+    func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         guard !isBusy else { throw StudioBusy() }
         isRendering = true
         studioProgress = 0
@@ -635,7 +657,7 @@ final class ChatController {
             isRendering = false
             studioProgress = nil
         }
-        return try await makePicture(scene: scene, request: request, seed: seed, context: context, modelStore: modelStore) { fraction in
+        return try await makePicture(scene: scene, request: request, seed: seed, roomID: roomID, context: context, modelStore: modelStore) { fraction in
             Task { @MainActor [weak self] in
                 if self?.studioProgress != nil { self?.studioProgress = fraction }
             }
@@ -948,6 +970,9 @@ final class ChatController {
         try? context.delete(model: RememberedFact.self)
         try? context.delete(model: CaptionedPhoto.self)
         try? context.delete(model: Comic.self)
+        try? context.delete(model: Room.self)
+        UserDefaults.standard.set(false, forKey: "roomsSeeded")
+        selectedRoomID = nil
         let relationship = Relationship.current(in: context)
         relationship.summary = ""
         relationship.lookRefs = []
@@ -999,4 +1024,140 @@ actor TokenBatcher {
     }
 
     func flush() -> String { throttle.flush() }
+}
+
+// MARK: Rooms
+
+extension ChatController {
+    static func rooms(in context: ModelContext) -> [Room] {
+        let descriptor = FetchDescriptor<Room>(sortBy: [SortDescriptor(\.order), SortDescriptor(\.createdAt)])
+        return (try? context.fetch(descriptor)) ?? []
+    }
+
+    static func room(id: UUID, context: ModelContext) -> Room? {
+        rooms(in: context).first { $0.id == id }
+    }
+
+    /// The picked room, else the one his request (or her description) names.
+    static func room(for request: String?, scene: String, picked: UUID?, context: ModelContext) -> Room? {
+        let all = rooms(in: context)
+        if let picked, let room = all.first(where: { $0.id == picked }) { return room }
+        let names = all.map(\.name)
+        if let request, let i = Rooms.named(in: request, names: names) { return all[i] }
+        if let i = Rooms.named(in: scene, names: names) { return all[i] }
+        return nil
+    }
+
+    /// Bedroom, Kitchen and Living Room, once, with no photos.
+    static func seedRoomsIfNeeded(context: ModelContext) {
+        guard !UserDefaults.standard.bool(forKey: "roomsSeeded") else { return }
+        if rooms(in: context).isEmpty {
+            for (i, name) in Rooms.defaultNames.enumerated() { context.insert(Room(name: name, order: i)) }
+            try? context.save()
+        }
+        UserDefaults.standard.set(true, forKey: "roomsSeeded")
+    }
+
+    @discardableResult
+    func addRoom(named raw: String, context: ModelContext) -> Room? {
+        guard let name = Rooms.cleanName(raw) else { return nil }
+        let order = (Self.rooms(in: context).map(\.order).max() ?? -1) + 1
+        let room = Room(name: name, order: order)
+        context.insert(room)
+        try? context.save()
+        return room
+    }
+
+    func renameRoom(_ room: Room, to raw: String, context: ModelContext) {
+        guard let name = Rooms.cleanName(raw) else { return }
+        room.name = name
+        try? context.save()
+    }
+
+    func deleteRoom(_ room: Room, context: ModelContext) {
+        for name in room.photos { try? FileManager.default.removeItem(at: Self.roomPhotoURL(name)) }
+        if selectedRoomID == room.id { selectedRoomID = nil }
+        context.delete(room)
+        try? context.save()
+    }
+
+    static func roomPhotoURL(_ name: String) -> URL {
+        Storage.imagesDirectory.appending(path: name)
+    }
+
+    /// Adds a room photo inside the app only: at most 1024 px, re-encoded (no location or other
+    /// metadata), complete file protection. Never saved to Photos.
+    func addRoomPhoto(_ data: Data, to room: Room, context: ModelContext) throws {
+        guard room.photos.count < Rooms.maxPhotos else { throw RoomError.full }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 1024,
+              ] as CFDictionary),
+              let normalized = VisionImage.normalize(scaled, maxSide: 1024),
+              let jpeg = UIImage(cgImage: normalized).jpegData(compressionQuality: 0.92)
+        else { throw VisionEngine.VisionError.unreadablePhoto }
+        let name = "room-\(UUID().uuidString).jpg"
+        let url = Self.roomPhotoURL(name)
+        try jpeg.write(to: url, options: [.atomic, .completeFileProtection])
+        Storage.protect(url)
+        room.photos.append(name)
+        try? context.save()
+    }
+
+    func removeRoomPhoto(_ name: String, from room: Room, context: ModelContext) {
+        try? FileManager.default.removeItem(at: Self.roomPhotoURL(name))
+        room.photos.removeAll { $0 == name }
+        try? context.save()
+    }
+
+    enum RoomError: LocalizedError {
+        case full
+        var errorDescription: String? { "A room can have \(Rooms.maxPhotos) photos. Remove one first." }
+    }
+
+    /// With the vision model on the phone: removes room photos that show any person, so no one is ever
+    /// carried into a generated picture. Returns how many were removed, or nil if it couldn't check.
+    func checkRoomPhotos(_ names: [String], in room: Room, context: ModelContext, modelStore: ModelStore) async -> Int? {
+        guard !names.isEmpty, let urls = modelStore.visionURLs, !isBusy else { return nil }
+        isGenerating = true
+        isLooking = true
+        defer {
+            isLooking = false
+            isGenerating = false
+        }
+        await upkeepTask?.value
+        await engine.unload()
+        await images.unload()
+        let jobs = names.map { VisionEngine.Job(photos: [Self.roomPhotoURL($0)], instruction: Rooms.peopleInstruction) }
+        guard let answers = try? await vision.run(jobs, model: urls.model, projector: urls.projector) else { return nil }
+        var removed = 0
+        for (name, answer) in zip(names, answers) {
+            // Unclear answers are treated as "someone is there": the photo isn't kept.
+            let count = (try? answer.get()).flatMap(Rooms.peopleCount) ?? 1
+            if count > 0 {
+                removeRoomPhoto(name, from: room, context: context)
+                removed += 1
+            }
+        }
+        return removed
+    }
+
+    /// The starting image from a room photo: filled and center-cropped to the model's square size, so
+    /// the room keeps its proportions.
+    static func roomStartImage(_ name: String, side pixels: Int) -> CGImage? {
+        guard let image = UIImage(contentsOfFile: roomPhotoURL(name).path) else { return nil }
+        let side = CGFloat(pixels)
+        let w = image.size.width, h = image.size.height
+        guard w > 0, h > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let fill = max(side / w, side / h)
+        let rect = CGRect(x: (side - w * fill) / 2, y: (side - h * fill) / 2, width: w * fill, height: h * fill)
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            image.draw(in: rect)
+        }.cgImage
+    }
 }

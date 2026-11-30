@@ -15,6 +15,7 @@ struct SettingsView: View {
                     NavigationLink("Persona") { PersonaEditor() }
                     NavigationLink("Memory") { MemoryView() }
                     NavigationLink("Model") { ModelSettingsView() }
+                    NavigationLink("Rooms") { RoomsView() }
                 }
                 Section("Temperature") {
                     VStack(alignment: .leading) {
