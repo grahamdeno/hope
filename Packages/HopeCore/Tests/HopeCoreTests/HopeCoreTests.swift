@@ -71,6 +71,7 @@ final class ModelChoiceTests: XCTestCase {
     func testContextFallsBackWhenTight() {
         XCTAssertEqual(LoadSettings.contextTokens(availableMemory: 7_000_000_000, modelBytes: 4_920_739_104), 8192)
         XCTAssertEqual(LoadSettings.contextTokens(availableMemory: 6_000_000_000, modelBytes: 4_920_739_104), 4096)
+        XCTAssertEqual(LoadSettings.contextTokens(availableMemory: 6_300_000_000, modelBytes: 4_920_739_104), 8192)
     }
 
     func testLoadDefaults() {
@@ -435,5 +436,62 @@ final class PhotoMarkerTests: XCTestCase {
     func testCaptionCleanedToOneShortLine() {
         XCTAssertEqual(ImagePrompt.cleanCaption("\"CAPTION_A\" [photo: SCENE_A]\nmore"), "CAPTION_A")
         XCTAssertNil(ImagePrompt.cleanCaption("[photo: SCENE_A]"))
+    }
+}
+
+final class PromptFitTests: XCTestCase {
+    /// Stand-in tokenizer: one token per word plus a fixed template overhead per message.
+    private func words(_ messages: [PromptMessage]) -> Int {
+        messages.reduce(0) { $0 + 5 + $1.content.split(whereSeparator: \.isWhitespace).count }
+    }
+
+    private func turns(_ n: Int) -> [PromptMessage] {
+        (0..<n).map { i in
+            PromptMessage(role: i % 2 == 0 ? .user : .assistant, content: "TURN_\(i) " + String(repeating: "WORD ", count: 20))
+        }
+    }
+
+    private let system = PromptMessage(role: .system, content: "RULES_A\n\nThings you remember:\n- FACT_A\n- FACT_B\n\nThe story so far:\n" + String(repeating: "SUMMARY ", count: 100))
+
+    func testUntouchedWhenItFits() {
+        let prompt = [system] + turns(3)
+        XCTAssertEqual(PromptFit.fit(prompt, limit: 10_000, count: words), prompt)
+    }
+
+    func testOldestTurnsGoFirstAndLastMessageStays() throws {
+        let prompt = [system] + turns(21)
+        let fitted = try XCTUnwrap(PromptFit.fit(prompt, limit: 300, count: words))
+        XCTAssertLessThanOrEqual(words(fitted), 300)
+        XCTAssertEqual(fitted.first, system)
+        XCTAssertEqual(fitted.last, prompt.last)
+        XCTAssertEqual(fitted[1].role, .user)
+        XCTAssertTrue(fitted.count < prompt.count)
+    }
+
+    func testThenSummaryThenFacts() throws {
+        let prompt = [system] + turns(1)
+        let fitted = try XCTUnwrap(PromptFit.fit(prompt, limit: 40, count: words))
+        XCTAssertLessThanOrEqual(words(fitted), 40)
+        XCTAssertTrue(fitted[0].content.hasPrefix("RULES_A"))
+        XCTAssertFalse(fitted[0].content.contains("SUMMARY SUMMARY SUMMARY SUMMARY SUMMARY SUMMARY"))
+        XCTAssertEqual(fitted.last, prompt.last)
+    }
+
+    func testFactsDroppedOldestFirst() {
+        let s = "RULES_A\n\nThings you remember:\n- FACT_A\n- FACT_B"
+        XCTAssertEqual(PromptFit.dropOldestFact(s), "RULES_A\n\nThings you remember:\n- FACT_B")
+        XCTAssertEqual(PromptFit.dropOldestFact("RULES_A\n\nThings you remember:\n- FACT_B"), "RULES_A")
+    }
+
+    func testPromptPlusReplyNeverExceedsContext() {
+        let limit = PromptFit.promptLimit(contextTokens: 4096)
+        XCTAssertEqual(limit + PromptFit.replyTokens + PromptFit.margin, 4096)
+        let prompt = [system] + turns(400)
+        let fitted = PromptFit.fit(prompt, limit: limit, count: words)!
+        XCTAssertLessThanOrEqual(words(fitted) + PromptFit.replyTokens, 4096)
+    }
+
+    func testImpossibleIsNil() {
+        XCTAssertNil(PromptFit.fit([PromptMessage(role: .user, content: "A")], limit: 2, count: words))
     }
 }

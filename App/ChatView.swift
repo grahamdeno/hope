@@ -102,7 +102,19 @@ struct ChatView: View {
                     .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 if let error = chat.errorText {
-                    Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                        Spacer()
+                        if chat.canRetry, !chat.isBusy, messages.last?.role == .user {
+                            Button {
+                                chat.retry(context: context, modelStore: modelStore, settings: settings)
+                            } label: {
+                                Label("Retry", systemImage: "arrow.clockwise").font(.footnote.bold())
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.horizontal)
                 }
                 if showLookOffer {
                     LookReferenceOffer()

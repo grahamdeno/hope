@@ -22,6 +22,8 @@ final class ChatController {
     private(set) var isRendering = false
     /// True while the vision model is looking at a photo he attached.
     private(set) var isLooking = false
+    /// The last reply failed; ChatView offers Retry.
+    private(set) var canRetry = false
     private let vision = VisionEngine.shared
     /// Render progress (0...1) by message id, for the progress ring.
     private(set) var renderProgress: [UUID: Double] = [:]
@@ -93,8 +95,22 @@ final class ChatController {
         try? context.save()
     }
 
+    /// After a failed reply: sends his last message again as-is (no retyping). A photo she couldn't
+    /// look at is looked at again first.
+    func retry(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        guard !isBusy, let last = Self.chatMessages(in: context).last, last.role == .user else { return }
+        canRetry = false
+        errorText = nil
+        if last.attachmentFileName != nil, last.attachmentDescription == nil, let urls = modelStore.visionURLs {
+            lookThenReply(last, urls: urls, context: context, modelStore: modelStore, settings: settings)
+        } else {
+            reply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: true)
+        }
+    }
+
     private func reply(context: ModelContext, modelStore: ModelStore, settings: AppSettings, countsAsTurn: Bool) {
         isGenerating = true
+        canRetry = false
         errorText = nil
         generationTask = Task { [weak self] in
             await self?.writeReply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: countsAsTurn)
@@ -105,6 +121,7 @@ final class ChatController {
     private func writeReply(context: ModelContext, modelStore: ModelStore, settings: AppSettings, countsAsTurn: Bool) async {
         await self.upkeepTask?.value
         guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else {
+            self.canRetry = true
             self.isGenerating = false
             self.generationTask = nil
             return
@@ -131,6 +148,7 @@ final class ChatController {
         self.streamingID = answer.id
         let batcher = TokenBatcher()
         let live = self.live
+        var failed = false
         do {
             try await self.engine.stream(prompt) { token in
                 if let chunk = await batcher.add(token) {
@@ -138,12 +156,22 @@ final class ChatController {
                 }
             }
         } catch {
+            failed = true
             self.errorText = "She couldn't answer: \(error.localizedDescription)"
         }
         live.text += await batcher.flush()
         let (text, photo) = ImagePrompt.extractMarker(live.text)
         answer.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if answer.text.isEmpty { context.delete(answer) }
+        if failed || answer.text.isEmpty { context.delete(answer) }
+        if failed {
+            // His message stays where it is; Retry sends it again as-is.
+            self.canRetry = true
+            try? context.save()
+            self.streamingID = nil
+            self.isGenerating = false
+            self.generationTask = nil
+            return
+        }
         if countsAsTurn { relationship.completedTurns += 1 }
         try? context.save()
         self.streamingID = nil
@@ -151,7 +179,7 @@ final class ChatController {
         if scene == nil, wantsPhoto, !Task.isCancelled {
             // Her reply forgot the photo line: ask for just the photo description.
             let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction, recent: 12)
-            if let written = try? await self.engine.complete(request) {
+            if let written = try? await self.engine.complete(request, maxTokens: 120) {
                 let clean = (ImagePrompt.extractMarker(written).photo ?? written).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !clean.isEmpty { scene = clean }
             }
@@ -206,7 +234,15 @@ final class ChatController {
         message.attachmentFileName = fileName
         context.insert(message)
         try? context.save()
+        lookThenReply(message, urls: urls, context: context, modelStore: modelStore, settings: settings)
+    }
+
+    /// The vision model looks at his photo, then she replies. Used for a new photo and for Retry.
+    private func lookThenReply(_ message: ChatMessage, urls: (model: URL, projector: URL), context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        guard let fileName = message.attachmentFileName else { return }
+        let clean = message.text
         isGenerating = true
+        canRetry = false
         isLooking = true
         errorText = nil
         generationTask = Task { [weak self] in
@@ -225,9 +261,11 @@ final class ChatController {
             } catch {
                 description = nil
                 self.errorText = "She couldn't look at the photo: \(error.localizedDescription)"
+                self.canRetry = true
             }
             self.isLooking = false
-            if Task.isCancelled {
+            // She couldn't look: stop here, so Retry looks again instead of replying without it.
+            if Task.isCancelled || description == nil {
                 self.isGenerating = false
                 self.generationTask = nil
                 return
@@ -288,7 +326,7 @@ final class ChatController {
                 return
             }
             let prompt = self.basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction, recent: 12)
-            let scene = (try? await self.engine.complete(prompt)) ?? ""
+            let scene = (try? await self.engine.complete(prompt, maxTokens: 120)) ?? ""
             let clean = (ImagePrompt.extractMarker(scene).photo ?? scene).trimmingCharacters(in: .whitespacesAndNewlines)
             var caption: String?
             if !clean.isEmpty { caption = await self.writeCaption(scene: clean, context: context, tokens: tokens) }
@@ -303,7 +341,7 @@ final class ChatController {
     /// hidden image prompt. Nil if it doesn't come out clean (the photo is then shown on its own).
     private func writeCaption(scene: String, context: ModelContext, tokens: Int) async -> String? {
         let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.captionInstruction(scene: scene), recent: 6)
-        guard let written = try? await engine.complete(prompt) else { return nil }
+        guard let written = try? await engine.complete(prompt, maxTokens: 60) else { return nil }
         return ImagePrompt.cleanCaption(written)
     }
 

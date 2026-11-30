@@ -43,6 +43,12 @@ A private iPhone app for one person. It is never released and is installed only 
 - Asking for a photo: there's no button. He asks in plain text ("send me a pic", "can I see you?"). `PhotoIntent` spots the
   request, nudges her reply to include a photo, and if her reply leaves it out, writes the photo description separately so one is always sent. The
   paperclip next to the text field attaches his own photo.
+- Prompts are measured with the model's own tokenizer and chat template. Each reply gets up to 512 tokens and the
+  prompt is trimmed to fit (oldest turns, then the summary, then the oldest facts), so prompt + reply never exceed
+  the context; if it still can't be read it's retried once trimmed tighter. A failed reply shows Retry, which sends his
+  last message again as-is. The chat model runs on llama.cpp's C API with an 8-bit KV cache, so phones with about
+  1.3 GB to spare after the weights get 8192 tokens of context (else 4096), and the cache reuses the longest common
+  prefix of the previous prompt.
 - A short setup chat fills the persona profile on the phone; it can be edited in Settings.
 - Memory: every message is saved (SwiftData, complete file protection), a running summary every 20 turns, and an
   editable "She remembers" list. Prompts are system prompt, remembered facts, summary, then recent turns.
