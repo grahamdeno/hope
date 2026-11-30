@@ -167,6 +167,7 @@ private struct SummaryEditor: View {
 
 struct ModelSettingsView: View {
     @Environment(ModelStore.self) private var modelStore
+    @AppStorage("loadedContextTokens") private var loadedContext = 0
     @State private var confirmReplace = false
     @State private var importing = false
 
@@ -180,6 +181,12 @@ struct ModelSettingsView: View {
                     LabeledContent("Checked", value: installed.checkedAt.formatted(date: .abbreviated, time: .shortened))
                 }
                 LabeledContent("This phone gets", value: modelStore.recommended.displayName)
+                if loadedContext > 0 {
+                    LabeledContent("Context", value: "\(loadedContext) tokens")
+                }
+                if let progress = modelStore.upgradeProgress {
+                    LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
+                }
             }
             Section {
                 LabeledContent("State", value: text(for: modelStore.imageState))
@@ -189,6 +196,7 @@ struct ModelSettingsView: View {
                     Picker("Photo model", selection: imageKind) {
                         Text("Standard (SD 1.5)").tag(ImageModelSpec.Kind.sd15)
                         Text("SDXL (larger, slower)").tag(ImageModelSpec.Kind.sdxl)
+                        Text("WAI-Illustrious (illustrated, 4.3 GB)").tag(ImageModelSpec.Kind.wai17)
                     }
                     .disabled(isImageBusy)
                 }
@@ -198,7 +206,7 @@ struct ModelSettingsView: View {
             } header: {
                 Text("Photos")
             } footer: {
-                Text("Switching downloads the other photo model once, then removes the old one. Photos are rendered on this phone and stay inside Hope.")
+                Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download.")
             }
             Section {
                 LabeledContent("State", value: text(for: modelStore.visionState))

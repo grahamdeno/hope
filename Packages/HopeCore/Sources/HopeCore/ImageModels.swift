@@ -10,7 +10,7 @@ public struct ImageModelFile: Sendable, Equatable {
 }
 
 public struct ImageModelSpec: Sendable, Equatable, Identifiable {
-    public enum Kind: String, Sendable, Codable { case sd15, sdxl }
+    public enum Kind: String, Sendable, Codable, CaseIterable { case sd15, sdxl, wai17 }
     public var id: String { kind.rawValue }
     public let kind: Kind
     public let displayName: String
@@ -24,7 +24,23 @@ public struct ImageModelSpec: Sendable, Equatable, Identifiable {
     /// True when the model includes the VAE encoder that image-to-image needs ("Her look from a photo").
     public var supportsReference: Bool { files.contains { $0.path.hasPrefix("VAEEncoder.mlmodelc/") } }
 
+    /// Classifier-free guidance.
+    public var guidanceScale: Float = 7.5
+    /// DPM-Solver++ with Karras sigma spacing (what Illustrious models are tuned for).
+    public var karras = false
+    /// An illustrated (anime-style) model: tag-style prompts, quality tags, extra youth terms in the negative.
+    public var illustrated = false
+
     public var sizeBytes: Int64 { files.reduce(0) { $0 + $1.sizeBytes } }
+    /// SDXL-family models: two text encoders, the XL pipeline, the SDXL VAE scale.
+    public var isXL: Bool { kind != .sd15 }
+    /// Latent scale factor of the VAE (encoder and decoder).
+    public var latentScale: Float { isXL ? 0.13025 : 0.18215 }
+
+    /// Path of a file in the repository (some repos keep the model at the top level).
+    public func remotePath(_ file: ImageModelFile) -> String {
+        remoteFolder.isEmpty ? file.path : remoteFolder + "/" + file.path
+    }
 }
 
 public enum ImageModelCatalog {
@@ -103,11 +119,69 @@ public enum ImageModelCatalog {
         stepCount: 20
     )
 
+    /// WAI-Illustrious SDXL v17, LocalMuse's Core ML conversion for iOS: 1024 x 1024, two 6-bit UNet
+    /// chunks, VAE encoder included (so her look photos work), about 4.3 GB. Illustrated style.
+    /// Downloaded only when picked in Settings; the other image model is then removed, and only one
+    /// image model is ever loaded. License: Fair AI Public License 1.0-SD (shipped in the repo as
+    /// LICENSE.md and downloaded with the model).
+    public static let wai17 = ImageModelSpec(
+        kind: .wai17,
+        displayName: "WAI-Illustrious SDXL v17 (6-bit, 1024 x 1024)",
+        repo: "LocalMuseAI/coreml-wai-illustrious-sdxl-v17-6bit",
+        remoteFolder: "",
+        files: [
+            ImageModelFile(path: "LICENSE.md", sizeBytes: 7365, sha256: nil),
+            ImageModelFile(path: "TextEncoder.mlmodelc/analytics/coremldata.bin", sizeBytes: 243, sha256: "6aae18025a7a25754f8367b541eb83819565b9dcc0320ea69b79daa053b16659"),
+            ImageModelFile(path: "TextEncoder.mlmodelc/coremldata.bin", sizeBytes: 909, sha256: "7c83c150ecdfa1361d2290b703aa628e62748e2245351b5024ceaffc0859ea34"),
+            ImageModelFile(path: "TextEncoder.mlmodelc/metadata.json", sizeBytes: 2952, sha256: nil),
+            ImageModelFile(path: "TextEncoder.mlmodelc/model.mil", sizeBytes: 170343, sha256: nil),
+            ImageModelFile(path: "TextEncoder.mlmodelc/weights/weight.bin", sizeBytes: 246145536, sha256: "5af12b89dc9ffaa1b95d2ae03529e87fe50912a7ca603ee64dafa70fa8be6058"),
+            ImageModelFile(path: "TextEncoder2.mlmodelc/analytics/coremldata.bin", sizeBytes: 243, sha256: "55690a4bae17f1d00cbd81faa69687cf51e5fe41ecebf41486edd633f6a8e55f"),
+            ImageModelFile(path: "TextEncoder2.mlmodelc/coremldata.bin", sizeBytes: 909, sha256: "d1ace20f221f3db6d22fd288fa5bd88fc1662bfe306a3ab8846aa2633e53b108"),
+            ImageModelFile(path: "TextEncoder2.mlmodelc/metadata.json", sizeBytes: 3028, sha256: nil),
+            ImageModelFile(path: "TextEncoder2.mlmodelc/model.mil", sizeBytes: 484020, sha256: nil),
+            ImageModelFile(path: "TextEncoder2.mlmodelc/weights/weight.bin", sizeBytes: 758591232, sha256: "619c44fce4a0050eb15dbdc1e19ab8351df019f66f81a0bf5ae7b98791f33ea8"),
+            ImageModelFile(path: "UnetChunk1.mlmodelc/analytics/coremldata.bin", sizeBytes: 243, sha256: "3f98cd5ea61d5c8930e8dcd0fe4108232eecf59eb856e5ffc0b875439ba1216f"),
+            ImageModelFile(path: "UnetChunk1.mlmodelc/coremldata.bin", sizeBytes: 669, sha256: "df9fc6af09556e03da4d6a6bf2538be42aab919f23150bdf93939db64ad192bd"),
+            ImageModelFile(path: "UnetChunk1.mlmodelc/metadata.json", sizeBytes: 6594, sha256: nil),
+            ImageModelFile(path: "UnetChunk1.mlmodelc/model.mil", sizeBytes: 5245245, sha256: nil),
+            ImageModelFile(path: "UnetChunk1.mlmodelc/weights/weight.bin", sizeBytes: 968067264, sha256: "cb22b8707a8304342511fc64f024feab2c40c0cd7a23a924a85ab640841a1901"),
+            ImageModelFile(path: "UnetChunk2.mlmodelc/analytics/coremldata.bin", sizeBytes: 243, sha256: "58d236a0984d746f70e4ad8f039651bcc2d9aec545faac18d86f268badff5d03"),
+            ImageModelFile(path: "UnetChunk2.mlmodelc/coremldata.bin", sizeBytes: 598, sha256: "3db997f0c88956719cf1ca8f5cd7cf38f9663c739ec64b8c7faf012db7183961"),
+            ImageModelFile(path: "UnetChunk2.mlmodelc/metadata.json", sizeBytes: 5685, sha256: nil),
+            ImageModelFile(path: "UnetChunk2.mlmodelc/model.mil", sizeBytes: 5459205, sha256: nil),
+            ImageModelFile(path: "UnetChunk2.mlmodelc/weights/weight.bin", sizeBytes: 959821632, sha256: "d32ec9f25f31482bfae9d92b93ae7fddfd715d05f306253ce78ccb933c3dce6d"),
+            ImageModelFile(path: "VAEDecoder.mlmodelc/analytics/coremldata.bin", sizeBytes: 243, sha256: "fc23f3efa60729038c380d54e2326463e5b565454381615d0d6f95cb0f39846a"),
+            ImageModelFile(path: "VAEDecoder.mlmodelc/coremldata.bin", sizeBytes: 860, sha256: "99d760358450e8bd1904cbb564ed01dcdbc1933562e5a39492d34e8f755e7d86"),
+            ImageModelFile(path: "VAEDecoder.mlmodelc/metadata.json", sizeBytes: 2655, sha256: nil),
+            ImageModelFile(path: "VAEDecoder.mlmodelc/model.mil", sizeBytes: 177280, sha256: nil),
+            ImageModelFile(path: "VAEDecoder.mlmodelc/weights/weight.bin", sizeBytes: 197977216, sha256: "7631d6b747e772c3da7be0860765f8893776fac46160132cce7d2ba15f2e3948"),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/analytics/coremldata.bin", sizeBytes: 243, sha256: "eae31a4bd2d1a5045782607d6bc03ff623d91fb26643329d041e6f229c29a46e"),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/coremldata.bin", sizeBytes: 864, sha256: "29ce512f9d032e18cd26f1ae8353d684444504f66941ed1a00aa8f3ff51153eb"),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/metadata.json", sizeBytes: 2639, sha256: nil),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/model.mil", sizeBytes: 135897, sha256: nil),
+            ImageModelFile(path: "VAEEncoder.mlmodelc/weights/weight.bin", sizeBytes: 136668992, sha256: "37234e51b30412a58500a16f43ef94bf50f867c952bdbd6333613dd7063adc83"),
+            ImageModelFile(path: "merges.txt", sizeBytes: 524619, sha256: nil),
+            ImageModelFile(path: "vocab.json", sizeBytes: 1059962, sha256: nil),
+        ],
+        imageSize: 1024,
+        stepCount: 25,
+        guidanceScale: 6,
+        karras: true,
+        illustrated: true
+    )
+
+    public static let all = [sd15, sdxl, wai17]
+
     public static func spec(_ kind: ImageModelSpec.Kind) -> ImageModelSpec {
-        kind == .sdxl ? sdxl : sd15
+        switch kind {
+        case .sd15: sd15
+        case .sdxl: sdxl
+        case .wai17: wai17
+        }
     }
 
-    /// SDXL is offered only on phones that get the 8B chat model.
+    /// SDXL models (Apple's and WAI-Illustrious) are offered only on phones that get the 8B chat model.
     public static func canUseSDXL(physicalMemory: UInt64) -> Bool {
         physicalMemory >= ModelCatalog.eightGBThreshold
     }

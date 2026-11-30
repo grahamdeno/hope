@@ -82,11 +82,20 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertEqual(s.contextTokens, 8192)
     }
 
-    func testModelFilesAreQ4KM() {
+    func testModelFilesArePinned() {
         for spec in ModelCatalog.all {
-            XCTAssertTrue(spec.fileName.contains("Q4_K_M"))
+            XCTAssertTrue(spec.fileName.contains("Q4_K_M") || spec.fileName.contains("IQ4_XS"))
             XCTAssertEqual(spec.sha256.count, 64)
         }
+        XCTAssertTrue(ModelCatalog.standard.fileName.contains("8B") && ModelCatalog.standard.fileName.contains("IQ4_XS"))
+        XCTAssertEqual(ModelCatalog.upgrade(from: ModelCatalog.legacyStandard.fileName), ModelCatalog.standard)
+        XCTAssertNil(ModelCatalog.upgrade(from: ModelCatalog.standard.fileName))
+        XCTAssertNil(ModelCatalog.upgrade(from: ModelCatalog.compact.fileName))
+    }
+
+    func testIQ4XSGets8192UnderASixGBLimit() {
+        XCTAssertEqual(LoadSettings.contextTokens(availableMemory: 6_000_000_000, modelBytes: ModelCatalog.standard.sizeBytes), 8192)
+        XCTAssertEqual(LoadSettings.contextTokens(availableMemory: 6_000_000_000, modelBytes: ModelCatalog.legacyStandard.sizeBytes), 4096)
     }
 }
 
@@ -241,6 +250,8 @@ final class PhotoIntentTests: XCTestCase {
             "Send me a pic", "can I see a photo of you?", "selfie?", "take a selfie for me",
             "I want a picture", "show me you", "let me see you", "Pic?", "could you send a photo",
             "show me what you're wearing", "I'd love a photo of you right now", "send another pic",
+            "don't be shy, send me a pic", "Don't be shy, send a pic", "stop teasing and send a photo",
+            "selfie", "a selfie for me", "pic of you", "never mind that, show me",
         ] {
             XCTAssertTrue(PhotoIntent.isRequest(text), text)
         }
@@ -250,6 +261,7 @@ final class PhotoIntentTests: XCTestCase {
         for text in [
             "Don't send a photo", "no more pics tonight", "I took a photo of the sunset yesterday",
             "how was your day?", "stop sending selfies", "I saw that movie", "see you later",
+            "I don't want a photo", "nice pic", "love that photo", "never send selfies",
         ] {
             XCTAssertFalse(PhotoIntent.isRequest(text), text)
         }
@@ -280,6 +292,42 @@ final class ImageFramingTests: XCTestCase {
             XCTAssertTrue(kept.contains(word), "\(word) was cut: \(kept)")
         }
         XCTAssertTrue(text.hasPrefix(ImagePrompt.adultPrefix))
+    }
+
+    func testHerLookComesFirstAndIsNotCutToEighteen() {
+        let look = Array(repeating: "LOOKWORD", count: 30).joined(separator: " ")
+        let (text, _) = prompt("send me a pic at the beach", appearance: look)
+        let after = text.dropFirst(ImagePrompt.adultPrefix.count + 2)
+        XCTAssertTrue(after.hasPrefix("LOOKWORD"), text)
+        XCTAssertGreaterThan(text.components(separatedBy: "LOOKWORD").count - 1, 18)
+        XCTAssertTrue(text.contains("beach"))
+        XCTAssertTrue(text.contains("full body"))
+        XCTAssertLessThanOrEqual(ImagePrompt.clipTokens(text).count, ImagePrompt.clipBudget)
+    }
+
+    func testWAIIllustriousSpec() {
+        let wai = ImageModelCatalog.wai17
+        XCTAssertTrue(wai.isXL)
+        XCTAssertTrue(wai.supportsReference)
+        XCTAssertEqual(wai.imageSize, 1024)
+        XCTAssertTrue(wai.files.contains { $0.path == "UnetChunk1.mlmodelc/weights/weight.bin" && $0.sha256?.count == 64 })
+        XCTAssertTrue(wai.files.contains { $0.path == "LICENSE.md" })
+        XCTAssertEqual(wai.remotePath(wai.files[0]), wai.files[0].path)
+        XCTAssertEqual(ImageModelCatalog.sdxl.remotePath(ImageModelCatalog.sdxl.files[0]).components(separatedBy: "/").first, ImageModelCatalog.sdxl.remoteFolder)
+        XCTAssertEqual(ImageModelCatalog.spec(.wai17), wai)
+        XCTAssertEqual(Set(ImageModelSpec.Kind.allCases), [.sd15, .sdxl, .wai17])
+    }
+
+    func testIllustratedPromptKeepsAdultRules() {
+        guard case .ok(let prompt, let negative) = ImagePrompt.build(appearance: "LOOK_A", scene: "SCENE_A", illustrated: true) else {
+            return XCTFail("refused")
+        }
+        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix + ", " + ImagePrompt.illustratedAdultTags + ", LOOK_A"), prompt)
+        XCTAssertTrue(prompt.contains("masterpiece"))
+        XCTAssertTrue(negative.hasPrefix("child, children, kid, teen"))
+        XCTAssertTrue(negative.contains("chibi"))
+        XCTAssertLessThanOrEqual(ImagePrompt.clipTokens(negative).count, ImagePrompt.clipBudget)
+        XCTAssertEqual(ImagePrompt.build(appearance: "", scene: "a teen", illustrated: true), .refused)
     }
 
     func testWaistUpRequest() {
@@ -494,6 +542,33 @@ final class PromptFitTests: XCTestCase {
     func testImpossibleIsNil() {
         XCTAssertNil(PromptFit.fit([PromptMessage(role: .user, content: "A")], limit: 2, count: words))
     }
+
+    func testTrimCountsLogarithmicallyNotPerTurn() {
+        var calls = 0
+        let prompt = [system] + turns(401)
+        let fitted = PromptFit.fit(prompt, limit: 2000, count: { calls += 1; return self.words($0) })
+        XCTAssertNotNil(fitted)
+        XCTAssertLessThan(calls, 15)
+        XCTAssertLessThanOrEqual(words(fitted!), 2000)
+    }
+
+    func testCutIsInWholeStepsSoTheStartStaysPut() {
+        // Adding one exchange at a time keeps the same first turn until a whole step has to go.
+        var starts: [String] = []
+        for n in stride(from: 201, through: 215, by: 2) {
+            let fitted = PromptFit.fit([system] + turns(n), limit: 2000, count: words)!
+            starts.append(fitted[1].content)
+        }
+        XCTAssertLessThanOrEqual(Set(starts).count, 3, "\(starts)")
+        var builtStarts: [String] = []
+        for n in stride(from: 301, through: 315, by: 2) {
+            let built = PromptBuilder(contextTokens: 4096).build(profile: PersonaProfile(), facts: [], summary: "", turns: turns(n))
+            XCTAssertEqual(built[1].role, .user)
+            XCTAssertEqual(built.last?.content, turns(n).last?.content)
+            builtStarts.append(built[1].content)
+        }
+        XCTAssertLessThanOrEqual(Set(builtStarts).count, 3, "\(builtStarts)")
+    }
 }
 
 final class CaptionOverlayTests: XCTestCase {
@@ -547,6 +622,16 @@ final class PhotoIntentMoreTests: XCTestCase {
         ] {
             XCTAssertFalse(PhotoIntent.isRequest(text), text)
         }
+    }
+
+    func testPhotoReplyHasDescriptionAndCaption() {
+        let parsed = ImagePrompt.parsePhotoReply("PHOTO: waist up, SCENE_A\nTEXT: CAPTION_A")
+        XCTAssertEqual(parsed.scene, "waist up, SCENE_A")
+        XCTAssertEqual(parsed.caption, "CAPTION_A")
+        let bare = ImagePrompt.parsePhotoReply("full body, SCENE_B")
+        XCTAssertEqual(bare.scene, "full body, SCENE_B")
+        XCTAssertNil(bare.caption)
+        XCTAssertNil(ImagePrompt.parsePhotoReply("PHOTO: SCENE_A\nTEXT: a teen").caption)
     }
 
     func testHerDescriptionsOfPhotosAreCaught() {

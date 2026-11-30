@@ -45,8 +45,11 @@ final class ModelStore {
     /// Application Support/Hope/Models, excluded from backup.
     static var modelsRoot: URL {
         let url = Storage.directory.appending(path: "Models", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        Storage.protect(url)
+        try? FileManager.default.createDirectory(
+            at: url, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        )
+        Storage.protectModel(url)
         return url
     }
 
@@ -58,6 +61,10 @@ final class ModelStore {
     }
 
     init() {
+        if !UserDefaults.standard.bool(forKey: "modelProtectionUntilFirstUnlock") {
+            Storage.relaxModelProtection(under: Self.modelsRoot)
+            UserDefaults.standard.set(true, forKey: "modelProtectionUntilFirstUnlock")
+        }
         if let raw = UserDefaults.standard.string(forKey: "imageKind"), let kind = ImageModelSpec.Kind(rawValue: raw) {
             imageKind = kind
         }
@@ -79,6 +86,9 @@ final class ModelStore {
            FileManager.default.fileExists(atPath: url.path) {
             installed = model
             state = .ready
+            if model.source == "huggingface", let target = ModelCatalog.upgrade(from: model.fileName) {
+                startUpgrade(to: target)
+            }
         } else if UserDefaults.standard.bool(forKey: "downloadStarted") {
             // A background download may still be running from a previous launch; reattach.
             startDownload()
@@ -105,6 +115,64 @@ final class ModelStore {
         return downloader(for: spec).destination.appending(path: spec.fileName)
     }
 
+    // MARK: Upgrade
+
+    /// Progress of the background swap to the smaller chat model (0...1), nil when none is running.
+    private(set) var upgradeProgress: Double?
+    private var upgradeTask: Task<Void, Never>?
+
+    /// Downloads the smaller file next to the one in use, checks it, then switches to it and deletes
+    /// the old one. The chat keeps working on the old file the whole time; the next load uses the new one.
+    private func startUpgrade(to spec: ModelSpec) {
+        guard upgradeTask == nil else { return }
+        upgradeProgress = 0
+        upgradeTask = Task { [weak self] in
+            guard let self else { return }
+            let downloader = FileDownloader(
+                source: .huggingFace(id: spec.repo, globs: [spec.fileName]),
+                destination: Self.modelsRoot,
+                configuration: .background(withIdentifier: "com.grahamdeno.hope.model.upgrade")
+            )
+            var attempt = 0
+            while !Task.isCancelled {
+                do {
+                    try await downloader.download { [weak self] fraction in
+                        await MainActor.run { self?.upgradeProgress = min(max(fraction, 0), 1) }
+                    }
+                    break
+                } catch {
+                    attempt += 1
+                    if attempt >= 5 || Task.isCancelled {
+                        // The old model keeps working; the next launch tries again.
+                        self.upgradeProgress = nil
+                        self.upgradeTask = nil
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(Double(attempt * 5)))
+                }
+            }
+            let file = downloader.destination.appending(path: spec.fileName)
+            let result = await Task.detached(priority: .utility) { ModelCheck.verify(file: file, expected: spec) }.value
+            defer {
+                self.upgradeProgress = nil
+                self.upgradeTask = nil
+            }
+            guard case .success(let size) = result, let old = self.installed, let oldURL = Self.fileURL(for: old) else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            Storage.protectModel(file)
+            let model = InstalledModel(fileName: spec.fileName, displayName: spec.displayName, sizeBytes: size,
+                                       checkedAt: Date(), source: "huggingface")
+            guard let data = try? JSONEncoder().encode(model),
+                  (try? data.write(to: Self.markerURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+            else { return }
+            self.installed = model
+            // A model already in memory keeps its mapping; the file goes once nothing reads it.
+            try? FileManager.default.removeItem(at: oldURL)
+        }
+    }
+
     // MARK: Download
 
     func startDownload() {
@@ -120,7 +188,7 @@ final class ModelStore {
     private func runDownload(_ spec: ModelSpec) async {
         let downloader = Self.downloader(for: spec)
         try? FileManager.default.createDirectory(at: downloader.destination, withIntermediateDirectories: true)
-        Storage.protect(downloader.destination)
+        Storage.protectModel(downloader.destination)
         var attempt = 0
         while !Task.isCancelled {
             do {
@@ -156,7 +224,7 @@ final class ModelStore {
         }.value
         switch result {
         case .success(let size):
-            Storage.protect(file)
+            Storage.protectModel(file)
             let model = InstalledModel(
                 fileName: file.lastPathComponent,
                 displayName: spec?.displayName ?? file.deletingPathExtension().lastPathComponent,
@@ -165,7 +233,7 @@ final class ModelStore {
                 source: source
             )
             if let data = try? JSONEncoder().encode(model) {
-                try? data.write(to: Self.markerURL, options: [.atomic, .completeFileProtection])
+                try? data.write(to: Self.markerURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
             UserDefaults.standard.set(false, forKey: "downloadStarted")
             installed = model
@@ -255,7 +323,7 @@ final class ModelStore {
     /// Switches the image model (Settings). Downloads the other one once, then removes the old one.
     func useImageModel(_ kind: ImageModelSpec.Kind) {
         guard kind != imageKind || imageState != .ready else { return }
-        if kind == .sdxl && !canUseSDXL { return }
+        if ImageModelCatalog.spec(kind).isXL && !canUseSDXL { return }
         imageTask?.cancel()
         imageTask = nil
         imageKind = kind
@@ -305,7 +373,7 @@ final class ModelStore {
         let final = Self.imageFolder(spec.kind)
         let staging = Self.imageRoot.appending(path: "staging-\(spec.kind.rawValue)", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: final, withIntermediateDirectories: true)
-        Storage.protect(final)
+        Storage.protectModel(final)
         let total = Double(spec.sizeBytes)
         var done: Int64 = 0
         for (index, file) in spec.files.enumerated() {
@@ -318,7 +386,7 @@ final class ModelStore {
             }
             let root = staging.appending(path: String(index), directoryHint: .isDirectory)
             let downloader = FileDownloader(
-                source: .huggingFace(id: spec.repo, globs: [spec.remoteFolder + "/" + file.path]),
+                source: .huggingFace(id: spec.repo, globs: [spec.remotePath(file)]),
                 destination: root,
                 configuration: .background(withIdentifier: "com.grahamdeno.hope.image.\(spec.kind.rawValue).\(index)")
             )
@@ -344,7 +412,7 @@ final class ModelStore {
                     try? await Task.sleep(for: .seconds(Double(attempt * 5)))
                 }
             }
-            let downloaded = downloader.destination.appending(path: spec.remoteFolder + "/" + file.path)
+            let downloaded = downloader.destination.appending(path: spec.remotePath(file))
             try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? FileManager.default.removeItem(at: target)
             do {
@@ -381,11 +449,12 @@ final class ModelStore {
             return
         }
         try? FileManager.default.removeItem(at: staging)
-        for other in [ImageModelSpec.Kind.sd15, .sdxl] where other != spec.kind {
+        // Only one image model is kept on the phone.
+        for other in ImageModelSpec.Kind.allCases where other != spec.kind {
             try? FileManager.default.removeItem(at: Self.imageFolder(other))
         }
         try? spec.kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
-        Storage.protect(Self.imageMarkerURL)
+        Storage.protectModel(Self.imageMarkerURL)
         protectTree(final)
         UserDefaults.standard.set(false, forKey: "imageDownloadStarted")
         imageState = .ready
@@ -397,7 +466,7 @@ final class ModelStore {
     static var visionRoot: URL {
         let url = modelsRoot.appending(path: "Vision", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        Storage.protect(url)
+        Storage.protectModel(url)
         return url
     }
 
@@ -441,7 +510,7 @@ final class ModelStore {
     private func runVisionDownload(_ spec: VisionModelSpec) async {
         let downloader = Self.visionDownloader(spec)
         try? FileManager.default.createDirectory(at: downloader.destination, withIntermediateDirectories: true)
-        Storage.protect(downloader.destination)
+        Storage.protectModel(downloader.destination)
         var attempt = 0
         while !Task.isCancelled {
             do {
@@ -480,10 +549,10 @@ final class ModelStore {
             visionTask = nil
             return
         }
-        Storage.protect(files.model)
-        Storage.protect(files.projector)
+        Storage.protectModel(files.model)
+        Storage.protectModel(files.projector)
         try? spec.model.fileName.write(to: Self.visionMarkerURL, atomically: true, encoding: .utf8)
-        Storage.protect(Self.visionMarkerURL)
+        Storage.protectModel(Self.visionMarkerURL)
         UserDefaults.standard.set(false, forKey: "visionDownloadStarted")
         visionState = .ready
         visionTask = nil
@@ -504,9 +573,9 @@ final class ModelStore {
     }
 
     private func protectTree(_ url: URL) {
-        Storage.protect(url)
+        Storage.protectModel(url)
         let items = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-        for item in items { Storage.protect(item) }
+        for item in items { Storage.protectModel(item) }
     }
 }
 
