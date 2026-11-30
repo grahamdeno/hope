@@ -9,6 +9,7 @@ struct ComicsListView: View {
     @Query(sort: \Comic.createdAt, order: .reverse) private var comics: [Comic]
     @State private var creating = false
     @State private var opened: Comic?
+    @State private var reading: Comic?
 
     var body: some View {
         List {
@@ -17,15 +18,32 @@ struct ComicsListView: View {
                                        description: Text("Start one with a premise; she drafts the script, then draws the panels."))
             }
             ForEach(comics) { comic in
-                NavigationLink(value: comic) {
-                    HStack(spacing: 12) {
-                        StudioThumb(fileName: comic.fileNames.first).frame(width: 56)
-                        VStack(alignment: .leading) {
-                            Text(comic.title.isEmpty ? "Untitled" : comic.title).font(.headline)
-                            Text("\(comic.pages.count) page\(comic.pages.count == 1 ? "" : "s")")
-                                .font(.footnote).foregroundStyle(.secondary)
+                let readable = comic.pages.contains { page in page.panels.contains { $0.fileName != nil } }
+                HStack(spacing: 12) {
+                    Button {
+                        if readable { reading = comic } else { opened = comic }
+                    } label: {
+                        HStack(spacing: 12) {
+                            StudioThumb(fileName: comic.fileNames.first).frame(width: 56)
+                            VStack(alignment: .leading) {
+                                Text(comic.title.isEmpty ? "Untitled" : comic.title).font(.headline)
+                                Text("\(comic.pages.count) page\(comic.pages.count == 1 ? "" : "s")" + (readable ? " · Tap to read" : " · Not drawn yet"))
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
                         }
+                        .contentShape(.rect)
                     }
+                    .buttonStyle(.plain)
+                    Button { opened = comic } label: {
+                        Image(systemName: "pencil").padding(8)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Edit")
+                }
+                .contextMenu {
+                    if readable { Button("Read", systemImage: "book") { reading = comic } }
+                    Button("Edit", systemImage: "pencil") { opened = comic }
                 }
             }
             .onDelete { offsets in
@@ -35,6 +53,9 @@ struct ComicsListView: View {
         .navigationTitle("Comics")
         .navigationDestination(for: Comic.self) { ComicEditor(comic: $0) }
         .navigationDestination(item: $opened) { ComicEditor(comic: $0) }
+        .fullScreenCover(item: $reading) { comic in
+            ComicReader(pages: comic.pages, title: comic.title) { reading = nil }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { creating = true } label: { Image(systemName: "plus") }
@@ -234,7 +255,7 @@ struct ComicEditor: View {
         .onChange(of: others) { save() }
         .onChange(of: pages) { save() }
         .fullScreenCover(isPresented: $reading) {
-            ComicReader(pages: pages) { reading = false }
+            ComicReader(pages: pages, title: title) { reading = false }
         }
     }
 
@@ -513,45 +534,159 @@ struct BubbleShape: Shape {
 }
 
 /// Swipe through the pages; tap a page to open it full screen and zoom.
+/// Reads a comic full screen: swipe page to page, pinch or double-tap to zoom into the panels.
+/// Pages are drawn into images for the reader only; nothing is saved or shared.
 struct ComicReader: View {
     let pages: [Comics.Page]
+    var title: String = ""
     let onClose: () -> Void
     @State private var selection = 0
-    @State private var zoomed: ZoomedPage?
+    @State private var rendered: [UUID: UIImage] = [:]
+    @State private var showChrome = true
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             TabView(selection: $selection) {
                 ForEach(Array(pages.enumerated()), id: \.element.id) { index, page in
-                    ComicPageView(page: page)
-                        .padding(8)
-                        .tag(index)
-                        .onTapGesture { zoomed = render(page).map(ZoomedPage.init) }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityHint("Opens the page full screen")
+                    Group {
+                        if let image = rendered[page.id] {
+                            ZoomableImage(image: image) { withAnimation { showChrome.toggle() } }
+                        } else {
+                            ProgressView().tint(.white)
+                        }
+                    }
+                    .tag(index)
+                    .onAppear { renderAround(index) }
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
         }
-        .overlay(alignment: .topTrailing) {
-            Button(action: onClose) {
-                Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
-                    .padding(12).background(.white.opacity(0.15), in: .circle)
+        .overlay(alignment: .top) {
+            if showChrome {
+                HStack {
+                    Text(title.isEmpty ? "Comic" : title).font(.headline).foregroundStyle(.white).lineLimit(1)
+                    Spacer()
+                    Button(action: onClose) {
+                        Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
+                            .padding(12).background(.white.opacity(0.15), in: .circle)
+                    }
+                    .accessibilityLabel("Close")
+                }
+                .padding()
+                .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom))
+                .transition(.opacity)
             }
-            .accessibilityLabel("Close")
-            .padding()
         }
-        .fullScreenCover(item: $zoomed) { item in
-            ImageViewer(image: item.image, onKeepLook: nil) { zoomed = nil }
+        .overlay(alignment: .bottom) {
+            if showChrome, !pages.isEmpty {
+                Text("Page \(selection + 1) of \(pages.count)")
+                    .font(.footnote.bold()).foregroundStyle(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.white.opacity(0.15), in: .capsule)
+                    .padding(.bottom, 24)
+                    .transition(.opacity)
+            }
+        }
+        .statusBarHidden(!showChrome)
+        .onAppear { renderAround(0) }
+    }
+
+    /// Draws this page and its neighbors, and lets go of pages far away.
+    private func renderAround(_ index: Int) {
+        let keep = Set((index - 1...index + 1).filter { pages.indices.contains($0) }.map { pages[$0].id })
+        for id in rendered.keys where !keep.contains(id) { rendered[id] = nil }
+        for i in index - 1...index + 1 where pages.indices.contains(i) && rendered[pages[i].id] == nil {
+            if let image = render(pages[i]) { rendered[pages[i].id] = image }
         }
     }
 
-    /// The page as one image, only for the in-app full-screen viewer (never saved or shared).
+    /// The page as one image, only for this in-app reader (never saved or shared).
     @MainActor private func render(_ page: Comics.Page) -> UIImage? {
         let renderer = ImageRenderer(content: ComicPageView(page: page).frame(width: 1080, height: 1620))
-        renderer.scale = 1
+        renderer.scale = 2
         return renderer.uiImage
+    }
+}
+
+/// Pinch and double-tap zoom with panning, like Photos. A single tap toggles the reader's controls.
+struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+    var onTap: () -> Void = {}
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let scroll = UIScrollView()
+        scroll.delegate = context.coordinator
+        scroll.minimumZoomScale = 1
+        scroll.maximumZoomScale = 5
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
+        scroll.backgroundColor = .black
+        scroll.contentInsetAdjustmentBehavior = .never
+        let view = UIImageView(image: image)
+        view.contentMode = .scaleAspectFit
+        view.isUserInteractionEnabled = true
+        scroll.addSubview(view)
+        context.coordinator.imageView = view
+        let double = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
+        double.numberOfTapsRequired = 2
+        scroll.addGestureRecognizer(double)
+        let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.singleTap))
+        single.require(toFail: double)
+        scroll.addGestureRecognizer(single)
+        scroll.isAccessibilityElement = true
+        scroll.accessibilityLabel = "Comic page"
+        scroll.accessibilityHint = "Pinch or double-tap to zoom"
+        return scroll
+    }
+
+    func updateUIView(_ scroll: UIScrollView, context: Context) {
+        context.coordinator.onTap = onTap
+        if context.coordinator.imageView?.image !== image {
+            context.coordinator.imageView?.image = image
+            scroll.zoomScale = 1
+        }
+        DispatchQueue.main.async { context.coordinator.layout(scroll) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onTap: onTap) }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var imageView: UIImageView?
+        var onTap: () -> Void
+        private var laidOutSize: CGSize = .zero
+        init(onTap: @escaping () -> Void) { self.onTap = onTap }
+
+        func layout(_ scroll: UIScrollView) {
+            guard let imageView, scroll.bounds.size != .zero, scroll.zoomScale == 1, laidOutSize != scroll.bounds.size else { return }
+            laidOutSize = scroll.bounds.size
+            imageView.frame = CGRect(origin: .zero, size: scroll.bounds.size)
+            scroll.contentSize = scroll.bounds.size
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+        func scrollViewDidZoom(_ scroll: UIScrollView) {
+            // Keeps the page centered while it's smaller than the screen.
+            guard let imageView else { return }
+            let x = max(0, (scroll.bounds.width - imageView.frame.width) / 2)
+            let y = max(0, (scroll.bounds.height - imageView.frame.height) / 2)
+            scroll.contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+        }
+
+        @objc func doubleTap(_ gesture: UITapGestureRecognizer) {
+            guard let scroll = gesture.view as? UIScrollView, let imageView else { return }
+            if scroll.zoomScale > 1.01 {
+                scroll.setZoomScale(1, animated: true)
+            } else {
+                let point = gesture.location(in: imageView)
+                let size = CGSize(width: scroll.bounds.width / 2.5, height: scroll.bounds.height / 2.5)
+                scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
+            }
+        }
+
+        @objc func singleTap() { onTap() }
     }
 }
 
