@@ -433,6 +433,7 @@ final class ChatController {
         try? context.delete(model: RememberedFact.self)
         let relationship = Relationship.current(in: context)
         relationship.summary = ""
+        relationship.lookReferenceFileName = nil
         relationship.summaryUpdatedAt = nil
         relationship.summaryUpdatedAtTurn = 0
         relationship.completedTurns = 0

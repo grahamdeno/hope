@@ -22,6 +22,13 @@ A private iPhone app for one person. It is never released and is installed only 
   or take one. The chat model unloads, the vision model describes the photo and unloads, then the chat model
   replies with the description as hidden context. A description that indicates anyone under 18 is refused and never
   passed on. His photos are scaled down, stripped of metadata and stored only inside the app.
+- Her look from a photo: in Settings > Persona (and offered once after her first photo) he can choose a reference
+  photo from Photos, Files or the clipboard. He confirms it's of an adult, and when the vision model is installed it's
+  checked as well, the same way as his photos. It's centre-cropped to 512 x 512 and kept only inside the app. Every
+  photo then starts from it with image-to-image (SD 1.5; strength 0.70 to 0.55 from the "How close to her look"
+  slider) and her saved seed. With the vision model installed, her written look is filled in from the photo and stays
+  editable. The SD 1.5 download now includes the VAE encoder (68 MB, fetched quietly on existing installs). Apple's
+  SDXL iOS build has no encoder, so SDXL uses the written look only.
 - A short setup chat fills the persona profile on the phone; it can be edited in Settings.
 - Memory: every message is saved (SwiftData, complete file protection), a running summary every 20 turns, and an
   editable "She remembers" list. Prompts are system prompt, remembered facts, summary, then recent turns.

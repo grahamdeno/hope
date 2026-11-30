@@ -63,6 +63,9 @@ struct PersonaEditor: View {
                     TextField(label, text: binding(field), axis: .vertical)
                         .lineLimit(1...10)
                 }
+                if field == .appearance {
+                    LookReferenceSection { look in profile.appearance = look }
+                }
             }
         }
         .safeAreaInset(edge: .bottom) {
