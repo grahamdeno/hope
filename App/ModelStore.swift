@@ -269,7 +269,7 @@ final class ModelStore {
         startImageDownload()
     }
 
-    nonisolated static func imageFilesPresent(_ spec: ImageModelSpec) -> Bool {
+    static func imageFilesPresent(_ spec: ImageModelSpec) -> Bool {
         let folder = imageFolder(spec.kind)
         return spec.files.allSatisfy { ImageFileCheck.sizeMatches(folder.appending(path: $0.path), $0) }
     }
