@@ -637,7 +637,10 @@ final class ModelStore {
     }
 
     private func runPrivateInstall(_ installer: PrivateModelInstaller) async throws {
-        let (_, assets) = try await installer.latestAssets()
+        let (tag, assets) = try await installer.latestAssets()
+        guard !PrivateModelRelease.broken.contains(tag) else {
+            throw PrivateModelInstaller.InstallError.badManifest("release \(tag) is the old one that made textured photos; a fixed release is needed")
+        }
         let manifest = try await installer.manifest(from: assets)
         let root = Self.imageRoot
         let staging = root.appending(path: "staging-private", directoryHint: .isDirectory)
@@ -682,6 +685,7 @@ final class ModelStore {
             try? FileManager.default.removeItem(at: Self.imageFolder(other))
         }
         UserDefaults.standard.set(manifest.name, forKey: "privateModelName")
+        UserDefaults.standard.set(tag, forKey: "privateModelTag")
         imageKind = .privateModel
         UserDefaults.standard.set(ImageModelSpec.Kind.privateModel.rawValue, forKey: "imageKind")
         try? ImageModelSpec.Kind.privateModel.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
@@ -702,11 +706,23 @@ final class ModelStore {
     /// model keeps working (and stays as the fallback) until the new one has made a photo.
     func autoInstallPrivateModelIfNeeded() {
         ModelsTokenSeed.seedKeychainIfNeeded()
-        guard everythingReady, canUseSDXL, privateInstall == nil,
-              !Self.imageFilesPresent(ImageModelCatalog.privateModel),
-              !UserDefaults.standard.bool(forKey: "privateAutoInstallStopped"),
-              PrivateModelToken.read() != nil else { return }
+        guard everythingReady, canUseSDXL, privateInstall == nil, PrivateModelToken.read() != nil else { return }
+        // A broken release on the phone (illustrated-v1 made only textures) is replaced on its own,
+        // once per launch, even if he stopped a first install before.
+        if privateModelNeedsUpdate {
+            installPrivateModel()
+            return
+        }
+        guard !Self.imageFilesPresent(ImageModelCatalog.privateModel),
+              !UserDefaults.standard.bool(forKey: "privateAutoInstallStopped") else { return }
         installPrivateModel()
+    }
+
+    /// True when the private model on the phone is a broken release that has to be downloaded again.
+    /// Pictures are not made with it in the meantime.
+    var privateModelNeedsUpdate: Bool {
+        Self.imageFilesPresent(ImageModelCatalog.privateModel)
+            && PrivateModelRelease.needsReplacing(installedTag: UserDefaults.standard.string(forKey: "privateModelTag"))
     }
 
     // MARK: Vision model (seeing his photos)

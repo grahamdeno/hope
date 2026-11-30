@@ -1,0 +1,50 @@
+#!/bin/bash
+# CI only: opens Studio screens in the iPhone Simulator through the Debug-only UI test harness
+# (HopeApp.swift, -HopeUITest) and fails if the app crashes or is gone after opening them.
+# Prints the memory the app uses with each screen open, and the crash report if there is one.
+#   ui_smoke.sh <simulator udid> <path to Hope.app>
+set -uo pipefail
+UDID="$1"; APP="$2"; BUNDLE=com.grahamdeno.hope
+xcrun simctl bootstatus "$UDID" -b >/dev/null
+xcrun simctl install "$UDID" "$APP"
+REPORTS="$HOME/Library/Logs/DiagnosticReports"
+status=0
+run() {
+  local screen="$1" photos="$2" side="$3"
+  local before; before=$(ls "$REPORTS" 2>/dev/null | wc -l)
+  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
+  local out; out=$(xcrun simctl launch "$UDID" "$BUNDLE" -HopeUITest "$screen" -HopeUITestPhotos "$photos" -HopeUITestSide "$side")
+  local pid="${out##*: }"
+  sleep 25
+  if kill -0 "$pid" 2>/dev/null; then
+    local rss; rss=$(ps -o rss= -p "$pid" | tr -d ' ')
+    echo "PASS $screen ($photos pictures, ${side} px): still running after 25 s, memory $((rss / 1024)) MB"
+  else
+    echo "FAIL $screen ($photos pictures, ${side} px): the app is gone (crashed) after opening it"
+    status=1
+  fi
+  local report; report=$(ls -t "$REPORTS"/Hope*.ips 2>/dev/null | head -1)
+  if [ -n "$report" ] && [ "$(ls "$REPORTS" | wc -l)" -gt "$before" ]; then
+    echo "--- crash report: $report"
+    python3 - "$report" <<'PY'
+import json, sys
+text = open(sys.argv[1]).read()
+head, _, body = text.partition("\n")
+d = json.loads(body)
+print("exception:", d.get("exception"), "termination:", d.get("termination", {}).get("indicator"))
+for t in d.get("threads", []):
+    if t.get("triggered"):
+        imgs = d.get("usedImages", [])
+        for f in t.get("frames", [])[:25]:
+            img = imgs[f["imageIndex"]].get("name", "?") if f.get("imageIndex") is not None and f["imageIndex"] < len(imgs) else "?"
+            print(f"  {img}  {f.get('symbol', '?')}  {f.get('sourceFile', '')}:{f.get('sourceLine', '')}")
+asi = d.get("asi")
+if asi: print("asi:", asi)
+PY
+  fi
+  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
+}
+run captions 40 3024
+run gifMaker 2 1024
+run gifMaker 40 3024
+exit $status

@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 
 @main
 struct HopeApp: App {
@@ -8,16 +9,97 @@ struct HopeApp: App {
     @State private var settings = AppSettings()
 
     init() {
+        #if DEBUG
+        if let screen = UITestHarness.screen {
+            container = UITestHarness.makeContainer(for: screen)
+            return
+        }
+        #endif
         container = Storage.makeContainer()
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(modelStore)
-                .environment(settings)
-                .preferredColorScheme(.dark)
+            Group {
+                #if DEBUG
+                if let screen = UITestHarness.screen {
+                    UITestHarness.HarnessView(screen: screen)
+                } else {
+                    RootView()
+                }
+                #else
+                RootView()
+                #endif
+            }
+            .environment(modelStore)
+            .environment(settings)
+            .preferredColorScheme(.dark)
         }
         .modelContainer(container)
     }
 }
+
+#if DEBUG
+/// Debug builds only (CI's Simulator UI test): `-HopeUITest gifMaker` (or `captions`) opens that
+/// Studio screen straight away on a throwaway in-memory store filled with `-HopeUITestPhotos` drawn
+/// pictures of `-HopeUITestSide` pixels, so the test can check that the screen opens without
+/// crashing and how much memory it takes. Nothing here is in TestFlight builds.
+enum UITestHarness {
+    enum Screen: String { case gifMaker, captions }
+
+    static var screen: Screen? {
+        argument("-HopeUITest").flatMap(Screen.init(rawValue:))
+    }
+
+    private static func argument(_ name: String) -> String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
+        return args[index + 1]
+    }
+
+    static func makeContainer(for screen: Screen) -> ModelContainer {
+        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self,
+                             PendingMessage.self, RejectedPhoto.self])
+        let container = try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let count = Int(argument("-HopeUITestPhotos") ?? "") ?? 24
+        let side = Int(argument("-HopeUITestSide") ?? "") ?? 1024
+        let context = ModelContext(container)
+        for index in 0..<count {
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: {
+                let format = UIGraphicsImageRendererFormat(); format.scale = 1; return format
+            }())
+            let data = renderer.jpegData(withCompressionQuality: 0.8) { ctx in
+                UIColor(hue: CGFloat(index % 12) / 12, saturation: 0.6, brightness: 0.8, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+                UIColor.white.setFill()
+                ctx.cgContext.fillEllipse(in: CGRect(x: side / 4, y: side / 4, width: side / 2, height: side / 2))
+            }
+            let name = "uitest-\(index).jpg"
+            try? data.write(to: Storage.imagesDirectory.appending(path: name))
+            let photo = CaptionedPhoto(request: index % 2 == 0 ? "test frame \(index)" : "", caption: "", position: .bottom)
+            photo.plainFileName = name
+            photo.seed = index % 2 == 0 ? 1000 + index : nil
+            photo.imported = index % 2 == 1
+            context.insert(photo)
+        }
+        try? context.save()
+        return container
+    }
+
+    struct HarnessView: View {
+        let screen: Screen
+        @State private var chat = ChatController()
+
+        var body: some View {
+            NavigationStack {
+                switch screen {
+                case .gifMaker: GIFMakerView { _ in }
+                case .captions: CaptionedPhotosView()
+                }
+            }
+            .environment(chat)
+            .onAppear { print("HOPE_UITEST_OPENED \(screen.rawValue)") }
+        }
+    }
+}
+#endif

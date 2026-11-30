@@ -845,3 +845,12 @@ final class DetailFramingTests: XCTestCase {
         XCTAssertNotEqual(DetailFraming.keywords(part: "hands", zoom: -1), DetailFraming.keywords(part: "hands"))
     }
 }
+
+final class PrivateModelReleaseTests: XCTestCase {
+    func testBrokenReleaseIsReplaced() {
+        XCTAssertTrue(PrivateModelRelease.needsReplacing(installedTag: nil))
+        XCTAssertTrue(PrivateModelRelease.needsReplacing(installedTag: ""))
+        XCTAssertTrue(PrivateModelRelease.needsReplacing(installedTag: "illustrated-v1"))
+        XCTAssertFalse(PrivateModelRelease.needsReplacing(installedTag: "illustrated-v2"))
+    }
+}

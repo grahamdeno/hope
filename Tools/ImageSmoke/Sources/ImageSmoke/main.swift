@@ -105,6 +105,16 @@ case "render":
     guard args.count >= 4 else { fail("render needs a folder") }
     let folder = URL(fileURLWithPath: args[3], isDirectory: true)
     if args.count >= 5, let steps = Int(args[4]), steps > 0 { spec.stepCount = steps }
+    // Diagnosis only: compare a setting with the app's (the default run uses the app's exactly).
+    let env = ProcessInfo.processInfo.environment
+    if let karras = env["SMOKE_KARRAS"], !karras.isEmpty { spec.karras = karras == "1" }
+    switch env["SMOKE_UNITS"] ?? "" {
+    case "cpuOnly": ImageEngine.computeUnits = .cpuOnly
+    case "cpuAndGPU": ImageEngine.computeUnits = .cpuAndGPU
+    case "all": ImageEngine.computeUnits = .all
+    default: break
+    }
+    print("compute units: \(env["SMOKE_UNITS"].flatMap { $0.isEmpty ? nil : $0 } ?? "cpuAndNeuralEngine (as in the app)")")
     // A plain, neutral prompt with an obvious subject, through the same prompt rules as the app.
     let prompt = spec.illustrated
         ? "masterpiece, best quality, a red apple on a wooden table, still life, soft daylight"
@@ -122,7 +132,7 @@ case "render":
                 let percent = Int(fraction * 100)
                 if percent % 25 == 0 { print("progress \(percent)%") }
             },
-            latentsFinite: { finite in if !finite { nonFinite.seen = true } }
+            latentsFinite: { finite in nonFinite.record(finite) }
         )
     } catch {
         fail("render failed: \(error.localizedDescription)")
@@ -134,7 +144,7 @@ case "render":
     print(String(format: "pixel std: %.1f (bar %.0f)", s.pixelStd, Bar.pixelStd))
     print(String(format: "layout std (16x16 blocks): %.1f (bar %.0f)", s.layoutStd, Bar.layoutStd))
     print(String(format: "edge share: %.3f", s.edgeShare))
-    print("NaN or inf in latents: \(nonFinite.seen)")
+    print("NaN or inf in latents: \(nonFinite.seen)" + (nonFinite.firstStep.map { " (first after step \($0))" } ?? ""))
     print("thumbnail (luminance, 48 x 24):")
     for line in s.thumbnail { print("|" + line + "|") }
     var problems: [String] = []
@@ -148,5 +158,11 @@ default:
 }
 
 final class NonFinite: @unchecked Sendable {
-    var seen = false
+    private(set) var seen = false
+    private(set) var firstStep: Int?
+    private var steps = 0
+    func record(_ finite: Bool) {
+        steps += 1
+        if !finite, !seen { seen = true; firstStep = steps }
+    }
 }

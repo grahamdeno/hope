@@ -820,6 +820,8 @@ final class ChatController {
                 modelStore.imageRenderSucceeded()
             } catch PictureError.refused {
                 message.imageNote = "She can't send that photo."
+            } catch PictureError.modelUpdating {
+                message.imageNote = PictureError.modelUpdating.localizedDescription
             } catch {
                 if self.timedOutRenders.contains(generation) {
                     // The watchdog already said why.
@@ -873,8 +875,13 @@ final class ChatController {
     }
 
     enum PictureError: LocalizedError {
-        case refused
-        var errorDescription: String? { "She can't make that picture. Everyone in it has to be an adult." }
+        case refused, modelUpdating
+        var errorDescription: String? {
+            switch self {
+            case .refused: "She can't make that picture. Everyone in it has to be an adult."
+            case .modelUpdating: "The photo model is getting a fix and downloads again by itself (Settings > Model shows how far). Tap Try again when it's done."
+            }
+        }
     }
 
     /// One picture of her: framing from the request, the matching look reference (if any), her saved
@@ -919,6 +926,11 @@ final class ChatController {
                 folder = ModelStore.imageFolder(Comics.Look.modelKind)
             }
             spec = Comics.Look.spec(from: spec)
+        }
+        // The broken private release made only textures: no pictures with it until the fix is in.
+        if spec.kind == .privateModel, modelStore.privateModelNeedsUpdate {
+            if modelStore.privateInstall == nil { modelStore.autoInstallPrivateModelIfNeeded() }
+            throw PictureError.modelUpdating
         }
         let room = comic ? nil : (roomID.flatMap { Self.room(id: $0, context: context) }
             ?? Self.room(for: request, scene: scene, picked: nil, context: context))

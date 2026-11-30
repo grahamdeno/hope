@@ -9,6 +9,9 @@ import HopeCore
 actor ImageEngine {
     static let shared = ImageEngine()
 
+    /// Where Core ML runs the model. The CI smoke test can change it to compare; the app never does.
+    nonisolated(unsafe) static var computeUnits: MLComputeUnits = .cpuAndNeuralEngine
+
     private var pipeline: (any StableDiffusionPipelineProtocol)?
     private var loadedKind: ImageModelSpec.Kind?
 
@@ -26,7 +29,7 @@ actor ImageEngine {
         if let pipeline, loadedKind == kind { return pipeline }
         unload()
         let config = MLModelConfiguration()
-        config.computeUnits = .cpuAndNeuralEngine
+        config.computeUnits = Self.computeUnits
         let made: any StableDiffusionPipelineProtocol
         switch kind {
         case .sd15:

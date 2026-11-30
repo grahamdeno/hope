@@ -49,4 +49,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
             build
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+      - name: Open the GIF maker and the captions library in the Simulator (UI smoke test)
+        run: scripts/ui_smoke.sh "$UDID" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Hope.app"
