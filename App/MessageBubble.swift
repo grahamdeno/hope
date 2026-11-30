@@ -14,6 +14,11 @@ struct MessageBubble: View {
                 let shown = ImagePrompt.extractMarker(text).text
                 if shown.isEmpty && isStreaming {
                     ProgressView().controlSize(.small)
+                } else if isStreaming {
+                    // No selection and no implicit animation while the text grows: each batch
+                    // simply appears, so lines don't slide or bounce as they wrap.
+                    Text(shown)
+                        .transaction { $0.animation = nil }
                 } else {
                     Text(shown)
                         .textSelection(.enabled)
@@ -25,6 +30,21 @@ struct MessageBubble: View {
             .foregroundStyle(.white)
             if role != .user { Spacer(minLength: 48) }
         }
+    }
+}
+
+/// One text message. Reads the live reply only while it is the one streaming, so a token batch
+/// redraws this row alone, not the whole chat. Its identity is the message id throughout, so the
+/// bubble stays put when streaming ends.
+struct TextRow: View {
+    let message: ChatMessage
+    let isStreaming: Bool
+    let live: LiveReply
+    var onGrow: () -> Void = {}
+
+    var body: some View {
+        MessageBubble(text: isStreaming ? live.text : message.text, role: message.role, isStreaming: isStreaming)
+            .onChange(of: isStreaming ? live.text.count : -1) { onGrow() }
     }
 }
 

@@ -13,6 +13,9 @@ final class ChatController {
     private(set) var errorText: String?
     /// The id of the message being written right now.
     private(set) var streamingID: UUID?
+    /// The reply as it streams. Only the streaming bubble reads it, so the rest of the chat
+    /// does not redraw while she types. The SwiftData message is written once, at the end.
+    let live = LiveReply()
     private(set) var isRendering = false
     /// Render progress (0...1) by message id, for the progress ring.
     private(set) var renderProgress: [UUID: Double] = [:]
@@ -103,15 +106,21 @@ final class ChatController {
 
             let answer = ChatMessage(role: .assistant, text: "")
             context.insert(answer)
+            self.live.text = ""
             self.streamingID = answer.id
+            let batcher = TokenBatcher()
+            let live = self.live
             do {
                 try await self.engine.stream(prompt) { token in
-                    await MainActor.run { answer.text += token }
+                    if let chunk = await batcher.add(token) {
+                        await MainActor.run { live.text += chunk }
+                    }
                 }
             } catch {
                 self.errorText = "She couldn't answer: \(error.localizedDescription)"
             }
-            let (text, photo) = ImagePrompt.extractMarker(answer.text)
+            live.text += await batcher.flush()
+            let (text, photo) = ImagePrompt.extractMarker(live.text)
             answer.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if answer.text.isEmpty { context.delete(answer) }
             if countsAsTurn { relationship.completedTurns += 1 }
@@ -344,4 +353,25 @@ final class ChatController {
     static func facts(in context: ModelContext) -> [RememberedFact] {
         (try? context.fetch(FetchDescriptor<RememberedFact>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
     }
+}
+
+/// The streaming reply's text, observed only by the bubble that shows it.
+@MainActor
+@Observable
+final class LiveReply {
+    var text = ""
+}
+
+/// Collects tokens off the main thread and hands them over in batches (see StreamThrottle).
+actor TokenBatcher {
+    private var throttle = StreamThrottle()
+    private let start = ContinuousClock.now
+
+    func add(_ token: String) -> String? {
+        let elapsed = ContinuousClock.now - start
+        let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        return throttle.add(token, at: seconds)
+    }
+
+    func flush() -> String { throttle.flush() }
 }
