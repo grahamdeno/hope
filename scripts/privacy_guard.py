@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Checks Hope's on-device promise in CI.
 
-- Network APIs appear only in App/ModelStore.swift (the one-time model download), and web
-  URLs only point at huggingface.co, in the model catalog.
+- Network APIs appear only in App/ModelStore.swift (the one-time model download) and
+  App/PrivateModel.swift (the one-time download of his private model from his own private GitHub
+  release). Web URLs only point at huggingface.co in the model catalog and api.github.com in
+  App/PrivateModel.swift.
 - No notifications, analytics, tracking, web views or cloud SDKs.
 - The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
 - No model files, and testflight.yml runs only by hand.
@@ -14,9 +16,12 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
-URL_ALLOWED = {"Packages/HopeCore/Sources/HopeCore/ModelChoice.swift"}
+URL_ALLOWED = {
+    "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
+    "App/PrivateModel.swift": {"api.github.com"},
+}
 
 NETWORK = re.compile(r"\b(URLSession|URLRequest|NWConnection|NWPathMonitor|CFNetwork|dataTask|uploadTask|WKWebView|SFSafariViewController)\b")
 WEB_URL = re.compile(r"https?://([A-Za-z0-9.-]+)")
@@ -45,7 +50,7 @@ def check(root):
         if NETWORK.search(text) and rel not in NETWORK_ALLOWED:
             problems.append(f"{rel}: network API outside the model download")
         for host in WEB_URL.findall(text):
-            if rel not in URL_ALLOWED or host != "huggingface.co":
+            if host not in URL_ALLOWED.get(rel, set()):
                 problems.append(f"{rel}: web URL to {host}")
         if BANNED_IMPORTS.search(text):
             problems.append(f"{rel}: banned import")
