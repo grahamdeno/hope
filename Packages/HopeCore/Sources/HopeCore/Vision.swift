@@ -128,14 +128,68 @@ public enum LookReference {
         return loosest - (loosest - strongest) * c
     }
 
-    /// The reference is a square face-and-shoulders crop, so starting from it pulls every picture
-    /// towards a headshot. It is used as-is for a close-up, more loosely for waist up, and not at
-    /// all for a full-body shot (her written look carries her appearance there). Nil means skip it.
-    public static func strength(closeness: Double, framing: ImagePrompt.Framing) -> Float? {
-        switch framing {
-        case .closeUp: return strength(closeness: closeness)
-        case .waistUp: return min(strength(closeness: closeness) + 0.12, 0.82)
-        case .fullBody: return nil
+    /// At most this many reference photos.
+    public static let maxReferences = 6
+
+    /// The reference whose framing matches the photo being made, or nil for plain text-to-image
+    /// (with her saved seed). Only an exact match is used: a close-up reference would pull a
+    /// full-body picture into a headshot, and the other way round. With several matches the seed
+    /// picks one, so the same seed always starts from the same reference.
+    public static func pick(_ references: [LookRef], for framing: ImagePrompt.Framing, seed: UInt32) -> LookRef? {
+        let matches = references.filter { $0.framing == framing }
+        guard !matches.isEmpty else { return nil }
+        return matches[Int(seed % UInt32(matches.count))]
+    }
+}
+
+/// One reference photo for her look, tagged by how much of her it shows.
+public struct LookRef: Codable, Equatable, Sendable, Identifiable {
+    /// File inside Application Support/Hope/Images.
+    public var fileName: String
+    /// Nil until tagged, by the vision model or by hand. Untagged photos are never used as a start image.
+    public var framing: ImagePrompt.Framing?
+    /// True when the vision model chose the tag (a hand tag is never overwritten).
+    public var taggedByVision: Bool
+
+    public var id: String { fileName }
+
+    public init(fileName: String, framing: ImagePrompt.Framing? = nil, taggedByVision: Bool = false) {
+        self.fileName = fileName
+        self.framing = framing
+        self.taggedByVision = taggedByVision
+    }
+}
+
+extension VisionPrompt {
+    /// Looks at one reference photo: the age check plus how much of her it shows.
+    public static let framingInstruction = """
+    Look at the main person in this photo. Answer with exactly two lines. First line: "AGES: " followed by \
+    her apparent age in years, or "AGES: none" if there is no person. Second line: "FRAMING: " followed by \
+    exactly one of close-up (face, or head and shoulders), waist-up (head to waist or hips), or full-body \
+    (most or all of her body, down to the knees or feet).
+    """
+
+    /// Reads the FRAMING line of an answer to `framingInstruction`.
+    public static func framingTag(_ answer: String) -> ImagePrompt.Framing? {
+        for line in answer.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: CharacterSet(charactersIn: " *"))
+            guard trimmed.uppercased().hasPrefix("FRAMING:") else { continue }
+            let value = trimmed.dropFirst("FRAMING:".count).lowercased()
+            if value.contains("full") { return .fullBody }
+            if value.contains("waist") || value.contains("half") || value.contains("upper") { return .waistUp }
+            if value.contains("close") || value.contains("face") || value.contains("head") { return .closeUp }
         }
+        return nil
+    }
+
+    /// Writes her look from all her reference photos at once (they are passed in one prompt).
+    public static func combinedAppearanceInstruction(count: Int) -> String {
+        guard count > 1 else { return appearanceInstruction }
+        return """
+        These \(count) photos all show the same woman. First line, exactly: "AGES: " followed by her apparent \
+        age in years in each photo, separated by commas, or "AGES: none" if there is no person. Then one short \
+        paragraph under 60 words describing her so an artist could draw her: hair (colour, length, style), \
+        eyes, face, skin tone, build and usual style of clothing. Only what the photos agree on. No names.
+        """
     }
 }

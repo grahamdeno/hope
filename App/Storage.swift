@@ -63,12 +63,29 @@ final class Relationship {
     /// "Her look from a photo": the reference image (inside Application Support/Hope/Images), used as the
     /// starting image for every photo she sends.
     var lookReferenceFileName: String?
+    /// "Her look from a photo", several: JSON list of LookRef (file name + framing tag).
+    var lookRefsData: Data?
     /// The "How close to her look" slider, 0 (looser) to 1 (closer).
     var lookCloseness: Double = 0.5
     /// True once the reference has been offered after her first photo (or one was set).
     var lookReferenceOffered: Bool = false
 
     init() {}
+
+    /// Her reference photos. A single reference from an earlier build shows up here as a close-up.
+    var lookRefs: [LookRef] {
+        get {
+            if let lookRefsData, let refs = try? JSONDecoder().decode([LookRef].self, from: lookRefsData) {
+                return refs
+            }
+            if let legacy = lookReferenceFileName { return [LookRef(fileName: legacy, framing: .closeUp)] }
+            return []
+        }
+        set {
+            lookRefsData = try? JSONEncoder().encode(newValue)
+            lookReferenceFileName = nil
+        }
+    }
 
     var profile: PersonaProfile {
         get { (try? JSONDecoder().decode(PersonaProfile.self, from: profileData)) ?? PersonaProfile() }

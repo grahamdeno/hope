@@ -38,9 +38,12 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - **Her vision check is hard-coded.** `VisionPrompt.check` refuses any description of his photo that gives an age
   under 18 or mentions a minor; a refused photo is deleted and nothing is passed to the chat model. Never remove or
   weaken it.
-- **Her reference photo follows the same adult-only rule.** Saving it needs an explicit 18+ confirmation, and when the
-  vision model is present `VisionPrompt.check` runs on it too; a refused reference is deleted. It lives only in
+- **Her reference photos follow the same adult-only rule.** Adding any needs an explicit 18+ confirmation, and when the
+  vision model is present `VisionPrompt.check` runs on each one and on the combined look; a refused reference is
+  deleted (if the combined answer is refused, all of them are). It lives only in
   Application Support/Hope/Images and is never committed, exported or written to Photos.
+- **Her image descriptions are never shown.** `ImagePrompt.extractMarker` strips every description form from what the
+  chat shows, and `visibleWhileStreaming` hides half-written ones; photos show only the image and her caption.
 - **Photos stay inside the app.** Application Support/Hope/Images with complete file protection, behind the same
   Face ID lock. This covers both her photos and the ones he attaches. Never write to Photos, never share out.
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded

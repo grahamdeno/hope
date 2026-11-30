@@ -70,8 +70,10 @@ public struct LoadSettings: Sendable, Equatable {
     public static func contextTokens(availableMemory: UInt64, modelBytes: Int64) -> Int {
         guard availableMemory > 0 else { return fullContext }
         let headroom = Int64(availableMemory) - modelBytes
-        // An 8192 context KV cache for an 8B Llama in f16 is about 1 GB, plus compute buffers.
-        return headroom >= 1_800_000_000 ? fullContext : tightContext
+        // The KV cache is 8-bit: 8192 tokens for an 8B Llama is about 0.55 GB, plus about 0.4 GB of
+        // compute buffers and a safety margin. (With the old f16 cache the bar was 1.8 GB, which an
+        // iPhone 17 Pro's ~6.5 GB app limit minus the 4.9 GB model missed, so it ran at 4096.)
+        return headroom >= 1_300_000_000 ? fullContext : tightContext
     }
 
     public static func make(availableMemory: UInt64, modelBytes: Int64, temperature: Float = defaultTemperature) -> LoadSettings {

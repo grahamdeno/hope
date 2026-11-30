@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 
 /// The one chat.
 struct ChatView: View {
@@ -19,6 +20,7 @@ struct ChatView: View {
     @State private var nearBottom = true
     /// A photo he is about to send.
     @State private var pendingPhoto: Data?
+    @State private var viewing: ViewedImage?
     @FocusState private var focused: Bool
 
     private var herName: String {
@@ -100,7 +102,19 @@ struct ChatView: View {
                     .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 if let error = chat.errorText {
-                    Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                        Spacer()
+                        if chat.canRetry, !chat.isBusy, messages.last?.role == .user {
+                            Button {
+                                chat.retry(context: context, modelStore: modelStore, settings: settings)
+                            } label: {
+                                Label("Retry", systemImage: "arrow.clockwise").font(.footnote.bold())
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.horizontal)
                 }
                 if showLookOffer {
                     LookReferenceOffer()
@@ -132,6 +146,14 @@ struct ChatView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
             }
+            .environment(\.openImage) { viewing = $0 }
+            .fullScreenCover(item: $viewing) { item in
+                if let image = UIImage(contentsOfFile: item.url.path) {
+                    ImageViewer(image: image, onKeepLook: keepLookAction(item), onClose: { viewing = nil })
+                } else {
+                    Color.black.ignoresSafeArea().onAppear { viewing = nil }
+                }
+            }
             .sheet(item: $editing) { message in
                 NavigationStack {
                     TextEditor(text: $editText)
@@ -156,6 +178,12 @@ struct ChatView: View {
         }
     }
 
+    private func keepLookAction(_ item: ViewedImage) -> (() -> Void)? {
+        guard let id = item.messageID, let message = messages.first(where: { $0.id == id }),
+              message.imageSeed != nil else { return nil }
+        return { chat.keepLook(message, context: context) }
+    }
+
     private var attachControls: AttachControls {
         AttachControls(
             pendingPhoto: $pendingPhoto,
@@ -168,7 +196,7 @@ struct ChatView: View {
     /// After her first photo, offer "Her look from a photo" once.
     private var showLookOffer: Bool {
         guard let relationship = relationships.first,
-              relationship.lookReferenceFileName == nil, !relationship.lookReferenceOffered else { return false }
+              relationship.lookRefs.isEmpty, !relationship.lookReferenceOffered else { return false }
         return messages.contains { $0.imageFileName != nil }
     }
 
