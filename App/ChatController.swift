@@ -842,7 +842,7 @@ final class ChatController {
         // body part, a close-up of her face, an explicit full-body ask) and no room photo is in use.
         var startNote = reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))"
         if reference == nil, modelStore.canUseReference,
-           let ref = PrivateRef.pick(relationship.privateRefs, request: request, framing: shot.framing, extraParts: extraParts, seed: useSeed),
+           let ref = PrivateRef.pick(relationship.privateRefs, request: request, framing: shot, extraParts: extraParts, seed: useSeed),
            let start = Self.roomStartImage(ref.fileName, side: side) {
             reference = start
             strength = PrivateRef.strength
@@ -1570,7 +1570,7 @@ extension ChatController {
         var descriptor = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.embeddingData == nil && !$0.isSetup })
         descriptor.fetchLimit = limit
         guard let missing = try? context.fetch(descriptor), !missing.isEmpty else { return }
-        for message in missing where !message.text.isEmpty { embed(message) }
+        for message in missing where !message.text.isEmpty { Self.embed(message) }
         try? context.save()
     }
 
