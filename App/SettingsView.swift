@@ -211,6 +211,9 @@ struct ModelSettingsView: View {
                         Text("Standard (SD 1.5)").tag(ImageModelSpec.Kind.sd15)
                         Text("SDXL (larger, slower)").tag(ImageModelSpec.Kind.sdxl)
                         Text("WAI-Illustrious (illustrated, 4.3 GB)").tag(ImageModelSpec.Kind.wai17)
+                        if modelStore.imageKind == .privateModel || ModelStore.imageFilesPresent(ImageModelCatalog.privateModel) {
+                            Text(modelStore.privateModelName ?? "Private model").tag(ImageModelSpec.Kind.privateModel)
+                        }
                     }
                     .disabled(isImageBusy)
                 }
@@ -232,6 +235,9 @@ struct ModelSettingsView: View {
                 Text("Photos")
             } footer: {
                 Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download.")
+            }
+            if modelStore.canUseSDXL {
+                PrivateModelSection()
             }
             Section {
                 LabeledContent("State", value: text(for: modelStore.visionState))
@@ -312,5 +318,70 @@ struct ModelSettingsView: View {
         case .checking: "Checking"
         case .failed(let m): m
         }
+    }
+}
+
+/// His own private model from his private GitHub repository's latest release. The token is pasted
+/// once and kept only in this phone's Keychain; it's used only to download the release files.
+struct PrivateModelSection: View {
+    @Environment(ModelStore.self) private var modelStore
+    @State private var repo = ""
+    @State private var token = ""
+    @State private var saved = PrivateModelToken.isSaved
+    @State private var saveFailed = false
+
+    var body: some View {
+        Section {
+            TextField("owner/repository", text: $repo)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onSubmit { modelStore.privateRepo = repo }
+            if saved {
+                LabeledContent("GitHub token", value: "Saved in Keychain")
+                Button("Remove token", role: .destructive) {
+                    PrivateModelToken.remove()
+                    saved = false
+                }
+            } else {
+                SecureField("Paste a fine-grained read-only token", text: $token)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Save token") {
+                    saved = PrivateModelToken.save(token)
+                    saveFailed = !saved
+                    token = ""
+                }
+                .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if saveFailed { Text("Couldn't save the token.").font(.footnote).foregroundStyle(.red) }
+            }
+            switch modelStore.privateInstall {
+            case .working(let what, let fraction):
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(what).font(.footnote)
+                    ProgressView(value: fraction)
+                }
+                Button("Stop", role: .destructive) { modelStore.cancelPrivateInstall() }
+            case .failed(let why):
+                Text(why).font(.footnote).foregroundStyle(.red)
+                installButton(title: "Try again")
+            case .installed:
+                Text("Installed. Photos now use it.").font(.footnote)
+            case nil:
+                installButton(title: modelStore.imageKind == .privateModel ? "Check for a newer version" : "Download and use")
+            }
+        } header: {
+            Text("Private model")
+        } footer: {
+            Text("Downloads the model from the latest release of your private GitHub repository (about 3 GB; keep Hope open), checks every file, and prepares it on this phone. The token stays in this phone's Keychain only and is used only for this download.")
+        }
+        .onAppear { repo = modelStore.privateRepo }
+    }
+
+    private func installButton(title: String) -> some View {
+        Button(title) {
+            modelStore.privateRepo = repo
+            modelStore.installPrivateModel()
+        }
+        .disabled(!saved || !PrivateModelManifest.isValidRepo(repo.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 }

@@ -4,6 +4,18 @@ import CryptoKit
 import Security
 import HopeCore
 
+enum PrivateModelInstall {
+    /// His private repository. The model's files are release assets there; it is never public.
+    static let defaultRepo = "grahamdeno/hope-models"
+    static let readyMarker = ".ready"
+
+    enum Status: Equatable {
+        case working(String, Double)
+        case failed(String)
+        case installed
+    }
+}
+
 /// The GitHub token for his private model release. Kept only in this phone's Keychain (this device
 /// only, not synced, readable after first unlock); never written to a file, a log or UserDefaults.
 enum PrivateModelToken {

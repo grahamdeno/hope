@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import CryptoKit
 import LocalLLMClientUtility
 import HopeCore
@@ -333,6 +334,18 @@ final class ModelStore {
         imageFallbackNote = nil
         fallbackKind = nil
         if ImageModelCatalog.spec(kind).isXL && !canUseSDXL { return }
+        if kind == .privateModel {
+            if Self.imageFilesPresent(ImageModelCatalog.privateModel) {
+                imageKind = kind
+                UserDefaults.standard.set(kind.rawValue, forKey: "imageKind")
+                try? kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
+                Storage.protectModel(Self.imageMarkerURL)
+                imageState = .ready
+            } else {
+                installPrivateModel()
+            }
+            return
+        }
         imageTask?.cancel()
         imageTask = nil
         imageKind = kind
@@ -342,12 +355,19 @@ final class ModelStore {
     }
 
     func retryImage() {
+        if imageKind == .privateModel || privateInstall != nil {
+            installPrivateModel()
+            return
+        }
         imageState = .missing
         startImageDownload()
     }
 
     static func imageFilesPresent(_ spec: ImageModelSpec) -> Bool {
         let folder = imageFolder(spec.kind)
+        if spec.kind == .privateModel {
+            return FileManager.default.fileExists(atPath: folder.appending(path: PrivateModelInstall.readyMarker).path)
+        }
         return spec.files.allSatisfy { ImageFileCheck.sizeMatches(folder.appending(path: $0.path), $0) }
     }
 
@@ -358,7 +378,7 @@ final class ModelStore {
 
     /// Downloads only the files that are missing, without leaving the chat or showing progress.
     private func topUpImageFiles() {
-        guard imageTask == nil else { return }
+        guard imageTask == nil, imageKind != .privateModel else { return }
         let spec = imageSpec
         imageTask = Task { [weak self] in
             await self?.runImageDownload(spec, quiet: true)
@@ -367,6 +387,10 @@ final class ModelStore {
 
     func startImageDownload() {
         guard imageTask == nil else { return }
+        if imageKind == .privateModel {
+            installPrivateModel()
+            return
+        }
         let spec = imageSpec
         UserDefaults.standard.set(true, forKey: "imageDownloadStarted")
         imageState = .downloading(0)
@@ -566,6 +590,109 @@ final class ModelStore {
         UserDefaults.standard.set(false, forKey: "imageDownloadStarted")
         imageState = .ready
         imageTask = nil
+    }
+
+    // MARK: Private model (his private GitHub release)
+
+    /// Where the private model install is, for Settings. Nil when none is running.
+    private(set) var privateInstall: PrivateModelInstall.Status?
+    var privateRepo: String {
+        get { UserDefaults.standard.string(forKey: "privateModelRepo") ?? PrivateModelInstall.defaultRepo }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "privateModelRepo") }
+    }
+    /// The private model's own name, from its manifest.
+    var privateModelName: String? { UserDefaults.standard.string(forKey: "privateModelName") }
+
+    /// Downloads the private model from the latest release of `privateRepo` with his token from the
+    /// Keychain, checks every file, compiles it on the phone, then makes it the photo model. The
+    /// previous photo model stays until it's done (and as the fallback until it has made a photo).
+    func installPrivateModel() {
+        guard canUseSDXL else {
+            privateInstall = .failed("This phone doesn't have the memory for SDXL-family models.")
+            return
+        }
+        guard let token = PrivateModelToken.read() else {
+            privateInstall = .failed(PrivateModelInstaller.InstallError.noToken.localizedDescription)
+            return
+        }
+        if imageTask != nil {
+            imageTask?.cancel()
+            imageTask = nil
+            defaultImageProgress = nil
+        }
+        UserDefaults.standard.set(true, forKey: "imageKindChosen")
+        let installer = PrivateModelInstaller(repo: privateRepo, token: token)
+        privateInstall = .working("Checking the release…", 0)
+        imageTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.runPrivateInstall(installer)
+            } catch is CancellationError {
+                self.privateInstall = nil
+            } catch {
+                self.privateInstall = .failed(error.localizedDescription)
+            }
+            self.imageTask = nil
+        }
+    }
+
+    private func runPrivateInstall(_ installer: PrivateModelInstaller) async throws {
+        let (_, assets) = try await installer.latestAssets()
+        let manifest = try await installer.manifest(from: assets)
+        let root = Self.imageRoot
+        let staging = root.appending(path: "staging-private", directoryHint: .isDirectory)
+        let building = root.appending(path: "building-private", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: building, withIntermediateDirectories: true)
+        Storage.protectModel(staging)
+        Storage.protectModel(building)
+        let total = Double(max(1, manifest.totalBytes))
+        var done: Int64 = 0
+        let background = UIApplication.shared.beginBackgroundTask(withName: "private-model") {}
+        defer { UIApplication.shared.endBackgroundTask(background) }
+        for (index, file) in manifest.files.enumerated() {
+            try Task.checkCancellation()
+            let target = (file.path.contains(".mlpackage/") ? staging : building).appending(path: file.path)
+            let base = done
+            privateInstall = .working("Downloading \(index + 1) of \(manifest.files.count)…", Double(base) / total)
+            try await installer.fetch(file, assets: assets, to: target) { [weak self] written in
+                Task { @MainActor [weak self] in
+                    self?.privateInstall = .working("Downloading \(index + 1) of \(manifest.files.count)…", Double(base + written) / total)
+                }
+            }
+            Storage.protectModel(target)
+            done += file.size
+        }
+        // Compile each Core ML package for this phone; each package is removed once compiled.
+        for (index, package) in manifest.packages.enumerated() {
+            try Task.checkCancellation()
+            privateInstall = .working("Preparing the model for this phone (\(index + 1) of \(manifest.packages.count)). This can take a few minutes…", 1)
+            try await PrivateModelInstaller.compile(package: package, in: staging, to: building)
+        }
+        try? FileManager.default.removeItem(at: staging)
+        try Data().write(to: building.appending(path: PrivateModelInstall.readyMarker))
+        protectTree(building)
+        // Swap it in. The model that worked before stays as the fallback until this one makes a photo.
+        await ImageEngine.shared.unload()
+        let final = Self.imageFolder(.privateModel)
+        try? FileManager.default.removeItem(at: final)
+        try FileManager.default.moveItem(at: building, to: final)
+        if imageKind != .privateModel, Self.imageFilesPresent(imageSpec) { fallbackKind = imageKind }
+        for other in ImageModelSpec.Kind.allCases where other != .privateModel && other != fallbackKind {
+            try? FileManager.default.removeItem(at: Self.imageFolder(other))
+        }
+        UserDefaults.standard.set(manifest.name, forKey: "privateModelName")
+        imageKind = .privateModel
+        UserDefaults.standard.set(ImageModelSpec.Kind.privateModel.rawValue, forKey: "imageKind")
+        try? ImageModelSpec.Kind.privateModel.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
+        Storage.protectModel(Self.imageMarkerURL)
+        imageFallbackNote = nil
+        imageState = .ready
+        privateInstall = .installed
+    }
+
+    func cancelPrivateInstall() {
+        imageTask?.cancel()
     }
 
     // MARK: Vision model (seeing his photos)

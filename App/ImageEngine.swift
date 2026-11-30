@@ -37,7 +37,7 @@ actor ImageEngine {
                 disableSafety: true,
                 reduceMemory: true
             )
-        case .sdxl, .wai17:
+        case .sdxl, .wai17, .privateModel:
             made = try StableDiffusionXLPipeline(resourcesAt: folder, configuration: config, reduceMemory: true)
         }
         try made.loadResources()
