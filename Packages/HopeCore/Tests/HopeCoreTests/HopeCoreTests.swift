@@ -495,3 +495,36 @@ final class PromptFitTests: XCTestCase {
         XCTAssertNil(PromptFit.fit([PromptMessage(role: .user, content: "A")], limit: 2, count: words))
     }
 }
+
+final class CaptionOverlayTests: XCTestCase {
+    func testTextNeverReachesTheImagePrompt() {
+        let request = "full body at the beach with a caption \"CAPTION_A\""
+        guard case .ok(let prompt, _) = ImagePrompt.build(appearance: "", scene: "SCENE_A", request: request) else {
+            return XCTFail("refused")
+        }
+        XCTAssertFalse(prompt.lowercased().contains("caption"))
+        XCTAssertFalse(prompt.contains("CAPTION_A"))
+        XCTAssertTrue(prompt.contains("beach"))
+    }
+
+    func testSaysPhrasesRemoved() {
+        XCTAssertEqual(ImagePrompt.withoutText("waist up in a cafe, that says WORD_A"), "waist up in a cafe")
+        XCTAssertEqual(ImagePrompt.withoutText("in a red dress with the words WORD_A"), "in a red dress")
+    }
+
+    func testMinorCheckStillSeesCaptionText() {
+        XCTAssertEqual(ImagePrompt.build(appearance: "", scene: "SCENE_A", request: "with a caption \"teen\""), .refused)
+    }
+
+    func testVerbatimKeepsHisWords() {
+        XCTAssertEqual(CaptionOverlay.verbatim("  \"CAPTION_A, word_b!\"  "), "CAPTION_A, word_b!")
+        XCTAssertEqual(CaptionOverlay.verbatim(String(repeating: "A", count: 300)).count, CaptionOverlay.maxLength)
+    }
+
+    func testFontShrinksWithMoreWords() {
+        let short = CaptionOverlay.startingFontSize(width: 512, text: "A B")
+        let long = CaptionOverlay.startingFontSize(width: 512, text: "A B C D E F G H I J K L")
+        XCTAssertGreaterThan(short, long)
+        XCTAssertGreaterThanOrEqual(long, 512 * 0.045)
+    }
+}

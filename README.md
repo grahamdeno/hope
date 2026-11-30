@@ -49,6 +49,11 @@ A private iPhone app for one person. It is never released and is installed only 
   last message again as-is. The chat model runs on llama.cpp's C API with an 8-bit KV cache, so phones with about
   1.3 GB to spare after the weights get 8192 tokens of context (else 4096), and the cache reuses the longest common
   prefix of the previous prompt.
+- Studio tab, outside the chat: Captioned photos. He describes a photo and the words to put on it (kept verbatim), or
+  lets her write them; picks top or bottom; generates and regenerates. The words are drawn onto the finished picture
+  (bold white, black outline, wrapped and sized to fit) because Stable Diffusion can't draw text; caption words and
+  quotes are removed from every image prompt. Editing the caption redraws it without rendering again. The gallery lives
+  inside the app only, with no export.
 - A short setup chat fills the persona profile on the phone; it can be edited in Settings.
 - Memory: every message is saved (SwiftData, complete file protection), a running summary every 20 turns, and an
   editable "She remembers" list. Prompts are system prompt, remembered facts, summary, then recent turns.

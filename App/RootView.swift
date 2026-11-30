@@ -42,7 +42,10 @@ struct RootView: View {
         } else if !setupComplete {
             SetupView()
         } else {
-            ChatView()
+            TabView {
+                Tab("Chat", systemImage: "bubble.left.and.bubble.right") { ChatView() }
+                Tab("Studio", systemImage: "paintpalette") { StudioView() }
+            }
         }
     }
 

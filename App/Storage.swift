@@ -2,6 +2,33 @@ import Foundation
 import SwiftData
 import HopeCore
 
+/// A captioned photo made in the Studio. Never part of the chat.
+@Model
+final class CaptionedPhoto {
+    var id: UUID = UUID()
+    var createdAt: Date = Date()
+    /// What he described.
+    var request: String = ""
+    var caption: String = ""
+    var positionRaw: String = CaptionOverlay.Position.bottom.rawValue
+    var seed: Int?
+    /// The picture without text, so the caption can be changed without rendering again.
+    var plainFileName: String?
+    /// The picture with the caption drawn on. Both live in Application Support/Hope/Images.
+    var fileName: String?
+
+    init(request: String, caption: String, position: CaptionOverlay.Position) {
+        self.request = request
+        self.caption = caption
+        self.positionRaw = position.rawValue
+    }
+
+    var position: CaptionOverlay.Position {
+        get { CaptionOverlay.Position(rawValue: positionRaw) ?? .bottom }
+        set { positionRaw = newValue.rawValue }
+    }
+}
+
 @Model
 final class ChatMessage {
     var id: UUID = UUID()
@@ -137,7 +164,7 @@ enum Storage {
     }
 
     static func makeContainer() -> ModelContainer {
-        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self])
+        let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self])
         let storeURL = directory.appending(path: "Hope.store")
         let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
         do {

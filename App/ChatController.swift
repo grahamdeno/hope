@@ -20,6 +20,8 @@ final class ChatController {
     /// does not redraw while she types. The SwiftData message is written once, at the end.
     let live = LiveReply()
     private(set) var isRendering = false
+    /// Progress of the Studio picture being made, if any.
+    private(set) var studioProgress: Double?
     /// True while the vision model is looking at a photo he attached.
     private(set) var isLooking = false
     /// The last reply failed; ChatView offers Retry.
@@ -367,39 +369,9 @@ final class ChatController {
                 self.isRendering = false
                 self.renderTask = nil
             }
-            let relationship = Relationship.current(in: context)
-            let shot = ImagePrompt.framing(request: message.imageRequest, scene: scene)
-            let useSeed: UInt32
-            if let seed {
-                useSeed = seed
-            } else if let saved = relationship.lookSeed {
-                useSeed = UInt32(truncatingIfNeeded: saved)
-            } else {
-                useSeed = UInt32.random(in: 1...UInt32.max)
-                relationship.lookSeed = Int(useSeed)
-            }
-            // The reference whose framing matches this photo; none fits means text-to-image with her seed.
-            let picked = modelStore.canUseReference ? LookReference.pick(relationship.lookRefs, for: shot, seed: useSeed) : nil
-            let reference = picked.flatMap { Self.startImage(for: $0, framing: shot) }
-            let strength = LookReference.strength(closeness: relationship.lookCloseness)
-            guard case .ok(let prompt, let negative) = ImagePrompt.build(
-                appearance: relationship.profile.appearance,
-                scene: scene,
-                request: message.imageRequest,
-                hasReference: reference != nil
-            ) else {
-                message.imageNote = "She can't send that photo."
-                try? context.save()
-                return
-            }
-            // The chat model leaves memory before the image model loads.
-            await self.engine.unload()
-            let spec = modelStore.imageSpec
-            let folder = modelStore.imageFolder
             do {
-                let image = try await self.images.render(
-                    spec: spec, folder: folder, prompt: prompt, negative: negative, seed: useSeed,
-                    reference: reference, strength: strength
+                let (image, useSeed) = try await self.makePicture(
+                    scene: scene, request: message.imageRequest, seed: seed, context: context, modelStore: modelStore
                 ) { fraction in
                     Task { @MainActor [weak self] in self?.renderProgress[id] = fraction }
                 }
@@ -412,6 +384,8 @@ final class ChatController {
                 message.imageFileName = name
                 message.imageSeed = Int(useSeed)
                 message.imageNote = nil
+            } catch PictureError.refused {
+                message.imageNote = "She can't send that photo."
             } catch {
                 if Task.isCancelled {
                     message.imageNote = message.imageFileName == nil ? "Photo stopped." : nil
@@ -421,6 +395,77 @@ final class ChatController {
             }
             try? context.save()
         }
+    }
+
+    enum PictureError: LocalizedError {
+        case refused
+        var errorDescription: String? { "She can't make that picture. Everyone in it has to be an adult." }
+    }
+
+    /// One picture of her: framing from the request, the matching look reference (if any), her saved
+    /// seed unless `seed` is given, and the adult-only prompt rules. The chat model leaves memory first.
+    /// Used by her chat photos and by the Studio.
+    func makePicture(scene: String, request: String?, seed: UInt32?, context: ModelContext, modelStore: ModelStore,
+                     progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
+        let relationship = Relationship.current(in: context)
+        let shot = ImagePrompt.framing(request: request, scene: scene)
+        let useSeed: UInt32
+        if let seed {
+            useSeed = seed
+        } else if let saved = relationship.lookSeed {
+            useSeed = UInt32(truncatingIfNeeded: saved)
+        } else {
+            useSeed = UInt32.random(in: 1...UInt32.max)
+            relationship.lookSeed = Int(useSeed)
+        }
+        // The reference whose framing matches this photo; none fits means text-to-image with her seed.
+        let picked = modelStore.canUseReference ? LookReference.pick(relationship.lookRefs, for: shot, seed: useSeed) : nil
+        let reference = picked.flatMap { Self.startImage(for: $0, framing: shot) }
+        let strength = LookReference.strength(closeness: relationship.lookCloseness)
+        guard case .ok(let prompt, let negative) = ImagePrompt.build(
+            appearance: relationship.profile.appearance,
+            scene: scene,
+            request: request,
+            hasReference: reference != nil
+        ) else { throw PictureError.refused }
+        // The chat model leaves memory before the image model loads.
+        await engine.unload()
+        let image = try await images.render(
+            spec: modelStore.imageSpec, folder: modelStore.imageFolder, prompt: prompt, negative: negative, seed: useSeed,
+            reference: reference, strength: strength, progress: progress
+        )
+        return (image, useSeed)
+    }
+
+    /// Studio: renders a picture with the chat's busy state, so chat and Studio never run models at once.
+    func studioPicture(scene: String, request: String?, seed: UInt32?, context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
+        guard !isBusy else { throw StudioBusy() }
+        isRendering = true
+        studioProgress = 0
+        defer {
+            isRendering = false
+            studioProgress = nil
+        }
+        return try await makePicture(scene: scene, request: request, seed: seed, context: context, modelStore: modelStore) { fraction in
+            Task { @MainActor [weak self] in
+                if self?.studioProgress != nil { self?.studioProgress = fraction }
+            }
+        }
+    }
+
+    /// Studio: a short piece of text from her (a caption, a script), with her persona as the system prompt.
+    func studioText(instruction: String, maxTokens: Int, context: ModelContext, modelStore: ModelStore, settings: AppSettings) async throws -> String {
+        guard !isBusy else { throw StudioBusy() }
+        isGenerating = true
+        defer { isGenerating = false }
+        guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings) else { throw StudioBusy(message: errorText ?? "She couldn't wake up.") }
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction, recent: 0)
+        return try await engine.complete(prompt, maxTokens: maxTokens)
+    }
+
+    struct StudioBusy: LocalizedError {
+        var message = "She's busy in the chat. Try again in a moment."
+        var errorDescription: String? { message }
     }
 
     /// Saves this photo's seed as her look for every photo after it.
@@ -708,6 +753,7 @@ final class ChatController {
         try? FileManager.default.removeItem(at: Storage.imagesDirectory)
         try? context.delete(model: ChatMessage.self)
         try? context.delete(model: RememberedFact.self)
+        try? context.delete(model: CaptionedPhoto.self)
         let relationship = Relationship.current(in: context)
         relationship.summary = ""
         relationship.lookRefs = []
