@@ -32,8 +32,8 @@ concurrency:
 
 jobs:
   render:
-    name: Render (${{ matrix.kind }}${{ matrix.units && format(', {0}', matrix.units) || '' }}${{ matrix.karras && format(', karras {0}', matrix.karras) || '' }})
-    runs-on: macos-26
+    name: Render (${{ matrix.kind }}${{ matrix.os && format(', {0}', matrix.os) || '' }}${{ matrix.units && format(', {0}', matrix.units) || '' }}${{ matrix.karras && format(', karras {0}', matrix.karras) || '' }})
+    runs-on: ${{ matrix.os || 'macos-26' }}
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -46,6 +46,7 @@ jobs:
           - { kind: sd15, probe: true }
           - { kind: sd15, units: cpuOnly, probe: true }
           - { kind: sd15, units: cpuAndGPU, probe: true }
+          - { kind: sd15, os: macos-15, probe: true }
     steps:
       - uses: actions/checkout@v4
       - name: Build ImageSmoke
@@ -55,6 +56,15 @@ jobs:
         env:
           HOPE_MODELS_TOKEN: ${{ matrix.kind == 'private' && secrets.HOPE_MODELS_TOKEN || '' }}
         run: python3 scripts/smoke_fetch.py ${{ matrix.kind }} "$RUNNER_TEMP/model" "${{ inputs.private_tag }}"
+      - name: Check the first text encoder against WAI-Illustrious v17
+        if: matrix.kind == 'private' && steps.fetch.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          Tools/ImageSmoke/.build/release/ImageSmoke files wai17 | awk -F'\t' '$3 ~ /^TextEncoder[.]mlmodelc[/]/' | while IFS=$'\t' read -r repo remote local; do
+            mkdir -p "$RUNNER_TEMP/wai-te/$(dirname "$local")"
+            curl -fsSL --retry 4 -o "$RUNNER_TEMP/wai-te/$local" "https://huggingface.co/$repo/resolve/main/$remote"
+          done
+          Tools/ImageSmoke/.build/release/ImageSmoke te "$RUNNER_TEMP/model" "$RUNNER_TEMP/wai-te"
       - name: Render and check
         if: steps.fetch.outputs.skip != 'true'
         env:
@@ -68,4 +78,4 @@ jobs:
         run: Tools/ImageSmoke/.build/release/ImageSmoke probe ${{ matrix.kind }} "$RUNNER_TEMP/model"
       - name: Delete the model
         if: always()
-        run: rm -rf "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging"
+        run: rm -rf "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging" "$RUNNER_TEMP/wai-te"

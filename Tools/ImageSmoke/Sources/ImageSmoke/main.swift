@@ -7,6 +7,8 @@ import HopeCore
 //
 //   ImageSmoke files <kind>                       prints "repo<TAB>remote path<TAB>local path" per file
 //   ImageSmoke render <kind> <folder> [steps]     renders one picture and checks it
+//   ImageSmoke te <folder> <folder>               compares the first text encoders of two models
+//   ImageSmoke probe <kind> <folder>              runs each Core ML part once, reports NaNs
 //
 // <kind> is an ImageModelSpec.Kind raw value: sd15, sdxl, wai17, private. The render goes through
 // the app's own ImageEngine with the model's own settings (steps can be lowered for CI time). Only
@@ -92,7 +94,8 @@ func fail(_ text: String) -> Never {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 3, let kind = ImageModelSpec.Kind(rawValue: args[2]) else {
+// "te <folder> <folder>" takes folders, not a kind.
+guard args.count >= 3, let kind = ImageModelSpec.Kind(rawValue: args[1] == "te" ? "private" : args[2]) else {
     fail("usage: ImageSmoke files <kind> | render <kind> <folder> [steps]")
 }
 var spec = ImageModelCatalog.spec(kind)
@@ -154,6 +157,38 @@ case "render":
     if s.layoutStd < Bar.layoutStd { problems.append("no layout (a texture, no subject)") }
     if !problems.isEmpty { fail("\(kind.rawValue): " + problems.joined(separator: ", ")) }
     print("PASS \(kind.rawValue)")
+case "te":
+    // Compares the first text encoder (CLIP-L) of two SDXL-family folders on the same tokens. The
+    // private model's first text encoder carries WAI-Illustrious v17's weights unchanged (its LoRA
+    // has no text-encoder part), so it has to match the public WAI v17 one.
+    guard args.count >= 4 else { fail("te needs two folders") }
+    let a = URL(fileURLWithPath: args[2], isDirectory: true), b = URL(fileURLWithPath: args[3], isDirectory: true)
+    func hidden(_ folder: URL) throws -> [Float] {
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuOnly
+        let model = try MLModel(contentsOf: folder.appending(path: "TextEncoder.mlmodelc"), configuration: config)
+        let ids = try MLMultiArray(shape: [1, 77], dataType: .float32)
+        let tokens: [Float] = [49406, 320, 736, 3055, 525, 320, 9057, 2175, 49407]
+        for i in 0..<77 { ids[i] = NSNumber(value: i < tokens.count ? tokens[i] : 49407) }
+        let out = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["input_ids": MLFeatureValue(multiArray: ids)]))
+        guard let array = out.featureValue(for: "hidden_embeds")?.multiArrayValue else { fail("no hidden_embeds") }
+        return (0..<array.count).map { array[$0].floatValue }
+    }
+    do {
+        let x = try hidden(a), y = try hidden(b)
+        guard x.count == y.count else { fail("different output sizes") }
+        var dot = 0.0, nx = 0.0, ny = 0.0, maxDiff = 0.0
+        for i in 0..<x.count {
+            dot += Double(x[i] * y[i]); nx += Double(x[i] * x[i]); ny += Double(y[i] * y[i])
+            maxDiff = max(maxDiff, Double(abs(x[i] - y[i])))
+        }
+        let cosine = dot / max(1e-9, (nx * ny).squareRoot())
+        print(String(format: "first text encoder, %@ vs %@: cosine %.4f, max difference %.3f", a.lastPathComponent, b.lastPathComponent, cosine, maxDiff))
+        if !(cosine > 0.98) { fail("the first text encoder doesn't match WAI-Illustrious v17 (cosine \(String(format: "%.4f", cosine)))") }
+        print("PASS text encoder")
+    } catch {
+        fail("text encoder: \(error.localizedDescription)")
+    }
 case "probe":
     // Runs each Core ML model of the folder once on its own with simple inputs and reports whether
     // its outputs are finite, to find which part makes NaNs.
