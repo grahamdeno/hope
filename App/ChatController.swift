@@ -105,6 +105,13 @@ final class ChatController {
     }
 
     var isBusy: Bool { isGenerating || isRendering }
+    /// What she's doing while busy, in words for the Studio screens (nil when free).
+    var busyReason: String? {
+        if isLooking { return "looking at a photo" }
+        if isRendering { return "making a photo in the chat" }
+        if isGenerating { return "writing in the chat" }
+        return nil
+    }
 
     private var generationTask: Task<Void, Never>?
     private var upkeepTask: Task<Void, Never>?

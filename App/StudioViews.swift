@@ -318,6 +318,46 @@ struct CaptionEditor: View {
     }
 
     private var busy: Bool { progress != nil || writing || chat.isBusy }
+    /// Why each button can't run now (never a silently disabled button; see StudioReadiness).
+    private var generateBlock: StudioReadiness.Block? {
+        progress != nil || writing ? nil
+            : StudioReadiness.generate(description: request, picture: modelStore.pictureReadiness, busy: chat.busyReason)
+    }
+    private var writeBlock: StudioReadiness.Block? {
+        progress != nil || writing ? nil
+            : StudioReadiness.write(imported: isImported, description: request, chatReady: modelStore.chatReady,
+                                    visionReady: modelStore.visionState == .ready, busy: chat.busyReason)
+    }
+
+    @ViewBuilder private func blockRow(_ block: StudioReadiness.Block?) -> some View {
+        if let block {
+            Text(StudioReadiness.message(block)).font(.footnote).foregroundStyle(.orange)
+            if case .busy = block {
+                Button("Stop what she's doing") { chat.stop() }
+            } else if StudioReadiness.offersDownload(block) {
+                Button(downloadLabel(block)) { download(block) }
+            }
+        }
+    }
+
+    private func downloadLabel(_ block: StudioReadiness.Block) -> String {
+        switch block {
+        case .chatModel: "Download her chat model"
+        case .visionModel: "Download \"Seeing your photos\""
+        case .pictureModel(.failed): "Try the picture model download again"
+        default: "Download the picture model"
+        }
+    }
+
+    private func download(_ block: StudioReadiness.Block) {
+        switch block {
+        case .chatModel: modelStore.retry()
+        case .visionModel: modelStore.startVisionDownload()
+        case .pictureModel(.failed): modelStore.retryImage()
+        case .pictureModel: modelStore.startImageDownload()
+        default: break
+        }
+    }
     private var isImported: Bool { photo?.imported == true }
 
     var body: some View {
@@ -352,7 +392,9 @@ struct CaptionEditor: View {
                     .lineLimit(1...3)
                     .onChange(of: caption) { rebake(save: true) }
                 Button(writing ? (chat.isLooking ? "Looking…" : "Writing…") : "Let her write it") { writeCaption() }
-                    .disabled(busy || (isImported ? modelStore.visionState != .ready : request.trimmingCharacters(in: .whitespaces).isEmpty))
+                    .disabled(busy || writeBlock != nil)
+                // Shown once when both buttons are held up by the same thing.
+                blockRow(!isImported && writeBlock == generateBlock ? nil : writeBlock)
                 Picker("Placement", selection: $position) {
                     ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
@@ -367,7 +409,8 @@ struct CaptionEditor: View {
             Section {
                 if !isImported {
                     Button(plain == nil ? "Generate" : "Regenerate") { generate(newSeed: plain != nil) }
-                        .disabled(busy || modelStore.imageState != .ready || request.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(busy || generateBlock != nil)
+                    blockRow(generateBlock)
                 }
                 if let status {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
