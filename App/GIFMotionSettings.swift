@@ -24,7 +24,7 @@ struct GIFMotionSection: View {
                 if case .working(_, let fraction) = video.state { ProgressView(value: fraction) }
                 switch video.state {
                 case .missing, .failed:
-                    Button("Download (about 1.4 GB)") { video.download() }.buttonStyle(.borderless)
+                    Button("Download (about 1.6 GB)") { video.download() }.buttonStyle(.borderless)
                 case .working:
                     Button("Stop the download") { video.cancel() }.buttonStyle(.borderless)
                 default:

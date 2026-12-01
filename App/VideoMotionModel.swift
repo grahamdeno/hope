@@ -8,7 +8,7 @@ import HopeCore
 
 /// The optional AI video model for GIFs (build 19, his request): AnimateDiff-Lightning on SD 1.5,
 /// converted to Core ML (16 frames, 384x512). Downloaded only when he taps Download in Settings or
-/// the GIF maker, from his private `video-v2` release, checked file by file and compiled on the
+/// the GIF maker, from his private `video-v3` release, checked file by file and compiled on the
 /// phone. It runs only on this phone, with the chat and picture models unloaded first.
 @MainActor
 @Observable
@@ -54,7 +54,7 @@ final class VideoMotionModel {
     var statusText: String {
         switch state {
         case .unsupported(let reason): "AI video can't run on this phone. \(reason)"
-        case .missing: "AI video needs a one-time download of about 1.4 GB (Settings > GIF motion, or Download below). Each GIF takes a few minutes."
+        case .missing: "AI video needs a one-time download of about 1.6 GB (Settings > GIF motion, or Download below). Each GIF takes a few minutes."
         case .working(let what, let fraction): "\(what) \(Int(fraction * 100))%"
         case .ready: "Ready. A 16-frame clip takes a few minutes; the chat waits while it draws."
         case .failed(let reason): "The download didn't finish: \(reason)"
