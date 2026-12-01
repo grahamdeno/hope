@@ -143,3 +143,26 @@ final class GIFMotionTests: XCTestCase {
         XCTAssertEqual(GIFMotion(rawValue: "inBetween"), .inBetween)
     }
 }
+
+final class OpticalFlowTests: XCTestCase {
+    private func pattern(_ w: Int, _ h: Int, disc cx: Double) -> RGBAImage { MotionTestPattern.disc(width: w, height: h, cx: cx) }
+
+    func testPlainSwiftFlowFindsAMovingDiscAndHelpsInBetweens() {
+        let w = 192, h = 256
+        let a = pattern(w, h, disc: 60), b = pattern(w, h, disc: 85), mid = pattern(w, h, disc: 72.5)
+        let f01 = OpticalFlow.estimate(from: a, to: b), f10 = OpticalFlow.estimate(from: b, to: a)
+        let centre = (h / 2) * w + 60
+        XCTAssertEqual(f01.dx[centre], 25, accuracy: 6, "disc moved +25 px")
+        XCTAssertEqual(f01.dy[centre], 0, accuracy: 4)
+        let o01 = FrameInterpolation.oriented(f01, from: a, to: b), o10 = FrameInterpolation.oriented(f10, from: b, to: a)
+        let made = FrameInterpolation.frame(a, b, f01: o01, f10: o10, t: 0.5)
+        let blend = FrameInterpolation.frame(a, b, f01: .zero(width: w, height: h), f10: .zero(width: w, height: h), t: 0.5)
+        XCTAssertLessThan(made.meanDifference(mid), blend.meanDifference(mid) * 0.6)
+    }
+
+    func testStillPicturesGiveNoFlow() {
+        let a = pattern(96, 128, disc: 40)
+        let f = OpticalFlow.estimate(from: a, to: a)
+        XCTAssertLessThan(f.dx.map(abs).max()!, 0.05)
+    }
+}

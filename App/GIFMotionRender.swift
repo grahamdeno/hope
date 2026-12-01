@@ -88,23 +88,36 @@ enum GIFMotionRender {
 
     /// Dense optical flow from a to b with Vision (on this phone), at the pictures' size. Nil if
     /// Vision can't (the Simulator, for one); that pair is then blended instead.
+    /// Where the last measured flow came from ("Vision", or "plain Swift" with Vision's reason), for the bench.
+    nonisolated(unsafe) static var lastFlowSource = ""
+
+    /// Motion from a to b: Vision when it can, else the plain-Swift estimate (never nil for
+    /// same-size pictures), so in-betweens follow the motion on every phone.
     static func flow(from a: RGBAImage, to b: RGBAImage) -> FlowField? {
-        guard let ca = cgImage(a), let cb = cgImage(b) else { return nil }
+        do {
+            let field = try visionFlow(from: a, to: b)
+            lastFlowSource = "Vision"
+            return field
+        } catch {
+            guard a.width == b.width, a.height == b.height else { return nil }
+            lastFlowSource = "plain Swift (Vision: \(error.localizedDescription))"
+            return OpticalFlow.estimate(from: a, to: b)
+        }
+    }
+
+    static func visionFlow(from a: RGBAImage, to b: RGBAImage) throws -> FlowField {
+        guard let ca = cgImage(a), let cb = cgImage(b) else { throw Unreadable() }
         let request = VNGenerateOpticalFlowRequest(targetedCGImage: cb, options: [:])
         request.computationAccuracy = .high
         request.outputPixelFormat = kCVPixelFormatType_TwoComponent32Float
-        do {
-            try VNImageRequestHandler(cgImage: ca, options: [:]).perform([request])
-        } catch {
-            return nil
-        }
-        guard let buffer = request.results?.first?.pixelBuffer else { return nil }
+        try VNImageRequestHandler(cgImage: ca, options: [:]).perform([request])
+        guard let buffer = request.results?.first?.pixelBuffer else { throw Unreadable() }
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         let fw = CVPixelBufferGetWidth(buffer), fh = CVPixelBufferGetHeight(buffer)
         let row = CVPixelBufferGetBytesPerRow(buffer)
         guard let base = CVPixelBufferGetBaseAddress(buffer), fw > 1, fh > 1,
-              CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_TwoComponent32Float else { return nil }
+              CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_TwoComponent32Float else { throw Unreadable() }
         var dx = [Float](repeating: 0, count: fw * fh), dy = dx
         for y in 0..<fh {
             let line = base.advanced(by: y * row).assumingMemoryBound(to: Float.self)

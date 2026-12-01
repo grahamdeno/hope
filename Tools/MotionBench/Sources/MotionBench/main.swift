@@ -25,17 +25,7 @@ final class Peak: @unchecked Sendable {
 }
 func fail(_ s: String) -> Never { print("FAIL " + s); exit(1) }
 
-/// A neutral textured pattern (no people) with a bright disc at `cx`.
-func pattern(_ w: Int, _ h: Int, disc cx: Double) -> RGBAImage {
-    RGBAImage(width: w, height: h) { x, y in
-        let px = Double(x), py = Double(y), half = Double(h) / 2
-        let d: Double = hypot(px - cx, py - half)
-        if d < Double(h) / 6 { return (235, 190, 60) }
-        let wave: Double = sin(px * 0.21) * cos(py * 0.17)
-        let v: Double = 70 + 30 * wave
-        return (UInt8(v), UInt8(v + 15), UInt8(v + 40))
-    }
-}
+func pattern(_ w: Int, _ h: Int, disc cx: Double) -> RGBAImage { MotionTestPattern.disc(width: w, height: h, cx: cx) }
 
 let args = CommandLine.arguments
 switch args.count > 1 ? args[1] : "" {
@@ -43,10 +33,12 @@ case "flow":
     let w = 384, h = 512
     let a = pattern(w, h, disc: 120), b = pattern(w, h, disc: 170), mid = pattern(w, h, disc: 145)
     var t0 = Date()
-    guard let f01 = GIFMotionRender.flow(from: a, to: b), let f10 = GIFMotionRender.flow(from: b, to: a) else { fail("Vision gave no optical flow") }
+    guard let f01 = GIFMotionRender.flow(from: a, to: b), let f10 = GIFMotionRender.flow(from: b, to: a) else { fail("no optical flow at all") }
     let flowSeconds = Date().timeIntervalSince(t0) / 2
     let o01 = FrameInterpolation.oriented(f01, from: a, to: b), o10 = FrameInterpolation.oriented(f10, from: b, to: a)
     let sign = o01.dx == f01.dx ? "as given" : "negated"
+    print("FLOW source: " + GIFMotionRender.lastFlowSource)
+    do { _ = try GIFMotionRender.visionFlow(from: a, to: b); print("FLOW Vision available") } catch { print("FLOW Vision unavailable here: \(error)") }
     // The disc's centre moved +50 px: the measured flow there should say so.
     let centre = (h / 2) * w + 120
     t0 = Date()
@@ -54,7 +46,7 @@ case "flow":
     let frameSeconds = Date().timeIntervalSince(t0)
     let blend = FrameInterpolation.frame(a, b, f01: .zero(width: w, height: h), f10: .zero(width: w, height: h), t: 0.5)
     let errFlow = made.meanDifference(mid), errBlend = blend.meanDifference(mid)
-    print(String(format: "FLOW Vision %dx%d %.2f s per pair, Vision sign %@, flow at disc centre dx %.1f dy %.1f (true +50, 0)",
+    print(String(format: "FLOW %dx%d %.2f s per pair, sign %@, flow at disc centre dx %.1f dy %.1f (true +50, 0)",
                  w, h, flowSeconds, sign, o01.dx[centre], o01.dy[centre]))
     print(String(format: "INBETWEEN middle frame error vs truth %.2f (plain cross-fade %.2f), %.2f s per frame", errFlow, errBlend, frameSeconds))
     t0 = Date()
@@ -88,6 +80,14 @@ case "video":
         frames = try pipeline.run(picture: picture, prompt: VideoMotion.prompt(description: ProcessInfo.processInfo.environment["MOTION_SCENE"] ?? "still life photo")!, seed: 1234) { _ in }
     } catch { fail("video pipeline: \(error.localizedDescription)") }
     let total = Date().timeIntervalSince(t0)
+    for note in timings.notes { print("CHECK " + note) }
+    if timings.roundTrip.count == 3 * VideoMotion.width * VideoMotion.height {
+        let n = VideoMotion.width * VideoMotion.height
+        var px = [UInt8](repeating: 255, count: n * 4)
+        for i in 0..<n { for c in 0..<3 { px[i * 4 + c] = UInt8(min(max((timings.roundTrip[c * n + i] + 1) * 127.5, 0), 255)) } }
+        let back = RGBAImage(width: VideoMotion.width, height: VideoMotion.height, pixels: px)
+        print(String(format: "CHECK round trip distance from his picture %.1f (VAE alone; small is right)", back.meanDifference(picture)))
+    }
     for (stage, seconds) in timings.stages { print(String(format: "STAGE %@ %.1f s", stage, seconds)) }
     print(String(format: "VIDEO %d frames %dx%d in %.1f s on %@, footprint before %.0f MB, peak %.0f MB",
                  frames.count, VideoMotion.width, VideoMotion.height, total, units == .cpuOnly ? "CPU" : "CPU+GPU", before, peak.mb))

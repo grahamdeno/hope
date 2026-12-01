@@ -17,7 +17,24 @@ struct VideoPipeline {
     }
 
     /// Seconds per stage of the last run (text, encode, each step, decode), for the bench.
-    final class Timings: @unchecked Sendable { var stages: [(String, Double)] = [] }
+    final class Timings: @unchecked Sendable {
+        var stages: [(String, Double)] = []
+        /// Value checks along the way (bench only): ranges that show which model went wrong.
+        var notes: [String] = []
+        var roundTrip: [Float] = []
+    }
+
+    static func stats(_ v: [Float]) -> String {
+        guard !v.isEmpty else { return "empty" }
+        var lo = Float.infinity, hi = -Float.infinity, sum: Double = 0, sq: Double = 0, bad = 0
+        for x in v {
+            if !x.isFinite { bad += 1; continue }
+            lo = min(lo, x); hi = max(hi, x); sum += Double(x); sq += Double(x) * Double(x)
+        }
+        let n = Double(v.count - bad), mean = sum / max(n, 1)
+        let std = (max(sq / max(n, 1) - mean * mean, 0)).squareRoot()
+        return String(format: "min %.3f max %.3f mean %.3f std %.3f nonfinite %d", lo, hi, mean, std, bad)
+    }
     var timings: Timings?
 
     private func config() -> MLModelConfiguration {
@@ -69,6 +86,8 @@ struct VideoPipeline {
             return try Self.floats(out.featureValue(for: "latent"))
         }
         guard latent.count == 4 * plane else { throw VideoPipeline.Problem("The picture encoder gave the wrong size.") }
+        timings?.notes.append("embedding " + Self.stats(embedding.scalars) + " shape \(embedding.shape)")
+        timings?.notes.append("latent " + Self.stats(latent))
         lap("image encoder")
         try Task.checkCancellation()
 
@@ -100,7 +119,9 @@ struct VideoPipeline {
                 ]))
                 let eps = try Self.floats(out.featureValue(for: "noise_pred"))
                 guard eps.count == x.count else { throw VideoPipeline.Problem("The video model gave the wrong size.") }
+                timings?.notes.append("step \(i + 1) t=\(schedule.timesteps[i]) sigma=\(schedule.sigmas[i]) scale=\(scale) eps " + Self.stats(eps))
                 VideoMotion.step(&x, eps: eps, schedule: schedule, index: i)
+                timings?.notes.append("step \(i + 1) x " + Self.stats(x))
                 lap("UNet step \(i + 1) (16 frames)")
             }
         }
@@ -110,6 +131,11 @@ struct VideoPipeline {
         var images: [CGImage] = []
         try autoreleasepool {
             let decoder = try load("VideoDecoder")
+            if let timings {
+                let out = try decoder.prediction(from: MLDictionaryFeatureProvider(dictionary: ["z": try Self.array(latent, shape: [1, 4, lh, lw])]))
+                timings.roundTrip = try Self.floats(out.featureValue(for: "image"))
+                timings.notes.append("round trip (encode then decode his picture) " + Self.stats(timings.roundTrip))
+            }
             for f in 0..<frames {
                 try Task.checkCancellation()
                 progress(0.78 + 0.22 * Double(f) / Double(frames))
@@ -118,6 +144,7 @@ struct VideoPipeline {
                 let out = try decoder.prediction(from: MLDictionaryFeatureProvider(dictionary: ["z": try Self.array(z, shape: [1, 4, lh, lw])]))
                 let rgb = try Self.floats(out.featureValue(for: "image"))
                 guard rgb.count == 3 * w * h else { throw VideoPipeline.Problem("The decoder gave the wrong size.") }
+                if f == 0 { timings?.notes.append("frame 1 decoded " + Self.stats(rgb)) }
                 var px = [UInt8](repeating: 255, count: w * h * 4)
                 for i in 0..<(w * h) {
                     for c in 0..<3 { px[i * 4 + c] = UInt8(min(max((rgb[c * w * h + i] + 1) * 127.5, 0), 255)) }
