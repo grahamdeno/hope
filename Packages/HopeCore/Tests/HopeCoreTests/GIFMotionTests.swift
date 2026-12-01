@@ -151,9 +151,15 @@ final class OpticalFlowTests: XCTestCase {
         let w = 192, h = 256
         let a = pattern(w, h, disc: 60), b = pattern(w, h, disc: 85), mid = pattern(w, h, disc: 72.5)
         let f01 = OpticalFlow.estimate(from: a, to: b), f10 = OpticalFlow.estimate(from: b, to: a)
-        let centre = (h / 2) * w + 60
-        XCTAssertEqual(f01.dx[centre], 25, accuracy: 6, "disc moved +25 px")
-        XCTAssertEqual(f01.dy[centre], 0, accuracy: 4)
+        // The disc's textured edge (its flat middle carries no motion signal of its own).
+        let radius = Double(h) / 6
+        var sx: Float = 0, sy: Float = 0, n: Float = 0
+        for y in 0..<h { for x in 0..<w {
+            let d = hypot(Double(x) - 60, Double(y) - Double(h) / 2)
+            if d > radius * 0.7, d < radius * 0.95 { sx += f01.dx[y * w + x]; sy += f01.dy[y * w + x]; n += 1 }
+        } }
+        XCTAssertEqual(sx / n, 25, accuracy: 6, "disc moved +25 px")
+        XCTAssertEqual(sy / n, 0, accuracy: 3)
         let o01 = FrameInterpolation.oriented(f01, from: a, to: b), o10 = FrameInterpolation.oriented(f10, from: b, to: a)
         let made = FrameInterpolation.frame(a, b, f01: o01, f10: o10, t: 0.5)
         let blend = FrameInterpolation.frame(a, b, f01: .zero(width: w, height: h), f10: .zero(width: w, height: h), t: 0.5)
