@@ -37,7 +37,6 @@ jobs:
           - { what: flow, os: macos-15 }
           - { what: video, os: macos-15, units: gpu }
           - { what: video, os: macos-15, units: cpu }
-          - { what: video, os: macos-26, units: gpu }
     steps:
       - uses: actions/checkout@v4
       - name: Build MotionBench
