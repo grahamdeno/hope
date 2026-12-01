@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import SwiftData
 import UIKit
 
@@ -150,6 +151,7 @@ enum UITestHarness {
                 case .captions, .studioGIF: CaptionedPhotosView()
                 case .chatGIF: ChatGIFHarness()
                 case .chatGallery, .galleryPager: ChatGalleryView { id in UITestHarness.note("jump to \(id)") }
+                case .redditGIF: RedditGIFHarness()
                 }
             }
             .environment(chat)
@@ -163,6 +165,63 @@ enum UITestHarness {
                 }
             }
         }
+    }
+
+    /// The Reddit link screen, and a long, large synthetic clip (no network) made into a GIF with the
+    /// app's own VideoGIF limits, to show it stays within memory.
+    struct RedditGIFHarness: View {
+        var body: some View {
+            GIFFromLinkView { _ in }
+                .task {
+                    do {
+                        let file = try await UITestHarness.syntheticVideo(seconds: 12, width: 1280, height: 720)
+                        let started = Date()
+                        let gif = try await Task.detached { try await VideoGIF.make(from: file) }.value
+                        let frames = GIFTools.frameCount(gif)
+                        let size = GIFTools.frames(gif).map { "\($0.images.first?.width ?? 0) x \($0.images.first?.height ?? 0)" } ?? "?"
+                        UITestHarness.note(String(format: "VIDEO GIF OK: %d frames, %@, %d KB, %.1f s", frames, size, gif.count / 1024, Date().timeIntervalSince(started)))
+                        try? FileManager.default.removeItem(at: file)
+                    } catch {
+                        UITestHarness.note("VIDEO GIF FAILED: \(error.localizedDescription)")
+                    }
+                }
+        }
+    }
+
+    /// A plain test clip: moving color bands, H.264, written on the device.
+    static func syntheticVideo(seconds: Int, width: Int, height: Int) async throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "uitest-clip.mp4")
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+        ])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        let fps = 15
+        for frame in 0..<(seconds * fps) {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            guard let pool = adaptor.pixelBufferPool else { break }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+            guard let buffer else { continue }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let base = CVPixelBufferGetBaseAddress(buffer) {
+                let row = CVPixelBufferGetBytesPerRow(buffer)
+                let shade = UInt8((frame * 6) % 255)
+                for y in 0..<height { memset(base + y * row, Int32((Int(shade) + y / 8) % 255), row) }
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw VideoGIF.Failure.unreadable }
+        return url
     }
 
     /// Her GIF reply as the chat shows it.

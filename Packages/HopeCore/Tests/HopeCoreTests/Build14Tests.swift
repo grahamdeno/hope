@@ -486,3 +486,87 @@ final class PhotoContinuityTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(SceneState.self, from: data), base)
     }
 }
+
+final class RedditLinkTests: XCTestCase {
+    func url(_ s: String) -> URL { URL(string: s)! }
+
+    func testTargets() {
+        XCTAssertEqual(RedditLink.target(url("https://www.reddit.com/r/SUB_A/comments/abc123/a_cat_jumping/")),
+                       .post(json: url("https://www.reddit.com/comments/abc123/.json?raw_json=1")))
+        XCTAssertEqual(RedditLink.target(url("https://old.reddit.com/comments/abc123")),
+                       .post(json: url("https://www.reddit.com/comments/abc123/.json?raw_json=1")))
+        XCTAssertEqual(RedditLink.target(url("https://redd.it/abc123")), .post(json: url("https://www.reddit.com/comments/abc123/.json?raw_json=1")))
+        XCTAssertEqual(RedditLink.target(url("https://i.redd.it/xyz.gif")), .file(url("https://i.redd.it/xyz.gif")))
+        XCTAssertEqual(RedditLink.target(url("https://preview.redd.it/xyz.gif?format=mp4&s=1")), .file(url("https://preview.redd.it/xyz.gif?format=mp4&s=1")))
+        XCTAssertEqual(RedditLink.target(url("https://v.redd.it/vid123/DASH_480.mp4")), .resolve(url("https://v.redd.it/vid123")))
+        XCTAssertEqual(RedditLink.target(url("https://www.reddit.com/r/SUB_A/s/share1")), .resolve(url("https://www.reddit.com/r/SUB_A/s/share1")))
+        XCTAssertNil(RedditLink.target(url("https://example.com/r/SUB_A/comments/abc123")))
+        XCTAssertNil(RedditLink.target(url("https://www.reddit.com/r/SUB_A/")))
+    }
+
+    func listing(_ post: [String: Any]) -> Data {
+        try! JSONSerialization.data(withJSONObject: [["kind": "Listing", "data": ["children": [["kind": "t3", "data": post]]]], ["kind": "Listing", "data": ["children": []]]])
+    }
+
+    func testRedditVideo() throws {
+        let found = try RedditLink.media(json: listing([
+            "title": "A cat jumping",
+            "secure_media": ["reddit_video": ["fallback_url": "https://v.redd.it/vid123/DASH_720.mp4?source=fallback", "width": 1280, "height": 720]],
+        ]))
+        XCTAssertEqual(found.first?.kind, .video)
+        XCTAssertEqual(found.first?.url.host, "v.redd.it")
+        XCTAssertEqual(found.first?.width, 1280)
+    }
+
+    func testDirectGIFComesFirstAndEntitiesAreDecoded() throws {
+        let found = try RedditLink.media(json: listing([
+            "url_overridden_by_dest": "https://i.redd.it/xyz.gif",
+            "preview": ["images": [["source": ["url": "https://preview.redd.it/xyz.gif?a=1&amp;b=2", "width": 400, "height": 300],
+                                    "variants": ["mp4": ["source": ["url": "https://preview.redd.it/xyz.gif?format=mp4&amp;s=1", "width": 400, "height": 300]]]]]],
+        ]))
+        XCTAssertEqual(found.map(\.kind), [.gif, .video])
+        XCTAssertEqual(found[1].url.absoluteString, "https://preview.redd.it/xyz.gif?format=mp4&s=1")
+    }
+
+    func testGalleryKeepsOrder() throws {
+        let found = try RedditLink.media(json: listing([
+            "is_gallery": true,
+            "gallery_data": ["items": [["media_id": "m2"], ["media_id": "m1"]]],
+            "media_metadata": [
+                "m1": ["status": "valid", "s": ["u": "https://preview.redd.it/m1.jpg?a=1&amp;b=2", "x": 800, "y": 600]],
+                "m2": ["status": "valid", "s": ["gif": "https://i.redd.it/m2.gif", "mp4": "https://preview.redd.it/m2.gif?format=mp4", "x": 320, "y": 240]],
+            ],
+        ]))
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(found[0].label, "Item 1 of 2")
+        XCTAssertEqual(found[0].kind, .video)
+        XCTAssertEqual(found[1].url.absoluteString, "https://preview.redd.it/m1.jpg?a=1&b=2")
+    }
+
+    func testCrosspostRemovedAndNoMedia() throws {
+        let cross = try RedditLink.media(json: listing([
+            "crosspost_parent_list": [["secure_media": ["reddit_video": ["fallback_url": "https://v.redd.it/orig/DASH_480.mp4"]]]],
+        ]))
+        XCTAssertEqual(cross.first?.url.absoluteString, "https://v.redd.it/orig/DASH_480.mp4")
+        XCTAssertThrowsError(try RedditLink.media(json: listing(["removed_by_category": "deleted", "url": "https://i.redd.it/x.gif"]))) {
+            XCTAssertEqual($0 as? RedditLink.Failure, .removed)
+        }
+        XCTAssertThrowsError(try RedditLink.media(json: listing(["title": "Just text", "selftext": "FACT_A"]))) {
+            XCTAssertEqual($0 as? RedditLink.Failure, .noMedia)
+        }
+        XCTAssertThrowsError(try RedditLink.media(json: Data("[]".utf8))) { XCTAssertEqual($0 as? RedditLink.Failure, .notAPost) }
+        XCTAssertEqual(RedditLink.failure(status: 403), .privateOrGone)
+        XCTAssertNil(RedditLink.failure(status: 500))
+    }
+
+    func testVideoLimits() {
+        XCTAssertEqual(VideoGIFLimits.times(duration: 3).count, 30)
+        XCTAssertEqual(VideoGIFLimits.times(duration: 60).count, VideoGIFLimits.maxFrames)
+        XCTAssertLessThanOrEqual(VideoGIFLimits.times(duration: 60).last!, VideoGIFLimits.maxSeconds)
+        XCTAssertTrue(VideoGIFLimits.times(duration: 0).isEmpty)
+        let s = VideoGIFLimits.size(width: 1920, height: 1080)
+        XCTAssertEqual(s.width, 480)
+        XCTAssertEqual(s.height, 270)
+        XCTAssertEqual(VideoGIFLimits.size(width: 200, height: 100).width, 200)
+    }
+}

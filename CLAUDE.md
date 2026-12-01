@@ -69,7 +69,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
   private photo model, portrait and landscape shape packs, the two hosted chat models and the draft model) through
-  `App/PrivateModel.swift`; after the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+  `App/PrivateModel.swift`; and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
+  post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
+  GIF on the phone in `App/VideoGIF.swift`); after the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.

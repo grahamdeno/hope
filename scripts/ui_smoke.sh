@@ -39,6 +39,9 @@ run() {
     if [ -z "$last" ] || [ "$last" -lt 18 ]; then
       echo "FAIL $screen ($photos pictures, ${side} px): the main thread is stuck (last heartbeat: ${last:-none} s)"
       status=1
+    elif [ "$screen" = redditGIF ] && ! grep -q "VIDEO GIF OK" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
+      echo "FAIL $screen: the test clip didn't become a GIF"
+      status=1
     else
       echo "PASS $screen ($photos pictures, ${side} px): still running and the main thread answering after 25 s"
     fi
@@ -74,4 +77,5 @@ run gifMaker 60 2048
 run chatGIF 2 1024
 run chatGallery 80 2048
 run galleryPager 80 2048
+run redditGIF 2 1024
 exit $status

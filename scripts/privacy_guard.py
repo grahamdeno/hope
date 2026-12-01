@@ -4,8 +4,8 @@
 - Network APIs appear only in App/ModelStore.swift (the one-time model download) and
   App/PrivateModel.swift (the one-time download of his private model from his own private GitHub
   release). Web URLs only point at huggingface.co in the model catalog and api.github.com in
-  App/PrivateModel.swift. App/LinkImageDownload.swift fetches a GIF or image from a link he types,
-  only when he taps Download, and holds no URL literals.
+  App/PrivateModel.swift. App/LinkImageDownload.swift fetches a GIF or image from a link he types (or a Reddit
+  post's public JSON and its media), only when he taps Download, and holds no URL literals.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift (they say only "Hope", never message text).
 - Hosted chat models and photo shape packs come from the same private release repository, through

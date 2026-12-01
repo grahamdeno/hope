@@ -50,6 +50,11 @@ struct GIFMakerView: View {
         // Now a plain ScrollView, and the photos are read once.
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                NavigationLink {
+                    GIFFromLinkView { _ in }
+                } label: {
+                    Label("GIF from a Reddit post or link", systemImage: "link")
+                }
                 Picker("Frames", selection: $mode) {
                     ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -241,6 +246,9 @@ struct GIFFromLinkView: View {
     @State private var status: String?
     @State private var pending: (data: Data, kind: ImageImport.Kind, source: String?)?
     @State private var confirmAdult = false
+    /// A Reddit gallery: he picks which item.
+    @State private var choices: [RedditLink.Media] = []
+    @State private var choosing = false
 
     var body: some View {
         Form {
@@ -258,11 +266,31 @@ struct GIFFromLinkView: View {
                 .buttonStyle(.borderless)
                 if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
             } footer: {
-                Text("Nothing is fetched until you tap Download, and only from this link. Use the direct link to a GIF or image file. It's kept inside Hope only, never saved to Photos or shared.")
+                Text("Nothing is fetched until you tap Download, and only from this link. Use the direct link to a GIF or image file, or a Reddit post (its GIF or video becomes a GIF, up to \(Int(VideoGIFLimits.maxSeconds)) seconds). It's kept inside Hope only, never saved to Photos or shared.")
             }
         }
         .navigationTitle("GIF from a link")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $choosing) {
+            NavigationStack {
+                List(choices) { item in
+                    Button {
+                        choosing = false
+                        fetch(item)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(item.label)
+                            Text([item.kind.rawValue.uppercased(), item.width > 0 ? "\(item.width) x \(item.height)" : nil].compactMap { $0 }.joined(separator: ", "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .navigationTitle("Which one?")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosing = false } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .confirmationDialog("Add this to your library?", isPresented: $confirmAdult, titleVisibility: .visible) {
             Button("Yes, anyone in it is an adult (18+)") { save() }
             Button("Cancel", role: .cancel) { pending = nil }
@@ -292,11 +320,58 @@ struct GIFFromLinkView: View {
         downloading = true
         status = nil
         let text = link
+        if let url = ImageImport.link(text), RedditLink.target(url) != nil {
+            // A Reddit post: read its public JSON on the phone, find the GIF or video in it.
+            status = "Reading the post…"
+            Task {
+                do {
+                    let found = try await LinkImageDownload.redditMedia(url)
+                    if found.count > 1, found.contains(where: { $0.label.hasPrefix("Item") }) {
+                        downloading = false
+                        status = nil
+                        choices = found
+                        choosing = true
+                    } else if let first = found.first {
+                        fetch(first)
+                    }
+                } catch {
+                    downloading = false
+                    status = error.localizedDescription
+                }
+            }
+            return
+        }
         Task {
             defer { downloading = false }
             do {
                 let result = try await LinkImageDownload.fetch(text)
                 pending = (result.data, result.kind, result.url.absoluteString)
+                confirmAdult = true
+            } catch {
+                status = error.localizedDescription
+            }
+        }
+    }
+
+    /// One Reddit item: a GIF or image as it is, a video made into a GIF on the phone.
+    private func fetch(_ item: RedditLink.Media) {
+        downloading = true
+        status = item.kind == .video ? "Downloading the video…" : "Downloading…"
+        Task {
+            defer { downloading = false }
+            do {
+                let got = try await LinkImageDownload.download(item)
+                if let file = got.videoFile {
+                    defer { try? FileManager.default.removeItem(at: file) }
+                    status = "Making the GIF…"
+                    let gif = try await Task.detached(priority: .userInitiated) { try await VideoGIF.make(from: file) }.value
+                    pending = (gif, .gif, link)
+                } else if let data = got.data, let kind = ImageImport.kind(data) {
+                    pending = (data, kind, link)
+                } else {
+                    throw LinkImageDownload.Failure.notImage
+                }
+                status = nil
                 confirmAdult = true
             } catch {
                 status = error.localizedDescription
@@ -323,6 +398,7 @@ struct GIFFromLinkView: View {
         }
         context.insert(photo)
         try? context.save()
+        status = "Saved to your GIF library."
         onSaved(photo)
     }
 }
