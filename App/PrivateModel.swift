@@ -153,6 +153,12 @@ struct PrivateModelInstaller {
         return manifest
     }
 
+    /// Free space on the phone for downloads, in bytes (important-usage capacity, as the system counts it).
+    static var freeSpace: Int64 {
+        let values = try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage ?? Int64.max
+    }
+
     /// Downloads one file to `target` (skipped when it's already there and matches).
     func fetch(_ file: PrivateModelManifest.File, assets: [Asset], to target: URL, progress: @escaping @Sendable (Int64) -> Void) async throws {
         if (try? Self.sha256(of: target)) == file.sha256 { progress(file.size); return }
@@ -174,7 +180,13 @@ struct PrivateModelInstaller {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 8 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        // Each chunk is freed before the next is read. Without the pool the chunks of a multi-GB file
+        // piled up in memory until the system closed the app (build 14's model-download crash).
+        while true {
+            let chunk: Data? = try autoreleasepool { try handle.read(upToCount: 8 << 20) }
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 

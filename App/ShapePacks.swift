@@ -169,6 +169,10 @@ final class ShapePackStore {
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: building)
         try FileManager.default.createDirectory(at: building, withIntermediateDirectories: true)
+        // Downloaded packages and their compiled copies are on disk together, plus a margin.
+        guard PrivateModelInstaller.freeSpace >= pack.totalBytes * 2 + (1 << 30) else {
+            throw ShapeSpaceError(need: pack.totalBytes * 2 + (1 << 30))
+        }
         let total = Double(max(1, pack.totalBytes))
         var done: Int64 = 0
         for file in pack.files {
@@ -196,5 +200,12 @@ final class ShapePackStore {
         try FileManager.default.moveItem(at: building, to: final)
         try? FileManager.default.removeItem(at: Self.viewFolder(kind, shape))
         Storage.protectModel(final)
+    }
+}
+
+struct ShapeSpaceError: LocalizedError {
+    let need: Int64
+    var errorDescription: String? {
+        "Not enough free space: this needs about \(ByteCountFormatter.string(fromByteCount: need, countStyle: .file)) free."
     }
 }

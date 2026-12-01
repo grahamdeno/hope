@@ -97,7 +97,6 @@ final class ModelStore {
            FileManager.default.fileExists(atPath: url.path) {
             installed = model
             state = .ready
-            if canUseSDXL { hosted.fetchDraftIfNeeded() }
             if model.source == "huggingface", let target = ModelCatalog.upgrade(from: model.fileName) {
                 startUpgrade(to: target)
             }
@@ -258,7 +257,6 @@ final class ModelStore {
             UserDefaults.standard.set(false, forKey: "downloadStarted")
             installed = model
             state = .ready
-            if canUseSDXL { hosted.fetchDraftIfNeeded() }
             if imageState != .ready { startImageDownload() }
         case .failure(let error):
             try? FileManager.default.removeItem(at: file)

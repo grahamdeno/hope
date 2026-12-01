@@ -61,7 +61,8 @@ final class HostedModelStore {
         fasterReplies && Self.isReady(HostedCatalog.draft) ? Self.url(HostedCatalog.draft) : nil
     }
 
-    /// Starts the draft download on its own once the chat model is in (it's small, and on by default).
+    /// Starts the draft download when he turns on Faster replies in Settings. Never on its own at
+    /// launch (build 14 did, next to the loaded chat model, and the phone ran out of memory).
     func fetchDraftIfNeeded() {
         guard fasterReplies, state(HostedCatalog.draft) == .missing else { return }
         download(HostedCatalog.draft)
@@ -105,9 +106,10 @@ final class HostedModelStore {
     }
 
     enum HostedError: LocalizedError {
-        case partSize(String), wholeFile
+        case partSize(String), wholeFile, space(Int64)
         var errorDescription: String? {
             switch self {
+            case .space(let need): "Not enough free space: this needs about \(ByteCountFormatter.string(fromByteCount: need, countStyle: .file)) free. Free some space and try again."
             case .partSize(let name): "\(name) came down the wrong size. Try again."
             case .wholeFile: "The joined file didn't match its checksum. Try again."
             }
@@ -116,6 +118,9 @@ final class HostedModelStore {
 
     /// Fetches each part (checked), appends it to the file, then checks the whole file.
     nonisolated private static func run(_ model: HostedModel, token: String, progress: @escaping @Sendable (Double) -> Void) async throws {
+        // The parts and the joined file are on disk together for a moment, plus a margin.
+        let need = model.size + (model.parts.count > 1 ? model.size : 0) + (1 << 30)
+        guard PrivateModelInstaller.freeSpace >= need else { throw HostedError.space(need) }
         let installer = PrivateModelInstaller(repo: PrivateReleases.repo, token: token)
         let assets = try await installer.assets(tag: PrivateReleases.chatTag)
         let target = url(model)
@@ -135,7 +140,12 @@ final class HostedModelStore {
             let out = try FileHandle(forWritingTo: staging)
             try out.seekToEnd()
             let input = try FileHandle(forReadingFrom: partURL)
-            while let chunk = try input.read(upToCount: 8 << 20), !chunk.isEmpty { try out.write(contentsOf: chunk) }
+            // Chunk by chunk, each freed before the next (see PrivateModelInstaller.sha256).
+            while true {
+                let chunk: Data? = try autoreleasepool { try input.read(upToCount: 8 << 20) }
+                guard let chunk, !chunk.isEmpty else { break }
+                try out.write(contentsOf: chunk)
+            }
             try input.close()
             try out.close()
             try? FileManager.default.removeItem(at: partURL)

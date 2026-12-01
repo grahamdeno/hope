@@ -27,6 +27,7 @@ final class BackgroundRender {
     }
 
     private var jobs: [UUID: Job] = [:]
+    private static var registered: Set<String> = []
     private static let queueKey = "pendingRenders"
     /// What the last start did, for the UI test notes.
     private(set) var lastPlan = "none"
@@ -58,7 +59,7 @@ final class BackgroundRender {
         }
         jobs[id] = job
         lastPlan = "short time"
-        if #available(iOS 26.0, *) { submitContinued(id, isGIF: isGIF) }
+        if #available(iOS 26.0, *) { submitContinued(id, isGIF: isGIF, attempt: UUID()) }
         Task { await Self.askForNoticesIfNeeded() }
     }
 
@@ -121,8 +122,12 @@ final class BackgroundRender {
     }
 
     @available(iOS 26.0, *)
-    private func submitContinued(_ id: UUID, isGIF: Bool) {
-        let identifier = BackgroundPolicy.identifier(job: id)
+    private func submitContinued(_ id: UUID, isGIF: Bool, attempt: UUID) {
+        // Unique per attempt: a picture tried again (Try again, resumed, paused for a reply) must
+        // not register an identifier that was registered before; the system ends the app if it is.
+        let identifier = BackgroundPolicy.identifier(job: attempt)
+        guard !Self.registered.contains(identifier) else { lastPlan = "short time (already registered)"; return }
+        Self.registered.insert(identifier)
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] task in
             MainActor.assumeIsolated {
                 guard let task = task as? BGContinuedProcessingTask else { return }

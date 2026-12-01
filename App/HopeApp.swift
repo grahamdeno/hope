@@ -49,7 +49,7 @@ struct HopeApp: App {
 /// pictures of `-HopeUITestSide` pixels, so the test can check that the screen opens without
 /// crashing and how much memory it takes. Nothing here is in TestFlight builds.
 enum UITestHarness {
-    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager, redditGIF, backgroundRender }
+    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager, redditGIF, backgroundRender, bigHash }
 
     /// The gallery test opens the full-screen pager and swipes through it.
     static var opensPager: Bool { screen == .galleryPager }
@@ -155,6 +155,7 @@ enum UITestHarness {
                 case .chatGallery, .galleryPager: ChatGalleryView { id in UITestHarness.note("jump to \(id)") }
                 case .redditGIF: RedditGIFHarness()
                 case .backgroundRender: BackgroundRenderHarness()
+                case .bigHash: BigHashHarness()
                 }
             }
             .environment(chat)
@@ -258,6 +259,57 @@ enum UITestHarness {
                 UITestHarness.note("BG JOB DONE app \(where_), notice \(where_ == "active" ? "not needed" : "posted"), queued: \(BackgroundRender.queue.jobs.count)")
             }
         }
+    }
+
+    /// Build 14's model-download crash: checking a multi-GB download kept every 8 MB chunk in memory.
+    /// Hashes a 3 GB file (sparse, so it takes no real disk) the way a model download is checked and
+    /// records the most memory the app used while doing it.
+    struct BigHashHarness: View {
+        var body: some View {
+            Text("Big file check test")
+                .task {
+                    let url = FileManager.default.temporaryDirectory.appending(path: "uitest-big.bin")
+                    try? FileManager.default.removeItem(at: url)
+                    FileManager.default.createFile(atPath: url.path, contents: nil)
+                    do {
+                        let handle = try FileHandle(forWritingTo: url)
+                        try handle.truncate(atOffset: 3 << 30)
+                        try handle.close()
+                        let before = UITestHarness.footprintMB()
+                        let peakBox = PeakBox(before)
+                        let sampler = Task { @MainActor in
+                            while !Task.isCancelled {
+                                peakBox.value = max(peakBox.value, UITestHarness.footprintMB())
+                                try? await Task.sleep(for: .milliseconds(100))
+                            }
+                        }
+                        let started = Date()
+                        let hash = try await Task.detached { try PrivateModelInstaller.sha256(of: url) }.value
+                        sampler.cancel()
+                        let peak = max(peakBox.value, UITestHarness.footprintMB())
+                        UITestHarness.note(String(format: "HASH OK: 3072 MB in %.1f s, memory %d MB before, peak %d MB (%@)",
+                                                  Date().timeIntervalSince(started), before, peak, String(hash.prefix(8))))
+                    } catch {
+                        UITestHarness.note("HASH FAILED: \(error.localizedDescription)")
+                    }
+                    try? FileManager.default.removeItem(at: url)
+                }
+        }
+    }
+
+    @MainActor final class PeakBox {
+        var value: Int
+        init(_ value: Int) { self.value = value }
+    }
+
+    /// The app's memory footprint (what the system counts toward its limit), in MB.
+    static func footprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return result == KERN_SUCCESS ? Int(info.phys_footprint >> 20) : -1
     }
 
     /// A plain test clip: moving color bands, H.264, written on the device.
