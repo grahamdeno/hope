@@ -86,7 +86,7 @@ public enum BackgroundPlan: Equatable, Sendable {
 
 public enum BackgroundPolicy {
     /// What keeps going in the background.
-    public enum Work: String, Codable, Sendable { case photo, gif, comic, caption }
+    public enum Work: String, Codable, Sendable { case photo, gif, comic, caption, download }
 
     public static func title(_ work: Work) -> String {
         switch work {
@@ -94,6 +94,7 @@ public enum BackgroundPolicy {
         case .gif: "Making your GIF"
         case .comic: "Making your comic"
         case .caption: "Making your captioned photo"
+        case .download: "Downloading a chat model"
         }
     }
 
@@ -104,6 +105,7 @@ public enum BackgroundPolicy {
         case .gif: "Your GIF is ready"
         case .comic: "Your comic is ready"
         case .caption: "Your captioned photo is ready"
+        case .download: "Your download is finished"
         }
     }
 

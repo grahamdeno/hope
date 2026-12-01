@@ -49,7 +49,7 @@ struct HopeApp: App {
 /// pictures of `-HopeUITestSide` pixels, so the test can check that the screen opens without
 /// crashing and how much memory it takes. Nothing here is in TestFlight builds.
 enum UITestHarness {
-    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager, redditGIF, backgroundRender, bigHash }
+    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager, redditGIF, backgroundRender, bigHash, rangedFetch }
 
     /// The gallery test opens the full-screen pager and swipes through it.
     static var opensPager: Bool { screen == .galleryPager }
@@ -156,6 +156,7 @@ enum UITestHarness {
                 case .redditGIF: RedditGIFHarness()
                 case .backgroundRender: BackgroundRenderHarness()
                 case .bigHash: BigHashHarness()
+                case .rangedFetch: RangedFetchHarness()
                 }
             }
             .environment(chat)
@@ -294,6 +295,14 @@ enum UITestHarness {
                     }
                     try? FileManager.default.removeItem(at: url)
                 }
+        }
+    }
+
+    /// The model download (build 18): see RangedFetch.selfTest.
+    struct RangedFetchHarness: View {
+        var body: some View {
+            Text("Model download test")
+                .task { UITestHarness.note(await RangedFetch.selfTest()) }
         }
     }
 

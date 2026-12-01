@@ -68,9 +68,11 @@ struct ChatModelChoiceSection: View {
             }
             switch hosted.state(model) {
             case .missing:
+                if let detail = hosted.detail(model) { Text(detail).font(.caption).foregroundStyle(.secondary) }
                 Button("Download") { hosted.download(model) }.buttonStyle(.borderless)
             case .downloading(let fraction):
                 ProgressView(value: fraction)
+                Text("\(Int(fraction * 100))% · \(hosted.detail(model) ?? "Starting…")").font(.caption).foregroundStyle(.secondary)
                 Button("Stop") { hosted.cancel(model) }.buttonStyle(.borderless)
             case .checking:
                 Text("Checking").font(.caption).foregroundStyle(.secondary)

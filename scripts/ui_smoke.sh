@@ -42,6 +42,10 @@ run() {
     elif [ "$screen" = redditGIF ] && ! grep -q "VIDEO GIF OK" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
       echo "FAIL $screen: the test clip didn't become a GIF"
       status=1
+    elif [ "$screen" = rangedFetch ] && ! grep -qE "RANGED OK: 12 of 12 MB.*ranges asked: \[none, bytes=5242880-, bytes=8388608-\]" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
+      # The model download must pick up where it stopped after a dropped connection and a stall.
+      echo "FAIL $screen: the download didn't resume to a whole, checked file"
+      status=1
     elif [ "$screen" = bigHash ] && ! grep -qE "HASH OK.*peak ([0-9]{1,2}|[1-3][0-9]{2}) MB" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
       # Checking a 3 GB file must stay under 400 MB (build 14 kept all of it in memory).
       echo "FAIL $screen: checking a 3 GB download didn't finish within 400 MB"
@@ -83,6 +87,7 @@ run chatGallery 80 2048
 run galleryPager 80 2048
 run redditGIF 2 1024
 run bigHash 0 512
+run rangedFetch 0 512
 
 # Background pictures: a 12 s stand-in job; the app is sent to the background 4 s in (Settings is
 # opened over it) and must finish the job there, then comes back to the front.

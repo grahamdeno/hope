@@ -353,6 +353,7 @@ struct ChatView: View {
             .onChange(of: scenePhase) {
                 if scenePhase == .active {
                     ComicJobs.shared.appBack()
+                    modelStore.hosted.resumePending()
                     chat.resumeAfterBackground(context: context, modelStore: modelStore, settings: settings)
                     chat.deliverDue(context: context)
                     InitiativeNotifications.clearBadge()

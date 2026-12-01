@@ -7,7 +7,7 @@
   App/PrivateModel.swift. App/LinkImageDownload.swift fetches a GIF or image from a link he types (or a Reddit
   post's public JSON and its media), only when he taps Download, and holds no URL literals.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
-  App/Initiative.swift (they say only "Hope", or "Your photo / GIF / comic / captioned photo is
+  App/Initiative.swift (they say only "Hope", or "Your download is finished", or "Your photo / GIF / comic / captioned photo is
   ready" for one finished in the background; never message text or what is in a picture).
 - Hosted chat models and photo shape packs come from the same private release repository, through
   App/PrivateModel.swift.
