@@ -18,7 +18,7 @@ enum VideoGIF {
         let natural = try await track.load(.naturalSize)
         let transform = try await track.load(.preferredTransform)
         let shown = natural.applying(transform)
-        let size = VideoGIFLimits.size(width: Int(abs(shown.width)), height: Int(abs(shown.height)))
+        let size = VideoGIFLimits.size(width: Int(Swift.abs(shown.width)), height: Int(Swift.abs(shown.height)))
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: size.width, height: size.height)

@@ -42,7 +42,7 @@ struct ImageViewer: View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                    .opacity(1 - min(0.6, abs(dismissDrag) / 400))
+                    .opacity(1 - min(0.6, Swift.abs(dismissDrag) / 400))
                     .ignoresSafeArea()
                 Image(uiImage: image)
                     .resizable()
