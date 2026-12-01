@@ -343,7 +343,8 @@ struct ChatView: View {
             .task {
                 // While Hope is open: what she wrote first shows up on time, the next one gets ready
                 // while he's away from the keyboard, and older messages get their embeddings.
-                if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
+                NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
+                if InitiativeStore.settings.enabled || NightlyComicStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
                 while !Task.isCancelled {
                     chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
                     if !chat.isBusy { chat.backfillEmbeddings(context: context) }
@@ -357,8 +358,12 @@ struct ChatView: View {
                     chat.resumeAfterBackground(context: context, modelStore: modelStore, settings: settings)
                     chat.deliverDue(context: context)
                     InitiativeNotifications.clearBadge()
+                    NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 } else {
-                    if scenePhase == .background { ComicJobs.shared.appLeft() }
+                    if scenePhase == .background {
+                        ComicJobs.shared.appLeft()
+                        NightlyComicScheduler.shared.appGoingToBackground()
+                    }
                     chat.stopBackgroundWork()
                 }
             }

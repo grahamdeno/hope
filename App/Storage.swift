@@ -15,6 +15,12 @@ final class Comic {
     var coverFileName: String?
     /// The one story prompt it was made from, if any.
     var storyPrompt: String?
+    /// Made overnight, not from a tap in Studio.
+    var isNightly: Bool = false
+    /// Shown as New at the top of Comics until he opens it.
+    var isNew: Bool = false
+    /// He hearted this comic. Its premise can inform the next overnight one.
+    var hearted: Bool = false
 
     init(title: String, premise: String) {
         self.title = title

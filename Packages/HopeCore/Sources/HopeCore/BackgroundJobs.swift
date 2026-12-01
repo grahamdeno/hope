@@ -62,11 +62,19 @@ public struct PendingRenders: Codable, Equatable, Sendable {
 
     public mutating func remove(_ id: UUID) { jobs.removeAll { $0.messageID == id } }
 
-    /// Marks how far a job got when its background time ran out.
+    /// Marks how far a job got when its background time ran out. Also refreshes `startedAt` so a
+    /// long overnight comic is not dropped after `maxAge` while it is still being picked up.
     public mutating func checkpoint(_ id: UUID, fraction: Double, at date: Date = Date()) {
         guard let index = jobs.firstIndex(where: { $0.messageID == id }) else { return }
         jobs[index].fraction = min(max(fraction.isFinite ? fraction : 0, 0), 1)
         jobs[index].checkpointedAt = date
+        jobs[index].startedAt = date
+    }
+
+    /// Refreshes `startedAt` so an in-progress job is not treated as stale.
+    public mutating func touch(_ id: UUID, at date: Date = Date()) {
+        guard let index = jobs.firstIndex(where: { $0.messageID == id }) else { return }
+        jobs[index].startedAt = date
     }
 
     /// The jobs to run again now, oldest first; stale ones are dropped.

@@ -31,6 +31,7 @@ struct SettingsView: View {
                     }
                     NavigationLink("Rooms") { RoomsView() }
                     NavigationLink("She writes first") { InitiativeSettingsView() }
+                    NavigationLink("Nightly comic") { NightlyComicSettingsView() }
                     NavigationLink("Backup") { BackupView() }
                 }
                 Section {
@@ -478,5 +479,38 @@ struct PrivateModelSection: View {
             modelStore.installPrivateModel()
         }
         .disabled(!saved || !PrivateModelManifest.isValidRepo(repo.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+}
+
+/// Overnight comic: off by default. The phone needs to stay plugged in for the work to run.
+struct NightlyComicSettingsView: View {
+    @State private var settings = NightlyComicStore.settings
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Nightly comic", isOn: $settings.enabled)
+                Stepper("Pages: \(settings.pageCount)", value: $settings.pageCount, in: 1...Comics.maxPages)
+                Stepper("Ready by \(hour(settings.readyByHour))", value: $settings.readyByHour, in: 0...23)
+            } footer: {
+                Text("Each night she writes a new \(settings.pageCount)-page comic from the last comic's premise, the pictures you've hearted, and your recent conversation. \(NightlyComic.durationLabel(pageCount: settings.pageCount)) of drawing, so leave the phone plugged in overnight; it pauses if the phone gets too warm and picks up when it cools or when you open Hope. You'll get a notice that says only “Your comic is ready”, or “Your comic isn't finished yet” with a Finish now button in Comics. Off by default. Adults only, always.")
+            }
+        }
+        .navigationTitle("Nightly comic")
+        .onChange(of: settings) {
+            NightlyComicStore.settings = settings
+            NightlyComicScheduler.shared.schedule()
+            if settings.enabled {
+                Task { _ = await InitiativeNotifications.requestPermission() }
+            }
+        }
+        .onAppear { settings = NightlyComicStore.settings }
+    }
+
+    private func hour(_ h: Int) -> String {
+        var c = DateComponents()
+        c.hour = h
+        let date = Calendar.current.date(from: c) ?? Date()
+        return date.formatted(date: .omitted, time: .shortened)
     }
 }
