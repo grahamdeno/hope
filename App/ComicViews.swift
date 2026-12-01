@@ -103,6 +103,7 @@ struct ComicsListView: View {
             ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName,
                         hearted: comic.hearted,
                         onHeart: { comic.hearted.toggle(); try? context.save() },
+                        onHeartPanel: { ComicJobs.shared.toggleHeart(comic, panelID: $0, context: context) },
                         onClose: { reading = nil })
         }
         .toolbar {
@@ -316,6 +317,7 @@ struct ComicEditor: View {
     private var job: ComicJobs.Progress? { ComicJobs.shared.progress[comic.id] }
     /// Re-checked every few seconds so a stalled job frees the buttons without anything else changing.
     @State private var clock = Date()
+    @State private var viewingPanel: PanelRef?
     private var jobRunning: Bool { ComicJobs.shared.isRunning(comic) }
     private var busy: Bool { working != nil || chat.isBusy || jobRunning }
 
@@ -403,7 +405,8 @@ struct ComicEditor: View {
                         PanelEditor(panel: $panel,
                                     number: (page.panels.firstIndex(where: { $0.id == panel.id }) ?? 0) + 1,
                                     progress: ComicJobs.shared.drawingPanel == panel.id ? (chat.studioProgress ?? 0) : nil,
-                                    canDraw: !busy && modelStore.imageState == .ready) { regenerate in
+                                    canDraw: !busy && modelStore.imageState == .ready,
+                                    onView: { save(); viewingPanel = PanelRef(id: panel.id) }) { regenerate in
                             draw(panelID: panel.id, newSeed: regenerate)
                         }
                     }
@@ -431,6 +434,7 @@ struct ComicEditor: View {
         .onChange(of: others) { save() }
         .onChange(of: pages) { save() }
         .onChange(of: ComicJobs.shared.revision[comic.id]) { reloadFromComic() }
+        .fullScreenCover(item: $viewingPanel) { ref in PanelViewer(comic: comic, startID: ref.id) }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
@@ -556,6 +560,7 @@ struct PanelEditor: View {
     let number: Int
     let progress: Double?
     let canDraw: Bool
+    var onView: (() -> Void)? = nil
     let onDraw: (_ regenerate: Bool) -> Void
 
     var body: some View {
@@ -569,12 +574,22 @@ struct PanelEditor: View {
             TextField("Caption (narration)", text: $panel.caption, axis: .vertical).lineLimit(1...3)
             Button(panel.fileName == nil ? "Draw this panel" : "Regenerate this panel") { onDraw(panel.fileName != nil) }
                 .disabled(!canDraw || panel.scene.trimmingCharacters(in: .whitespaces).isEmpty)
+            if panel.fileName != nil, let onView {
+                Button("View full screen (heart, retry, change)") { onView() }
+            }
         } label: {
             HStack(spacing: 10) {
                 ZStack {
                     StudioThumb(fileName: panel.fileName).frame(width: 48)
                     if let progress { ProgressRing(fraction: progress).frame(width: 28, height: 28) }
+                    if panel.isHearted {
+                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    }
                 }
+                .frame(width: 48)
+                .contentShape(.rect)
+                .highPriorityGesture(TapGesture().onEnded { if panel.fileName != nil { onView?() } })
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Panel \(number)").font(.subheadline.bold())
                     Text(panel.note ?? (panel.scene.isEmpty ? "No scene yet" : panel.scene))
@@ -685,7 +700,10 @@ struct ComicReader: View {
     var cover: String? = nil
     var hearted: Bool = false
     var onHeart: (() -> Void)? = nil
+    /// Long-press a page to heart one of its panels.
+    var onHeartPanel: ((UUID) -> Void)? = nil
     let onClose: () -> Void
+    @State private var heartedPanels: Set<UUID> = []
     @State private var selection = 0
     @State private var isHearted = false
     @State private var rendered: [UUID: UIImage] = [:]
@@ -708,6 +726,17 @@ struct ComicReader: View {
                     }
                     .tag(index)
                     .onAppear { renderAround(index) }
+                    .contextMenu {
+                        if let onHeartPanel, let page = pages.first(where: { $0.id == id }) {
+                            ForEach(Array(page.panels.enumerated()).filter { $0.element.fileName != nil }, id: \.element.id) { n, panel in
+                                let on = heartedPanels.contains(panel.id)
+                                Button(on ? "Remove heart from panel \(n + 1)" : "Heart panel \(n + 1)", systemImage: on ? "heart.slash" : "heart") {
+                                    if on { heartedPanels.remove(panel.id) } else { heartedPanels.insert(panel.id) }
+                                    onHeartPanel(panel.id)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -748,7 +777,11 @@ struct ComicReader: View {
             }
         }
         .statusBarHidden(!showChrome)
-        .onAppear { isHearted = hearted; renderAround(0) }
+        .onAppear {
+            isHearted = hearted
+            heartedPanels = Set(pages.flatMap(\.panels).filter(\.isHearted).map(\.id))
+            renderAround(0)
+        }
     }
 
     /// Draws this page and its neighbors, and lets go of pages far away.
@@ -908,5 +941,126 @@ struct ComicCoverView: View {
             }
         }
         .aspectRatio(Comics.pageAspect, contentMode: .fit)
+    }
+}
+
+struct PanelRef: Identifiable { let id: UUID }
+
+/// One comic panel full screen (his request): zoom, swipe between the drawn panels, Heart, Retry
+/// (new seed, same prompt) and Change (his words lead the prompt). The new picture is shown with
+/// Keep new / Keep old; the panel keeps its old picture until he picks.
+struct PanelViewer: View {
+    let comic: Comic
+    let startID: UUID
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @Environment(ModelStore.self) private var modelStore
+    @State private var selection: UUID?
+    @State private var changing = false
+    @State private var editText = ""
+
+    private struct Item: Identifiable { let page: Int; let index: Int; let panel: Comics.Panel; var id: UUID { panel.id } }
+
+    private var items: [Item] {
+        comic.pages.enumerated().flatMap { p, page in
+            page.panels.enumerated().compactMap { i, panel in panel.fileName == nil ? nil : Item(page: p, index: i, panel: panel) }
+        }
+    }
+    private var current: Item? { items.first { $0.id == (selection ?? startID) } ?? items.first }
+    private var jobs: ComicJobs { ComicJobs.shared }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            TabView(selection: $selection) {
+                ForEach(items) { item in
+                    let name = jobs.candidates[item.id]?.fileName ?? item.panel.fileName
+                    Group {
+                        if let name, let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: name).path) {
+                            ZoomableImage(image: image)
+                        } else {
+                            ProgressView().tint(.white)
+                        }
+                    }
+                    .tag(Optional(item.id))
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
+        }
+        .overlay(alignment: .top) { topBar }
+        .overlay(alignment: .bottom) { bottomBar }
+        .onAppear { selection = startID }
+        .alert("Change this panel", isPresented: $changing) {
+            TextField("For example: make it night", text: $editText)
+            Button("Draw it") { if let current { preview(current, edit: editText) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your words lead the picture. The panel keeps its picture until you keep the new one.")
+        }
+    }
+
+    private var topBar: some View {
+        HStack {
+            if let current {
+                Text("Page \(current.page + 1) · Panel \(current.index + 1)").font(.headline).foregroundStyle(.white)
+            }
+            Spacer()
+            if let current {
+                Button { jobs.toggleHeart(comic, panelID: current.id, context: context) } label: {
+                    Image(systemName: current.panel.isHearted ? "heart.fill" : "heart").font(.body.weight(.semibold))
+                        .foregroundStyle(current.panel.isHearted ? .pink : .white)
+                        .padding(12).background(.white.opacity(0.15), in: .circle)
+                }
+                .accessibilityLabel(current.panel.isHearted ? "Remove heart" : "Heart")
+            }
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
+                    .padding(12).background(.white.opacity(0.15), in: .circle)
+            }
+            .accessibilityLabel("Close")
+        }
+        .padding()
+        .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom))
+    }
+
+    @ViewBuilder private var bottomBar: some View {
+        if let current {
+            VStack(spacing: 10) {
+                if jobs.drawingPanel == current.id {
+                    ProgressView(value: chat.studioProgress ?? 0).tint(.pink)
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(chat.pictureStatus ?? jobs.progress[comic.id]?.phase ?? "Starting…").font(.footnote).foregroundStyle(.white)
+                    }
+                    Button("Stop") { jobs.stop(comic) }.buttonStyle(.bordered).tint(.white)
+                } else if let candidate = jobs.candidates[current.id] {
+                    Text(candidate.edit.isEmpty ? "New picture" : "New picture: \(candidate.edit)").font(.footnote).foregroundStyle(.white)
+                    HStack(spacing: 12) {
+                        Button("Keep new") { jobs.keepCandidate(comic, panelID: current.id, context: context) }.buttonStyle(.borderedProminent).tint(.pink)
+                        Button("Keep old") { jobs.discardCandidate(panelID: current.id) }.buttonStyle(.bordered).tint(.white)
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        Button("Retry", systemImage: "arrow.clockwise") { preview(current, edit: "") }.buttonStyle(.bordered).tint(.white)
+                        Button("Change", systemImage: "pencil") { editText = ""; changing = true }.buttonStyle(.bordered).tint(.white)
+                    }
+                    .disabled(jobs.isRunning(comic) || chat.isBusy)
+                    if chat.isBusy, !jobs.isRunning(comic), let why = chat.busyReason {
+                        Text("She's \(why). Retry and Change work when she's done.").font(.caption).foregroundStyle(.white.opacity(0.8))
+                    }
+                }
+                if let problem = jobs.panelProblems[current.id] ?? jobs.problems[comic.id] {
+                    Text(problem).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center)
+                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity)
+            .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+        }
+    }
+
+    private func preview(_ item: Item, edit: String) {
+        jobs.previewPanel(comic, panelID: item.id, edit: edit, chat: chat, context: context, modelStore: modelStore)
     }
 }

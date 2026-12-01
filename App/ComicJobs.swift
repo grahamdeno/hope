@@ -306,6 +306,88 @@ final class ComicJobs {
         }
     }
 
+    // MARK: One panel, full screen: Retry and Change, kept only when he says so
+
+    /// A new picture for a panel, waiting for Keep new or Keep old. The panel keeps its old one until then.
+    struct Candidate: Equatable {
+        var fileName: String
+        var seed: Int
+        /// His change, merged into the panel's scene when he keeps it.
+        var edit: String
+    }
+    private(set) var candidates: [UUID: Candidate] = [:]
+    /// Why the last Retry/Change for a panel didn't come out.
+    private(set) var panelProblems: [UUID: String] = [:]
+
+    /// Retry (new seed, same prompt) or Change (his words lead the prompt, same seed so it stays close).
+    func previewPanel(_ comic: Comic, panelID: UUID, edit: String, chat: ChatController, context: ModelContext, modelStore: ModelStore) {
+        let edit = edit.trimmingCharacters(in: .whitespacesAndNewlines)
+        panelProblems[panelID] = nil
+        guard !Comics.mentionsMinor([edit]) else {
+            panelProblems[panelID] = "She can't draw that. Everyone has to be an adult."
+            return
+        }
+        guard modelStore.imageState == .ready else {
+            panelProblems[panelID] = ComicNext.message(.pictureModel)
+            return
+        }
+        run(comic) { [weak self] in
+            guard let self, let (p, i) = Self.locate(panelID, in: comic.pages) else { return }
+            var panel = comic.pages[p].panels[i]
+            panel.scene = Comics.editedScene(panel.scene, edit: edit)
+            let seed: UInt32 = edit.isEmpty ? UInt32.random(in: 1...UInt32.max)
+                : (panel.seed.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32.random(in: 1...UInt32.max))
+            self.progress[comic.id] = Progress(phase: edit.isEmpty ? "Drawing panel \(i + 1) again…" : "Drawing panel \(i + 1) with your change…",
+                                               fraction: 0, page: p + 1)
+            self.drawingPanel = panelID
+            defer { self.drawingPanel = nil }
+            do {
+                let (image, used) = try await self.picture(chat, scene: Comics.panelScene(panel, others: comic.others),
+                                                           request: panel.framing.keywords, seed: seed,
+                                                           shape: Self.panelShape(comic.pages[p], index: i), context: context, modelStore: modelStore)
+                guard let name = Self.write(image) else { throw ImageEngine.ImageError.noImage }
+                if let old = self.candidates[panelID] { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: old.fileName)) }
+                self.candidates[panelID] = Candidate(fileName: name, seed: Int(used), edit: edit)
+            } catch is CancellationError {
+            } catch {
+                self.panelProblems[panelID] = "It didn't come out: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Keep new: the panel takes the new picture (and his change joins its scene); the old one is removed.
+    func keepCandidate(_ comic: Comic, panelID: UUID, context: ModelContext) {
+        guard let candidate = candidates.removeValue(forKey: panelID) else { return }
+        var pages = comic.pages
+        guard let (p, i) = Self.locate(panelID, in: pages) else {
+            try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: candidate.fileName))
+            return
+        }
+        if let old = pages[p].panels[i].fileName { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: old)) }
+        pages[p].panels[i].fileName = candidate.fileName
+        pages[p].panels[i].seed = candidate.seed
+        pages[p].panels[i].note = nil
+        pages[p].panels[i].scene = Comics.editedScene(pages[p].panels[i].scene, edit: candidate.edit)
+        comic.pages = pages
+        try? context.save()
+        bump(comic)
+    }
+
+    /// Keep old: the new picture is thrown away.
+    func discardCandidate(panelID: UUID) {
+        guard let candidate = candidates.removeValue(forKey: panelID) else { return }
+        try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: candidate.fileName))
+    }
+
+    func toggleHeart(_ comic: Comic, panelID: UUID, context: ModelContext) {
+        var pages = comic.pages
+        guard let (p, i) = Self.locate(panelID, in: pages) else { return }
+        pages[p].panels[i].hearted = !pages[p].panels[i].isHearted
+        comic.pages = pages
+        try? context.save()
+        bump(comic)
+    }
+
     func redrawCover(_ comic: Comic, chat: ChatController, context: ModelContext, modelStore: ModelStore) {
         run(comic) { [weak self] in
             guard let self else { return }

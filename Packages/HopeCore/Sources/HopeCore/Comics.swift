@@ -111,6 +111,9 @@ public enum Comics {
         public var seed: Int?
         /// Set when the panel can't be drawn.
         public var note: String?
+        /// He hearted this panel's picture (nil in comics saved before build 18).
+        public var hearted: Bool?
+        public var isHearted: Bool { hearted == true }
 
         public init(id: UUID = UUID(), scene: String = "", framing: ImagePrompt.Framing = .waistUp,
                     speaker: String = "", dialogue: String = "", caption: String = "") {
@@ -309,6 +312,25 @@ public enum Comics {
             }
         }
         return scene
+    }
+
+    /// His change for one panel ("make it night") leads its scene, so it wins CLIP's room.
+    public static func editedScene(_ scene: String, edit: String) -> String {
+        let edit = edit.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !edit.isEmpty else { return scene }
+        let base = scene.trimmingCharacters(in: .whitespacesAndNewlines)
+        return base.isEmpty ? edit : edit + ", " + base
+    }
+
+    /// A hearted panel as a recipe for the favored words (photos, comics, the nightly premise). The
+    /// other characters' names never leave the comic; they become "another adult". Seed 0: a comic
+    /// panel's seed is never reused for a chat photo.
+    public static func heartRecipe(_ panel: Panel, others: [Character]) -> PhotoRecipe? {
+        guard panel.isHearted, !panel.scene.isEmpty, !mentionsMinor(panel) else { return nil }
+        var scene = panel.scene
+        for c in others where !c.name.isEmpty { scene = scene.replacingOccurrences(of: c.name, with: "another adult", options: .caseInsensitive) }
+        return PhotoRecipe(prompt: scene, negative: "", scene: scene, request: panel.framing.keywords, framing: panel.framing.label,
+                           seed: 0, model: "comic panel", steps: Look.stepCount, guidance: Look.guidance, size: 0)
     }
 
     /// A short line about a written page, for the next page's context.

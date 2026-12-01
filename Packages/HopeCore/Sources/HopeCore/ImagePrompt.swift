@@ -354,6 +354,8 @@ public enum ImagePrompt {
             add(setScene, cap: comicSceneCap)
             parts.append(shot.keywords(part: part, zoom: zoomStep(request)))
             add(look, cap: comicLookCap)
+            // What he hearted (photos and comic panels), lightly, after the panel's own words.
+            add(favored.filter { !mentionsMinor($0) }.joined(separator: ", "), cap: 6)
             var style = styleOverride ?? (illustrated ? illustratedStyle : painterlyStyle)
             if styleOverride == nil, !illustrated { style = artStyle == .realistic ? photoStyle : painterlyStyle }
             let styleTerms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }

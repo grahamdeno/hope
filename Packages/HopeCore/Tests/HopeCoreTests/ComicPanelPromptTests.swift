@@ -44,4 +44,27 @@ final class ComicPanelPromptTests: XCTestCase {
         XCTAssertNotEqual(a, b)
         XCTAssertTrue(a.contains("kitchen") && b.contains("beach"))
     }
+
+    func testHisChangeLeadsThePanel() {
+        XCTAssertEqual(Comics.editedScene("SCENE_A", edit: " EDIT_A "), "EDIT_A, SCENE_A")
+        XCTAssertEqual(Comics.editedScene("SCENE_A", edit: ""), "SCENE_A")
+        let long = (1...30).map { "SCENE_WORD\($0)" }.joined(separator: " ")
+        let text = prompt(Comics.Panel(scene: Comics.editedScene(long, edit: "EDIT_A at night")))
+        XCTAssertTrue(text.contains("EDIT_A at night"), text)
+    }
+
+    func testHeartedPanelFeedsFavoredWithoutNames() {
+        let other = Comics.Character(name: "NAME_B", look: "LOOK_B")
+        var panel = Comics.Panel(scene: "NAME_B and her at SCENE_A")
+        XCTAssertNil(Comics.heartRecipe(panel, others: [other]))
+        panel.hearted = true
+        let recipe = Comics.heartRecipe(panel, others: [other])
+        XCTAssertEqual(recipe?.seed, 0)
+        XCTAssertFalse(recipe?.prompt.contains("NAME_B") ?? true)
+        XCTAssertTrue(recipe?.prompt.contains("SCENE_A") ?? false)
+        // Old comics (no heart field) still read.
+        let old = #"{"id":"\#(UUID().uuidString)","scene":"SCENE_A","framing":"waistUp","speaker":"","dialogue":"","caption":""}"#
+        let decoded = try? JSONDecoder().decode(Comics.Panel.self, from: Data(old.utf8))
+        XCTAssertEqual(decoded?.isHearted, false)
+    }
 }

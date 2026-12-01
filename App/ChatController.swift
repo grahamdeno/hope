@@ -1191,7 +1191,7 @@ final class ChatController {
             hasReference: reference != nil,
             illustrated: spec.illustrated,
             extraParts: extraParts,
-            favored: comic ? [] : HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
+            favored: HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
             avoid: comic ? [] : HeartBias.disfavored(rejected: Self.rejectedPrompts(in: context), hearted: hearted.map(\.prompt),
                                         current: setScene + ", " + (request ?? "")),
             style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly,
@@ -2017,7 +2017,7 @@ extension ChatController {
     /// Hearted photos from the chat and from the captions library. Library images without a recipe
     /// (his uploads, pasted or saved from a link) count through their on-device style tags; those
     /// have no seed of their own (seed 0).
-    static func heartedRecipes(in context: ModelContext) -> [PhotoRecipe] {
+    static func heartedRecipes(in context: ModelContext, includePanels: Bool = true) -> [PhotoRecipe] {
         let descriptor = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.hearted && $0.recipeData != nil })
         var recipes = ((try? context.fetch(descriptor)) ?? []).compactMap { $0.recipeData.flatMap { try? JSONDecoder().decode(PhotoRecipe.self, from: $0) } }
         let library = (try? context.fetch(FetchDescriptor<CaptionedPhoto>(predicate: #Predicate { $0.hearted }))) ?? []
@@ -2026,6 +2026,14 @@ extension ChatController {
                 recipes.append(recipe)
             } else if let tags = photo.styleTags, !tags.isEmpty {
                 recipes.append(StyleTags.recipe(tags: tags, seed: 0))
+            }
+        }
+        // Hearted comic panels (his request): their scene words, names of the cast left out.
+        if includePanels {
+            for comic in (try? context.fetch(FetchDescriptor<Comic>())) ?? [] {
+                for panel in comic.pages.flatMap(\.panels) where panel.isHearted {
+                    if let recipe = Comics.heartRecipe(panel, others: comic.others) { recipes.append(recipe) }
+                }
             }
         }
         return recipes
@@ -2218,7 +2226,8 @@ extension ChatController {
         let style = UserDefaults.standard.object(forKey: "surpriseExplicit") as? Bool ?? true
             ? (UserDefaults.standard.string(forKey: "surpriseStyleWords") ?? "") : ""
         var generator = SystemRandomNumberGenerator()
-        let choice = SurprisePhoto.pick(hearted: Self.heartedRecipes(in: context), recent: Array(recent), styleWords: style, random: &generator)
+        // Comic panels aren't photos of her alone, so they don't pick her surprise photos.
+        let choice = SurprisePhoto.pick(hearted: Self.heartedRecipes(in: context, includePanels: false), recent: Array(recent), styleWords: style, random: &generator)
         // Her caption first (chat model), then the photo (image model); never both in memory.
         guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings), !Task.isCancelled else { return }
         promptCompact = !(await engine.isWarm)
