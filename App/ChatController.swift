@@ -1318,7 +1318,7 @@ final class ChatController {
     /// The AI video model needs the memory to itself: the chat and picture models are unloaded
     /// first, and the chat counts as busy while it runs (so nothing else loads a model). Stop
     /// (cancelling the caller, or chat.stop()) cancels it and frees the busy state at once.
-    func exclusiveVideoWork<T>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
+    func exclusiveVideoWork<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
         guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
         isRendering = true
         let token = UUID()
