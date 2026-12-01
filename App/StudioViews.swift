@@ -232,9 +232,8 @@ struct StudioThumb: View {
 }
 
 /// Small thumbnails for the Studio grids, read with ImageIO at thumbnail size (never the full
-/// picture) off the main thread, and kept in a small memory cache. A grid inside a Form lays out
-/// every cell at once, so full-size pictures there (up to 2048 px, 16 MB each decoded) ran the app
-/// out of memory as soon as the GIF maker opened.
+/// picture) off the main thread, and kept in a small memory cache, so a grid that lays out many
+/// cells at once never decodes full-size pictures (up to 2048 px, 16 MB each) next to the chat model.
 enum StudioThumbCache {
     static let maxPixels = 360
     private static let cache: NSCache<NSString, UIImage> = {
