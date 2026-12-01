@@ -329,6 +329,7 @@ struct ModelSettingsView: View {
                 Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download.")
             }
             PhotoShapeSection()
+            GIFMotionSection()
             if modelStore.canUseSDXL {
                 PrivateModelSection()
             }

@@ -42,6 +42,10 @@ run() {
     elif [ "$screen" = redditGIF ] && ! grep -q "VIDEO GIF OK" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
       echo "FAIL $screen: the test clip didn't become a GIF"
       status=1
+    elif [ "$screen" = motionGIF ] && ! { grep -q "MOTION WARP OK: 24 frames" "$data/tmp/hope-uitest.txt" && grep -q "MOTION INBETWEEN OK: 12 frames" "$data/tmp/hope-uitest.txt"; } 2>/dev/null; then
+      # GIF motion: Warp makes a 24-frame loop and In-between fills 5 frames between each pair.
+      echo "FAIL $screen: the motion GIFs weren't made"
+      status=1
     elif [ "$screen" = rangedFetch ] && ! grep -qE "RANGED OK: 12 of 12 MB, tries ended: \[lost -?[0-9]+, stalled\], ranges asked: \[none, bytes=[1-9][0-9]*-, bytes=[1-9][0-9]*-\]" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
       # The model download must pick up where it stopped after a dropped connection and a stall.
       echo "FAIL $screen: the download didn't resume to a whole, checked file"
@@ -88,6 +92,7 @@ run galleryPager 80 2048
 run redditGIF 2 1024
 run bigHash 0 512
 run rangedFetch 0 512
+run motionGIF 0 512
 
 # Background pictures: a 12 s stand-in job; the app is sent to the background 4 s in (Settings is
 # opened over it) and must finish the job there, then comes back to the front.

@@ -50,7 +50,7 @@ struct HopeApp: App {
 /// pictures of `-HopeUITestSide` pixels, so the test can check that the screen opens without
 /// crashing and how much memory it takes. Nothing here is in TestFlight builds.
 enum UITestHarness {
-    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager, redditGIF, backgroundRender, bigHash, rangedFetch }
+    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager, redditGIF, backgroundRender, bigHash, rangedFetch, motionGIF }
 
     /// The gallery test opens the full-screen pager and swipes through it.
     static var opensPager: Bool { screen == .galleryPager }
@@ -158,6 +158,7 @@ enum UITestHarness {
                 case .backgroundRender: BackgroundRenderHarness()
                 case .bigHash: BigHashHarness()
                 case .rangedFetch: RangedFetchHarness()
+                case .motionGIF: MotionGIFHarness()
                 }
             }
             .environment(chat)
@@ -189,6 +190,39 @@ enum UITestHarness {
                         try? FileManager.default.removeItem(at: file)
                     } catch {
                         UITestHarness.note("VIDEO GIF FAILED: \(error.localizedDescription)")
+                    }
+                }
+        }
+    }
+
+    /// GIF motion (build 19): Warp and In-between through the app's own GIFMotionRender on a synthetic
+    /// moving pattern (no people, no model), written as GIFs the way the GIF maker does, and the
+    /// AI video model's state.
+    struct MotionGIFHarness: View {
+        var body: some View {
+            GIFMakerView { _ in }
+                .task {
+                    func pattern(_ cx: Double) -> CGImage? {
+                        GIFMotionRender.cgImage(RGBAImage(width: 384, height: 512) { x, y in
+                            if hypot(Double(x) - cx, Double(y) - 256) < 80 { return (235, 190, 60) }
+                            let v = 70 + 30 * sin(Double(x) * 0.21) * cos(Double(y) * 0.17)
+                            return (UInt8(v), UInt8(v + 15), UInt8(v + 40))
+                        })
+                    }
+                    do {
+                        guard let a = pattern(120), let b = pattern(170) else { throw GIFMotionRender.Unreadable() }
+                        var started = Date()
+                        let warp = try await GIFMotionRender.warp(a, preset: .drip, strength: 0.6, mask: nil) { _ in }
+                        let warpGIF = GIFTools.encode(GIFTools.Frames(images: warp, delays: Array(repeating: MotionWarp.frameDelay, count: warp.count), loops: 0))
+                        UITestHarness.note(String(format: "MOTION WARP OK: %d frames, %d KB, %.1f s", warp.count, (warpGIF?.count ?? 0) / 1024, Date().timeIntervalSince(started)))
+                        started = Date()
+                        let filled = try await GIFMotionRender.inBetween([a, b], loop: true) { _ in }
+                        let ibGIF = GIFTools.encode(GIFTools.Frames(images: filled.frames, delays: Array(repeating: 0.04, count: filled.frames.count), loops: 0))
+                        UITestHarness.note(String(format: "MOTION INBETWEEN OK: %d frames, %d of 2 pairs with Vision flow, %d KB, %.1f s",
+                                                  filled.frames.count, filled.flowPairs, (ibGIF?.count ?? 0) / 1024, Date().timeIntervalSince(started)))
+                        UITestHarness.note("MOTION VIDEO STATE: \(VideoMotionModel.shared.shortStatus)")
+                    } catch {
+                        UITestHarness.note("MOTION FAILED: \(error.localizedDescription)")
                     }
                 }
         }

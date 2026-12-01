@@ -7,6 +7,10 @@ import HopeCore
 /// Studio > Captioned photos > Make a GIF: 2 to 20 pictures from the library, or a sequence of
 /// variations of one of her photos (same seed, one small change per frame). Frame timing, looping
 /// and a caption on every frame. The GIF is written into Hope's protected library only.
+///
+/// Motion (build 19, his request): Current (the frames swap), Warp (one picture moved smoothly),
+/// In-between (frames filled in along the motion) or AI video (an optional video model). Compare
+/// makes the same source with each so he can see them side by side.
 struct GIFMakerView: View {
     var onMade: (CaptionedPhoto) -> Void
 
@@ -20,6 +24,11 @@ struct GIFMakerView: View {
     @State private var selected: [UUID] = []
     @State private var base: UUID?
     @AppStorage("gifVariationLines") private var variationLines = ""
+    @AppStorage(GIFMotion.defaultsKey) private var motionRaw = GIFMotion.current.rawValue
+    @AppStorage(GIFMotion.warpPresetKey) private var presetRaw = MotionWarp.Preset.drip.rawValue
+    @State private var warpStrength = 0.6
+    @State private var mask = MotionMask()
+    @State private var painting = false
     @State private var frameCount = 4
     @State private var delay = 0.4
     @State private var loops = 0
@@ -27,21 +36,42 @@ struct GIFMakerView: View {
     @State private var position: CaptionOverlay.Position = .bottom
     @State private var style: CaptionOverlay.Style = .outline
     @State private var working: String?
+    @State private var progress: Double?
     @State private var status: String?
     @State private var task: Task<Void, Never>?
+    @State private var compared: [ComparedGIF] = []
+    @State private var showCompare = false
+    private var video: VideoMotionModel { VideoMotionModel.shared }
 
     private let columns = [GridItem(.adaptive(minimum: 80), spacing: 4)]
     private var madeHere: [CaptionedPhoto] { photos.filter { !$0.imported && $0.seed != nil && !$0.request.isEmpty } }
     private var changes: [String] {
         variationLines.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
-    private var canMake: Bool {
-        guard working == nil else { return false }
+    private var motion: GIFMotion { GIFMotion(rawValue: motionRaw) ?? .current }
+    private var preset: MotionWarp.Preset { MotionWarp.Preset(rawValue: presetRaw) ?? .drip }
+    /// The one picture Warp and AI video start from: the first one picked, or her photo.
+    private var sourcePhoto: CaptionedPhoto? {
         switch mode {
-        case .library: return (2...20).contains(selected.count)
-        case .variations: return base != nil && modelStore.imageState == .ready && !chat.isBusy
+        case .library: selected.first.flatMap { id in photos.first { $0.id == id } }
+        case .variations: photos.first { $0.id == base }
         }
     }
+    private var keyframesReady: Bool {
+        switch mode {
+        case .library: (2...20).contains(selected.count)
+        case .variations: base != nil && modelStore.imageState == .ready && !chat.isBusy
+        }
+    }
+    private func ready(_ m: GIFMotion) -> Bool {
+        switch m {
+        case .current, .inBetween: keyframesReady
+        case .warp: sourcePhoto != nil
+        case .aiVideo: sourcePhoto != nil && video.isReady && !chat.isBusy
+        }
+    }
+    private var canMake: Bool { working == nil && ready(motion) }
+    private var canCompare: Bool { working == nil && keyframesReady && sourcePhoto != nil }
 
     var body: some View {
         // Pushed from Captioned photos (+ > Make a GIF), the old Form with a LazyVGrid in a row and
@@ -61,7 +91,8 @@ struct GIFMakerView: View {
                 .pickerStyle(.segmented)
 
                 if mode == .library {
-                    GIFBlock(title: "Pick 2 to 20, in order (\(selected.count) picked)") {
+                    GIFBlock(title: "Pick 2 to 20, in order (\(selected.count) picked)",
+                             footer: motion == .warp || motion == .aiVideo ? "\(motion.label) uses only the first one picked." : nil) {
                         LazyVGrid(columns: columns, spacing: 4) {
                             ForEach(photos) { photo in
                                 Button { toggle(photo.id) } label: {
@@ -86,7 +117,7 @@ struct GIFMakerView: View {
                         }
                         LazyVGrid(columns: columns, spacing: 4) {
                             ForEach(madeHere) { photo in
-                                Button { base = photo.id } label: {
+                                Button { base = photo.id; mask = MotionMask() } label: {
                                     StudioThumb(fileName: photo.plainFileName ?? photo.fileName)
                                         .overlay {
                                             if base == photo.id { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3) }
@@ -102,10 +133,15 @@ struct GIFMakerView: View {
                     }
                 }
 
-                GIFBlock(title: "Timing") {
-                    Text("Each frame: \(delay.formatted(.number.precision(.fractionLength(2)))) s")
-                    Slider(value: $delay, in: 0.05...2, step: 0.05)
-                    Stepper(loops == 0 ? "Loops forever" : "Plays \(loops) time\(loops == 1 ? "" : "s")", value: $loops, in: 0...10)
+                motionBlock
+
+                if motion == .current || motion == .inBetween {
+                    GIFBlock(title: "Timing") {
+                        Text("Each frame: \(delay.formatted(.number.precision(.fractionLength(2)))) s"
+                             + (motion == .inBetween ? " (with \(FrameInterpolation.defaultInBetweens) in-betweens)" : ""))
+                        Slider(value: $delay, in: 0.05...2, step: 0.05)
+                        Stepper(loops == 0 ? "Loops forever" : "Plays \(loops) time\(loops == 1 ? "" : "s")", value: $loops, in: 0...10)
+                    }
                 }
                 GIFBlock(title: "Caption (on every frame)") {
                     TextField("Words to put on it", text: $caption, axis: .vertical).lineLimit(1...3)
@@ -122,16 +158,22 @@ struct GIFMakerView: View {
                 GIFBlock(footer: "Kept inside Hope only, never saved to Photos or shared.") {
                     if let working {
                         HStack {
-                            ProgressView()
-                            Text(working)
+                            if let progress { ProgressView(value: progress).frame(width: 60) } else { ProgressView() }
+                            Text(working).font(.callout)
                             Spacer()
-                            Button("Stop") { task?.cancel() }
+                            Button("Stop") { stopNow() }
                         }
+                        if let phase = chat.pictureStatus { Text(phase).font(.footnote).foregroundStyle(.secondary) }
                     } else {
-                        Button("Make GIF") { make() }
+                        Button("Make GIF (\(motion.label))") { run([motion]) }
                             .buttonStyle(.borderedProminent)
                             .frame(maxWidth: .infinity)
                             .disabled(!canMake)
+                        Button("Compare all motions") { run(compareList) }
+                            .buttonStyle(.bordered)
+                            .frame(maxWidth: .infinity)
+                            .disabled(!canCompare)
+                        Text(compareNote).font(.footnote).foregroundStyle(.secondary)
                     }
                     if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
                 }
@@ -146,16 +188,66 @@ struct GIFMakerView: View {
             let descriptor = FetchDescriptor<CaptionedPhoto>(predicate: #Predicate { $0.isAnimated == false },
                                                              sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
             photos = (try? context.fetch(descriptor)) ?? []
+            video.refresh()
             #if DEBUG
             if UITestHarness.screen != nil { UITestHarness.note("GIF maker on screen (\(photos.count) pictures to pick from)") }
             #endif
         }
+        .sheet(isPresented: $painting) {
+            if let photo = sourcePhoto, let name = photo.plainFileName ?? photo.fileName {
+                MotionMaskPainter(fileName: name, mask: $mask)
+            }
+        }
+        .sheet(isPresented: $showCompare) {
+            MotionCompareView(items: compared)
+        }
         .onDisappear { task?.cancel() }
+    }
+
+    /// The Motion picker and its settings.
+    @ViewBuilder private var motionBlock: some View {
+        GIFBlock(title: "Motion", footer: motion.explanation) {
+            Picker("Motion", selection: $motionRaw) {
+                ForEach(GIFMotion.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            switch motion {
+            case .warp:
+                Picker("Movement", selection: $presetRaw) {
+                    ForEach(MotionWarp.Preset.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                Text("How much: \(Int(warpStrength * 100))%")
+                Slider(value: $warpStrength, in: 0.1...1)
+                HStack {
+                    Button(mask.isEmpty ? "Paint where it moves" : "Change where it moves") { painting = true }
+                        .disabled(sourcePhoto == nil)
+                    Spacer()
+                    if !mask.isEmpty { Button("Clear", role: .destructive) { mask = MotionMask() } }
+                }
+                Text(mask.isEmpty ? "Not painted: \(preset.defaultArea) move." : "Only the painted area moves.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            case .aiVideo:
+                Text(video.statusText).font(.footnote).foregroundStyle(.secondary)
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    /// Compare: every motion that can run, from the same source.
+    private var compareList: [GIFMotion] {
+        GIFMotion.allCases.filter { $0 != .aiVideo || video.isReady }
+    }
+    private var compareNote: String {
+        let names = compareList.map(\.label).joined(separator: ", ")
+        let needs = mode == .library ? "pick 2 or more (the first is used for Warp\(video.isReady ? " and AI video" : ""))" : "pick one of her photos"
+        return "Compare makes \(names) from the same source; \(needs)." + (video.isReady ? "" : " AI video: \(video.shortStatus).")
     }
 
     private func toggle(_ id: UUID) {
         if let index = selected.firstIndex(of: id) {
             selected.remove(at: index)
+            if index == 0 { mask = MotionMask() }
         } else if selected.count < 20 {
             selected.append(id)
         }
@@ -163,74 +255,309 @@ struct GIFMakerView: View {
 
     private func url(_ name: String) -> URL { Storage.imagesDirectory.appending(path: name) }
 
-    private func make() {
+    private func stopNow() {
+        task?.cancel()
+        // A keyframe render or the video model stuck in a load: free the chat now.
+        if chat.isBusy { chat.stop() }
+    }
+
+    /// Makes one GIF per motion in `motions` (one for Make, all for Compare). Keyframes are drawn
+    /// once and shared by Current and In-between. Runs on in the background like other renders,
+    /// shows progress, stops on Stop, and lets go of the picture model when it ends either way.
+    private func run(_ motions: [GIFMotion]) {
         status = nil
         let words = CaptionOverlay.verbatim(caption)
         if ImagePrompt.mentionsMinor(words) {
             status = "She can't make that. Everyone has to be an adult."
             return
         }
+        let jobID = UUID()
+        BackgroundRender.shared.begin(job: jobID, work: .gif, seed: nil) { task?.cancel() }
+        let total = Double(motions.count)
         task = Task {
-            defer { working = nil }
-            var frames: [CGImage] = []
+            var produced = false
+            var made: [ComparedGIF] = []
+            defer {
+                working = nil
+                progress = nil
+                BackgroundRender.shared.end(job: jobID, produced: produced, keepQueued: false)
+                chat.releasePictureModel()
+            }
+            var keys: [CGImage]?
             var request = ""
-            switch mode {
-            case .library:
-                working = "Putting the frames together…"
-                for id in selected {
-                    guard let photo = photos.first(where: { $0.id == id }),
-                          let name = photo.plainFileName ?? photo.fileName,
-                          let data = try? Data(contentsOf: url(name)),
-                          let image = GIFTools.frames(data, maxSide: 1024)?.images.first else { continue }
-                    frames.append(image)
-                }
-            case .variations:
-                guard let photo = photos.first(where: { $0.id == base }), let seed = photo.seed else { return }
-                request = photo.request
-                let lines = changes
-                for index in 0..<frameCount {
-                    if Task.isCancelled { return }
-                    working = "Frame \(index + 1) of \(frameCount)…"
-                    let change = lines.isEmpty ? "" : lines[index % lines.count]
-                    let description = change.isEmpty ? photo.request : photo.request + ", " + change
-                    do {
-                        let (image, _) = try await chat.studioPicture(scene: description, request: description,
-                                                                      seed: UInt32(truncatingIfNeeded: seed), context: context, modelStore: modelStore)
-                        frames.append(image)
-                    } catch {
-                        status = "Frame \(index + 1) didn't come out: \(error.localizedDescription)"
-                        return
+            for (index, current) in motions.enumerated() {
+                if Task.isCancelled { break }
+                let label = motions.count > 1 ? "\(current.label) (\(index + 1) of \(motions.count))" : current.label
+                let report: @Sendable (Double) -> Void = { fraction in
+                    Task { @MainActor in
+                        let overall = (Double(index) + min(max(fraction, 0), 1)) / total
+                        progress = overall
+                        BackgroundRender.shared.progress(job: jobID, fraction: overall)
                     }
                 }
+                do {
+                    var frames: [CGImage]
+                    var frameDelay = delay
+                    var note: String?
+                    switch current {
+                    case .current, .inBetween:
+                        if keys == nil {
+                            working = "\(label): drawing the frames…"
+                            let drawn = try await keyframes(report: report)
+                            keys = drawn.frames
+                            request = drawn.request
+                        }
+                        guard let keys, keys.count >= 2 else { throw MotionProblem("At least two frames are needed.") }
+                        if current == .current {
+                            frames = keys
+                        } else {
+                            working = "\(label): filling in between…"
+                            let filled = try await GIFMotionRender.inBetween(GIFTools.fitted(keys), loop: loops == 0, progress: report)
+                            frames = filled.frames
+                            frameDelay = FrameInterpolation.delay(keyDelay: delay, inBetweens: FrameInterpolation.defaultInBetweens)
+                            if filled.flowPairs == 0 { note = "Motion couldn't be measured on this phone, so the frames blend instead." }
+                        }
+                    case .warp:
+                        working = "\(label): moving the picture…"
+                        guard let source = sourceImage() else { throw MotionProblem("Pick a picture first.") }
+                        frames = try await GIFMotionRender.warp(source, preset: preset, strength: Float(warpStrength),
+                                                                mask: mask.isEmpty ? nil : mask, progress: report)
+                        frameDelay = MotionWarp.frameDelay
+                    case .aiVideo:
+                        working = "\(label): the video model is drawing…"
+                        guard let photo = sourcePhoto, let source = sourceImage() else { throw MotionProblem("Pick a picture first.") }
+                        let prompt = photo.request
+                        frames = try await chat.exclusiveVideoWork {
+                            try await VideoMotionModel.shared.render(source: source, description: prompt, progress: report)
+                        }
+                        frameDelay = VideoMotionModel.frameDelay
+                    }
+                    try Task.checkCancellation()
+                    working = "\(label): writing the GIF…"
+                    let photo = try await save(frames, delay: frameDelay, request: request.isEmpty ? (sourcePhoto?.request ?? "") : request, words: words)
+                    made.append(ComparedGIF(motion: current, photo: photo, note: note))
+                    produced = true
+                } catch is CancellationError {
+                    break
+                } catch {
+                    if Task.isCancelled { break }
+                    let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    if motions.count == 1 {
+                        status = "The GIF didn't come out: \(reason)"
+                        return
+                    }
+                    made.append(ComparedGIF(motion: current, photo: nil, note: reason))
+                }
             }
-            guard frames.count >= 2, !Task.isCancelled else {
-                if frames.count < 2 { status = "At least two frames are needed." }
+            if Task.isCancelled {
+                status = made.isEmpty ? "Stopped." : "Stopped. \(made.filter { $0.photo != nil }.count) made before that are in your GIF library."
+                if made.count > 1 { compared = made; showCompare = true }
                 return
             }
-            working = "Writing the GIF…"
-            let gifFrames = GIFTools.Frames(images: GIFTools.fitted(frames), delays: Array(repeating: delay, count: frames.count), loops: loops)
-            let delayValue = delay, loopsValue = loops, position = position, style = style
-            let result: (plain: Data, captioned: Data?)? = await Task.detached(priority: .userInitiated) {
-                guard let plain = GIFTools.encode(gifFrames) else { return nil }
-                let captioned = words.isEmpty ? nil : GIFTools.captioned(plain, text: words, position: position, style: style)
-                return (plain, captioned)
-            }.value
-            guard let result, let plainName = try? GIFTools.write(result.plain) else {
-                status = "The GIF couldn't be written."
-                return
+            if motions.count == 1, let only = made.first?.photo {
+                onMade(only)
+            } else if !made.isEmpty {
+                compared = made
+                showCompare = true
             }
-            let made = CaptionedPhoto(request: request, caption: words, position: position)
-            made.style = style
-            made.imported = true
-            made.isAnimated = true
-            made.frameDelay = delayValue
-            made.loops = loopsValue
-            made.plainFileName = plainName
-            made.fileName = result.captioned.flatMap { try? GIFTools.write($0) }
-            context.insert(made)
-            try? context.save()
-            onMade(made)
         }
+    }
+
+    struct MotionProblem: LocalizedError {
+        var text: String
+        init(_ text: String) { self.text = text }
+        var errorDescription: String? { text }
+    }
+
+    /// The first picked picture, or her photo, at motion size.
+    private func sourceImage() -> CGImage? {
+        guard let photo = sourcePhoto, let name = photo.plainFileName ?? photo.fileName,
+              let data = try? Data(contentsOf: url(name)) else { return nil }
+        return GIFTools.frames(data, maxSide: 1024)?.images.first
+    }
+
+    /// The keyframes: the picked pictures, or her photo redrawn once per change.
+    private func keyframes(report: @escaping @Sendable (Double) -> Void) async throws -> (frames: [CGImage], request: String) {
+        var frames: [CGImage] = []
+        switch mode {
+        case .library:
+            for id in selected {
+                guard let photo = photos.first(where: { $0.id == id }),
+                      let name = photo.plainFileName ?? photo.fileName,
+                      let data = try? Data(contentsOf: url(name)),
+                      let image = GIFTools.frames(data, maxSide: 1024)?.images.first else { continue }
+                frames.append(image)
+            }
+            return (frames, "")
+        case .variations:
+            guard let photo = photos.first(where: { $0.id == base }), let seed = photo.seed else { throw MotionProblem("Pick one of her photos.") }
+            let lines = changes
+            for index in 0..<frameCount {
+                try Task.checkCancellation()
+                report(Double(index) / Double(frameCount))
+                let change = lines.isEmpty ? "" : lines[index % lines.count]
+                let description = change.isEmpty ? photo.request : photo.request + ", " + change
+                do {
+                    let (image, _) = try await chat.studioPicture(scene: description, request: description,
+                                                                  seed: UInt32(truncatingIfNeeded: seed), context: context, modelStore: modelStore)
+                    frames.append(image)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    throw MotionProblem("Frame \(index + 1) didn't come out: \(error.localizedDescription)")
+                }
+            }
+            return (frames, photo.request)
+        }
+    }
+
+    /// Writes one GIF (and its captioned copy) into the library.
+    private func save(_ frames: [CGImage], delay frameDelay: Double, request: String, words: String) async throws -> CaptionedPhoto {
+        guard frames.count >= 2 else { throw MotionProblem("At least two frames are needed.") }
+        let gifFrames = GIFTools.Frames(images: GIFTools.fitted(frames), delays: Array(repeating: frameDelay, count: frames.count), loops: loops)
+        let position = position, style = style
+        let result: (plain: Data, captioned: Data?)? = await Task.detached(priority: .userInitiated) {
+            guard let plain = GIFTools.encode(gifFrames) else { return nil }
+            let captioned = words.isEmpty ? nil : GIFTools.captioned(plain, text: words, position: position, style: style)
+            return (plain, captioned)
+        }.value
+        guard let result, let plainName = try? GIFTools.write(result.plain) else { throw MotionProblem("The GIF couldn't be written.") }
+        let made = CaptionedPhoto(request: request, caption: words, position: position)
+        made.style = style
+        made.imported = true
+        made.isAnimated = true
+        made.frameDelay = frameDelay
+        made.loops = loops
+        made.plainFileName = plainName
+        made.fileName = result.captioned.flatMap { try? GIFTools.write($0) }
+        context.insert(made)
+        try? context.save()
+        return made
+    }
+}
+
+/// One result of Compare.
+struct ComparedGIF: Identifiable {
+    let id = UUID()
+    let motion: GIFMotion
+    let photo: CaptionedPhoto?
+    let note: String?
+}
+
+/// The same source made with each motion, playing side by side (each is also in the GIF library).
+struct MotionCompareView: View {
+    let items: [ComparedGIF]
+    @Environment(\.dismiss) private var dismiss
+    @State private var focused: ComparedGIF.ID?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 12) {
+                    ForEach(items) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.motion.label).font(.headline)
+                            if let photo = item.photo, let name = photo.plainFileName,
+                               let data = try? Data(contentsOf: Storage.imagesDirectory.appending(path: name)),
+                               let image = GIFTools.animatedImage(data) {
+                                AnimatedImageView(image: image)
+                                    .aspectRatio(image.size.width / max(1, image.size.height), contentMode: .fit)
+                                    .clipShape(.rect(cornerRadius: 8))
+                                    .onTapGesture { focused = item.id }
+                            } else {
+                                RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.15)).aspectRatio(0.75, contentMode: .fit)
+                                    .overlay { Text("Not made").foregroundStyle(.secondary) }
+                            }
+                            if let note = item.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                .padding()
+                Text("All of these are in your GIF library. Tap one to see it larger.")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
+            .navigationTitle("Compare motion")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .fullScreenCover(item: Binding(get: { items.first { $0.id == focused } }, set: { focused = $0?.id })) { item in
+                ZStack(alignment: .topTrailing) {
+                    Color.black.ignoresSafeArea()
+                    if let name = item.photo?.plainFileName,
+                       let data = try? Data(contentsOf: Storage.imagesDirectory.appending(path: name)),
+                       let image = GIFTools.animatedImage(data) {
+                        AnimatedImageView(image: image).ignoresSafeArea()
+                    }
+                    Button { focused = nil } label: { Image(systemName: "xmark.circle.fill").font(.largeTitle) }
+                        .padding()
+                        .accessibilityLabel("Close")
+                }
+            }
+        }
+    }
+}
+
+/// He paints where the picture should move (Warp). Strokes are kept only while the GIF maker is open.
+struct MotionMaskPainter: View {
+    let fileName: String
+    @Binding var mask: MotionMask
+    @Environment(\.dismiss) private var dismiss
+    @State private var brush = 0.06
+    @State private var image: UIImage?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                GeometryReader { geo in
+                    if let image {
+                        let fit = fitted(image.size, in: geo.size)
+                        ZStack(alignment: .topLeading) {
+                            Image(uiImage: image).resizable().frame(width: fit.width, height: fit.height)
+                            Canvas { ctx, size in
+                                for dab in mask.dabs {
+                                    let r = dab.radius * min(size.width, size.height)
+                                    ctx.fill(Path(ellipseIn: CGRect(x: dab.x * size.width - r, y: dab.y * size.height - r, width: 2 * r, height: 2 * r)),
+                                             with: .color(.cyan.opacity(0.45)))
+                                }
+                            }
+                            .frame(width: fit.width, height: fit.height)
+                            .contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                                let x = value.location.x / fit.width, y = value.location.y / fit.height
+                                guard (0...1).contains(x), (0...1).contains(y) else { return }
+                                mask.dabs.append(.init(x: x, y: y, radius: brush))
+                            })
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                HStack {
+                    Text("Brush")
+                    Slider(value: $brush, in: 0.02...0.15)
+                }
+                .padding(.horizontal)
+                Text("Paint over what should move, like the liquid that should drip or the hair that should sway.")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
+            .navigationTitle("Where it moves")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Clear") { mask = MotionMask() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .task {
+                if let data = try? Data(contentsOf: Storage.imagesDirectory.appending(path: fileName)),
+                   let first = GIFTools.frames(data, maxSide: 1024)?.images.first {
+                    image = UIImage(cgImage: first)
+                }
+            }
+        }
+    }
+
+    private func fitted(_ size: CGSize, in box: CGSize) -> CGSize {
+        let scale = min(box.width / max(1, size.width), box.height / max(1, size.height))
+        return CGSize(width: size.width * scale, height: size.height * scale)
     }
 }
 
