@@ -362,7 +362,9 @@ final class ModelStore {
         fallbackKind = nil
         if ImageModelCatalog.spec(kind).isXL && !canUseSDXL { return }
         if kind == .character {
-            if Self.imageFilesPresent(ImageModelCatalog.character) {
+            // An older character release on the phone is replaced by the current one.
+            if Self.imageFilesPresent(ImageModelCatalog.character),
+               UserDefaults.standard.string(forKey: "characterModelTag") == CharacterModel.tag {
                 if imageKind != .character, Self.imageFilesPresent(imageSpec) { fallbackKind = imageKind }
                 imageKind = kind
                 UserDefaults.standard.set(kind.rawValue, forKey: "imageKind")
