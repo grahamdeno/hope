@@ -8,6 +8,10 @@
   only when he taps Download, and holds no URL literals.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift (they say only "Hope", never message text).
+- Hosted chat models and photo shape packs come from the same private release repository, through
+  App/PrivateModel.swift.
+- The encrypted backup (App/Backup.swift) is only written to a temporary file handed to the Files
+  sheet; no network.
 - The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
 - No model files, and testflight.yml runs only by hand.
 - No GitHub tokens in the repository: App/ModelsTokenSeed.swift keeps its arrays empty (the
@@ -27,8 +31,11 @@ URL_ALLOWED = {
     "App/PrivateModel.swift": {"api.github.com"},
     # CI-only image smoke test: its one package, the app's pinned ml-stable-diffusion.
     "Tools/ImageSmoke/Package.swift": {"github.com"},
+    # CI-only chat benchmark: its one package, the app's pinned LocalLLMClient.
+    "Tools/ChatBench/Package.swift": {"github.com"},
 }
 SMOKE_PACKAGE = "Tools/ImageSmoke/Package.swift"
+BENCH_PACKAGE = "Tools/ChatBench/Package.swift"
 
 NETWORK = re.compile(r"\b(URLSession|URLRequest|NWConnection|NWPathMonitor|CFNetwork|dataTask|uploadTask|WKWebView|SFSafariViewController)\b")
 WEB_URL = re.compile(r"https?://([A-Za-z0-9.-]+)")
@@ -92,6 +99,16 @@ def check(root):
             if smoke_urls != ["https://github.com/apple/ml-stable-diffusion"] or not app_rev or not smoke_rev \
                     or app_rev.group(1) != smoke_rev.group(1):
                 problems.append(f"{SMOKE_PACKAGE}: must use only ml-stable-diffusion, pinned to the app's commit")
+        bench = os.path.join(root, BENCH_PACKAGE)
+        if os.path.exists(bench):
+            # The benchmark must time the very llama.cpp commit the app ships.
+            app_llm = re.search(r'LocalLLMClient";\s*requirement = \{\s*kind = revision;\s*revision = ([0-9a-f]{40});', text)
+            bench_text = open(bench, encoding="utf-8").read()
+            bench_urls = re.findall(r'url: "([^"]+)"', bench_text)
+            bench_rev = re.search(r'LocalLLMClient", revision: "([0-9a-f]{40})"', bench_text)
+            if bench_urls != ["https://github.com/tattn/LocalLLMClient"] or not app_llm or not bench_rev \
+                    or app_llm.group(1) != bench_rev.group(1):
+                problems.append(f"{BENCH_PACKAGE}: must use only LocalLLMClient, pinned to the app's commit")
         if len(pinned) != len(remotes) or re.search(r"kind = (upToNext|exact|branch|range)", text):
             problems.append("project.pbxproj: every remote package must be pinned to a commit")
     else:
