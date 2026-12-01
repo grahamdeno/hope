@@ -854,3 +854,21 @@ final class PrivateModelReleaseTests: XCTestCase {
         XCTAssertFalse(PrivateModelRelease.needsReplacing(installedTag: "illustrated-v2"))
     }
 }
+
+final class ChatGIFTests: XCTestCase {
+    func testTypedAsks() {
+        for ask in ["turn this into a gif", "Make it a GIF!", "can you gif it", "animate this photo", "make this move", "turn the photo into a gif please", "gif"] {
+            XCTAssertTrue(ChatGIF.isAsk(ask), ask)
+        }
+        for other in ["what's your favorite gif site", "I love the giffords", "send me a photo", "how are you", "this is giving me life"] {
+            XCTAssertFalse(ChatGIF.isAsk(other), other)
+        }
+    }
+
+    func testFramePlan() {
+        XCTAssertEqual(ChatGIF.seeds(base: 10), [10, 11, 12, 13, 14])
+        XCTAssertEqual(ChatGIF.seeds(base: UInt32.max, count: 2), [UInt32.max, 0])
+        XCTAssertTrue((0.3...0.4).contains(ChatGIF.strength))
+        XCTAssertGreaterThanOrEqual(ChatGIF.frameCount, 3)
+    }
+}

@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UIKit
+import UniformTypeIdentifiers
 import HopeCore
 
 /// The one chat.
@@ -68,7 +69,13 @@ struct ChatView: View {
                                                 if message.imageFileName != nil {
                                                     Button("Copy photo", systemImage: "doc.on.doc") {
                                                         // Copies to the clipboard only; Hope itself never saves or shares it.
-                                                        if let url = ChatController.imageURL(message) { UIPasteboard.general.image = UIImage(contentsOfFile: url.path) }
+                                                        if let url = ChatController.imageURL(message) {
+                                                            if message.imageIsAnimated, let data = try? Data(contentsOf: url) {
+                                                                UIPasteboard.general.setData(data, forPasteboardType: UTType.gif.identifier)
+                                                            } else {
+                                                                UIPasteboard.general.image = UIImage(contentsOfFile: url.path)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                                 if !message.text.isEmpty {
@@ -76,9 +83,14 @@ struct ChatView: View {
                                                         UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
                                                     }
                                                 }
-                                                if let url = ChatController.imageURL(message) {
+                                                if let url = ChatController.imageURL(message), !message.imageIsAnimated {
                                                     Button("Send to Captions", systemImage: "text.below.photo") {
                                                         captioning = ChatController.sendToCaptions(url, request: message.imageRequest ?? "", recipeData: message.recipeData, context: context)
+                                                    }
+                                                }
+                                                if ChatController.gifSourceURL(message) != nil {
+                                                    Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") {
+                                                        chat.makeGIF(from: message, context: context, modelStore: modelStore, settings: settings)
                                                     }
                                                 }
                                                 Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
@@ -130,6 +142,11 @@ struct ChatView: View {
                                                     if let url = ChatController.attachmentURL(message) {
                                                         Button("Send to Captions", systemImage: "text.below.photo") {
                                                             captioning = ChatController.sendToCaptions(url, request: "", context: context)
+                                                        }
+                                                    }
+                                                    if ChatController.gifSourceURL(message) != nil {
+                                                        Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") {
+                                                            chat.makeGIF(from: message, context: context, modelStore: modelStore, settings: settings)
                                                         }
                                                     }
                                                 }

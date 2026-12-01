@@ -139,6 +139,11 @@ final class ChatController {
         Self.embed(message)
         context.insert(message)
         try? context.save()
+        // "Turn this into a gif": her answer is the GIF of the latest photo in the chat.
+        if ChatGIF.isAsk(clean), let source = Self.latestGIFSource(in: context, before: message) {
+            makeGIF(from: source, context: context, modelStore: modelStore, settings: settings)
+            return
+        }
         guard !queueIfBusy(context: context, modelStore: modelStore, settings: settings) else { return }
         reply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: true)
     }
@@ -192,7 +197,11 @@ final class ChatController {
             }
             let paused = self.pausedRenders.removeFirst()
             if let message = Self.chatMessages(in: env.context).first(where: { $0.id == paused.id }), message.imageFileName == nil {
-                self.render(message, seed: paused.seed, context: env.context, modelStore: env.modelStore)
+                if message.gifSourceID != nil {
+                    self.renderGIF(message, context: env.context, modelStore: env.modelStore)
+                } else {
+                    self.render(message, seed: paused.seed, context: env.context, modelStore: env.modelStore)
+                }
             } else {
                 self.drainSoon()
             }
@@ -848,6 +857,7 @@ final class ChatController {
 
     /// Try again on a photo that didn't come out, with the same look.
     func retryPhoto(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore) {
+        if message.gifSourceID != nil { return renderGIF(message, context: context, modelStore: modelStore) }
         render(message, seed: message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }, context: context, modelStore: modelStore)
     }
 
@@ -2005,5 +2015,204 @@ extension ChatController {
         context.insert(photo)
         try? context.save()
         return photo
+    }
+}
+
+// MARK: - GIFs from chat photos
+
+extension ChatController {
+    /// The photo a GIF would start from: her photo, or one of his she has looked at.
+    static func gifSourceURL(_ message: ChatMessage) -> URL? {
+        if message.imageFileName != nil, !message.imageIsAnimated { return imageURL(message) }
+        if message.attachmentFileName != nil, message.attachmentDescription != nil { return attachmentURL(message) }
+        return nil
+    }
+
+    /// The latest photo in the chat that can become a GIF (for a typed "turn this into a gif").
+    static func latestGIFSource(in context: ModelContext, before message: ChatMessage? = nil) -> ChatMessage? {
+        chatMessages(in: context).reversed().first { $0.id != message?.id && gifSourceURL($0) != nil }
+    }
+
+    /// He asked her to turn a photo into a GIF (long-press "Make a GIF", or typed). Her reply is the
+    /// GIF itself; it is also saved to the captions library. Waits its turn when she's busy.
+    func makeGIF(from source: ChatMessage, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        guard Self.gifSourceURL(source) != nil else { return }
+        let reply = ChatMessage(role: .assistant, text: "")
+        reply.imageScene = source.imageScene ?? source.attachmentDescription ?? ""
+        reply.imageRequest = source.imageRequest
+        reply.gifSourceID = source.id
+        reply.imageNote = "A GIF of that photo is next."
+        context.insert(reply)
+        try? context.save()
+        if isBusy {
+            // Starts as soon as she's free, like a paused photo.
+            queueEnv = (context, modelStore, settings)
+            pausedRenders.append((reply.id, nil))
+            return
+        }
+        renderGIF(reply, context: context, modelStore: modelStore)
+    }
+
+    /// Renders the frames (image-to-image from the source photo, one seed family, the same prompt and
+    /// look), writes the GIF into the protected Images folder, and copies it into the library.
+    func renderGIF(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore) {
+        guard let sourceID = message.gifSourceID,
+              let source = Self.chatMessages(in: context).first(where: { $0.id == sourceID }),
+              let sourceURL = Self.gifSourceURL(source) else {
+            message.imageNote = "The photo for this GIF is gone."
+            try? context.save()
+            return
+        }
+        guard !isBusy else { return }
+        guard modelStore.imageState == .ready else {
+            message.imageNote = "The photo model isn't ready yet (see Settings > Model)."
+            try? context.save()
+            return
+        }
+        guard modelStore.canUseReference else {
+            message.imageNote = "This photo model can't start from a photo, so it can't make a GIF of one."
+            try? context.save()
+            return
+        }
+        let spec = modelStore.imageSpec
+        if spec.kind == .privateModel, modelStore.privateModelNeedsUpdate {
+            message.imageNote = PictureError.modelUpdating.localizedDescription
+            try? context.save()
+            return
+        }
+        // The same prompt as the photo when it was made here; otherwise one built from what she saw,
+        // through the same adult-only rules.
+        let recipe = source.recipeData.flatMap { try? JSONDecoder().decode(PhotoRecipe.self, from: $0) }
+        let prompt: String, negative: String
+        if let recipe, !ImagePrompt.mentionsMinor(recipe.prompt) {
+            prompt = recipe.prompt
+            negative = recipe.negative
+        } else {
+            let relationship = Relationship.current(in: context)
+            guard case .ok(let built, let builtNegative) = ImagePrompt.build(
+                appearance: source.imageFileName != nil ? relationship.profile.appearance : "",
+                scene: source.imageScene ?? source.attachmentDescription ?? "",
+                request: source.imageRequest, hasReference: true, illustrated: spec.illustrated,
+                style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly
+            ) else {
+                message.imageNote = PictureError.refused.localizedDescription
+                try? context.save()
+                return
+            }
+            prompt = built
+            negative = builtNegative
+        }
+        let base = recipe?.seed ?? source.imageSeed.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32.random(in: 1...UInt32.max)
+        let seeds = ChatGIF.seeds(base: base)
+        let folder = modelStore.imageFolder
+        let side = spec.imageSize
+        isRendering = true
+        let id = message.id
+        renderGeneration += 1
+        let generation = renderGeneration
+        renderProgress[id] = 0
+        renderInfo = RenderInfo(messageID: id, firstLoad: !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)"))
+        message.imageNote = nil
+        renderTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.renderGeneration == generation { self.finishRender(id: id) } }
+            do {
+                guard let start = await Task.detached(priority: .userInitiated, operation: { Self.gifStartImage(sourceURL, side: side) }).value else {
+                    throw ImageEngine.ImageError.noImage
+                }
+                await self.upkeepTask?.value
+                await self.engine.unload()
+                var frames: [CGImage] = []
+                for (index, seed) in seeds.enumerated() {
+                    try Task.checkCancellation()
+                    let image = try await self.images.render(
+                        spec: spec, folder: folder, prompt: prompt, negative: negative, seed: seed,
+                        reference: start, strength: ChatGIF.strength,
+                        progress: { fraction in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.renderGeneration == generation else { return }
+                                let total = (Double(index) + fraction) / Double(seeds.count)
+                                self.renderProgress[id] = total
+                                guard var info = self.renderInfo else { return }
+                                if info.stepsStartedAt == nil { info.stepsStartedAt = Date(); info.firstFraction = total }
+                                info.fraction = total
+                                info.lastChange = Date()
+                                self.renderInfo = info
+                            }
+                        },
+                        keepLoaded: index < seeds.count - 1
+                    )
+                    frames.append(Self.gifFrame(image))
+                }
+                await self.images.unload()
+                let delay = ChatGIF.frameDelay
+                let finished = frames
+                guard let data = await Task.detached(priority: .userInitiated, operation: {
+                    GIFTools.encode(GIFTools.Frames(images: finished, delays: Array(repeating: delay, count: finished.count), loops: 0))
+                }).value else { throw ImageEngine.ImageError.noImage }
+                let name = try GIFTools.write(data)
+                self.removeImageFile(message)
+                message.imageFileName = name
+                message.imageIsAnimated = true
+                message.imageSeed = Int(base)
+                message.recipeData = source.recipeData
+                message.text = "Here it is, moving."
+                message.imageNote = nil
+                // A copy in the captions library (its own file, so deleting either keeps the other).
+                let photo = CaptionedPhoto(request: source.imageRequest ?? "", caption: "", position: .bottom)
+                photo.isAnimated = true
+                photo.imported = source.imageFileName == nil
+                photo.frameDelay = delay
+                photo.loops = 0
+                photo.recipeData = source.recipeData
+                photo.plainFileName = try? GIFTools.write(data)
+                if photo.plainFileName != nil { context.insert(photo) }
+                modelStore.imageRenderSucceeded()
+            } catch {
+                await self.images.unload()
+                if Task.isCancelled, self.pausedRenders.contains(where: { $0.id == id }) {
+                    message.imageNote = "Paused while she answers you; the GIF starts over right after."
+                } else if Task.isCancelled {
+                    message.imageNote = "GIF stopped."
+                } else {
+                    message.imageNote = "The GIF didn't come out: \(error.localizedDescription)"
+                }
+            }
+            try? context.save()
+        }
+    }
+
+    /// The source photo at the model's size (read at that size with ImageIO, never decoded larger),
+    /// center-cropped to a square.
+    nonisolated static func gifStartImage(_ url: URL, side: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: side * 2,
+              ] as CFDictionary) else { return nil }
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let target = CGFloat(side)
+        let fill = max(target / w, target / h)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: target, height: target), format: format).image { _ in
+            UIImage(cgImage: image).draw(in: CGRect(x: (target - w * fill) / 2, y: (target - h * fill) / 2, width: w * fill, height: h * fill))
+        }.cgImage
+    }
+
+    /// A frame scaled down for the GIF.
+    nonisolated static func gifFrame(_ image: CGImage) -> CGImage {
+        let side = CGFloat(ChatGIF.frameSide)
+        guard image.width > Int(side) || image.height > Int(side) else { return image }
+        let scale = side / CGFloat(max(image.width, image.height))
+        let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: size))
+        }.cgImage ?? image
     }
 }

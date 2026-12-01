@@ -50,4 +50,5 @@ run captions 40 2048
 run studioGIF 2 1024
 run studioGIF 60 2048
 run gifMaker 60 2048
+run chatGIF 2 1024
 exit $status

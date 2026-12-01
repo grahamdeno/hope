@@ -14,7 +14,20 @@ struct HopeApp: App {
             container = UITestHarness.makeContainer(for: screen)
             return
         }
-        #endif
+        
+    /// Her GIF reply as the chat shows it.
+    struct ChatGIFHarness: View {
+        @Query private var messages: [ChatMessage]
+        var body: some View {
+            ScrollView {
+                ForEach(messages) { message in
+                    PhotoBubble(message: message, progress: nil)
+                }
+            }
+        }
+    }
+}
+#endif
         container = Storage.makeContainer()
     }
 
@@ -29,7 +42,20 @@ struct HopeApp: App {
                 }
                 #else
                 RootView()
-                #endif
+                
+    /// Her GIF reply as the chat shows it.
+    struct ChatGIFHarness: View {
+        @Query private var messages: [ChatMessage]
+        var body: some View {
+            ScrollView {
+                ForEach(messages) { message in
+                    PhotoBubble(message: message, progress: nil)
+                }
+            }
+        }
+    }
+}
+#endif
             }
             .environment(modelStore)
             .environment(settings)
@@ -45,7 +71,7 @@ struct HopeApp: App {
 /// pictures of `-HopeUITestSide` pixels, so the test can check that the screen opens without
 /// crashing and how much memory it takes. Nothing here is in TestFlight builds.
 enum UITestHarness {
-    enum Screen: String { case gifMaker, captions, studioGIF }
+    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF }
 
     static var screen: Screen? {
         argument("-HopeUITest").flatMap(Screen.init(rawValue:))
@@ -100,6 +126,13 @@ enum UITestHarness {
                 gif.plainFileName = name
                 gif.fileName = index == 0 ? name : nil
                 context.insert(gif)
+                if index == 0, screen == .chatGIF, let chatName = try? GIFTools.write(data) {
+                    let message = ChatMessage(role: .assistant, text: "Here it is, moving.")
+                    message.imageScene = "test"
+                    message.imageFileName = chatName
+                    message.imageIsAnimated = true
+                    context.insert(message)
+                }
             }
         }
         try? context.save()
@@ -115,6 +148,7 @@ enum UITestHarness {
                 switch screen {
                 case .gifMaker: GIFMakerView { _ in }
                 case .captions, .studioGIF: CaptionedPhotosView()
+                case .chatGIF: ChatGIFHarness()
                 }
             }
             .environment(chat)
@@ -124,6 +158,18 @@ enum UITestHarness {
                 let report = "HOPE_UITEST_THUMBS \(screen.rawValue): \(StudioThumbCache.debugRequested) cells loaded a picture; "
                     + "full-size decode would be \(StudioThumbCache.debugFullBytes >> 20) MB, thumbnails take \(StudioThumbCache.debugThumbBytes >> 20) MB"
                 try? report.write(to: FileManager.default.temporaryDirectory.appending(path: "hope-uitest.txt"), atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    /// Her GIF reply as the chat shows it.
+    struct ChatGIFHarness: View {
+        @Query private var messages: [ChatMessage]
+        var body: some View {
+            ScrollView {
+                ForEach(messages) { message in
+                    PhotoBubble(message: message, progress: nil)
+                }
             }
         }
     }

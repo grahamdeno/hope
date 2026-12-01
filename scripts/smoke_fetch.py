@@ -64,13 +64,15 @@ def private(folder, tag):
 
     fetch("manifest.json", os.path.join(staging, "manifest.json"))
     manifest = json.load(open(os.path.join(staging, "manifest.json")))
-    for f in manifest["files"]:
+    only = os.environ.get("SMOKE_ONLY", "")
+    files = [f for f in manifest["files"] if not only or f["path"].startswith(only + ".")]
+    for f in files:
         base = staging if ".mlpackage/" in f["path"] else folder
         target = os.path.join(base, f["path"])
         fetch(f["asset"], target)
         if sha256(target) != f["sha256"]:
             sys.exit(f"{f['asset']} didn't match its checksum")
-    packages = sorted({f["path"].split("/")[0] for f in manifest["files"] if f["path"].split("/")[0].endswith(".mlpackage")})
+    packages = sorted({f["path"].split("/")[0] for f in files if f["path"].split("/")[0].endswith(".mlpackage")})
     for p in packages:
         subprocess.run(["xcrun", "coremlcompiler", "compile", os.path.join(staging, p), folder], check=True,
                        stdout=subprocess.DEVNULL)

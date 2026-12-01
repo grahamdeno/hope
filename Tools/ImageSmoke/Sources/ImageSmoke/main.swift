@@ -1,12 +1,14 @@
 import Foundation
 import CoreGraphics
 import CoreML
+import ImageIO
 import HopeCore
 
 // ImageSmoke (CI only, never in the app).
 //
 //   ImageSmoke files <kind>                       prints "repo<TAB>remote path<TAB>local path" per file
 //   ImageSmoke render <kind> <folder> [steps]     renders one picture and checks it
+//   ImageSmoke gif <kind> <folder> <start.png> [steps]  the chat's Make a GIF frames, checked
 //   ImageSmoke te <folder> <folder>               compares the first text encoders of two models
 //   ImageSmoke probe <kind> <folder>              runs each Core ML part once, reports NaNs
 //
@@ -142,6 +144,10 @@ case "render":
         fail("render failed: \(error.localizedDescription)")
     }
     let s = measure(image)
+    if let path = ProcessInfo.processInfo.environment["SMOKE_SAVE"], !path.isEmpty {
+        // For the GIF check that follows (a runner temp file, deleted with the model; never uploaded).
+        writePNG(image, to: URL(fileURLWithPath: path))
+    }
     print(String(format: "seconds: %.0f", Date().timeIntervalSince(started)))
     print("size: \(s.width) x \(s.height)")
     print(String(format: "mean RGB: %.0f %.0f %.0f", s.mean.r, s.mean.g, s.mean.b))
@@ -157,6 +163,67 @@ case "render":
     if s.layoutStd < Bar.layoutStd { problems.append("no layout (a texture, no subject)") }
     if !problems.isEmpty { fail("\(kind.rawValue): " + problems.joined(separator: ", ")) }
     print("PASS \(kind.rawValue)")
+case "gif":
+    // The chat's "Make a GIF": image-to-image frames from one picture with the app's own plan
+    // (ChatGIF: seeds of one family, low strength, same prompt), through the app's ImageEngine.
+    guard args.count >= 5 else { fail("gif needs a folder and a start picture") }
+    let folder = URL(fileURLWithPath: args[3], isDirectory: true)
+    guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[4]) as CFURL, nil),
+          let start = CGImageSourceCreateImageAtIndex(src, 0, nil) else { fail("can't read the start picture") }
+    if args.count >= 6, let steps = Int(args[5]), steps > 0 { spec.stepCount = steps }
+    let prompt = spec.illustrated
+        ? "masterpiece, best quality, a red apple on a wooden table, still life, soft daylight"
+        : "a red apple on a wooden table, still life photo, soft daylight"
+    let seeds = ChatGIF.seeds(base: 42)
+    print("GIF: \(seeds.count) frames, strength \(ChatGIF.strength), seeds \(seeds), \(spec.stepCount) steps")
+    let startStats = measure(start)
+    var frames: [CGImage] = []
+    let began = Date()
+    for (index, seed) in seeds.enumerated() {
+        let nonFinite = NonFinite()
+        do {
+            let frame = try await ImageEngine.shared.render(
+                spec: spec, folder: folder, prompt: prompt, negative: "lowres, blurry, text, watermark", seed: seed,
+                reference: start, strength: ChatGIF.strength, progress: { _ in },
+                latentsFinite: { nonFinite.record($0) }, keepLoaded: index < seeds.count - 1)
+            if nonFinite.seen { fail("frame \(index + 1): NaN or inf in the latents") }
+            frames.append(frame)
+        } catch {
+            fail("frame \(index + 1): \(error.localizedDescription)")
+        }
+    }
+    await ImageEngine.shared.unload()
+    print(String(format: "seconds: %.0f", Date().timeIntervalSince(began)))
+    var problems: [String] = []
+    var previous: [Double]? = nil
+    let startLum = luminance(start, side: 64)
+    for (index, frame) in frames.enumerated() {
+        let st = measure(frame)
+        let lum = luminance(frame, side: 64)
+        let fromStart = meanAbs(lum, startLum)
+        let fromPrevious = previous.map { meanAbs(lum, $0) }
+        print(String(format: "frame %d: pixel std %.1f, layout std %.1f, difference from the photo %.1f", index + 1, st.pixelStd, st.layoutStd, fromStart)
+              + (fromPrevious.map { String(format: ", from the frame before %.1f", $0) } ?? ""))
+        if st.pixelStd < Bar.pixelStd || st.layoutStd < Bar.layoutStd { problems.append("frame \(index + 1) is near-uniform") }
+        if fromStart > 45 { problems.append("frame \(index + 1) no longer looks like the photo") }
+        if let d = fromPrevious, d < 0.3 { problems.append("frame \(index + 1) is the same as the one before") }
+        previous = lum
+    }
+    print(String(format: "start picture: pixel std %.1f, layout std %.1f", startStats.pixelStd, startStats.layoutStd))
+    // Encode the way the app does (ImageIO GIF) and read it back.
+    let gif = NSMutableData()
+    if let dest = CGImageDestinationCreateWithData(gif, "com.compuserve.gif" as CFString, frames.count, nil) {
+        CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for frame in frames {
+            CGImageDestinationAddImage(dest, frame, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: ChatGIF.frameDelay]] as CFDictionary)
+        }
+        _ = CGImageDestinationFinalize(dest)
+    }
+    let readBack = CGImageSourceCreateWithData(gif as CFData, nil).map(CGImageSourceGetCount) ?? 0
+    print("GIF: \(gif.length / 1024) KB, \(readBack) frames read back")
+    if readBack != frames.count { problems.append("the GIF has \(readBack) frames, not \(frames.count)") }
+    if !problems.isEmpty { fail(problems.joined(separator: ", ")) }
+    print("PASS gif")
 case "te":
     // Compares the first text encoder (CLIP-L) of two SDXL-family folders on the same tokens. The
     // private model's first text encoder carries WAI-Illustrious v17's weights unchanged (its LoRA
@@ -184,8 +251,15 @@ case "te":
         }
         let cosine = dot / max(1e-9, (nx * ny).squareRoot())
         print(String(format: "first text encoder, %@ vs %@: cosine %.4f, max difference %.3f", a.lastPathComponent, b.lastPathComponent, cosine, maxDiff))
-        if !(cosine > 0.98) { fail("the first text encoder doesn't match WAI-Illustrious v17 (cosine \(String(format: "%.4f", cosine)))") }
-        print("PASS text encoder")
+        let matches = cosine > 0.98
+        if ProcessInfo.processInfo.environment["SMOKE_EXPECT_MISMATCH"] == "1" {
+            // The known-broken release: the check has to catch it.
+            if matches { fail("expected the broken release to fail the text encoder check, but it matched") }
+            print("PASS (the broken release is caught: its first text encoder doesn't match)")
+        } else {
+            if !matches { fail("the first text encoder doesn't match WAI-Illustrious v17 (cosine \(String(format: "%.4f", cosine)))") }
+            print("PASS text encoder")
+        }
     } catch {
         fail("text encoder: \(error.localizedDescription)")
     }
@@ -243,6 +317,28 @@ case "probe":
     }
 default:
     fail("unknown command \(args[1])")
+}
+
+func writePNG(_ image: CGImage, to url: URL) {
+    guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+    CGImageDestinationAddImage(dest, image, nil)
+    _ = CGImageDestinationFinalize(dest)
+}
+
+/// Luminance on a side x side grid (block averages).
+func luminance(_ image: CGImage, side: Int) -> [Double] {
+    var data = [UInt8](repeating: 0, count: side * side * 4)
+    data.withUnsafeMutableBytes { raw in
+        let ctx = CGContext(data: raw.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+    }
+    return (0..<(side * side)).map { 0.299 * Double(data[$0 * 4]) + 0.587 * Double(data[$0 * 4 + 1]) + 0.114 * Double(data[$0 * 4 + 2]) }
+}
+
+func meanAbs(_ a: [Double], _ b: [Double]) -> Double {
+    zip(a, b).reduce(0) { $0 + abs($1.0 - $1.1) } / Double(max(1, a.count))
 }
 
 final class NonFinite: @unchecked Sendable {

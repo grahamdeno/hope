@@ -66,10 +66,12 @@ actor ImageEngine {
         reference: CGImage? = nil,
         strength: Float = LookReference.loosest,
         progress: @escaping @Sendable (Double) -> Void,
-        latentsFinite: (@Sendable (Bool) -> Void)? = nil
+        latentsFinite: (@Sendable (Bool) -> Void)? = nil,
+        keepLoaded: Bool = false
     ) throws -> CGImage {
         let pipeline = try load(kind: spec.kind, folder: folder)
-        defer { unload() }
+        // A run of frames (a GIF) keeps the model loaded between them; the caller unloads it after.
+        defer { if !keepLoaded || Task.isCancelled { unload() } }
         var config = PipelineConfiguration(prompt: prompt)
         config.negativePrompt = negative
         config.seed = seed

@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   render:
-    name: Render (${{ matrix.kind }}${{ matrix.os && format(', {0}', matrix.os) || '' }}${{ matrix.units && format(', {0}', matrix.units) || '' }}${{ matrix.karras && format(', karras {0}', matrix.karras) || '' }})
+    name: Render (${{ matrix.kind }}${{ matrix.tag && format(' {0}', matrix.tag) || '' }}${{ matrix.os && format(', {0}', matrix.os) || '' }}${{ matrix.units && format(', {0}', matrix.units) || '' }}${{ matrix.karras && format(', karras {0}', matrix.karras) || '' }})
     runs-on: ${{ matrix.os || 'macos-26' }}
     timeout-minutes: 150
     strategy:
@@ -43,6 +43,8 @@ jobs:
           - { kind: sdxl }
           - { kind: wai17 }
           - { kind: private }
+          # The broken release, kept as a check that the test catches it (only its text encoder is read).
+          - { kind: private, tag: illustrated-v1, broken: true }
           # Diagnosis: Apple's SD 1.5 UNet gives NaNs on the macOS 26 runner; the same on macOS 15?
           - { kind: sd15, os: macos-15, probe: true }
     steps:
@@ -53,9 +55,12 @@ jobs:
         id: fetch
         env:
           HOPE_MODELS_TOKEN: ${{ matrix.kind == 'private' && secrets.HOPE_MODELS_TOKEN || '' }}
-        run: python3 scripts/smoke_fetch.py ${{ matrix.kind }} "$RUNNER_TEMP/model" "${{ inputs.private_tag }}"
+          SMOKE_ONLY: ${{ matrix.broken && 'TextEncoder' || '' }}
+        run: python3 scripts/smoke_fetch.py ${{ matrix.kind }} "$RUNNER_TEMP/model" "${{ matrix.tag || inputs.private_tag }}"
       - name: Check the first text encoder against WAI-Illustrious v17
         if: matrix.kind == 'private' && steps.fetch.outputs.skip != 'true'
+        env:
+          SMOKE_EXPECT_MISMATCH: ${{ matrix.broken && '1' || '' }}
         run: |
           set -euo pipefail
           Tools/ImageSmoke/.build/release/ImageSmoke files wai17 | awk -F'\t' '$3 ~ /^TextEncoder[.]mlmodelc[/]/' | while IFS=$'\t' read -r repo remote local; do
@@ -64,11 +69,15 @@ jobs:
           done
           Tools/ImageSmoke/.build/release/ImageSmoke te "$RUNNER_TEMP/model" "$RUNNER_TEMP/wai-te"
       - name: Render and check
-        if: steps.fetch.outputs.skip != 'true'
+        if: steps.fetch.outputs.skip != 'true' && !matrix.broken
         env:
+          SMOKE_SAVE: ${{ matrix.kind == 'private' && format('{0}/smoke-start.png', runner.temp) || '' }}
           SMOKE_KARRAS: ${{ matrix.karras || '' }}
           SMOKE_UNITS: ${{ matrix.units || '' }}
         run: Tools/ImageSmoke/.build/release/ImageSmoke render ${{ matrix.kind }} "$RUNNER_TEMP/model" "${{ inputs.steps }}"
+      - name: Make a GIF from that picture (the chat's Make a GIF)
+        if: matrix.kind == 'private' && steps.fetch.outputs.skip != 'true'
+        run: Tools/ImageSmoke/.build/release/ImageSmoke gif private "$RUNNER_TEMP/model" "$RUNNER_TEMP/smoke-start.png" "${{ inputs.steps }}"
       - name: Probe each part on its own (diagnosis)
         if: always() && steps.fetch.outputs.skip != 'true' && matrix.probe
         env:
@@ -76,4 +85,4 @@ jobs:
         run: Tools/ImageSmoke/.build/release/ImageSmoke probe ${{ matrix.kind }} "$RUNNER_TEMP/model"
       - name: Delete the model
         if: always()
-        run: rm -rf "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging" "$RUNNER_TEMP/wai-te"
+        run: rm -rf "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging" "$RUNNER_TEMP/wai-te" "$RUNNER_TEMP/smoke-start.png"
