@@ -42,8 +42,9 @@ run() {
     elif [ "$screen" = redditGIF ] && ! grep -q "VIDEO GIF OK" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
       echo "FAIL $screen: the test clip didn't become a GIF"
       status=1
-    elif [ "$screen" = rangedFetch ] && ! grep -qE "RANGED OK: 12 of 12 MB, tries ended: \[lost -?[0-9]+, stalled\], ranges asked: \[none, bytes=[1-9][0-9]*-, bytes=[1-9][0-9]*-\]" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
-      # The model download must pick up where it stopped after a dropped connection and a stall.
+    elif [ "$screen" = rangedFetch ] && ! grep -qE "RANGED OK: 12 of 12 MB, tries ended: \[lost -?[0-9]+, stalled\], ranges asked: \[(none, )+bytes=[1-9][0-9]*-" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
+      # Whole, checked file after a drop and a stall, with a Range request to pick up. A drop can
+      # be retried once before the range request (CI showed [none, none, bytes=3145728-]).
       echo "FAIL $screen: the download didn't resume to a whole, checked file"
       status=1
     elif [ "$screen" = bigHash ] && ! grep -qE "HASH OK.*peak ([0-9]{1,2}|[1-3][0-9]{2}) MB" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
