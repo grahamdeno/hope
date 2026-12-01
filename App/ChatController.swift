@@ -971,6 +971,12 @@ final class ChatController {
         renderSeed = seed
         message.imageNote = nil
         startBackground(id, isGIF: false, seed: seed)
+        JobCenter.shared.track(id, kind: .chatPhoto, title: "Her photo in the chat", cancel: { [weak self] in self?.cancelRender(id: id) },
+                               outcome: { [weak self, weak message] in
+                                   guard let message else { return (.cancelled, nil) }
+                                   if self?.pausedRenders.contains(where: { $0.id == id }) == true { return (.queued, "Paused while she answered you") }
+                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                               })
         renderTask = Task { [weak self] in
             guard let self else { return }
             // The watchdog: gives up on a model that never starts or a step that never ends.
@@ -1023,6 +1029,7 @@ final class ChatController {
                     Task { @MainActor [weak self] in
                         guard let self, self.renderGeneration == generation else { return }
                         self.renderProgress[id] = fraction
+                        JobCenter.shared.progress(id, fraction, detail: self.pictureStatus)
                         BackgroundRender.shared.progress(job: id, fraction: fraction)
                         guard var info = self.renderInfo else { return }
                         if info.stepsStartedAt == nil {
@@ -1084,7 +1091,18 @@ final class ChatController {
         render(message, seed: message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }, context: context, modelStore: modelStore)
     }
 
+    /// Jobs screen: cancel one chat photo (her chat replies keep going).
+    func cancelRender(id: UUID) {
+        pausedRenders.removeAll { $0.id == id }
+        guard isRendering, renderInfo?.messageID == id else { return }
+        renderTask?.cancel()
+        images.activity.abandon()
+        renderGeneration += 1
+        finishRender(id: id)
+    }
+
     private func finishRender(id: UUID) {
+        JobCenter.shared.finishSoon(id)
         picturePhase = nil
         renderProgress[id] = nil
         renderInfo = nil
@@ -1219,7 +1237,8 @@ final class ChatController {
         // reference's composition, so a face photo made every picture a headshot whatever he asked
         // for. Her look reaches the photo as words (the look tags read from her photos) instead.
         guard case .ok(let prompt, let negative) = ImagePrompt.build(
-            appearance: relationship.profile.appearance,
+            // Her character model: its trigger word and the short trained look lead (t139).
+            appearance: CharacterModel.appearance(for: spec.kind, saved: relationship.profile.appearance),
             scene: setScene,
             request: request,
             hasReference: reference != nil,
@@ -1311,10 +1330,19 @@ final class ChatController {
     /// Waits while she's answering him (or about to), so Studio work never holds up the chat.
     private func waitForChatTurn(picture: Bool) async throws {
         let started = Date()
-        defer { studioWaitingForChat = false }
-        while isBusy || replyQueued {
+        let job = JobCenter.current
+        let jobs = JobCenter.shared
+        defer {
+            studioWaitingForChat = false
+            jobs.setWaiting(job, false)
+        }
+        // His order on the Jobs screen decides which job goes next; a paused job waits here.
+        jobs.setWaiting(job, true)
+        while isBusy || replyQueued || !jobs.mayGo(job) {
             try Task.checkCancellation()
-            studioWaitingForChat = true
+            studioWaitingForChat = isBusy || replyQueued
+            // A paused job or one behind others in his order waits without a time limit.
+            if !jobs.mayGo(job) { try await Task.sleep(for: .seconds(1)); continue }
             if Date().timeIntervalSince(started) > 900 {
                 throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message)
             }
@@ -1328,6 +1356,11 @@ final class ChatController {
         guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
         isRendering = true
         studioProgress = 0
+        // Captions and GIFs show this picture's progress on the Jobs screen (comics show their own).
+        let job = JobCenter.current.flatMap { id -> UUID? in
+            let kind = JobCenter.shared.board.entry(id)?.kind
+            return kind == .caption || kind == .gif ? id : nil
+        }
         let token = UUID()
         studioToken = token
         let release = { [weak self] in
@@ -1345,7 +1378,10 @@ final class ChatController {
             return try await self.makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, shape: shape,
                                               context: context, modelStore: modelStore) { fraction in
                 Task { @MainActor [weak self] in
-                    if self?.studioToken == token { self?.studioProgress = fraction }
+                    if self?.studioToken == token {
+                        self?.studioProgress = fraction
+                        if let job { JobCenter.shared.progress(job, fraction, detail: self?.pictureStatus) }
+                    }
                 }
             }
         }
@@ -2551,6 +2587,11 @@ extension ChatController {
         message.imageNote = nil
         renderSeed = nil
         startBackground(id, isGIF: true, seed: nil)
+        JobCenter.shared.track(id, kind: .chatGIF, title: "Her GIF in the chat", cancel: { [weak self] in self?.cancelRender(id: id) },
+                               outcome: { [weak message] in
+                                   guard let message else { return (.cancelled, nil) }
+                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                               })
         renderTask = Task { [weak self] in
             guard let self else { return }
             var produced = false

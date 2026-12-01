@@ -1,0 +1,130 @@
+import Foundation
+import Observation
+import HopeCore
+
+/// Runs the job board (t138u): every queued or running job with its order, pause, cancel and a
+/// history. Jobs ask for their turn before each step that needs the models (`waitTurn`); his order
+/// decides who goes next, a paused job waits, and his chat replies always come first (that check
+/// lives in ChatController.waitForChatTurn, which calls this). Saved across relaunches.
+@Observable
+@MainActor
+final class JobCenter {
+    static let shared = JobCenter()
+
+    /// The job the current task works for, so the shared picture/text calls know whose turn it is.
+    @TaskLocal static var current: UUID?
+
+    private(set) var board: JobBoard {
+        didSet { if board != oldValue { UserDefaults.standard.set(board.encoded(), forKey: Self.key) } }
+    }
+    private static let key = "jobBoard"
+    private var cancelers: [UUID: () -> Void] = [:]
+    private var outcomes: [UUID: () -> (JobBoard.Status, String?)] = [:]
+    /// Retry for a finished job, set by the chat screen (it has what the jobs need).
+    var retry: ((JobBoard.Entry) -> Bool)?
+    private let launchedAt = Date()
+
+    private init() {
+        var saved = JobBoard.decode(UserDefaults.standard.data(forKey: Self.key))
+        saved.relaunched()
+        board = saved
+        // Jobs from before the relaunch that nothing picked up again go to the history with Retry.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(45))
+            self?.sweepUnclaimed()
+        }
+    }
+
+    var hasWork: Bool { !board.queue.isEmpty }
+    var running: JobBoard.Entry? { board.queue.first { $0.status == .running } }
+
+    /// A job starts (or comes back after a relaunch, keeping its place and pause).
+    func track(_ id: UUID, kind: JobBoard.Kind, title: String, cancel: @escaping () -> Void,
+               outcome: (() -> (JobBoard.Status, String?))? = nil,
+               pause: (() -> Void)? = nil, resume: (() -> Void)? = nil) {
+        board.add(JobBoard.Entry(id: id, kind: kind, title: title.isEmpty ? kind.label : title))
+        cancelers[id] = cancel
+        outcomes[id] = outcome
+        if let pause { pausers[id] = pause }
+        if let resume { resumers[id] = resume }
+    }
+    /// Jobs that pause themselves (downloads stop and keep what came down).
+    private var pausers: [UUID: () -> Void] = [:]
+    private var resumers: [UUID: () -> Void] = [:]
+
+    func progress(_ id: UUID, _ fraction: Double?, detail: String? = nil) {
+        guard board.entry(id) != nil else { return }
+        board.update(id, detail: detail, progress: fraction)
+        if board.entry(id)?.status == .queued, board.entry(id)?.waiting == false { board.start(id) }
+    }
+
+    func finish(_ id: UUID, _ status: JobBoard.Status, reason: String? = nil) {
+        cancelers[id] = nil
+        outcomes[id] = nil
+        pausers[id] = nil
+        resumers[id] = nil
+        board.finish(id, status, reason: reason)
+    }
+
+    /// Ends a job from what it left behind (a chat photo: its picture, or its note), a moment later.
+    func finishSoon(_ id: UUID) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, self.board.entry(id) != nil else { return }
+            let (status, reason) = self.outcomes[id]?() ?? (.done, nil)
+            if status.isFinished { self.finish(id, status, reason: reason) } else { self.setAside(id, detail: reason ?? "Waiting") }
+        }
+    }
+
+    /// Paused when he left the app: still queued, picked up when he's back.
+    func setAside(_ id: UUID, detail: String) {
+        board.update(id, detail: detail)
+        board.yield(id)
+    }
+
+    // MARK: Turns
+
+    func mayGo(_ id: UUID?) -> Bool { board.mayGo(id) }
+
+    func setWaiting(_ id: UUID?, _ waiting: Bool) {
+        guard let id, board.entry(id) != nil else { return }
+        if waiting { board.yield(id) }
+        board.setWaiting(id, waiting)
+        if !waiting { board.start(id) }
+    }
+
+    // MARK: His controls
+
+    func cancel(_ id: UUID) {
+        let cancel = cancelers[id]
+        finish(id, .cancelled, reason: "You cancelled it.")
+        cancel?()
+    }
+
+    /// Takes effect before its next step (a step already drawing finishes first).
+    func pause(_ id: UUID) {
+        board.pause(id)
+        pausers[id]?()
+    }
+    func resume(_ id: UUID) {
+        board.resume(id)
+        resumers[id]?()
+    }
+    func reorder(_ ids: [UUID]) { board.reorder(ids) }
+    func clearHistory() { board.clearHistory() }
+
+    func canRetry(_ entry: JobBoard.Entry) -> Bool {
+        switch entry.kind {
+        case .chatPhoto, .comic, .nightly, .download: entry.status != .done
+        case .chatGIF, .caption, .gif: false
+        }
+    }
+
+    func retryJob(_ entry: JobBoard.Entry) -> Bool { retry?(entry) ?? false }
+
+    private func sweepUnclaimed() {
+        for entry in board.queue where cancelers[entry.id] == nil && entry.startedAt ?? entry.createdAt < launchedAt {
+            board.finish(entry.id, .failed, reason: "Hope was closed before it finished.")
+        }
+    }
+}

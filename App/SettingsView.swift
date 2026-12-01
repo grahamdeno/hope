@@ -32,6 +32,7 @@ struct SettingsView: View {
                     NavigationLink("Rooms") { RoomsView() }
                     NavigationLink("She writes first") { InitiativeSettingsView() }
                     NavigationLink("Nightly comic") { NightlyComicSettingsView() }
+                    NavigationLink("Jobs") { JobsView() }
                     NavigationLink("Backup") { BackupView() }
                 }
                 Section {
@@ -301,8 +302,11 @@ struct ModelSettingsView: View {
                         if modelStore.imageKind == .privateModel || ModelStore.imageFilesPresent(ImageModelCatalog.privateModel) {
                             Text(modelStore.privateModelName ?? "Private model").tag(ImageModelSpec.Kind.privateModel)
                         }
+                        Text("Her character model (illustrated, \(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))")
+                            .tag(ImageModelSpec.Kind.character)
                     }
                     .disabled(isImageBusy)
+                    CharacterModelRow()
                 }
                 if let progress = modelStore.defaultImageProgress {
                     LabeledContent("Getting the photo model in the background", value: progress.formatted(.percent.precision(.fractionLength(0))))
@@ -512,5 +516,36 @@ struct NightlyComicSettingsView: View {
         c.hour = h
         let date = Calendar.current.date(from: c) ?? Date()
         return date.formatted(date: .omitted, time: .shortened)
+    }
+}
+
+/// Her character model (t139): downloaded on demand from the private release, with byte progress,
+/// Stop, and carry-on after a stop or when he leaves the app.
+struct CharacterModelRow: View {
+    @Environment(ModelStore.self) private var modelStore
+
+    var body: some View {
+        switch modelStore.characterInstall {
+        case .working(let what, let fraction):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Her character model: \(what)").font(.footnote)
+                ProgressView(value: fraction)
+                Text(fraction.formatted(.percent.precision(.fractionLength(0)))).font(.caption2).foregroundStyle(.secondary)
+            }
+            Button("Stop the download", role: .destructive) { modelStore.cancelCharacterInstall() }
+        case .failed(let why):
+            Text("Her character model: \(why)").font(.footnote).foregroundStyle(.red)
+            Button("Download her character model") { modelStore.installCharacterModel() }
+        case .installed:
+            Text("Her character model is installed. Photos now use it.").font(.footnote)
+        case nil:
+            if modelStore.imageKind == .character {
+                Text("Photos use her character model.").font(.footnote).foregroundStyle(.secondary)
+            } else if !ModelStore.imageFilesPresent(ImageModelCatalog.character) {
+                Button("Download her character model (\(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))") {
+                    modelStore.installCharacterModel()
+                }
+            }
+        }
     }
 }

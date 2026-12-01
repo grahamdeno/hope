@@ -185,8 +185,19 @@ struct GIFMakerView: View {
             status = "She can't make that. Everyone has to be an adult."
             return
         }
-        task = Task {
-            defer { working = nil }
+        let jobID = UUID()
+        let cancelled = StopFlag()
+        let finished = StopFlag()
+        JobCenter.shared.track(jobID, kind: .gif, title: mode == .library ? "GIF from your photos" : "GIF variations",
+                               cancel: { cancelled.value = true; task?.cancel() })
+        task = Task { await JobCenter.$current.withValue(jobID) {
+            defer {
+                working = nil
+                if !cancelled.value {
+                    JobCenter.shared.finish(jobID, finished.value ? .done : (Task.isCancelled ? .cancelled : .failed),
+                                            reason: finished.value ? nil : (status ?? "Stopped."))
+                }
+            }
             var frames: [CGImage] = []
             var request = ""
             switch mode {
@@ -247,8 +258,9 @@ struct GIFMakerView: View {
             made.fileName = result.captioned.flatMap { try? GIFTools.write($0) }
             context.insert(made)
             try? context.save()
+            finished.value = true
             onMade(made)
-        }
+        } }
     }
 }
 
