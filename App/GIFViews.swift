@@ -135,6 +135,9 @@ struct GIFMakerView: View {
         .navigationTitle("Make a GIF")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { task?.cancel() }
+        #if DEBUG
+        .onAppear { if UITestHarness.screen != nil { UITestHarness.note("GIF maker on screen (\(photos.count) pictures to pick from)") } }
+        #endif
     }
 
     private func toggle(_ id: UUID) {

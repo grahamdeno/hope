@@ -138,6 +138,7 @@ struct CaptionedPhotosView: View {
             // UI test: opens the GIF maker the way the + menu does.
             guard UITestHarness.screen == .studioGIF else { return }
             try? await Task.sleep(for: .seconds(2))
+            UITestHarness.note("tapping Make a GIF (\(photos.count) photos in the library)")
             makingGIF = true
         }
         #endif

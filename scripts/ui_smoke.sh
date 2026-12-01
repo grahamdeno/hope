@@ -15,7 +15,19 @@ run() {
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
   local out; out=$(xcrun simctl launch "$UDID" "$BUNDLE" -HopeUITest "$screen" -HopeUITestPhotos "$photos" -HopeUITestSide "$side")
   local pid="${out##*: }"
-  sleep 25
+  local mem=""
+  for t in 5 10 15 20; do
+    sleep 5
+    kill -0 "$pid" 2>/dev/null && mem="$mem ${t}s:$(( $(ps -o rss= -p "$pid" | tr -d ' ') / 1024 ))MB"
+  done
+  # What the main thread is doing 20 s in (a stuck main thread shows the same frames throughout).
+  if kill -0 "$pid" 2>/dev/null && sample "$pid" 2 -file "$RUNNER_TEMP/sample-$screen-$photos.txt" >/dev/null 2>&1; then
+    echo "--- main thread, 20 s in ($screen, $photos pictures), heaviest frames:"
+    awk '/^Call graph:/{f=1} f && /Thread_[0-9]+/ {n++} f && n==1' "$RUNNER_TEMP/sample-$screen-$photos.txt" \
+      | grep -E "Thread_|SwiftUI|Hope|AttributeGraph|ImageIO|UIKit|CoreData|SwiftData|mach_msg" | cut -c1-220 | head -60
+  fi
+  sleep 5
+  echo "memory over time:$mem"
   if kill -0 "$pid" 2>/dev/null; then
     local rss; rss=$(ps -o rss= -p "$pid" | tr -d ' ')
     echo "PASS $screen ($photos pictures, ${side} px): still running after 25 s, memory $((rss / 1024)) MB"

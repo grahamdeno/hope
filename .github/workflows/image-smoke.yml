@@ -63,7 +63,7 @@ jobs:
           SMOKE_EXPECT_MISMATCH: ${{ matrix.broken && '1' || '' }}
         run: |
           set -euo pipefail
-          Tools/ImageSmoke/.build/release/ImageSmoke files wai17 | awk -F'\t' '$3 ~ /^TextEncoder[.]mlmodelc[/]/' | while IFS=$'\t' read -r repo remote local; do
+          Tools/ImageSmoke/.build/release/ImageSmoke files wai17 | awk -F'\t' 'index($3, "TextEncoder.mlmodelc/") == 1' | while IFS=$'\t' read -r repo remote local; do
             mkdir -p "$RUNNER_TEMP/wai-te/$(dirname "$local")"
             curl -fsSL --retry 4 -o "$RUNNER_TEMP/wai-te/$local" "https://huggingface.co/$repo/resolve/main/$remote"
           done

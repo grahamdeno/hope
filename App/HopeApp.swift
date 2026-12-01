@@ -51,6 +51,18 @@ enum UITestHarness {
         argument("-HopeUITest").flatMap(Screen.init(rawValue:))
     }
 
+    /// The test's report (tmp/hope-uitest.txt), one timestamped line per note, read by ui_smoke.sh.
+    static let launched = Date()
+    static func note(_ line: String) {
+        let url = FileManager.default.temporaryDirectory.appending(path: "hope-uitest.txt")
+        let text = String(format: "%5.1f s  ", Date().timeIntervalSince(launched)) + line + "\n"
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile(); handle.write(Data(text.utf8)); try? handle.close()
+        } else {
+            try? Data(text.utf8).write(to: url)
+        }
+    }
+
     private static func argument(_ name: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
@@ -63,6 +75,8 @@ enum UITestHarness {
         let container = try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         let count = Int(argument("-HopeUITestPhotos") ?? "") ?? 24
         let side = Int(argument("-HopeUITestSide") ?? "") ?? 1024
+        try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appending(path: "hope-uitest.txt"))
+        note("launched \(screen.rawValue)")
         let context = ModelContext(container)
         for index in 0..<count {
             let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: {
@@ -110,6 +124,7 @@ enum UITestHarness {
             }
         }
         try? context.save()
+        note("library ready: \(count) pictures of \(side) px and 3 GIFs")
         return container
     }
 
@@ -126,12 +141,14 @@ enum UITestHarness {
                 }
             }
             .environment(chat)
-            .onAppear { print("HOPE_UITEST_OPENED \(screen.rawValue)") }
+            .onAppear { UITestHarness.note("opened \(screen.rawValue)") }
             .task {
-                try? await Task.sleep(for: .seconds(15))
-                let report = "HOPE_UITEST_THUMBS \(screen.rawValue): \(StudioThumbCache.debugRequested) cells loaded a picture; "
-                    + "full-size decode would be \(StudioThumbCache.debugFullBytes >> 20) MB, thumbnails take \(StudioThumbCache.debugThumbBytes >> 20) MB"
-                try? report.write(to: FileManager.default.temporaryDirectory.appending(path: "hope-uitest.txt"), atomically: true, encoding: .utf8)
+                // A heartbeat from the main thread: if these stop, the main thread is stuck.
+                for _ in 0..<8 {
+                    try? await Task.sleep(for: .seconds(3))
+                    UITestHarness.note("main thread alive; \(StudioThumbCache.debugRequested) cells loaded a picture; "
+                        + "full-size decode would be \(StudioThumbCache.debugFullBytes >> 20) MB, thumbnails take \(StudioThumbCache.debugThumbBytes >> 20) MB")
+                }
             }
         }
     }
