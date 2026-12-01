@@ -33,6 +33,9 @@ struct ComicsListView: View {
                                 } else {
                                     Text("\(comic.pages.count) page\(comic.pages.count == 1 ? "" : "s")" + (readable ? " · Tap to read" : " · Not drawn yet"))
                                         .font(.footnote).foregroundStyle(.secondary)
+                                    if let problem = ComicJobs.shared.problems[comic.id] {
+                                        Text(problem).font(.footnote).foregroundStyle(.orange).lineLimit(2)
+                                    }
                                     let unwritten = Comics.unwrittenPages(comic.pages)
                                     if !unwritten.isEmpty {
                                         Text("Page\(unwritten.count == 1 ? "" : "s") \(unwritten.map { String($0 + 1) }.joined(separator: ", ")) not written yet")
@@ -242,6 +245,8 @@ struct ComicEditor: View {
     @State private var stopRequested = false
 
     private var job: ComicJobs.Progress? { ComicJobs.shared.progress[comic.id] }
+    /// Re-checked every few seconds so a stalled job frees the buttons without anything else changing.
+    @State private var clock = Date()
     private var jobRunning: Bool { ComicJobs.shared.isRunning(comic) }
     private var busy: Bool { working != nil || chat.isBusy || jobRunning }
 
@@ -255,6 +260,21 @@ struct ComicEditor: View {
             Section {
                 Button("Write the script with her") { writeScript() }
                     .disabled(busy || premise.trimmingCharacters(in: .whitespaces).isEmpty)
+                if let problem = ComicJobs.shared.problems[comic.id] {
+                    Text(problem).font(.footnote).foregroundStyle(.orange)
+                    if let need = ComicJobs.shared.needs[comic.id] {
+                        Button(need == .chatModel ? "Download her chat model" : "Download the picture model") {
+                            if need == .chatModel { modelStore.retry() } else { modelStore.retryImage() }
+                        }
+                    }
+                }
+                if clock > .distantPast, ComicJobs.shared.isStalled(comic) {
+                    Text("This comic stopped making progress. Tap Write the missing pages or Draw to start it again.")
+                        .font(.footnote).foregroundStyle(.orange)
+                } else if chat.isBusy, !jobRunning, working == nil {
+                    Text("She's busy in the chat right now; the comic buttons come back when she's done.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if !Comics.unwrittenPages(pages).isEmpty {
                     Button("Write the missing pages") {
                         save()
@@ -266,7 +286,7 @@ struct ComicEditor: View {
                     .foregroundStyle(.orange)
                 }
                 Button("Draw the cover and all missing panels") { drawAll() }
-                    .disabled(busy || modelStore.imageState != .ready)
+                    .disabled(busy)
                 Button(comic.coverFileName == nil ? "Draw the cover" : "Redraw the cover") {
                     ComicJobs.shared.redrawCover(comic, chat: chat, context: context, modelStore: modelStore)
                 }
@@ -341,6 +361,12 @@ struct ComicEditor: View {
         .onChange(of: others) { save() }
         .onChange(of: pages) { save() }
         .onChange(of: ComicJobs.shared.revision[comic.id]) { reloadFromComic() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                clock = Date()
+            }
+        }
         .fullScreenCover(isPresented: $reading) {
             ComicReader(pages: pages, title: title, cover: comic.coverFileName) { reading = false }
         }

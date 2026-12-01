@@ -21,8 +21,19 @@ final class ComicJobs {
 
     private(set) var progress: [UUID: Progress] = [:] {
         // The system's progress UI follows the comic when he leaves the app.
-        didSet { for (id, step) in progress { BackgroundRender.shared.progress(job: id, fraction: step.fraction) } }
+        didSet {
+            for (id, step) in progress where oldValue[id] != step {
+                BackgroundRender.shared.progress(job: id, fraction: step.fraction)
+                gate.touch(id)
+            }
+        }
     }
+    /// Which job is running for each comic, and whether it has stalled (see ComicJobGate).
+    private var gate = ComicJobGate()
+    /// Why the last request for a comic didn't (fully) work, shown on the comic until the next one.
+    private(set) var problems: [UUID: String] = [:]
+    /// Set when the problem is a model that isn't on the phone (the comic screen offers the download).
+    private(set) var needs: [UUID: ComicNext.Need] = [:]
     /// Comics stopped because the background time ran out; they pick up when he's back.
     private var backgroundStopped: Set<UUID> = []
     /// The panel being drawn right now, if any.
@@ -31,37 +42,76 @@ final class ComicJobs {
     private(set) var revision: [UUID: Int] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
-    func isRunning(_ comic: Comic) -> Bool { tasks[comic.id] != nil }
+    /// Running and still making progress. A stalled job doesn't count: a new request replaces it.
+    func isRunning(_ comic: Comic) -> Bool { tasks[comic.id] != nil && !gate.isStalled(comic.id) }
+    func isStalled(_ comic: Comic) -> Bool { tasks[comic.id] != nil && gate.isStalled(comic.id) }
 
     func stop(_ comic: Comic) {
         tasks[comic.id]?.cancel()
     }
 
+    /// Time the app spends suspended isn't counted as a stall.
+    private var leftAt: Date?
+    func appLeft() { leftAt = Date() }
+    func appBack() {
+        if let leftAt { gate.skip(Date().timeIntervalSince(leftAt)) }
+        leftAt = nil
+    }
+
+    private func report(_ comic: Comic, _ text: String?, need: ComicNext.Need? = nil) {
+        problems[comic.id] = text
+        needs[comic.id] = need
+    }
+
     private func bump(_ comic: Comic) { revision[comic.id, default: 0] += 1 }
 
-    private func run(_ comic: Comic, _ work: @escaping @MainActor () async -> Void) {
-        guard tasks[comic.id] == nil else { return }
+    /// Starts a job for the comic. One that is still making progress is left alone (and he's told);
+    /// one that stalled or was stopped by the background time is cancelled and replaced, so a new
+    /// request never does nothing.
+    @discardableResult
+    private func run(_ comic: Comic, _ work: @escaping @MainActor () async -> Void) -> Bool {
         let id = comic.id
+        switch gate.decide(id) {
+        case .busy:
+            report(comic, "She's still working on this comic: \(progress[id]?.phase ?? "one moment").")
+            return false
+        case .replace:
+            tasks[id]?.cancel()
+            tasks[id] = nil
+            backgroundStopped.remove(id)
+            BackgroundRender.shared.end(job: id, produced: false, keepQueued: false)
+        case .start:
+            if tasks[id] != nil { tasks[id]?.cancel(); tasks[id] = nil }
+        }
+        report(comic, nil)
+        let token = gate.start(id)
+        progress[id] = Progress(phase: "Starting…", fraction: 0.01)
         // Keeps going when he leaves the app (iOS 26 continued processing, or the short time), with
         // the same progress and a "Your comic is ready" notice; stopped cleanly if the time runs out.
         BackgroundRender.shared.begin(job: id, work: .comic, seed: nil) { [weak self] in
             self?.backgroundStopped.insert(id)
+            self?.gate.markStopped(id)
             self?.tasks[id]?.cancel()
         }
         tasks[id] = Task { @MainActor [weak self] in
             await work()
-            let stopped = self?.backgroundStopped.remove(id) != nil
+            // A job replaced after it stalled ends quietly: the new one owns the comic now.
+            guard let self, self.gate.finish(id, token: token) else { return }
+            let stopped = self.backgroundStopped.remove(id) != nil
             BackgroundRender.shared.end(job: id, produced: !stopped && !Task.isCancelled, keepQueued: stopped)
-            if stopped { self?.progress[id] = Progress(phase: "Paused when you left. It picks up when you're back.", fraction: 0) }
-            self?.tasks[id] = nil
-            if !stopped { self?.progress[id] = nil }
+            self.tasks[id] = nil
+            self.progress[id] = stopped ? Progress(phase: "Paused when you left. It picks up when you're back.", fraction: 0) : nil
         }
+        return true
     }
 
     /// He's back: comics stopped in the background (or left from the app being closed) draw the
     /// cover and panels they're missing. Pages already drawn are kept.
-    func resumeQueued(_ jobs: [PendingRenders.Job], chat: ChatController, context: ModelContext, modelStore: ModelStore) {
-        for job in jobs where job.kind == .comic && tasks[job.messageID] == nil {
+    func resumeQueued(_ jobs: [PendingRenders.Job], chat: ChatController, context: ModelContext, modelStore: ModelStore,
+                      settings: AppSettings) {
+        // A "Paused" line left from a job that isn't running any more.
+        for id in progress.keys where tasks[id] == nil && !jobs.contains(where: { $0.messageID == id }) { progress[id] = nil }
+        for job in jobs where job.kind == .comic && !isRunning(comicID: job.messageID) {
             let id = job.messageID
             var fetch = FetchDescriptor<Comic>(predicate: #Predicate { $0.id == id })
             fetch.fetchLimit = 1
@@ -70,9 +120,20 @@ final class ComicJobs {
                 continue
             }
             progress[id] = nil
-            drawAll(comic, chat: chat, context: context, modelStore: modelStore)
+            // Writing stopped part-way: write the missing pages (then draw); otherwise just draw.
+            switch ComicNext.action(pages: comic.pages, coverDrawn: comic.coverFileName != nil) {
+            case .write:
+                writeMissing(comic, herName: Relationship.current(in: context).profile.herName, chat: chat,
+                             context: context, modelStore: modelStore, settings: settings)
+            case .draw:
+                drawAll(comic, chat: chat, context: context, modelStore: modelStore)
+            case .nothing:
+                BackgroundRender.updateQueue { $0.remove(id) }
+            }
         }
     }
+
+    private func isRunning(comicID: UUID) -> Bool { tasks[comicID] != nil && !gate.isStalled(comicID) }
 
     /// One prompt to a whole comic: outline (title, cast, pages), script, cover, panels.
     func makeFromPrompt(_ comic: Comic, prompt: String, pageCount: Int, herName: String,
@@ -112,12 +173,38 @@ final class ComicJobs {
     /// back in another form), then draws what's missing.
     func writeMissing(_ comic: Comic, herName: String, chat: ChatController, context: ModelContext,
                       modelStore: ModelStore, settings: AppSettings) {
+        let action = ComicNext.action(pages: comic.pages, coverDrawn: comic.coverFileName != nil)
+        if action == .nothing {
+            report(comic, Comics.unwrittenPages(comic.pages).isEmpty ? "Every page is already written and drawn." : nil)
+            return
+        }
+        // Writing needs only her chat model (not the draft or the shape packs).
+        if let need = ComicNext.missing(for: .write, chatReady: modelStore.installed != nil && modelStore.state == .ready, pictureReady: true),
+           action == .write {
+            report(comic, ComicNext.message(need), need: need)
+            return
+        }
+        if action == .draw {
+            drawAll(comic, chat: chat, context: context, modelStore: modelStore)
+            return
+        }
         run(comic) { [weak self] in
             guard let self else { return }
             let prompt = comic.storyPrompt.flatMap { $0.isEmpty ? nil : $0 } ?? comic.premise
             await self.writePages(comic, Comics.unwrittenPages(comic.pages), prompt: prompt, summaries: [],
                                   herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
-            if Task.isCancelled || modelStore.imageState != .ready { return }
+            if Task.isCancelled { return }
+            let left = Comics.unwrittenPages(comic.pages)
+            if !left.isEmpty {
+                let reason = comic.pages.flatMap(\.panels).compactMap(\.note).first { $0.hasPrefix("She couldn't write") }
+                self.report(comic, "Page\(left.count == 1 ? "" : "s") \(left.map { String($0 + 1) }.joined(separator: ", ")) still couldn't be written."
+                            + (reason.map { " " + $0 } ?? ""))
+                return
+            }
+            guard modelStore.imageState == .ready else {
+                self.report(comic, ComicNext.message(.pictureModel), need: .pictureModel)
+                return
+            }
             await self.drawEverything(comic, summary: comic.premise, chat: chat, context: context, modelStore: modelStore)
         }
     }
@@ -139,9 +226,20 @@ final class ComicJobs {
             let base = Comics.scriptInstruction(premise: pagePremise, herName: herName, others: comic.others,
                                                 page: index + 1, pageCount: comic.pages.count,
                                                 panelCount: panelCount, story: story)
+            var attempt = 0
             let result = await Comics.writePage(panelCount: panelCount, isCancelled: { Task.isCancelled }) { missing in
+                attempt += 1
+                if attempt > 1 {
+                    self.progress[id] = Progress(phase: "Writing page \(index + 1) again (try \(attempt) of 3)…",
+                                                 fraction: 0.02 + 0.13 * Double(n) / Double(max(1, indices.count)))
+                }
+                var waited = 0
                 while chat.isBusy {
                     if Task.isCancelled { throw CancellationError() }
+                    waited += 2
+                    if waited > 90 { throw ChatController.StudioBusy() }
+                    self.progress[id] = Progress(phase: "Page \(index + 1): waiting for her to finish in the chat…",
+                                                 fraction: 0.02 + 0.13 * Double(n) / Double(max(1, indices.count)))
                     try await Task.sleep(for: .seconds(2))
                 }
                 let instruction = missing.map { Comics.missingPanelsInstruction(base, missing: $0) } ?? base
@@ -174,6 +272,10 @@ final class ComicJobs {
 
     /// Draws the cover (if missing) and every panel that has a scene and no picture.
     func drawAll(_ comic: Comic, chat: ChatController, context: ModelContext, modelStore: ModelStore) {
+        guard modelStore.imageState == .ready else {
+            report(comic, ComicNext.message(.pictureModel), need: .pictureModel)
+            return
+        }
         run(comic) { [weak self] in
             await self?.drawEverything(comic, summary: comic.premise, chat: chat, context: context, modelStore: modelStore)
         }
@@ -259,7 +361,10 @@ final class ComicJobs {
             comic.coverFileName = name
             try? context.save()
             bump(comic)
-        } catch {}
+        } catch is CancellationError {
+        } catch {
+            report(comic, "The cover couldn't be drawn: \(error.localizedDescription)")
+        }
     }
 
     static func panelShape(_ page: Comics.Page, index: Int) -> ImageShape {

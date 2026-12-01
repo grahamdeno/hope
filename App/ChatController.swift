@@ -251,7 +251,7 @@ final class ChatController {
         // A captioned photo is made again from its screen (still open); one from a closed app is let go.
         for job in jobs where job.kind == .caption { saved.remove(job.messageID) }
         BackgroundRender.queue = saved
-        ComicJobs.shared.resumeQueued(jobs, chat: self, context: context, modelStore: modelStore)
+        ComicJobs.shared.resumeQueued(jobs, chat: self, context: context, modelStore: modelStore, settings: settings)
         drainSoon()
     }
 
