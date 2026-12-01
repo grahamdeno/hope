@@ -383,7 +383,13 @@ struct ModelSettingsView: View {
     }
 
     private var imageKind: Binding<ImageModelSpec.Kind> {
-        Binding(get: { modelStore.imageKind }, set: { kind in
+        // While her character model downloads, the picker shows it chosen (it only becomes the photo
+        // model once it is installed), and tapping it again doesn't restart the download.
+        Binding(get: {
+            if case .working = modelStore.characterInstall { return .character }
+            return modelStore.imageKind
+        }, set: { kind in
+            if kind == .character, case .working = modelStore.characterInstall { return }
             Task {
                 await ImageEngine.shared.unload()
                 modelStore.useImageModel(kind)

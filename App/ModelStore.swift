@@ -394,6 +394,17 @@ final class ModelStore {
         startImageDownload()
     }
 
+    /// A photo-model download that was cancelled to start a private install never reports back, so its
+    /// "Downloading" state would stay on and grey out the photo model picker in Settings for good.
+    private func releaseStuckImageState() {
+        switch imageState {
+        case .downloading, .checking:
+            imageState = Self.imageFilesPresent(imageSpec) ? .ready : .missing
+        default:
+            break
+        }
+    }
+
     func retryImage() {
         if imageKind == .character || characterInstall != nil {
             installCharacterModel()
@@ -667,6 +678,7 @@ final class ModelStore {
             imageTask?.cancel()
             imageTask = nil
             defaultImageProgress = nil
+            releaseStuckImageState()
         }
         UserDefaults.standard.set(true, forKey: "imageKindChosen")
         let installer = PrivateModelInstaller(repo: privateRepo, token: token)
@@ -775,6 +787,7 @@ final class ModelStore {
             imageTask?.cancel()
             imageTask = nil
             defaultImageProgress = nil
+            releaseStuckImageState()
         }
         UserDefaults.standard.set(true, forKey: "imageKindChosen")
         let installer = PrivateModelInstaller(repo: PrivateModelInstall.defaultRepo, token: token)
