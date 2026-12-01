@@ -5,25 +5,41 @@ import HopeCore
 /// bottom, in one of three styles. Stable Diffusion is never asked to draw text.
 enum CaptionRenderer {
     static func bake(_ image: UIImage, text: String, position: CaptionOverlay.Position,
-                     style: CaptionOverlay.Style = .outline) -> UIImage {
+                     style: CaptionOverlay.Style = .outline, placement: CaptionLayout.Placement = .onPhoto,
+                     band: CaptionLayout.Band = .auto, fixedColor: UIColor? = nil) -> UIImage {
         let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         let caption = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let margin = size.width * CaptionLayout.margin
+        let maxWidth = CaptionLayout.textWidth(imageWidth: size.width)
+        let maxHeight = size.height * CaptionOverlay.maxHeightShare
+        let floor = size.width * 0.035
+        var fontSize = CaptionOverlay.startingFontSize(width: size.width, text: caption)
+        var box = measure(caption, fontSize: fontSize, width: maxWidth)
+        while box.height > maxHeight, fontSize > floor {
+            fontSize *= 0.9
+            box = measure(caption, fontSize: fontSize, width: maxWidth)
+        }
+        guard !caption.isEmpty else {
+            return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        }
+        if placement.isOffPhoto {
+            // His choice (t134u): a solid band above or below, sized to the words; the photo is drawn whole.
+            let frame = CaptionLayout.photo(imageSize: size, textHeight: box.height, placement: placement)
+            let color = fixedColor ?? bandColor(band, image: image)
+            let textColor: UIColor = luminance(color) > 0.55 ? .black : .white
+            return UIGraphicsImageRenderer(size: frame.canvas, format: format).image { _ in
+                color.setFill()
+                UIRectFill(CGRect(origin: .zero, size: frame.canvas))
+                image.draw(in: frame.image)
+                string(caption, fontSize: fontSize, outline: false, weight: .heavy, color: textColor)
+                    .draw(with: frame.caption, options: .usesLineFragmentOrigin, context: nil)
+            }
+        }
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
-            guard !caption.isEmpty else { return }
-            let margin = size.width * 0.05
-            let maxWidth = size.width - margin * 2
-            let maxHeight = size.height * CaptionOverlay.maxHeightShare
-            let floor = size.width * 0.035
-            var fontSize = CaptionOverlay.startingFontSize(width: size.width, text: caption)
-            var box = measure(caption, fontSize: fontSize, width: maxWidth)
-            while box.height > maxHeight, fontSize > floor {
-                fontSize *= 0.9
-                box = measure(caption, fontSize: fontSize, width: maxWidth)
-            }
             let y: CGFloat = switch position {
             case .top: margin
             case .middle: (size.height - box.height) / 2
@@ -49,12 +65,42 @@ enum CaptionRenderer {
         }
     }
 
+    /// Black, white, or a deep version of the photo's average color (so the band suits the picture).
+    static func bandColor(_ band: CaptionLayout.Band, image: UIImage) -> UIColor {
+        switch band {
+        case .black: return .black
+        case .white: return .white
+        case .auto:
+            guard let cg = image.cgImage else { return .black }
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let drawn: Bool = pixel.withUnsafeMutableBytes { raw in
+                guard let ctx = CGContext(data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                ctx.interpolationQuality = .medium
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return true
+            }
+            guard drawn else { return .black }
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            UIColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
+                .getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            return UIColor(hue: h, saturation: min(s, 0.6), brightness: min(b, 0.28), alpha: 1)
+        }
+    }
+
+    private static func luminance(_ color: UIColor) -> CGFloat {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
     private static func font(_ size: CGFloat, weight: UIFont.Weight = .black) -> UIFont {
         UIFont.systemFont(ofSize: size, weight: weight, width: weight == .black ? .condensed : .standard)
     }
 
     private static func string(_ text: String, fontSize: CGFloat, outline: Bool, weight: UIFont.Weight = .black,
-                               shadow softShadow: Bool = false) -> NSAttributedString {
+                               shadow softShadow: Bool = false, color: UIColor = .white) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byWordWrapping
@@ -73,7 +119,7 @@ enum CaptionRenderer {
             shadow.shadowOffset = .zero
             attributes[.shadow] = shadow
         } else {
-            attributes[.foregroundColor] = UIColor.white
+            attributes[.foregroundColor] = color
             if softShadow {
                 let shadow = NSShadow()
                 shadow.shadowColor = UIColor.black.withAlphaComponent(0.8)

@@ -56,6 +56,10 @@ final class CaptionedPhoto {
     var fileName: String?
     /// "outline", "bar" or "soft" (CaptionOverlay.Style).
     var styleRaw: String = CaptionOverlay.Style.outline.rawValue
+    /// On the photo, or in a band above or below it (CaptionLayout.Placement). Older photos: on it.
+    var placementRaw: String = CaptionLayout.Placement.onPhoto.rawValue
+    /// The band's color when the caption is off the photo (CaptionLayout.Band).
+    var bandRaw: String = CaptionLayout.Band.auto.rawValue
     /// True for one of his own photos (from Photos or Files) rather than one made here.
     var imported: Bool = false
     /// What the vision model saw in an imported photo. Hidden; only used to write her caption.
@@ -85,6 +89,14 @@ final class CaptionedPhoto {
         set { positionRaw = newValue.rawValue }
     }
 
+    var placement: CaptionLayout.Placement {
+        get { CaptionLayout.Placement(rawValue: placementRaw) ?? .onPhoto }
+        set { placementRaw = newValue.rawValue }
+    }
+    var band: CaptionLayout.Band {
+        get { CaptionLayout.Band(rawValue: bandRaw) ?? .auto }
+        set { bandRaw = newValue.rawValue }
+    }
     var style: CaptionOverlay.Style {
         get { CaptionOverlay.Style(rawValue: styleRaw) ?? .outline }
         set { styleRaw = newValue.rawValue }
@@ -133,6 +145,8 @@ final class ChatMessage {
     /// The photo this one follows on from, and how ("edit" keeps more of it); nil for a fresh scene.
     var imageContinuesFrom: UUID?
     var imageContinuityRaw: String?
+    /// An edit's starting photo: the first photo of its chain (never an edited output; t136u).
+    var imageChainRoot: UUID?
     /// For a GIF being made: the chat message whose photo it animates.
     var gifSourceID: UUID?
 

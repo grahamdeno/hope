@@ -449,7 +449,8 @@ final class PhotoContinuityTests: XCTestCase {
         XCTAssertFalse(PhotoContinuity.followsOn(intent: .fresh, lastAt: now.addingTimeInterval(-60), now: now, messagesSince: 1))
         XCTAssertTrue(PhotoContinuity.followsOn(intent: .edit, lastAt: now.addingTimeInterval(-86_400), now: now, messagesSince: 80))
         XCTAssertFalse(PhotoContinuity.followsOn(intent: .none, lastAt: nil, now: now, messagesSince: 0))
-        XCTAssertLessThan(PhotoContinuity.strength(.edit), PhotoContinuity.strength(.none))
+        // A follow-on carries over as words only; it never starts from the last photo's pixels (t136u).
+        XCTAssertNil(PhotoContinuity.startImage(intent: .none, lastID: UUID(), lastRoot: nil))
     }
 
     func testMergeCarriesWhatIsNotChanged() {

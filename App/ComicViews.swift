@@ -602,7 +602,7 @@ struct PanelEditor: View {
     }
 }
 
-/// A page as drawn: panels in their grid with black borders, narration boxes and speech bubbles on top.
+/// A page as drawn: panels in their grid with black borders; each panel's words sit in bands outside its art.
 struct ComicPageView: View {
     let page: Comics.Page
 
@@ -627,36 +627,78 @@ struct ComicPageView: View {
     }
 }
 
+/// One panel. His rule (t133u): words never cover the art. Narration sits in a band above the
+/// picture and dialogue in a band below it, each sized to its words; the art takes what's left
+/// (CaptionLayout.panel, tested so the bands never overlap the art).
 struct PanelView: View {
     let panel: Comics.Panel
     let scale: CGFloat
 
     var body: some View {
-        ZStack {
-            Color(white: 0.9)
-            if let name = panel.fileName,
-               let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: name).path) {
-                Image(uiImage: image).resizable().scaledToFill()
+        GeometryReader { geo in
+            let slots = Self.slots(panel, size: geo.size, scale: scale)
+            let textScale = CGFloat(slots.textScale)
+            VStack(spacing: 0) {
+                if let band = slots.caption {
+                    Text(panel.caption)
+                        .font(.system(size: Self.captionFont(scale) * textScale, weight: .semibold, design: .serif))
+                        .foregroundStyle(.black)
+                        .minimumScaleFactor(0.5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Self.captionPad(scale))
+                        .frame(width: band.width, height: band.height)
+                        .background(Color(red: 1, green: 0.93, blue: 0.6))
+                        .overlay(alignment: .bottom) { Rectangle().fill(.black).frame(height: max(1, scale)) }
+                }
+                ZStack {
+                    Color(white: 0.9)
+                    if let name = panel.fileName,
+                       let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: name).path) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    }
+                }
+                .frame(width: slots.art.width, height: slots.art.height)
+                .clipped()
+                if let band = slots.dialogue {
+                    SpeechBubble(text: panel.dialogue, scale: scale * textScale)
+                        .minimumScaleFactor(0.5)
+                        .padding(.horizontal, Self.bubbleInset(scale))
+                        .frame(width: band.width, height: band.height)
+                        .background(Color.white)
+                        .overlay(alignment: .top) { Rectangle().fill(.black).frame(height: max(1, scale)) }
+                }
             }
         }
-        .overlay(alignment: .topLeading) {
-            if !panel.caption.isEmpty {
-                Text(panel.caption)
-                    .font(.system(size: 11 * scale, weight: .semibold, design: .serif))
-                    .foregroundStyle(.black)
-                    .padding(5 * scale)
-                    .background(Color(red: 1, green: 0.93, blue: 0.6))
-                    .border(Color.black, width: max(1, scale))
-                    .padding(4 * scale)
-            }
+    }
+
+    static func captionFont(_ scale: CGFloat) -> CGFloat { 11 * scale }
+    static func captionPad(_ scale: CGFloat) -> CGFloat { 5 * scale }
+    static func bubbleInset(_ scale: CGFloat) -> CGFloat { 8 * scale }
+
+    /// The bands' heights come from the words wrapped at the panel's width.
+    static func slots(_ panel: Comics.Panel, size: CGSize, scale: CGFloat) -> CaptionLayout.PanelSlots {
+        let caption = panel.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dialogue = panel.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var captionHeight = 0.0, dialogueHeight = 0.0
+        if !caption.isEmpty {
+            let font = UIFont.systemFont(ofSize: captionFont(scale), weight: .semibold)
+            let serif = font.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: captionFont(scale)) } ?? font
+            captionHeight = Double(textHeight(caption, font: serif, width: size.width - captionPad(scale) * 2) + captionPad(scale) * 2)
         }
-        .overlay(alignment: .bottom) {
-            if !panel.dialogue.isEmpty {
-                SpeechBubble(text: panel.dialogue, scale: scale)
-                    .padding(.horizontal, 8 * scale)
-                    .padding(.bottom, 8 * scale)
-            }
+        if !dialogue.isEmpty {
+            let font = UIFont.systemFont(ofSize: 12 * scale, weight: .bold)
+            let rounded = font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 12 * scale) } ?? font
+            let width = size.width - bubbleInset(scale) * 2 - 20 * scale
+            // Text, the bubble's padding, its tail and the space above and below it.
+            dialogueHeight = Double(textHeight(dialogue, font: rounded, width: width) + 12 * scale + 8 * scale + 8 * scale)
         }
+        return CaptionLayout.panel(in: CGRect(origin: .zero, size: size), captionHeight: captionHeight, dialogueHeight: dialogueHeight)
+    }
+
+    private static func textHeight(_ text: String, font: UIFont, width: CGFloat) -> CGFloat {
+        ceil(NSAttributedString(string: text, attributes: [.font: font])
+            .boundingRect(with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude),
+                          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height)
     }
 }
 
@@ -911,36 +953,49 @@ struct ComicPageBorder: View {
     }
 }
 
-/// The cover: the cover picture full bleed, bold stylized title lettering at the top, page border.
+/// The cover: bold stylized title lettering in a band at the top, the cover picture below it, page border.
 struct ComicCoverView: View {
     let title: String
     let fileName: String
 
+    /// The title sits in its own band above the cover art, never over it (t133u).
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .top) {
-                Color.black
-                if let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: fileName).path) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height).clipped()
-                }
-                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .center)
+            let band = min(geo.size.height * 0.3, Self.titleHeight(title, width: geo.size.width))
+            VStack(spacing: 0) {
                 Text(title.isEmpty ? "Untitled" : title.uppercased())
                     .font(.system(size: geo.size.width / 9, weight: .black, design: .rounded))
                     .italic()
                     .foregroundStyle(LinearGradient(colors: [Color(red: 1, green: 0.85, blue: 0.3), Color(red: 1, green: 0.45, blue: 0.5)],
                                                     startPoint: .top, endPoint: .bottom))
                     .shadow(color: .black, radius: 0, x: geo.size.width / 160, y: geo.size.width / 160)
-                    .shadow(color: .black.opacity(0.6), radius: geo.size.width / 80)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.4)
                     .lineLimit(3)
                     .padding(.horizontal, geo.size.width * 0.06)
-                    .padding(.top, geo.size.height * 0.05)
-                ComicPageBorder(width: geo.size.width)
+                    .frame(width: geo.size.width, height: band)
+                    .background(Color.black)
+                ZStack {
+                    Color.black
+                    if let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: fileName).path) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height - band)
+                .clipped()
             }
+            .overlay(alignment: .topLeading) { ComicPageBorder(width: geo.size.width) }
         }
         .aspectRatio(Comics.pageAspect, contentMode: .fit)
+    }
+
+    static func titleHeight(_ title: String, width: CGFloat) -> CGFloat {
+        let size = width / 9
+        let font = UIFont.systemFont(ofSize: size, weight: .black)
+        let text = (title.isEmpty ? "Untitled" : title.uppercased()) as NSString
+        let h = text.boundingRect(with: CGSize(width: width * 0.88, height: .greatestFiniteMagnitude),
+                                  options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil).height
+        return ceil(h + width * 0.08)
     }
 }
 
