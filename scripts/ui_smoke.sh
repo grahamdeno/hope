@@ -32,6 +32,17 @@ run() {
     local rss; rss=$(ps -o rss= -p "$pid" | tr -d ' ')
     echo "RUNNING $screen ($photos pictures, ${side} px): still running after 25 s, memory $((rss / 1024)) MB"
     local data; data=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data 2>/dev/null)
+    # In-between can take ~37 s (Vision flow on 2 pairs); wait for both OK lines, up to 70 s from launch.
+    if [ "$screen" = motionGIF ] && [ -n "$data" ]; then
+      for _ in 1 2 3 4 5 6 7 8 9; do
+        if grep -q "MOTION WARP OK: 24 frames" "$data/tmp/hope-uitest.txt" 2>/dev/null \
+           && grep -q "MOTION INBETWEEN OK: 12 frames" "$data/tmp/hope-uitest.txt" 2>/dev/null; then
+          break
+        fi
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 5
+      done
+    fi
     [ -n "$data" ] && cat "$data/tmp/hope-uitest.txt" 2>/dev/null && echo
     # The harness writes a heartbeat from the main thread every 3 s. If they stop, the main
     # thread is stuck (on a phone the system kills a stuck app), which counts as a crash.
