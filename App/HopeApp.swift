@@ -14,20 +14,7 @@ struct HopeApp: App {
             container = UITestHarness.makeContainer(for: screen)
             return
         }
-        
-    /// Her GIF reply as the chat shows it.
-    struct ChatGIFHarness: View {
-        @Query private var messages: [ChatMessage]
-        var body: some View {
-            ScrollView {
-                ForEach(messages) { message in
-                    PhotoBubble(message: message, progress: nil)
-                }
-            }
-        }
-    }
-}
-#endif
+        #endif
         container = Storage.makeContainer()
     }
 
@@ -42,20 +29,7 @@ struct HopeApp: App {
                 }
                 #else
                 RootView()
-                
-    /// Her GIF reply as the chat shows it.
-    struct ChatGIFHarness: View {
-        @Query private var messages: [ChatMessage]
-        var body: some View {
-            ScrollView {
-                ForEach(messages) { message in
-                    PhotoBubble(message: message, progress: nil)
-                }
-            }
-        }
-    }
-}
-#endif
+                #endif
             }
             .environment(modelStore)
             .environment(settings)
