@@ -13,8 +13,7 @@ struct GIFMakerView: View {
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
     @Environment(ModelStore.self) private var modelStore
-    @Query(filter: #Predicate<CaptionedPhoto> { $0.isAnimated == false }, sort: \CaptionedPhoto.createdAt, order: .reverse)
-    private var photos: [CaptionedPhoto]
+    @State private var photos: [CaptionedPhoto] = []
 
     enum Mode: String, CaseIterable { case library = "From the library", variations = "Variations" }
     @State private var mode: Mode = .library
@@ -45,95 +44,107 @@ struct GIFMakerView: View {
     }
 
     var body: some View {
-        Form {
-            Picker("Frames", selection: $mode) {
-                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .listRowBackground(Color.clear)
+        // Pushed from Captioned photos (+ > Make a GIF), the old Form with a LazyVGrid in a row and
+        // an @Query got the main thread stuck in an endless update loop (CI sample: layoutSubviews
+        // re-running GIFMakerView.body and its query fetch, over and over), so iOS killed the app.
+        // Now a plain ScrollView, and the photos are read once.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Picker("Frames", selection: $mode) {
+                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
 
-            if mode == .library {
-                Section {
-                    LazyVGrid(columns: columns, spacing: 4) {
-                        ForEach(photos) { photo in
-                            Button { toggle(photo.id) } label: {
-                                StudioThumb(fileName: photo.plainFileName ?? photo.fileName)
-                                    .overlay(alignment: .topTrailing) {
-                                        if let index = selected.firstIndex(of: photo.id) {
-                                            Text("\(index + 1)").font(.caption.bold()).foregroundStyle(.white)
-                                                .frame(width: 22, height: 22).background(.tint, in: .circle).padding(4)
+                if mode == .library {
+                    GIFBlock(title: "Pick 2 to 20, in order (\(selected.count) picked)") {
+                        LazyVGrid(columns: columns, spacing: 4) {
+                            ForEach(photos) { photo in
+                                Button { toggle(photo.id) } label: {
+                                    StudioThumb(fileName: photo.plainFileName ?? photo.fileName)
+                                        .overlay(alignment: .topTrailing) {
+                                            if let index = selected.firstIndex(of: photo.id) {
+                                                Text("\(index + 1)").font(.caption.bold()).foregroundStyle(.white)
+                                                    .frame(width: 22, height: 22).background(.tint, in: .circle).padding(4)
+                                            }
                                         }
-                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(selected.contains(photo.id) ? "Frame \((selected.firstIndex(of: photo.id) ?? 0) + 1)" : "Add as a frame")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(selected.contains(photo.id) ? "Frame \((selected.firstIndex(of: photo.id) ?? 0) + 1)" : "Add as a frame")
                         }
-                    }
-                } header: {
-                    Text("Pick 2 to 20, in order (\(selected.count) picked)")
-                }
-            } else {
-                Section {
-                    if madeHere.isEmpty {
-                        Text("Make a photo of her here first; its seed keeps every frame alike.").foregroundStyle(.secondary)
-                    }
-                    LazyVGrid(columns: columns, spacing: 4) {
-                        ForEach(madeHere) { photo in
-                            Button { base = photo.id } label: {
-                                StudioThumb(fileName: photo.plainFileName ?? photo.fileName)
-                                    .overlay {
-                                        if base == photo.id { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3) }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    Stepper("Frames: \(frameCount)", value: $frameCount, in: 2...12)
-                    TextField("One small change per frame (optional)", text: $variationLines, axis: .vertical)
-                        .lineLimit(2...8)
-                } header: {
-                    Text("Same seed, a small change per frame")
-                } footer: {
-                    Text("Each frame keeps her seed and the photo's description; the lines you write here (kept on this phone only) are used in turn. Rendering takes a while per frame.")
-                }
-            }
-
-            Section("Timing") {
-                VStack(alignment: .leading) {
-                    Text("Each frame: \(delay.formatted(.number.precision(.fractionLength(2)))) s")
-                    Slider(value: $delay, in: 0.05...2, step: 0.05)
-                }
-                Stepper(loops == 0 ? "Loops forever" : "Plays \(loops) time\(loops == 1 ? "" : "s")", value: $loops, in: 0...10)
-            }
-            Section("Caption (on every frame)") {
-                TextField("Words to put on it", text: $caption, axis: .vertical).lineLimit(1...3)
-                Picker("Placement", selection: $position) {
-                    ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Picker("Style", selection: $style) {
-                    ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            }
-            Section {
-                if let working {
-                    HStack {
-                        ProgressView()
-                        Text(working)
-                        Spacer()
-                        Button("Stop") { task?.cancel() }
                     }
                 } else {
-                    Button("Make GIF") { make() }.disabled(!canMake)
+                    GIFBlock(title: "Same seed, a small change per frame",
+                             footer: "Each frame keeps her seed and the photo's description; the lines you write here (kept on this phone only) are used in turn. Rendering takes a while per frame.") {
+                        if madeHere.isEmpty {
+                            Text("Make a photo of her here first; its seed keeps every frame alike.").foregroundStyle(.secondary)
+                        }
+                        LazyVGrid(columns: columns, spacing: 4) {
+                            ForEach(madeHere) { photo in
+                                Button { base = photo.id } label: {
+                                    StudioThumb(fileName: photo.plainFileName ?? photo.fileName)
+                                        .overlay {
+                                            if base == photo.id { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3) }
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        Stepper("Frames: \(frameCount)", value: $frameCount, in: 2...12)
+                        TextField("One small change per frame (optional)", text: $variationLines, axis: .vertical)
+                            .lineLimit(2...8)
+                            .textFieldStyle(.roundedBorder)
+                    }
                 }
-                if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
-            } footer: {
-                Text("Kept inside Hope only, never saved to Photos or shared.")
+
+                GIFBlock(title: "Timing") {
+                    Text("Each frame: \(delay.formatted(.number.precision(.fractionLength(2)))) s")
+                    Slider(value: $delay, in: 0.05...2, step: 0.05)
+                    Stepper(loops == 0 ? "Loops forever" : "Plays \(loops) time\(loops == 1 ? "" : "s")", value: $loops, in: 0...10)
+                }
+                GIFBlock(title: "Caption (on every frame)") {
+                    TextField("Words to put on it", text: $caption, axis: .vertical).lineLimit(1...3)
+                        .textFieldStyle(.roundedBorder)
+                    Picker("Placement", selection: $position) {
+                        ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("Style", selection: $style) {
+                        ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                GIFBlock(footer: "Kept inside Hope only, never saved to Photos or shared.") {
+                    if let working {
+                        HStack {
+                            ProgressView()
+                            Text(working)
+                            Spacer()
+                            Button("Stop") { task?.cancel() }
+                        }
+                    } else {
+                        Button("Make GIF") { make() }
+                            .buttonStyle(.borderedProminent)
+                            .frame(maxWidth: .infinity)
+                            .disabled(!canMake)
+                    }
+                    if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+                }
             }
+            .padding()
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Make a GIF")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            // Read once, not through @Query: nothing here changes the library while it's open.
+            let descriptor = FetchDescriptor<CaptionedPhoto>(predicate: #Predicate { $0.isAnimated == false },
+                                                             sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+            photos = (try? context.fetch(descriptor)) ?? []
+            #if DEBUG
+            if UITestHarness.screen != nil { UITestHarness.note("GIF maker on screen (\(photos.count) pictures to pick from)") }
+            #endif
+        }
         .onDisappear { task?.cancel() }
     }
 
@@ -313,5 +324,27 @@ struct GIFFromLinkView: View {
         context.insert(photo)
         try? context.save()
         onSaved(photo)
+    }
+}
+
+/// One group of the GIF maker's settings: a small header, the controls on a card, a footnote.
+private struct GIFBlock<Content: View>: View {
+    var title: String?
+    var footer: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title).font(.footnote).foregroundStyle(.secondary).textCase(.uppercase)
+            }
+            VStack(alignment: .leading, spacing: 12) { content }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(white: 0.11), in: .rect(cornerRadius: 12))
+            if let footer {
+                Text(footer).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
 }

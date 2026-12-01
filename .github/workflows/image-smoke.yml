@@ -1,0 +1,90 @@
+name: Image smoke test
+
+# Renders one picture with each photo model on a Mac through the app's own ImageEngine.swift and
+# the model's own settings, and fails when it is near-uniform, a structureless texture, or has NaNs.
+# Only numbers and a coarse text thumbnail are logged. No artifacts and no caches: the private
+# model is downloaded fresh with the HOPE_MODELS_TOKEN secret and deleted with the runner.
+on:
+  pull_request:
+    paths:
+      - App/ImageEngine.swift
+      - Packages/HopeCore/Sources/HopeCore/ImageModels.swift
+      - Tools/ImageSmoke/**
+      - scripts/smoke_fetch.py
+      - .github/workflows/image-smoke.yml
+  workflow_dispatch:
+    inputs:
+      private_tag:
+        description: "Private release tag (latest by default)"
+        required: false
+        default: "latest"
+      steps:
+        description: "Step count override (empty: the model's own)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-smoke-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    name: Render (${{ matrix.kind }}${{ matrix.tag && format(' {0}', matrix.tag) || '' }}${{ matrix.os && format(', {0}', matrix.os) || '' }}${{ matrix.units && format(', {0}', matrix.units) || '' }}${{ matrix.karras && format(', karras {0}', matrix.karras) || '' }})
+    runs-on: ${{ matrix.os || 'macos-26' }}
+    continue-on-error: ${{ matrix.runner_limited == true }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Apple's own SD 1.5 and SDXL-iOS conversions: their UNet gives only NaNs on GitHub's macOS 26
+          # VMs (the probe step shows the text encoder and VAE are fine), and a flat gray picture on
+          # macOS 15, though they render on iPhones. Run and logged, but not allowed to block.
+          - { kind: sd15, probe: true, runner_limited: true }
+          - { kind: sdxl, runner_limited: true }
+          - { kind: wai17 }
+          - { kind: private }
+          # The broken release, kept as a check that the test catches it (only its text encoder is read).
+          - { kind: private, tag: illustrated-v1, broken: true }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ImageSmoke
+        run: swift build -c release --package-path Tools/ImageSmoke
+      - name: Get the model
+        id: fetch
+        env:
+          HOPE_MODELS_TOKEN: ${{ matrix.kind == 'private' && secrets.HOPE_MODELS_TOKEN || '' }}
+          SMOKE_ONLY: ${{ matrix.broken && 'TextEncoder' || '' }}
+        run: python3 scripts/smoke_fetch.py ${{ matrix.kind }} "$RUNNER_TEMP/model" "${{ matrix.tag || inputs.private_tag }}"
+      - name: Check the first text encoder against WAI-Illustrious v17
+        if: matrix.kind == 'private' && steps.fetch.outputs.skip != 'true'
+        env:
+          SMOKE_EXPECT_MISMATCH: ${{ matrix.broken && '1' || '' }}
+        run: |
+          set -euo pipefail
+          Tools/ImageSmoke/.build/release/ImageSmoke files wai17 | awk -F'\t' 'index($3, "TextEncoder.mlmodelc/") == 1' | while IFS=$'\t' read -r repo remote local; do
+            mkdir -p "$RUNNER_TEMP/wai-te/$(dirname "$local")"
+            curl -fsSL --retry 4 -o "$RUNNER_TEMP/wai-te/$local" "https://huggingface.co/$repo/resolve/main/$remote"
+          done
+          Tools/ImageSmoke/.build/release/ImageSmoke te "$RUNNER_TEMP/model" "$RUNNER_TEMP/wai-te"
+      - name: Render and check
+        if: steps.fetch.outputs.skip != 'true' && !matrix.broken
+        env:
+          SMOKE_SAVE: ${{ matrix.kind == 'private' && format('{0}/smoke-start.png', runner.temp) || '' }}
+          SMOKE_KARRAS: ${{ matrix.karras || '' }}
+          SMOKE_UNITS: ${{ matrix.units || '' }}
+        run: Tools/ImageSmoke/.build/release/ImageSmoke render ${{ matrix.kind }} "$RUNNER_TEMP/model" "${{ inputs.steps }}"
+      - name: Make a GIF from that picture (the chat's Make a GIF)
+        if: matrix.kind == 'private' && steps.fetch.outputs.skip != 'true' && !matrix.broken
+        run: Tools/ImageSmoke/.build/release/ImageSmoke gif private "$RUNNER_TEMP/model" "$RUNNER_TEMP/smoke-start.png" "${{ inputs.steps }}"
+      - name: Probe each part on its own (diagnosis)
+        if: always() && steps.fetch.outputs.skip != 'true' && matrix.probe
+        env:
+          SMOKE_UNITS: ${{ matrix.units || '' }}
+        run: Tools/ImageSmoke/.build/release/ImageSmoke probe ${{ matrix.kind }} "$RUNNER_TEMP/model"
+      - name: Delete the model
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging" "$RUNNER_TEMP/wai-te" "$RUNNER_TEMP/smoke-start.png"

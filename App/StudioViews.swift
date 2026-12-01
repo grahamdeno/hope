@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UIKit
+import ImageIO
 import PhotosUI
 import UniformTypeIdentifiers
 import HopeCore
@@ -132,6 +133,15 @@ struct CaptionedPhotosView: View {
         }
         .navigationDestination(isPresented: $creating) { CaptionEditor(photo: nil) }
         .navigationDestination(isPresented: $makingGIF) { GIFMakerView { made in makingGIF = false; open(made) } }
+        #if DEBUG
+        .task {
+            // UI test: opens the GIF maker the way the + menu does.
+            guard UITestHarness.screen == .studioGIF else { return }
+            try? await Task.sleep(for: .seconds(2))
+            UITestHarness.note("tapping Make a GIF (\(photos.count) photos in the library)")
+            makingGIF = true
+        }
+        #endif
         .navigationDestination(isPresented: $linkingGIF) { GIFFromLinkView { made in linkingGIF = false; open(made) } }
         .navigationDestination(item: $editing) { photo in CaptionEditor(photo: photo) }
     }
@@ -200,17 +210,74 @@ extension CaptionedPhotosView {
 
 struct StudioThumb: View {
     let fileName: String?
+    @State private var image: UIImage?
+
     var body: some View {
         Color(white: 0.12)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let fileName, let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: fileName).path) {
+                if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     Image(systemName: "photo").foregroundStyle(.secondary)
                 }
             }
             .clipShape(.rect(cornerRadius: 8))
+            .task(id: fileName) {
+                image = nil
+                guard let fileName else { return }
+                image = await StudioThumbCache.thumbnail(fileName)
+            }
+    }
+}
+
+/// Small thumbnails for the Studio grids, read with ImageIO at thumbnail size (never the full
+/// picture) off the main thread, and kept in a small memory cache, so a grid that lays out many
+/// cells at once never decodes full-size pictures (up to 2048 px, 16 MB each) next to the chat model.
+enum StudioThumbCache {
+    static let maxPixels = 360
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 48 << 20
+        return cache
+    }()
+
+    static func thumbnail(_ fileName: String) async -> UIImage? {
+        let url = Storage.imagesDirectory.appending(path: fileName)
+        #if DEBUG
+        // UI test: how many cells asked for a picture at once, and what decoding them at full
+        // size (as before) would have taken.
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int {
+            debugRequested += 1
+            debugFullBytes += w * h * 4
+            debugThumbBytes += min(w * h, maxPixels * maxPixels) * 4
+        }
+        #endif
+        if let hit = cache.object(forKey: fileName as NSString) { return hit }
+        let made: UIImage? = await Task.detached(priority: .userInitiated) {
+            downsample(url)
+        }.value
+        if let made { cache.setObject(made, forKey: fileName as NSString, cost: Int(made.size.width * made.size.height * 4)) }
+        return made
+    }
+
+    #if DEBUG
+    static var debugRequested = 0
+    static var debugFullBytes = 0
+    static var debugThumbBytes = 0
+    #endif
+
+    static func downsample(_ url: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceShouldCacheImmediately: true,
+                  kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 

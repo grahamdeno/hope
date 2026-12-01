@@ -25,7 +25,10 @@ ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.c
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},
+    # CI-only image smoke test: its one package, the app's pinned ml-stable-diffusion.
+    "Tools/ImageSmoke/Package.swift": {"github.com"},
 }
+SMOKE_PACKAGE = "Tools/ImageSmoke/Package.swift"
 
 NETWORK = re.compile(r"\b(URLSession|URLRequest|NWConnection|NWPathMonitor|CFNetwork|dataTask|uploadTask|WKWebView|SFSafariViewController)\b")
 WEB_URL = re.compile(r"https?://([A-Za-z0-9.-]+)")
@@ -79,6 +82,16 @@ def check(root):
         if sorted(remotes) != sorted(ALLOWED_PACKAGES):
             problems.append(f"project.pbxproj: remote packages must be {ALLOWED_PACKAGES}, found {remotes}")
         pinned = re.findall(r"kind = revision;\s*revision = [0-9a-f]{40};", text)
+        smoke = os.path.join(root, SMOKE_PACKAGE)
+        if os.path.exists(smoke):
+            # The smoke test must render with the very pipeline commit the app ships.
+            app_rev = re.search(r'ml-stable-diffusion";\s*requirement = \{\s*kind = revision;\s*revision = ([0-9a-f]{40});', text)
+            smoke_text = open(smoke, encoding="utf-8").read()
+            smoke_urls = re.findall(r'url: "([^"]+)"', smoke_text)
+            smoke_rev = re.search(r'ml-stable-diffusion", revision: "([0-9a-f]{40})"', smoke_text)
+            if smoke_urls != ["https://github.com/apple/ml-stable-diffusion"] or not app_rev or not smoke_rev \
+                    or app_rev.group(1) != smoke_rev.group(1):
+                problems.append(f"{SMOKE_PACKAGE}: must use only ml-stable-diffusion, pinned to the app's commit")
         if len(pinned) != len(remotes) or re.search(r"kind = (upToNext|exact|branch|range)", text):
             problems.append("project.pbxproj: every remote package must be pinned to a commit")
     else:

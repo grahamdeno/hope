@@ -8,13 +8,24 @@ struct MessageBubble: View {
     var isStreaming = false
 
     var body: some View {
+        let shown = isStreaming ? ImagePrompt.visibleWhileStreaming(text) : ImagePrompt.extractMarker(text).text
+        if shown.isEmpty && isStreaming {
+            // Before the first words (model loading, warm-up, a queued reply): only the three
+            // typing dots, never a spinner.
+            HStack {
+                TypingBubble().accessibilityLabel("She's typing")
+                Spacer(minLength: 48)
+            }
+        } else {
+            bubble(shown)
+        }
+    }
+
+    private func bubble(_ shown: String) -> some View {
         HStack {
             if role == .user { Spacer(minLength: 48) }
             Group {
-                let shown = isStreaming ? ImagePrompt.visibleWhileStreaming(text) : ImagePrompt.extractMarker(text).text
-                if shown.isEmpty && isStreaming {
-                    ProgressView().controlSize(.small)
-                } else if isStreaming {
+                if isStreaming {
                     // No selection and no implicit animation while the text grows: each batch
                     // simply appears, so lines don't slide or bounce as they wrap.
                     Text(shown)
@@ -77,7 +88,12 @@ struct PhotoBubble: View {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
-                    if let url = ChatController.imageURL(message), let image = UIImage(contentsOfFile: url.path) {
+                    if message.imageIsAnimated, let url = ChatController.imageURL(message) {
+                        ChatGIFView(url: url)
+                            .frame(width: 240, height: 240)
+                            .clipShape(.rect(cornerRadius: 18))
+                            .opacity(progress == nil ? 1 : 0.35)
+                    } else if let url = ChatController.imageURL(message), let image = UIImage(contentsOfFile: url.path) {
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFill()
@@ -183,5 +199,29 @@ struct RenderProgressCard: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(loading ? detail : "Taking the photo, \(Int((progress * 100).rounded())) percent, \(detail)")
+    }
+}
+
+/// Her GIF in the chat, playing. Frames are read at bubble size off the main thread.
+struct ChatGIFView: View {
+    let url: URL
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                AnimatedImageView(image: image)
+            } else {
+                Color(white: 0.12)
+            }
+        }
+        .task(id: url) {
+            let url = url
+            image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let data = try? Data(contentsOf: url), let frames = GIFTools.frames(data, maxSide: 480) else { return nil }
+                let images = frames.images.map { UIImage(cgImage: $0) }
+                return images.count == 1 ? images[0] : UIImage.animatedImage(with: images, duration: frames.delays.reduce(0, +))
+            }.value
+        }
     }
 }

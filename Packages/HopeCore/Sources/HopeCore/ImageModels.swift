@@ -212,6 +212,21 @@ public enum ImageModelCatalog {
 /// The manifest published next to a private model's files in a GitHub release. Lists every asset,
 /// where it goes in the model folder, and its size and SHA-256. Core ML packages (`*.mlpackage`) are
 /// compiled on the phone after download.
+/// Private model releases that must be replaced on the phone.
+public enum PrivateModelRelease {
+    /// illustrated-v1 shipped a first text encoder (CLIP-L) whose weights were never loaded during
+    /// conversion (it was left at its random start), so every prompt gave nonsense conditioning and
+    /// every picture came out as the same colored texture with no subject.
+    public static let broken: Set<String> = ["illustrated-v1"]
+
+    /// True when an installed private model has to be downloaded again. Installs made before the
+    /// release tag was kept (build 12 and earlier) were all illustrated-v1.
+    public static func needsReplacing(installedTag: String?) -> Bool {
+        guard let tag = installedTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty else { return true }
+        return broken.contains(tag)
+    }
+}
+
 public struct PrivateModelManifest: Codable, Sendable, Equatable {
     public struct File: Codable, Sendable, Equatable {
         public let asset: String

@@ -119,6 +119,10 @@ final class ChatMessage {
     var recipeData: Data?
     /// She wrote this first, unprompted.
     var initiative: Bool = false
+    /// Her photo is an animated GIF (made from one of the chat's photos).
+    var imageIsAnimated: Bool = false
+    /// For a GIF being made: the chat message whose photo it animates.
+    var gifSourceID: UUID?
 
     init(role: ChatRole, text: String, isSetup: Bool = false, createdAt: Date = Date()) {
         self.roleRaw = role.rawValue

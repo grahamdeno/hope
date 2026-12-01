@@ -113,6 +113,20 @@ A private iPhone app for one person. It is never released and is installed only 
   never committed) that moves into the Keychain on first launch; the illustrated model then installs on its own.
 - Intimate reference (Settings > Model): Face ID locked, adult-only confirmed photos with neutral tags, used as a
   starting image only when a request calls for that tag. Never leaves the phone.
+- GIFs from chat photos: long-press one of her photos (or one of his she has looked at) and tap Make a GIF, or type
+  "turn this into a gif". She renders a few image-to-image frames from that photo at low strength (0.35), with the
+  photo's own prompt and look and seeds from one family, so the frames stay alike; her reply plays the GIF and a copy
+  goes into the captions library. It waits its turn like a photo; the composer stays open.
+- Private model fix: the illustrated-v1 release's first text encoder (CLIP-L) had been left at random weights during
+  conversion, so every picture came out as the same colored texture. illustrated-v2 carries WAI-Illustrious v17's own
+  CLIP-L, strictly loaded; the app replaces v1 by itself and makes no pictures with it in the meantime.
+- Image smoke test (CI, `.github/workflows/image-smoke.yml`, `Tools/ImageSmoke`): renders one picture with each photo
+  model on a Mac through the app's own `ImageEngine.swift`, fails on NaNs or near-uniform output, checks the private
+  model's first text encoder against WAI-Illustrious v17 (and that the broken v1 is caught), and makes a chat GIF. Only
+  numbers and a coarse text thumbnail are logged; no artifacts, no caches.
+- UI smoke test (CI): a Debug-only harness opens the captions library, the GIF maker (from the + menu, as he does) and
+  a chat GIF in the Simulator with a filled library and fails if the app crashes. Studio thumbnails are read at
+  thumbnail size with ImageIO, off the main thread.
 - Optional Face ID lock; the app covers its screen in the app switcher; no push notifications (only the local ones below).
 
 See CLAUDE.md for the upload table and the rules.

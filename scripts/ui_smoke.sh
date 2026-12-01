@@ -1,0 +1,75 @@
+#!/bin/bash
+# CI only: opens Studio screens in the iPhone Simulator through the Debug-only UI test harness
+# (HopeApp.swift, -HopeUITest) and fails if the app crashes or is gone after opening them.
+# Prints the memory the app uses with each screen open, and the crash report if there is one.
+#   ui_smoke.sh <simulator udid> <path to Hope.app>
+set -uo pipefail
+UDID="$1"; APP="$2"; BUNDLE=com.grahamdeno.hope
+xcrun simctl bootstatus "$UDID" -b >/dev/null
+xcrun simctl install "$UDID" "$APP"
+REPORTS="$HOME/Library/Logs/DiagnosticReports"
+status=0
+run() {
+  local screen="$1" photos="$2" side="$3"
+  local before; before=$(ls "$REPORTS" 2>/dev/null | wc -l)
+  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
+  local out; out=$(xcrun simctl launch "$UDID" "$BUNDLE" -HopeUITest "$screen" -HopeUITestPhotos "$photos" -HopeUITestSide "$side")
+  local pid="${out##*: }"
+  local mem=""
+  for t in 5 10 15 20; do
+    sleep 5
+    kill -0 "$pid" 2>/dev/null && mem="$mem ${t}s:$(( $(ps -o rss= -p "$pid" | tr -d ' ') / 1024 ))MB"
+  done
+  # What the main thread is doing 20 s in (a stuck main thread shows the same frames throughout).
+  if kill -0 "$pid" 2>/dev/null && sample "$pid" 2 -file "$RUNNER_TEMP/sample-$screen-$photos.txt" >/dev/null 2>&1; then
+    echo "--- main thread, 20 s in ($screen, $photos pictures), heaviest frames:"
+    awk '/^Call graph:/{f=1} f && /Thread_[0-9]+/ {n++} f && n==1' "$RUNNER_TEMP/sample-$screen-$photos.txt" \
+      | grep -E "Thread_|SwiftUI|Hope|AttributeGraph|ImageIO|UIKit|CoreData|SwiftData|mach_msg" | cut -c1-200 | head -30
+  fi
+  sleep 5
+  echo "memory over time:$mem"
+  if kill -0 "$pid" 2>/dev/null; then
+    local rss; rss=$(ps -o rss= -p "$pid" | tr -d ' ')
+    echo "RUNNING $screen ($photos pictures, ${side} px): still running after 25 s, memory $((rss / 1024)) MB"
+    local data; data=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data 2>/dev/null)
+    [ -n "$data" ] && cat "$data/tmp/hope-uitest.txt" 2>/dev/null && echo
+    # The harness writes a heartbeat from the main thread every 3 s. If they stop, the main
+    # thread is stuck (on a phone the system kills a stuck app), which counts as a crash.
+    local last; last=$(grep "main thread alive" "$data/tmp/hope-uitest.txt" 2>/dev/null | tail -1 | awk '{print int($1)}')
+    if [ -z "$last" ] || [ "$last" -lt 18 ]; then
+      echo "FAIL $screen ($photos pictures, ${side} px): the main thread is stuck (last heartbeat: ${last:-none} s)"
+      status=1
+    else
+      echo "PASS $screen ($photos pictures, ${side} px): still running and the main thread answering after 25 s"
+    fi
+  else
+    echo "FAIL $screen ($photos pictures, ${side} px): the app is gone (crashed) after opening it"
+    status=1
+  fi
+  local report; report=$(ls -t "$REPORTS"/Hope*.ips 2>/dev/null | head -1)
+  if [ -n "$report" ] && [ "$(ls "$REPORTS" | wc -l)" -gt "$before" ]; then
+    echo "--- crash report: $report"
+    python3 - "$report" <<'PY'
+import json, sys
+text = open(sys.argv[1]).read()
+head, _, body = text.partition("\n")
+d = json.loads(body)
+print("exception:", d.get("exception"), "termination:", d.get("termination", {}).get("indicator"))
+for t in d.get("threads", []):
+    if t.get("triggered"):
+        imgs = d.get("usedImages", [])
+        for f in t.get("frames", [])[:25]:
+            img = imgs[f["imageIndex"]].get("name", "?") if f.get("imageIndex") is not None and f["imageIndex"] < len(imgs) else "?"
+            print(f"  {img}  {f.get('symbol', '?')}  {f.get('sourceFile', '')}:{f.get('sourceLine', '')}")
+asi = d.get("asi")
+if asi: print("asi:", asi)
+PY
+  fi
+  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
+}
+run captions 40 2048
+run studioGIF 2 1024
+run studioGIF 60 2048
+run gifMaker 60 2048
+run chatGIF 2 1024
+exit $status

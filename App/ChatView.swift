@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UIKit
+import UniformTypeIdentifiers
 import HopeCore
 
 /// The one chat.
@@ -68,7 +69,13 @@ struct ChatView: View {
                                                 if message.imageFileName != nil {
                                                     Button("Copy photo", systemImage: "doc.on.doc") {
                                                         // Copies to the clipboard only; Hope itself never saves or shares it.
-                                                        if let url = ChatController.imageURL(message) { UIPasteboard.general.image = UIImage(contentsOfFile: url.path) }
+                                                        if let url = ChatController.imageURL(message) {
+                                                            if message.imageIsAnimated, let data = try? Data(contentsOf: url) {
+                                                                UIPasteboard.general.setData(data, forPasteboardType: UTType.gif.identifier)
+                                                            } else {
+                                                                UIPasteboard.general.image = UIImage(contentsOfFile: url.path)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                                 if !message.text.isEmpty {
@@ -76,9 +83,14 @@ struct ChatView: View {
                                                         UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
                                                     }
                                                 }
-                                                if let url = ChatController.imageURL(message) {
+                                                if let url = ChatController.imageURL(message), !message.imageIsAnimated {
                                                     Button("Send to Captions", systemImage: "text.below.photo") {
                                                         captioning = ChatController.sendToCaptions(url, request: message.imageRequest ?? "", recipeData: message.recipeData, context: context)
+                                                    }
+                                                }
+                                                if ChatController.gifSourceURL(message) != nil {
+                                                    Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") {
+                                                        chat.makeGIF(from: message, context: context, modelStore: modelStore, settings: settings)
                                                     }
                                                 }
                                                 Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
@@ -132,6 +144,11 @@ struct ChatView: View {
                                                             captioning = ChatController.sendToCaptions(url, request: "", context: context)
                                                         }
                                                     }
+                                                    if ChatController.gifSourceURL(message) != nil {
+                                                        Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") {
+                                                            chat.makeGIF(from: message, context: context, modelStore: modelStore, settings: settings)
+                                                        }
+                                                    }
                                                 }
                                                 Button("Edit", systemImage: "pencil") {
                                                     editText = message.text
@@ -172,17 +189,11 @@ struct ChatView: View {
                             if let status = statusText {
                                 // Inline at the end of the list, never over it: his last message
                                 // stays visible just above.
-                                VStack(alignment: .leading, spacing: 6) {
-                                    // Her side, like a texting app: a gray bubble with three pulsing dots.
-                                    TypingBubble()
-                                        .accessibilityLabel(status)
-                                    // Waking up and looking at his photo get a small label; typing and
-                                    // photo picking are just the dots (photo progress lives in its card).
-                                    if chat.isLooking || chat.isLoadingModel {
-                                        Text(status).font(.caption).foregroundStyle(.secondary)
-                                            .frame(maxWidth: 260, alignment: .leading)
-                                    }
-                                }
+                                // Her side, like a texting app: only the three pulsing dots, whatever
+                                // she's doing (waking up, warming up, looking, typing, picking, a queued
+                                // reply); never a spinner. Photo progress lives in its card.
+                                TypingBubble()
+                                    .accessibilityLabel(status)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 4)
                                 .id("status")

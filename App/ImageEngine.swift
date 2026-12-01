@@ -9,6 +9,9 @@ import HopeCore
 actor ImageEngine {
     static let shared = ImageEngine()
 
+    /// Where Core ML runs the model. The CI smoke test can change it to compare; the app never does.
+    nonisolated(unsafe) static var computeUnits: MLComputeUnits = .cpuAndNeuralEngine
+
     private var pipeline: (any StableDiffusionPipelineProtocol)?
     private var loadedKind: ImageModelSpec.Kind?
 
@@ -26,7 +29,7 @@ actor ImageEngine {
         if let pipeline, loadedKind == kind { return pipeline }
         unload()
         let config = MLModelConfiguration()
-        config.computeUnits = .cpuAndNeuralEngine
+        config.computeUnits = Self.computeUnits
         let made: any StableDiffusionPipelineProtocol
         switch kind {
         case .sd15:
@@ -52,7 +55,8 @@ actor ImageEngine {
         loadedKind = nil
     }
 
-    /// Renders one image. `progress` gets 0...1; returning false from `shouldContinue` stops it.
+    /// Renders one image. `progress` gets 0...1; cancelling the task stops it. `latentsFinite` (CI only)
+    /// hears after each step whether the latents are free of NaN and infinity.
     func render(
         spec: ImageModelSpec,
         folder: URL,
@@ -61,10 +65,13 @@ actor ImageEngine {
         seed: UInt32,
         reference: CGImage? = nil,
         strength: Float = LookReference.loosest,
-        progress: @escaping @Sendable (Double) -> Void
+        progress: @escaping @Sendable (Double) -> Void,
+        latentsFinite: (@Sendable (Bool) -> Void)? = nil,
+        keepLoaded: Bool = false
     ) throws -> CGImage {
         let pipeline = try load(kind: spec.kind, folder: folder)
-        defer { unload() }
+        // A run of frames (a GIF) keeps the model loaded between them; the caller unloads it after.
+        defer { if !keepLoaded || Task.isCancelled { unload() } }
         var config = PipelineConfiguration(prompt: prompt)
         config.negativePrompt = negative
         config.seed = seed
@@ -86,6 +93,10 @@ actor ImageEngine {
         }
         let images = try pipeline.generateImages(configuration: config) { step in
             progress(Double(step.step + 1) / Double(max(step.stepCount, 1)))
+            // Only the CI check asks for this (it reads every latent value).
+            if let latentsFinite {
+                latentsFinite(step.currentLatentSamples.allSatisfy { $0.scalars.allSatisfy(\.isFinite) })
+            }
             return !Task.isCancelled
         }
         guard let image = images.compactMap({ $0 }).first else { throw ImageError.noImage }
