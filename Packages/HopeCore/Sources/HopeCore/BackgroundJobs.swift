@@ -11,15 +11,20 @@ public struct PendingRenders: Codable, Equatable, Sendable {
     public struct Job: Codable, Equatable, Sendable {
         public var messageID: UUID
         public var isGIF: Bool
+        /// What kind of job (nil in queues saved by build 14: a photo or, with `isGIF`, a GIF).
+        public var work: BackgroundPolicy.Work?
+        public var kind: BackgroundPolicy.Work { work ?? (isGIF ? .gif : .photo) }
         public var seed: UInt32?
         /// 0...1, how far it got when it was last checkpointed.
         public var fraction: Double
         public var startedAt: Date
         public var checkpointedAt: Date?
 
-        public init(messageID: UUID, isGIF: Bool, seed: UInt32?, fraction: Double = 0, startedAt: Date = Date(), checkpointedAt: Date? = nil) {
+        public init(messageID: UUID, isGIF: Bool, seed: UInt32?, fraction: Double = 0, startedAt: Date = Date(), checkpointedAt: Date? = nil,
+                    work: BackgroundPolicy.Work? = nil) {
             self.messageID = messageID
             self.isGIF = isGIF
+            self.work = work
             self.seed = seed
             self.fraction = fraction
             self.startedAt = startedAt
@@ -80,6 +85,28 @@ public enum BackgroundPlan: Equatable, Sendable {
 }
 
 public enum BackgroundPolicy {
+    /// What keeps going in the background.
+    public enum Work: String, Codable, Sendable { case photo, gif, comic, caption }
+
+    public static func title(_ work: Work) -> String {
+        switch work {
+        case .photo: "Making your photo"
+        case .gif: "Making your GIF"
+        case .comic: "Making your comic"
+        case .caption: "Making your captioned photo"
+        }
+    }
+
+    /// The only notification text. Never says what is in it.
+    public static func readyNotice(_ work: Work) -> String {
+        switch work {
+        case .photo: "Your photo is ready"
+        case .gif: "Your GIF is ready"
+        case .comic: "Your comic is ready"
+        case .caption: "Your captioned photo is ready"
+        }
+    }
+
     /// Continued processing when the system offers it; the GPU is asked for only when the system
     /// lists it as supported (the image model runs on the CPU and Neural Engine either way).
     public static func plan(continuedAvailable: Bool, gpuSupported: Bool) -> BackgroundPlan {
@@ -87,12 +114,12 @@ public enum BackgroundPolicy {
     }
 
     /// The Live Activity and notification wording. Never says what is in the picture.
-    public static func title(isGIF: Bool) -> String { isGIF ? "Making your GIF" : "Making your photo" }
+    public static func title(isGIF: Bool) -> String { title(isGIF ? .gif : .photo) }
     public static func subtitle(fraction: Double) -> String {
         let percent = Int((min(max(fraction.isFinite ? fraction : 0, 0), 1) * 100).rounded())
         return percent == 0 ? "Starting…" : "\(percent)% done"
     }
-    public static func readyNotice(isGIF: Bool) -> String { isGIF ? "Your GIF is ready" : "Your photo is ready" }
+    public static func readyNotice(isGIF: Bool) -> String { readyNotice(isGIF ? .gif : .photo) }
 
     /// The task identifier for one job, under the wildcard in Info.plist.
     public static let identifierPrefix = "com.grahamdeno.hope.picture."

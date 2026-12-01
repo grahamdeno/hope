@@ -157,7 +157,7 @@ public enum Comics {
         PANEL n | FRAMING: close-up or waist-up or full-body | SCENE: what the camera sees, under 25 words, no \
         text or signs | SPEAKER: a name from the cast, or none | DIALOGUE: what they say, under 15 words, or none \
         | CAPTION: narration, under 12 words, or none
-        Everyone is an adult. Never include anyone under 18.
+        Everyone is an adult. Never include anyone under 18, and never mention or show his children or anyone's children.
         """
     }
 
@@ -242,7 +242,7 @@ public enum Comics {
         CHARACTER: name | fixed look tags (adult, hair, eyes, build, outfit), under 20 words
         (one CHARACTER line per other cast member; don't list yourself)
         PAGE n | PANELS: 1 to 6 | SUMMARY: what happens on the page, under 25 words
-        Write exactly \(pageCount) PAGE lines. Never include anyone under 18.
+        Write exactly \(pageCount) PAGE lines. Never include anyone under 18, and never mention or show his children or anyone's children.
         """
     }
 

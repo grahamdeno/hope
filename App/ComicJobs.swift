@@ -19,7 +19,12 @@ final class ComicJobs {
         var page: Int?
     }
 
-    private(set) var progress: [UUID: Progress] = [:]
+    private(set) var progress: [UUID: Progress] = [:] {
+        // The system's progress UI follows the comic when he leaves the app.
+        didSet { for (id, step) in progress { BackgroundRender.shared.progress(job: id, fraction: step.fraction) } }
+    }
+    /// Comics stopped because the background time ran out; they pick up when he's back.
+    private var backgroundStopped: Set<UUID> = []
     /// The panel being drawn right now, if any.
     private(set) var drawingPanel: UUID?
     /// Bumped whenever a comic's pages change, so an open editor reloads them.
@@ -37,10 +42,35 @@ final class ComicJobs {
     private func run(_ comic: Comic, _ work: @escaping @MainActor () async -> Void) {
         guard tasks[comic.id] == nil else { return }
         let id = comic.id
+        // Keeps going when he leaves the app (iOS 26 continued processing, or the short time), with
+        // the same progress and a "Your comic is ready" notice; stopped cleanly if the time runs out.
+        BackgroundRender.shared.begin(job: id, work: .comic, seed: nil) { [weak self] in
+            self?.backgroundStopped.insert(id)
+            self?.tasks[id]?.cancel()
+        }
         tasks[id] = Task { @MainActor [weak self] in
             await work()
+            let stopped = self?.backgroundStopped.remove(id) != nil
+            BackgroundRender.shared.end(job: id, produced: !stopped && !Task.isCancelled, keepQueued: stopped)
+            if stopped { self?.progress[id] = Progress(phase: "Paused when you left. It picks up when you're back.", fraction: 0) }
             self?.tasks[id] = nil
-            self?.progress[id] = nil
+            if !stopped { self?.progress[id] = nil }
+        }
+    }
+
+    /// He's back: comics stopped in the background (or left from the app being closed) draw the
+    /// cover and panels they're missing. Pages already drawn are kept.
+    func resumeQueued(_ jobs: [PendingRenders.Job], chat: ChatController, context: ModelContext, modelStore: ModelStore) {
+        for job in jobs where job.kind == .comic && tasks[job.messageID] == nil {
+            let id = job.messageID
+            var fetch = FetchDescriptor<Comic>(predicate: #Predicate { $0.id == id })
+            fetch.fetchLimit = 1
+            guard let comic = try? context.fetch(fetch).first else {
+                BackgroundRender.updateQueue { $0.remove(id) }
+                continue
+            }
+            progress[id] = nil
+            drawAll(comic, chat: chat, context: context, modelStore: modelStore)
         }
     }
 

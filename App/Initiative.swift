@@ -27,9 +27,9 @@ enum InitiativeNotifications {
     }
 
     /// A picture that finished while he was away. Only "Your photo is ready" (or GIF), never what is in it.
-    static func pictureReady(isGIF: Bool, id: UUID) {
+    static func pictureReady(_ work: BackgroundPolicy.Work, id: UUID) {
         let content = UNMutableNotificationContent()
-        content.title = BackgroundPolicy.readyNotice(isGIF: isGIF)
+        content.title = BackgroundPolicy.readyNotice(work)
         content.body = ""
         content.sound = .default
         content.threadIdentifier = "pictures"

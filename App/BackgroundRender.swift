@@ -17,7 +17,7 @@ final class BackgroundRender {
     static let shared = BackgroundRender()
 
     private struct Job {
-        var isGIF: Bool
+        var work: BackgroundPolicy.Work
         var fraction: Double = 0
         var shortTime: UIBackgroundTaskIdentifier = .invalid
         var continued: AnyObject?
@@ -50,16 +50,21 @@ final class BackgroundRender {
     /// Called as a picture starts (in front, from his tap or message). `expire` stops the render;
     /// the job stays in the saved queue so it runs again when he's back.
     func begin(job id: UUID, isGIF: Bool, seed: UInt32?, expire: @escaping @MainActor () -> Void) {
+        begin(job: id, work: isGIF ? .gif : .photo, seed: seed, expire: expire)
+    }
+
+    /// Any job: a photo, GIF, comic or captioned photo. `id` is the message, comic or photo it makes.
+    func begin(job id: UUID, work: BackgroundPolicy.Work, seed: UInt32?, expire: @escaping @MainActor () -> Void) {
         end(job: id, produced: false, keepQueued: true)
-        Self.updateQueue { $0.add(.init(messageID: id, isGIF: isGIF, seed: seed)) }
-        var job = Job(isGIF: isGIF, expire: expire)
+        Self.updateQueue { $0.add(.init(messageID: id, isGIF: work == .gif, seed: seed, work: work)) }
+        var job = Job(work: work, expire: expire)
         job.shortTime = UIApplication.shared.beginBackgroundTask(withName: "picture") { [weak self] in
             // The short time is up. With continued processing running this is not the end of it.
             MainActor.assumeIsolated { self?.shortTimeEnded(id) }
         }
         jobs[id] = job
         lastPlan = "short time"
-        if #available(iOS 26.0, *) { submitContinued(id, isGIF: isGIF, attempt: UUID()) }
+        if #available(iOS 26.0, *) { submitContinued(id, work: work, attempt: UUID()) }
         Task { await Self.askForNoticesIfNeeded() }
     }
 
@@ -70,7 +75,7 @@ final class BackgroundRender {
         if #available(iOS 26.0, *), let task = job.continued as? BGContinuedProcessingTask {
             task.progress.totalUnitCount = 1000
             task.progress.completedUnitCount = Int64((min(max(fraction, 0), 1) * 1000).rounded())
-            task.updateTitle(BackgroundPolicy.title(isGIF: job.isGIF), subtitle: BackgroundPolicy.subtitle(fraction: fraction))
+            task.updateTitle(BackgroundPolicy.title(job.work), subtitle: BackgroundPolicy.subtitle(fraction: fraction))
         }
     }
 
@@ -89,7 +94,7 @@ final class BackgroundRender {
             Self.updateQueue { $0.remove(id) }
         }
         if produced, UIApplication.shared.applicationState != .active {
-            Self.postReady(isGIF: job.isGIF, id: id)
+            Self.postReady(job.work, id: id)
         }
         if #available(iOS 26.0, *), let task = job.continued as? BGContinuedProcessingTask {
             if produced { task.progress.completedUnitCount = task.progress.totalUnitCount }
@@ -122,7 +127,7 @@ final class BackgroundRender {
     }
 
     @available(iOS 26.0, *)
-    private func submitContinued(_ id: UUID, isGIF: Bool, attempt: UUID) {
+    private func submitContinued(_ id: UUID, work: BackgroundPolicy.Work, attempt: UUID) {
         // Unique per attempt: a picture tried again (Try again, resumed, paused for a reply) must
         // not register an identifier that was registered before; the system ends the app if it is.
         let identifier = BackgroundPolicy.identifier(job: attempt)
@@ -148,7 +153,7 @@ final class BackgroundRender {
         guard registered else { lastPlan = "short time (register refused)"; return }
         let plan = BackgroundPolicy.plan(continuedAvailable: true, gpuSupported: BGTaskScheduler.supportedResources.contains(.gpu))
         func request(gpu: Bool) -> BGContinuedProcessingTaskRequest {
-            let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: BackgroundPolicy.title(isGIF: isGIF),
+            let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: BackgroundPolicy.title(work),
                                                            subtitle: BackgroundPolicy.subtitle(fraction: 0))
             request.strategy = .fail
             if gpu { request.requiredResources = .gpu }
@@ -175,5 +180,5 @@ final class BackgroundRender {
 
     private static func askForNoticesIfNeeded() async { await InitiativeNotifications.askIfUndecided() }
 
-    static func postReady(isGIF: Bool, id: UUID) { InitiativeNotifications.pictureReady(isGIF: isGIF, id: id) }
+    static func postReady(_ work: BackgroundPolicy.Work, id: UUID) { InitiativeNotifications.pictureReady(work, id: id) }
 }

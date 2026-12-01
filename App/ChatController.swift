@@ -243,11 +243,15 @@ final class ChatController {
         try? context.save()
         if queueEnv == nil { queueEnv = (context, modelStore, settings) }
         var saved = BackgroundRender.queue
-        for job in saved.takeResumable() where renderInfo?.messageID != job.messageID
+        let jobs = saved.takeResumable()
+        for job in jobs where (job.kind == .photo || job.kind == .gif) && renderInfo?.messageID != job.messageID
             && !pausedRenders.contains(where: { $0.id == job.messageID }) {
             pausedRenders.append((job.messageID, job.seed))
         }
+        // A captioned photo is made again from its screen (still open); one from a closed app is let go.
+        for job in jobs where job.kind == .caption { saved.remove(job.messageID) }
         BackgroundRender.queue = saved
+        ComicJobs.shared.resumeQueued(jobs, chat: self, context: context, modelStore: modelStore)
         drainSoon()
     }
 

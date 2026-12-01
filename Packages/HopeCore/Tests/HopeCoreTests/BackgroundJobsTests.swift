@@ -60,4 +60,18 @@ final class BackgroundJobsTests: XCTestCase {
         XCTAssertTrue(BackgroundPolicy.identifier(job: id).hasPrefix(BackgroundPolicy.identifierPrefix))
         XCTAssertTrue(BackgroundPolicy.identifier(job: id).hasSuffix(id.uuidString))
     }
+
+    func testComicAndCaptionJobs() throws {
+        var queue = PendingRenders()
+        let comic = UUID()
+        queue.add(.init(messageID: comic, isGIF: false, seed: nil, work: .comic))
+        let back = PendingRenders.decode(queue.encoded())
+        XCTAssertEqual(back.jobs.first?.kind, .comic)
+        // A queue saved by build 14 (no kind) still reads, as a photo or GIF.
+        let old = Data(#"{"jobs":[{"messageID":"\#(UUID().uuidString)","isGIF":true,"fraction":0.5,"startedAt":0}]}"#.utf8)
+        XCTAssertEqual(PendingRenders.decode(old).jobs.first?.kind, .gif)
+        XCTAssertEqual(BackgroundPolicy.readyNotice(.comic), "Your comic is ready")
+        XCTAssertEqual(BackgroundPolicy.readyNotice(.caption), "Your captioned photo is ready")
+        XCTAssertEqual(BackgroundPolicy.title(.comic), "Making your comic")
+    }
 }

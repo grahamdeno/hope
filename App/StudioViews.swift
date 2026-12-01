@@ -306,6 +306,12 @@ struct CaptionEditor: View {
     /// For GIFs: the plain GIF and the playable captioned one.
     @State private var gifData: Data?
     @State private var animated: UIImage?
+    @Environment(\.scenePhase) private var scenePhase
+    /// The picture job running now (kept so the background expiry can stop it).
+    @State private var job: Task<Void, Never>?
+    @State private var jobID = UUID()
+    /// Stopped when the background time ran out: made again, same seed, when he's back.
+    @State private var resumeSeed: UInt32??
 
     init(photo: CaptionedPhoto?) {
         _photo = State(initialValue: photo)
@@ -378,6 +384,12 @@ struct CaptionEditor: View {
             }
         }
         .navigationTitle(photo == nil ? "New captioned photo" : "Captioned photo")
+        .onChange(of: scenePhase) {
+            if scenePhase == .active, let seed = resumeSeed {
+                resumeSeed = nil
+                generate(seed: seed)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
         .toolbar {
@@ -464,8 +476,14 @@ struct CaptionEditor: View {
     private func writeCaption() {
         writing = true
         status = nil
+        // Short (a few seconds): the background time covers it if he leaves.
+        let id = jobID
+        BackgroundRender.shared.begin(job: id, work: .caption, seed: nil) {}
         Task {
-            defer { writing = false }
+            defer {
+                writing = false
+                BackgroundRender.shared.end(job: id, produced: false, keepQueued: false)
+            }
             do {
                 let instruction: String
                 if let photo, photo.imported, let file = photo.plainFileName {
@@ -509,10 +527,34 @@ struct CaptionEditor: View {
         }
         progress = 0
         status = nil
-        let description = request
         let seed: UInt32? = newSeed ? UInt32.random(in: 1...UInt32.max) : photo?.seed.map { UInt32(truncatingIfNeeded: $0) }
-        Task {
-            defer { progress = nil }
+        generate(seed: seed)
+    }
+
+    /// Makes the picture; keeps going when he leaves the app, with a "ready" notice when done.
+    private func generate(seed: UInt32?) {
+        let words = CaptionOverlay.verbatim(caption)
+        guard !ImagePrompt.mentionsMinor(words) else { return }
+        progress = 0
+        status = nil
+        let description = request
+        let id = jobID
+        let stopped = StopFlag()
+        BackgroundRender.shared.begin(job: id, work: .caption, seed: seed) {
+            stopped.value = true
+            job?.cancel()
+        }
+        job = Task {
+            var produced = false
+            defer {
+                progress = nil
+                job = nil
+                BackgroundRender.shared.end(job: id, produced: produced, keepQueued: false)
+                if stopped.value {
+                    status = "Paused when you left. It picks up when you're back."
+                    resumeSeed = .some(seed)
+                }
+            }
             do {
                 let (image, used) = try await chat.studioPicture(
                     scene: description, request: description, seed: seed, context: context, modelStore: modelStore
@@ -531,8 +573,9 @@ struct CaptionEditor: View {
                 target.plainFileName = try write(plainImage)
                 plain = plainImage
                 rebake(save: true)
+                produced = true
             } catch {
-                status = "The photo didn't come out: \(error.localizedDescription)"
+                if !stopped.value { status = "The photo didn't come out: \(error.localizedDescription)" }
             }
         }
     }
@@ -604,3 +647,6 @@ struct CaptionEditor: View {
         dismiss()
     }
 }
+
+/// Set when the background time ran out, so the job knows it was stopped rather than failed.
+@MainActor final class StopFlag { var value = false }
