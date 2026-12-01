@@ -6,10 +6,20 @@ import HopeCore
 /// The comics she and he make together. Kept inside Hope only; there is no export.
 struct ComicsListView: View {
     @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @Environment(ModelStore.self) private var modelStore
+    @Environment(AppSettings.self) private var settings
     @Query(sort: \Comic.createdAt, order: .reverse) private var comics: [Comic]
     @State private var creating = false
     @State private var opened: Comic?
     @State private var reading: Comic?
+
+    private var listed: [Comic] {
+        comics.sorted { a, b in
+            if a.isNew != b.isNew { return a.isNew }
+            return a.createdAt > b.createdAt
+        }
+    }
 
     var body: some View {
         List {
@@ -17,16 +27,25 @@ struct ComicsListView: View {
                 ContentUnavailableView("No comics yet", systemImage: "rectangle.split.2x2",
                                        description: Text("Start one with a premise; she drafts the script, then draws the panels."))
             }
-            ForEach(comics) { comic in
+            ForEach(listed) { comic in
                 let readable = comic.pages.contains { page in page.panels.contains { $0.fileName != nil } }
                 HStack(spacing: 12) {
                     Button {
-                        if readable { reading = comic } else { opened = comic }
+                        open(comic, read: readable)
                     } label: {
                         HStack(spacing: 12) {
                             StudioThumb(fileName: comic.fileNames.first).frame(width: 56)
                             VStack(alignment: .leading) {
-                                Text(comic.title.isEmpty ? "Untitled" : comic.title).font(.headline)
+                                HStack(spacing: 6) {
+                                    if comic.isNew {
+                                        Text("New").font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(Color.pink.opacity(0.25), in: .capsule)
+                                    }
+                                    if comic.hearted {
+                                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                                    }
+                                    Text(comic.title.isEmpty ? "Untitled" : comic.title).font(.headline)
+                                }
                                 if let job = ComicJobs.shared.progress[comic.id] {
                                     Text(job.phase).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                                     ProgressView(value: job.fraction).tint(.pink)
@@ -41,6 +60,14 @@ struct ComicsListView: View {
                                         Text("Page\(unwritten.count == 1 ? "" : "s") \(unwritten.map { String($0 + 1) }.joined(separator: ", ")) not written yet")
                                             .font(.footnote).foregroundStyle(.orange)
                                     }
+                                    if let reason = nightlyReason(comic) {
+                                        Text(reason).font(.footnote).foregroundStyle(.orange).lineLimit(3)
+                                    }
+                                    if canFinish(comic) {
+                                        Button("Finish now") { finish(comic) }
+                                            .font(.footnote.bold())
+                                            .tint(.pink)
+                                    }
                                 }
                             }
                             Spacer()
@@ -48,26 +75,35 @@ struct ComicsListView: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    Button { opened = comic } label: {
+                    Button { open(comic, read: false) } label: {
                         Image(systemName: "pencil").padding(8)
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Edit")
                 }
                 .contextMenu {
-                    if readable { Button("Read", systemImage: "book") { reading = comic } }
-                    Button("Edit", systemImage: "pencil") { opened = comic }
+                    if readable { Button("Read", systemImage: "book") { open(comic, read: true) } }
+                    Button("Edit", systemImage: "pencil") { open(comic, read: false) }
+                    Button(comic.hearted ? "Remove heart" : "Heart", systemImage: comic.hearted ? "heart.slash" : "heart") {
+                        comic.hearted.toggle()
+                        try? context.save()
+                    }
+                    if canFinish(comic) { Button("Finish now", systemImage: "play.fill") { finish(comic) } }
                 }
             }
             .onDelete { offsets in
-                for index in offsets { delete(comics[index]) }
+                let rows = listed
+                for index in offsets { delete(rows[index]) }
             }
         }
         .navigationTitle("Comics")
         .navigationDestination(for: Comic.self) { ComicEditor(comic: $0) }
         .navigationDestination(item: $opened) { ComicEditor(comic: $0) }
         .fullScreenCover(item: $reading) { comic in
-            ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName) { reading = nil }
+            ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName,
+                        hearted: comic.hearted,
+                        onHeart: { comic.hearted.toggle(); try? context.save() },
+                        onClose: { reading = nil })
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -81,6 +117,39 @@ struct ComicsListView: View {
                 opened = comic
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if NightlyComicStore.settings.enabled {
+                Text("Nightly comic is on. Leave the phone plugged in overnight.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 6)
+            }
+        }
+    }
+
+    private func open(_ comic: Comic, read: Bool) {
+        if comic.isNew {
+            comic.isNew = false
+            try? context.save()
+        }
+        if read { reading = comic } else { opened = comic }
+    }
+
+    private func canFinish(_ comic: Comic) -> Bool {
+        guard comic.isNightly, !ComicJobs.shared.isRunning(comic) else { return false }
+        return comic.pages.isEmpty || ComicNext.action(pages: comic.pages, coverDrawn: comic.coverFileName != nil) != .nothing
+    }
+
+    private func nightlyReason(_ comic: Comic) -> String? {
+        let state = NightlyComicStore.state
+        guard comic.isNightly, state.currentComicID == comic.id, let reason = state.unfinishedReason,
+              !ComicJobs.shared.isRunning(comic) else { return nil }
+        return NightlyComic.unfinishedReasonLabel(reason)
+    }
+
+    private func finish(_ comic: Comic) {
+        NightlyComicScheduler.shared.finishNow(comic: comic, chat: chat, context: context, modelStore: modelStore, settings: settings)
     }
 
     private func delete(_ comic: Comic) {
@@ -303,7 +372,8 @@ struct ComicEditor: View {
                         ProgressView(value: job.fraction).tint(.pink)
                         if chat.studioProgress != nil, let page = job.page {
                             ProgressView(value: chat.studioProgress ?? 0) {
-                                Text(page == 0 ? "Cover" : "Page \(page)").font(.caption2).foregroundStyle(.secondary)
+                                Text((page == 0 ? "Cover" : "Page \(page)") + (chat.pictureStatus.map { " · " + $0 } ?? ""))
+                                    .font(.caption2).foregroundStyle(.secondary)
                             }
                             .tint(.secondary)
                         }
@@ -613,8 +683,11 @@ struct ComicReader: View {
     var title: String = ""
     /// The cover picture; with one, the cover (title lettering over it) is the first page.
     var cover: String? = nil
+    var hearted: Bool = false
+    var onHeart: (() -> Void)? = nil
     let onClose: () -> Void
     @State private var selection = 0
+    @State private var isHearted = false
     @State private var rendered: [UUID: UIImage] = [:]
     @State private var showChrome = true
     private static let coverID = UUID()
@@ -645,6 +718,14 @@ struct ComicReader: View {
                 HStack {
                     Text(title.isEmpty ? "Comic" : title).font(.headline).foregroundStyle(.white).lineLimit(1)
                     Spacer()
+                    if onHeart != nil {
+                        Button(action: { isHearted.toggle(); onHeart?() }) {
+                            Image(systemName: isHearted ? "heart.fill" : "heart").font(.body.weight(.semibold))
+                                .foregroundStyle(isHearted ? .pink : .white)
+                                .padding(12).background(.white.opacity(0.15), in: .circle)
+                        }
+                        .accessibilityLabel(isHearted ? "Remove heart" : "Heart")
+                    }
                     Button(action: onClose) {
                         Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
                             .padding(12).background(.white.opacity(0.15), in: .circle)
@@ -667,7 +748,7 @@ struct ComicReader: View {
             }
         }
         .statusBarHidden(!showChrome)
-        .onAppear { renderAround(0) }
+        .onAppear { isHearted = hearted; renderAround(0) }
     }
 
     /// Draws this page and its neighbors, and lets go of pages far away.

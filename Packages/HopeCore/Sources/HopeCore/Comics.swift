@@ -62,7 +62,7 @@ public enum Comics {
 
     /// Pages are drawn at this aspect ratio (width / height): 1414 x 2000, like a printed comic page.
     public static let pageAspect = 1414.0 / 2000.0
-    public static let maxPages = 12
+    public static let maxPages = 20
     public static let defaultPageCount = 8
 
     /// The locked comic look: one model, one sampler setup and fixed neutral style words, so every
@@ -340,7 +340,9 @@ public enum Comics {
         """
     }
 
-    public static func parseOutline(_ text: String, pageCount: Int) -> Outline {
+    public static func parseOutline(_ text: String, pageCount: Int, maxPanelsPerPage: Int = 6) -> Outline {
+        let panelCap = min(max(maxPanelsPerPage, 1), 6)
+
         var title = ""
         var cast: [Character] = []
         var pages: [(panels: Int, summary: String)] = []
@@ -361,7 +363,7 @@ public enum Comics {
                     guard kv.count == 2 else { continue }
                     let key = kv[0].trimmingCharacters(in: .whitespaces).uppercased()
                     let value = kv[1].trimmingCharacters(in: .whitespaces)
-                    if key == "PANELS", let n = Int(value.filter(\.isNumber).prefix(1)) { panels = min(max(n, 1), 6) }
+                    if key == "PANELS", let n = Int(value.filter(\.isNumber).prefix(1)) { panels = min(max(n, 1), panelCap) }
                     if key == "SUMMARY" { summary = value }
                 }
                 pages.append((panels, summary))

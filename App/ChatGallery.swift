@@ -9,6 +9,8 @@ import HopeCore
 /// capped cache), so a long history doesn't decode hundreds of full-size photos at once.
 struct ChatGalleryView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
     @Query private var photos: [ChatMessage]
     /// Closes the gallery and scrolls the chat to that message.
     let onJump: (UUID) -> Void
@@ -34,7 +36,12 @@ struct ChatGalleryView: View {
                         ForEach(Array(photos.enumerated()), id: \.element.id) { index, message in
                             if let name = message.imageFileName {
                                 Button { opened = GalleryStart(index: index) } label: {
-                                    GalleryCell(fileName: name, animated: message.imageIsAnimated)
+                                    GalleryCell(fileName: name, animated: message.imageIsAnimated, hearted: message.hearted)
+                                }
+                                .contextMenu {
+                                    Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
+                                        chat.toggleHeart(message, context: context)
+                                    }
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Photo from \(message.createdAt.formatted(date: .abbreviated, time: .shortened))")
@@ -50,11 +57,14 @@ struct ChatGalleryView: View {
             ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
         }
         .fullScreenCover(item: $opened) { start in
-            GalleryPager(items: photos.compactMap { m in m.imageFileName.map { GalleryItem(id: m.id, fileName: $0, date: m.createdAt) } },
+            GalleryPager(items: photos.compactMap { m in m.imageFileName.map { GalleryItem(id: m.id, fileName: $0, date: m.createdAt, hearted: m.hearted) } },
                          index: start.index,
                          onJump: { id in
                              opened = nil
                              onJump(id)
+                         },
+                         onHeart: { id in
+                             if let message = photos.first(where: { $0.id == id }) { chat.toggleHeart(message, context: context) }
                          },
                          onClose: { opened = nil })
         }
@@ -83,11 +93,13 @@ struct GalleryItem: Identifiable, Equatable {
     let id: UUID
     let fileName: String
     let date: Date
+    var hearted: Bool = false
 }
 
 private struct GalleryCell: View {
     let fileName: String
     let animated: Bool
+    var hearted: Bool = false
     @State private var image: UIImage?
 
     var body: some View {
@@ -100,9 +112,16 @@ private struct GalleryCell: View {
             }
             .clipped()
             .overlay(alignment: .bottomTrailing) {
-                if animated {
-                    Text("GIF").font(.caption2.bold()).padding(3).background(.black.opacity(0.6), in: .rect(cornerRadius: 3)).padding(4)
+                HStack(spacing: 4) {
+                    if hearted {
+                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                            .padding(3).background(.black.opacity(0.6), in: .rect(cornerRadius: 3))
+                    }
+                    if animated {
+                        Text("GIF").font(.caption2.bold()).padding(3).background(.black.opacity(0.6), in: .rect(cornerRadius: 3))
+                    }
                 }
+                .padding(4)
             }
             .contentShape(Rectangle())
             // Loaded when the cell appears, dropped when it scrolls away (the cache keeps recent ones).
@@ -117,9 +136,11 @@ struct GalleryPager: View {
     let items: [GalleryItem]
     @State var index: Int
     let onJump: (UUID) -> Void
+    var onHeart: ((UUID) -> Void)? = nil
     let onClose: () -> Void
     @State private var sharing: URL?
     @State private var saving: URL?
+    @State private var hearted: Set<UUID> = []
 
     #if DEBUG
     static let debugAdvance = Notification.Name("GalleryPager.debugAdvance")
@@ -134,6 +155,7 @@ struct GalleryPager: View {
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .background(Color.black.ignoresSafeArea())
+        .onAppear { hearted = Set(items.filter(\.hearted).map(\.id)) }
         .ignoresSafeArea()
         .overlay(alignment: .top) {
             HStack {
@@ -144,6 +166,17 @@ struct GalleryPager: View {
                 Spacer()
                 if items.indices.contains(index) {
                     Text("\(index + 1) of \(items.count)").font(.footnote).foregroundStyle(.white.opacity(0.8))
+                }
+                if let item = current, onHeart != nil {
+                    Button {
+                        if hearted.contains(item.id) { hearted.remove(item.id) } else { hearted.insert(item.id) }
+                        onHeart?(item.id)
+                    } label: {
+                        Image(systemName: hearted.contains(item.id) ? "heart.fill" : "heart")
+                            .font(.title3.bold()).padding(12).background(.black.opacity(0.5), in: .circle)
+                            .foregroundStyle(hearted.contains(item.id) ? .pink : .white)
+                    }
+                    .accessibilityLabel(hearted.contains(item.id) ? "Remove heart" : "Heart")
                 }
                 Spacer()
                 Menu {

@@ -30,6 +30,7 @@ final class ComicJobs {
     }
     /// Which job is running for each comic, and whether it has stalled (see ComicJobGate).
     private var gate = ComicJobGate()
+    private static var firstResume = true
     /// Why the last request for a comic didn't (fully) work, shown on the comic until the next one.
     private(set) var problems: [UUID: String] = [:]
     /// Set when the problem is a model that isn't on the phone (the comic screen offers the download).
@@ -98,9 +99,11 @@ final class ComicJobs {
             // A job replaced after it stalled ends quietly: the new one owns the comic now.
             guard let self, self.gate.finish(id, token: token) else { return }
             let stopped = self.backgroundStopped.remove(id) != nil
-            BackgroundRender.shared.end(job: id, produced: !stopped && !Task.isCancelled, keepQueued: stopped)
+            let produced = !stopped && !Task.isCancelled
+            BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
             self.tasks[id] = nil
             self.progress[id] = stopped ? Progress(phase: "Paused when you left. It picks up when you're back.", fraction: 0) : nil
+            NightlyComicScheduler.shared.jobEnded(id: id, produced: produced, stopped: stopped)
         }
         return true
     }
@@ -109,6 +112,17 @@ final class ComicJobs {
     /// cover and panels they're missing. Pages already drawn are kept.
     func resumeQueued(_ jobs: [PendingRenders.Job], chat: ChatController, context: ModelContext, modelStore: ModelStore,
                       settings: AppSettings) {
+        // Fresh launch: comics left in the queue (a draw that hung or the app closed part-way) are not
+        // started again on their own, so a stuck job can't come back and hold the picture model. They
+        // show as unfinished, with Write the missing pages and Draw.
+        if Self.firstResume {
+            Self.firstResume = false
+            for job in jobs where job.kind == .comic {
+                BackgroundRender.updateQueue { $0.remove(job.messageID) }
+                progress[job.messageID] = nil
+            }
+            return
+        }
         // A "Paused" line left from a job that isn't running any more.
         for id in progress.keys where tasks[id] == nil && !jobs.contains(where: { $0.messageID == id }) { progress[id] = nil }
         for job in jobs where job.kind == .comic && !isRunning(comicID: job.messageID) {
@@ -137,14 +151,15 @@ final class ComicJobs {
 
     /// One prompt to a whole comic: outline (title, cast, pages), script, cover, panels.
     func makeFromPrompt(_ comic: Comic, prompt: String, pageCount: Int, herName: String,
-                        chat: ChatController, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+                        chat: ChatController, context: ModelContext, modelStore: ModelStore, settings: AppSettings,
+                        maxPanelsPerPage: Int = 6) {
         run(comic) { [weak self] in
             guard let self else { return }
             let id = comic.id
             self.progress[id] = Progress(phase: "Planning the story…", fraction: 0.01)
             guard let outlineText = await self.studioText(chat, Comics.outlineInstruction(prompt: prompt, pageCount: pageCount, herName: herName),
                                                           maxTokens: 700, context: context, modelStore: modelStore, settings: settings, comic: comic) else { return }
-            var outline = Comics.parseOutline(outlineText, pageCount: pageCount)
+            var outline = Comics.parseOutline(outlineText, pageCount: pageCount, maxPanelsPerPage: maxPanelsPerPage)
             outline.cast = outline.cast.filter { !Comics.mentionsMinor([$0.name, $0.look]) }
             for i in outline.cast.indices { outline.cast[i].seed = Int(UInt32.random(in: 1...UInt32.max)) }
             guard !Comics.mentionsMinor([outline.title] + outline.pages.map(\.summary)) else {
@@ -164,7 +179,7 @@ final class ComicJobs {
             // The script, one page at a time; each page knows the outline line and what came before.
             await self.writePages(comic, Array(outline.pages.indices), prompt: prompt, summaries: outline.pages.map(\.summary),
                                   herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
-            if Task.isCancelled { return }
+            if Task.isCancelled || self.backgroundStopped.contains(comic.id) { return }
             await self.drawEverything(comic, summary: outline.pages.first?.summary ?? prompt, chat: chat, context: context, modelStore: modelStore)
         }
     }
@@ -193,7 +208,7 @@ final class ComicJobs {
             let prompt = comic.storyPrompt.flatMap { $0.isEmpty ? nil : $0 } ?? comic.premise
             await self.writePages(comic, Comics.unwrittenPages(comic.pages), prompt: prompt, summaries: [],
                                   herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
-            if Task.isCancelled { return }
+            if Task.isCancelled || self.backgroundStopped.contains(comic.id) { return }
             let left = Comics.unwrittenPages(comic.pages)
             if !left.isEmpty {
                 let reason = comic.pages.flatMap(\.panels).compactMap(\.note).first { $0.hasPrefix("She couldn't write") }
@@ -218,6 +233,7 @@ final class ComicJobs {
         var story = ""
         for (n, index) in indices.enumerated() where index < comic.pages.count {
             if Task.isCancelled { return }
+            if await self.shouldStopForPhone(comic) { self.backgroundStopped.insert(comic.id); return }
             progress[id] = Progress(phase: "Writing page \(index + 1) of \(comic.pages.count)…",
                                     fraction: 0.02 + 0.13 * Double(n) / Double(max(1, indices.count)))
             let summary = index < summaries.count ? summaries[index] : ""
@@ -324,12 +340,14 @@ final class ComicJobs {
         let total = Double(missing.count + (comic.coverFileName == nil ? 1 : 0))
         var done = 0.0
         if comic.coverFileName == nil {
+            if await shouldStopForPhone(comic) { backgroundStopped.insert(comic.id); return }
             progress[id] = Progress(phase: "Drawing the cover…", fraction: 0.15, page: 0)
             await drawCover(comic, summary: summary, newSeed: false, chat: chat, context: context, modelStore: modelStore)
             done += 1
         }
         for (n, item) in missing.enumerated() {
             if Task.isCancelled { return }
+            if await shouldStopForPhone(comic) { backgroundStopped.insert(comic.id); return }
             let panelsOnPage = comic.pages[item.0].panels.count
             let indexOnPage = (comic.pages[item.0].panels.firstIndex { $0.id == item.1 } ?? 0) + 1
             progress[id] = Progress(phase: "Page \(item.0 + 1) of \(comic.pages.count): panel \(indexOnPage) of \(panelsOnPage) (\(n + 1) of \(missing.count))",
@@ -414,6 +432,28 @@ final class ComicJobs {
         comic.pages = pages
         try? context.save()
         bump(comic)
+    }
+
+    /// Overnight comics pause when the phone is unplugged or too warm, then pick up or stop cleanly
+    /// so the next background window can continue without restarting finished pages.
+    private func shouldStopForPhone(_ comic: Comic) async -> Bool {
+        guard comic.isNightly else { return false }
+        var unplugged: Date?
+        while let reason = NightlyComicScheduler.shared.pauseReason() {
+            if Task.isCancelled { return true }
+            progress[comic.id] = Progress(phase: reason == .tooHot
+                                          ? "Paused: the phone is too warm. It picks up when it cools down."
+                                          : "Paused: plug the phone in to keep going.",
+                                          fraction: progress[comic.id]?.fraction ?? 0)
+            if reason == .noCharger {
+                if unplugged == nil { unplugged = Date() }
+                if let unplugged, Date().timeIntervalSince(unplugged) > 120 { return true }
+            } else {
+                unplugged = nil
+            }
+            try? await Task.sleep(for: .seconds(15))
+        }
+        return Task.isCancelled
     }
 
     static func locate(_ id: UUID, in pages: [Comics.Page]) -> (Int, Int)? {

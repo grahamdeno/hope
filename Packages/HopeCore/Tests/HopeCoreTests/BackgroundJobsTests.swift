@@ -74,4 +74,20 @@ final class BackgroundJobsTests: XCTestCase {
         XCTAssertEqual(BackgroundPolicy.readyNotice(.caption), "Your captioned photo is ready")
         XCTAssertEqual(BackgroundPolicy.title(.comic), "Making your comic")
     }
+
+    func testTouchAndCheckpointRefreshAge() {
+        let now = Date()
+        var queue = PendingRenders()
+        let id = UUID()
+        queue.add(.init(messageID: id, isGIF: false, seed: nil, startedAt: now.addingTimeInterval(-PendingRenders.maxAge - 10),
+                        work: .comic))
+        queue.touch(id, at: now)
+        XCTAssertEqual(queue.takeResumable(now: now).map(\.messageID), [id])
+        var stale = PendingRenders()
+        stale.add(.init(messageID: id, isGIF: false, seed: nil, startedAt: now.addingTimeInterval(-PendingRenders.maxAge - 10),
+                        work: .comic))
+        stale.checkpoint(id, fraction: 0.4, at: now)
+        XCTAssertEqual(stale.jobs.first?.fraction, 0.4)
+        XCTAssertEqual(stale.takeResumable(now: now).map(\.messageID), [id])
+    }
 }
