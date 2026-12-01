@@ -121,8 +121,19 @@ final class ChatMessage {
     var initiative: Bool = false
     /// Her photo is an animated GIF (made from one of the chat's photos).
     var imageIsAnimated: Bool = false
+    /// What her photo showed (setting, outfit, hair, light, pose, seed, size, model), for the next
+    /// photo to follow on from (`SceneState`, build 14).
+    var sceneStateData: Data?
+    /// The photo this one follows on from, and how ("edit" keeps more of it); nil for a fresh scene.
+    var imageContinuesFrom: UUID?
+    var imageContinuityRaw: String?
     /// For a GIF being made: the chat message whose photo it animates.
     var gifSourceID: UUID?
+
+    var sceneState: SceneState? {
+        get { sceneStateData.flatMap { try? JSONDecoder().decode(SceneState.self, from: $0) } }
+        set { sceneStateData = newValue.flatMap { try? JSONEncoder().encode($0) } }
+    }
 
     init(role: ChatRole, text: String, isSetup: Bool = false, createdAt: Date = Date()) {
         self.roleRaw = role.rawValue

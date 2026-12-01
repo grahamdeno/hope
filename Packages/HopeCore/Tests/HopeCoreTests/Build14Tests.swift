@@ -415,3 +415,74 @@ final class BackupArchiveTests: XCTestCase {
     }
 }
 #endif
+
+final class PhotoContinuityTests: XCTestCase {
+    let base = SceneState(scene: "waist up, wearing a blue sweater, in the kitchen, leaning on the counter, soft morning light, hair in a ponytail",
+                          request: "a photo of you making coffee", framing: "waist up", style: "painterly", seed: 42,
+                          width: 832, height: 1216, model: "MODEL_A")
+
+    func testSlotsAreRead() {
+        XCTAssertEqual(base.outfit, "wearing a blue sweater")
+        XCTAssertEqual(base.setting, "in the kitchen")
+        XCTAssertEqual(base.lighting, "soft morning light")
+        XCTAssertEqual(base.hair, "hair in a ponytail")
+        XCTAssertEqual(base.pose, "leaning on the counter")
+    }
+
+    func testIntent() {
+        XCTAssertEqual(PhotoContinuity.intent("what are you holding in that one?", hasLastPhoto: true), .aboutLast)
+        XCTAssertEqual(PhotoContinuity.intent("I love that photo", hasLastPhoto: true), .aboutLast)
+        XCTAssertEqual(PhotoContinuity.intent("same but sitting down", hasLastPhoto: true), .edit)
+        XCTAssertEqual(PhotoContinuity.intent("that one again but in the garden", hasLastPhoto: true), .edit)
+        XCTAssertEqual(PhotoContinuity.intent("now with your hair down", hasLastPhoto: true), .edit)
+        XCTAssertEqual(PhotoContinuity.intent("send me something completely different", hasLastPhoto: true), .fresh)
+        XCTAssertEqual(PhotoContinuity.intent("a new place and a new look please", hasLastPhoto: true), .fresh)
+        XCTAssertEqual(PhotoContinuity.intent("how was work, NAME_A?", hasLastPhoto: true), .none)
+        XCTAssertEqual(PhotoContinuity.intent("same but sitting down", hasLastPhoto: false), .none)
+    }
+
+    func testFollowsOnByDefaultWithinTheWindow() {
+        let now = Date()
+        XCTAssertTrue(PhotoContinuity.followsOn(intent: .none, lastAt: now.addingTimeInterval(-600), now: now, messagesSince: 4))
+        XCTAssertFalse(PhotoContinuity.followsOn(intent: .none, lastAt: now.addingTimeInterval(-86_400), now: now, messagesSince: 4))
+        XCTAssertFalse(PhotoContinuity.followsOn(intent: .none, lastAt: now.addingTimeInterval(-600), now: now, messagesSince: 80))
+        XCTAssertFalse(PhotoContinuity.followsOn(intent: .fresh, lastAt: now.addingTimeInterval(-60), now: now, messagesSince: 1))
+        XCTAssertTrue(PhotoContinuity.followsOn(intent: .edit, lastAt: now.addingTimeInterval(-86_400), now: now, messagesSince: 80))
+        XCTAssertFalse(PhotoContinuity.followsOn(intent: .none, lastAt: nil, now: now, messagesSince: 0))
+        XCTAssertLessThan(PhotoContinuity.strength(.edit), PhotoContinuity.strength(.none))
+    }
+
+    func testMergeCarriesWhatIsNotChanged() {
+        // A pose change: setting, outfit, hair and light carry over.
+        let posed = PhotoContinuity.merge(previous: base, scene: "full body, sitting on a stool, smiling", request: "now sitting down")
+        XCTAssertTrue(posed.contains("in the kitchen"))
+        XCTAssertTrue(posed.contains("wearing a blue sweater"))
+        XCTAssertTrue(posed.contains("soft morning light"))
+        XCTAssertTrue(posed.contains("hair in a ponytail"))
+        XCTAssertFalse(posed.contains("leaning on the counter"))
+        // He changes the outfit: the old one isn't carried.
+        let dressed = PhotoContinuity.merge(previous: base, scene: "waist up, smiling", request: "same but in a red jacket")
+        XCTAssertFalse(dressed.contains("blue sweater"))
+        XCTAssertTrue(dressed.contains("in the kitchen"))
+        // A new setting written in the scene wins over the old one.
+        let moved = PhotoContinuity.merge(previous: base, scene: "waist up, on the balcony at sunset", request: "go outside")
+        XCTAssertFalse(moved.contains("in the kitchen"))
+        XCTAssertTrue(moved.contains("wearing a blue sweater"), moved + " / " + "\(PhotoContinuity.changed(by: "go outside"))")
+    }
+
+    func testInstructionAndContextAreNeutral() {
+        let edit = PhotoContinuity.instruction(previous: base, intent: .edit)
+        XCTAssertTrue(edit.contains(base.scene))
+        XCTAssertTrue(edit.contains("change only what he asks for"))
+        let follow = PhotoContinuity.instruction(previous: base, intent: .none)
+        XCTAssertTrue(follow.contains("follows on"))
+        let line = PhotoContinuity.contextLine(base, minutesAgo: 5, intent: .aboutLast)
+        XCTAssertTrue(line.contains("5 minutes ago"))
+        XCTAssertTrue(line.contains("he means this photo"))
+    }
+
+    func testStateRoundTrips() throws {
+        let data = try JSONEncoder().encode(base)
+        XCTAssertEqual(try JSONDecoder().decode(SceneState.self, from: data), base)
+    }
+}

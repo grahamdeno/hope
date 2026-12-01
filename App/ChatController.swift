@@ -53,6 +53,10 @@ final class ChatController {
     private var lastRecipe: PhotoRecipe?
     /// How the last "is he asking for a photo?" call went (Settings > Model shows it).
     private(set) var lastPhotoDecision: String?
+    /// The photo the next one follows on from (set per turn in writeReply, used by sendPhoto).
+    private var continuation: (from: UUID, intent: PhotoContinuity.Intent, state: SceneState)?
+    /// What the photo being made shows, saved with it (set by makePicture).
+    private var lastSceneState: SceneState?
     /// The hidden note on his newest message, built once per message so every prompt for that turn
     /// (reply, photo, memory, check) starts the same way.
     private var turnNoteCache: (id: UUID, note: String)?
@@ -413,6 +417,21 @@ final class ChatController {
             let herPrevious = history.dropLast().last { $0.role == .assistant && !$0.text.isEmpty }?.text
             wantsPhoto = await self.isPhotoRequest(asked, herPrevious: herPrevious)
         }
+        // Photo continuity: "that photo" means her last one, "same but..." edits it, and by default a new
+        // photo follows on from it (same setting, outfit, hair, style, light) unless he asks for something new.
+        self.continuation = nil
+        if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil, let asked = lastFromHim?.text,
+           let last = Self.lastPhoto(in: history) {
+            let state = last.sceneState ?? Self.fallbackState(last)
+            let intent = PhotoContinuity.intent(asked, hasLastPhoto: true)
+            if intent == .edit { wantsPhoto = true }
+            // Talking about the last photo isn't asking for a new one unless the keywords say so.
+            if intent == .aboutLast, PhotoRequestClassifier.fastPath(asked) != .yes { wantsPhoto = false }
+            let since = history.count - 1 - (history.lastIndex { $0.id == last.id } ?? 0)
+            if PhotoContinuity.followsOn(intent: intent, lastAt: last.createdAt, now: Date(), messagesSince: since) {
+                self.continuation = (last.id, intent, state)
+            }
+        }
         // "closer" / "zoom out" right after one of her photos: the same photo again, tighter or wider.
         if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil,
            let text = lastFromHim?.text, ImagePrompt.isZoomFollowUp(text),
@@ -531,6 +550,8 @@ final class ChatController {
             // His own words (framing, outfit, setting) go to the image prompt along with her description.
             let request = (!poseShot && history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
             self.sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
+        } else {
+            self.continuation = nil
         }
     }
 
@@ -549,7 +570,9 @@ final class ChatController {
         // sits on top of the same prompt as the chat, so only the new instruction is read; right after
         // a load it uses a short form of the chat instead of reading all of it from scratch.
         promptCompact = !(await engine.isWarm)
-        let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction)
+        let instruction = continuation.map { ImagePrompt.requestInstruction + "\n" + PhotoContinuity.instruction(previous: $0.state, intent: $0.intent) }
+            ?? ImagePrompt.requestInstruction
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction)
         let written: String
         do {
             written = try await engine.complete(prompt, maxTokens: 160)
@@ -748,6 +771,7 @@ final class ChatController {
             self.isGenerating = false
             self.generationTask = nil
             guard !clean.isEmpty, !Task.isCancelled else { return }
+            self.continuation = nil
             self.sendPhoto(scene: clean, caption: caption, context: context, modelStore: modelStore)
         }
     }
@@ -762,10 +786,21 @@ final class ChatController {
 
     private func sendPhoto(scene: String, caption: String? = nil, request: String? = nil, context: ModelContext, modelStore: ModelStore) {
         let message = ChatMessage(role: .assistant, text: caption ?? "")
+        var scene = scene
+        if let continuation {
+            // Follows on from her last photo: what it had and he didn't change carries over.
+            scene = PhotoContinuity.merge(previous: continuation.state, scene: scene, request: request ?? "")
+            message.imageContinuesFrom = continuation.from
+            message.imageContinuityRaw = continuation.intent == .edit ? "edit" : "follow"
+            self.continuation = nil
+        }
         message.imageScene = scene
         message.imageRequest = request
         // The room he picked, or the one his request names; kept so a re-render uses the same room.
         message.imageRoomID = Self.room(for: request, scene: scene, picked: selectedRoomID, context: context)?.id
+        if message.imageRoomID == nil, message.imageContinuesFrom != nil, selectedRoomID == nil {
+            message.imageRoomID = Self.message(id: message.imageContinuesFrom, context: context)?.imageRoomID
+        }
         context.insert(message)
         try? context.save()
         render(message, seed: nil, context: context, modelStore: modelStore)
@@ -827,6 +862,8 @@ final class ChatController {
             do {
                 let (image, useSeed) = try await self.makePicture(
                     scene: scene, request: message.imageRequest, seed: seed, roomID: message.imageRoomID,
+                    continueFrom: Self.message(id: message.imageContinuesFrom, context: context),
+                    edit: message.imageContinuityRaw == "edit",
                     context: context, modelStore: modelStore
                 ) { fraction in
                     Task { @MainActor [weak self] in
@@ -853,6 +890,7 @@ final class ChatController {
                 message.imageSeed = Int(useSeed)
                 message.imageNote = nil
                 message.recipeData = self.lastRecipe.flatMap { try? JSONEncoder().encode($0) }
+                message.sceneState = self.lastSceneState
                 UserDefaults.standard.set(true, forKey: "imageLoaded.\(kind.rawValue)")
                 modelStore.imageRenderSucceeded()
             } catch PictureError.refused {
@@ -926,7 +964,7 @@ final class ChatController {
     /// seed unless `seed` is given, and the adult-only prompt rules. The chat model leaves memory first.
     /// Used by her chat photos and by the Studio.
     func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
-                     shape wantedShape: ImageShape? = nil,
+                     shape wantedShape: ImageShape? = nil, continueFrom: ChatMessage? = nil, edit: Bool = false,
                      context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         await yieldToHim()
@@ -938,9 +976,13 @@ final class ChatController {
         let similar = request.flatMap { asked in
             hearted.filter { $0.seed != 0 }.map { ($0, MemoryRanking.similarity($0.request, asked)) }.filter { $0.1 >= 0.6 }.max { $0.1 < $1.1 }?.0
         }
+        // A follow-on photo keeps the last one's seed (and shape), so it comes out as the same moment.
+        let previousState = comic ? nil : continueFrom.flatMap { $0.sceneState ?? Self.fallbackState($0) }
         let useSeed: UInt32
         if let seed {
             useSeed = seed
+        } else if let previousState, previousState.seed != 0 {
+            useSeed = previousState.seed
         } else if let similar {
             useSeed = similar.seed
         } else if let saved = relationship.lookSeed {
@@ -967,7 +1009,9 @@ final class ChatController {
         // Portrait or landscape when that shape's pack is installed: his pick in Settings (or the
         // automatic one from the framing and his words), or the comic panel's own shape.
         let available = modelStore.shapes.available(spec.kind, baseFolder: folder)
+        let previousShape = previousState.map { ImageShape.closest(toAspect: Double($0.width) / Double(max(1, $0.height)), xl: spec.isXL, among: available) }
         let shape = wantedShape.map { available.contains($0) ? $0 : .square }
+            ?? (ImageShape.asked(in: request) == nil ? previousShape : nil)
             ?? modelStore.shapes.shape(request: request, scene: scene, framing: shot, available: available)
         if let shaped = modelStore.shapes.folder(spec.kind, shape, baseFolder: folder) { folder = shaped }
         let pixels = shape.size(xl: spec.isXL)
@@ -988,9 +1032,18 @@ final class ChatController {
                 strength = Rooms.defaultStrength
             }
         }
+        var startNote = reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))"
+        // Follow-on: start from her last photo at moderate strength, so setting, outfit and light stay
+        // while the pose or the asked-for change comes through.
+        if !comic, modelStore.canUseReference, let continueFrom, !continueFrom.imageIsAnimated,
+           let url = Self.imageURL(continueFrom), FileManager.default.fileExists(atPath: url.path),
+           let start = Self.gifStartImage(url, width: pixels.width, height: pixels.height) {
+            reference = start
+            strength = PhotoContinuity.strength(edit ? .edit : .none)
+            startNote = "her last photo (\(edit ? "edit" : "follow-on")), strength \(String(format: "%.2f", strength))"
+        }
         // The intimate reference set guides likeness only when the request calls for it (a matching
         // body part, a close-up of her face, an explicit full-body ask) and no room photo is in use.
-        var startNote = reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))"
         if reference == nil, !comic, modelStore.canUseReference,
            let ref = PrivateRef.pick(relationship.privateRefs, request: request, framing: shot, extraParts: extraParts, seed: useSeed),
            let start = Self.roomStartImage(ref.fileName, width: pixels.width, height: pixels.height) {
@@ -1018,6 +1071,11 @@ final class ChatController {
         lastRecipe = PhotoRecipe(
             prompt: prompt, negative: negativeUsed, scene: scene, request: request ?? "", framing: shot.label, seed: useSeed,
             model: spec.displayName, steps: spec.stepCount, guidance: spec.guidanceScale, size: spec.imageSize, roomID: room?.id
+        )
+        lastSceneState = comic ? nil : SceneState(
+            scene: scene, request: request ?? "", framing: shot.label,
+            style: UserDefaults.standard.string(forKey: "imageStyle") ?? "", seed: useSeed,
+            width: pixels.width, height: pixels.height, model: spec.displayName, roomID: room?.id
         )
         PhotoDebugLog.add(PhotoDebugEntry(
             model: spec.displayName, framing: shot.label, request: request ?? "", prompt: prompt, negative: negativeUsed,
@@ -1701,7 +1759,8 @@ extension ChatController {
         let dated = Self.datedMemories(in: context)
         let (datedLines, raised) = DatedMemories.noteLines(dated.map(\.item), message: message.text, now: message.createdAt)
         Self.markRaised(raised, in: dated, at: message.createdAt, context: context)
-        return TurnNote.build(time: time + "\n" + moodLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
+        let photoLine = Self.lastPhotoLine(history: history, message: message).map { "\n" + $0 } ?? ""
+        return TurnNote.build(time: time + "\n" + moodLine + photoLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 
     /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.
@@ -2293,6 +2352,38 @@ extension ChatController {
         let decided = PhotoRequestClassifier.decide(fast, probability: probability)
         lastPhotoDecision = "\(fast) \(probability.map { String(format: "p=%.2f", $0) } ?? "") -> \(decided ? "photo" : "no photo")"
         return decided
+    }
+
+    /// Her most recent finished still photo in the chat.
+    static func lastPhoto(in history: [ChatMessage]) -> ChatMessage? {
+        history.last { $0.role == .assistant && $0.imageFileName != nil && $0.imageScene != nil && !$0.imageIsAnimated }
+    }
+
+    /// A state for photos made before build 14 (no saved state): from the scene and recipe.
+    static func fallbackState(_ message: ChatMessage) -> SceneState {
+        let recipe = message.recipeData.flatMap { try? JSONDecoder().decode(PhotoRecipe.self, from: $0) }
+        return SceneState(scene: message.imageScene ?? "", request: message.imageRequest ?? "", framing: recipe?.framing ?? "",
+                          style: "", seed: UInt32(truncatingIfNeeded: message.imageSeed ?? 0),
+                          width: recipe?.size ?? 0, height: recipe?.size ?? 0, model: recipe?.model ?? "", roomID: message.imageRoomID)
+    }
+
+    static func message(id: UUID?, context: ModelContext) -> ChatMessage? {
+        guard let id else { return nil }
+        var fetch = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.id == id })
+        fetch.fetchLimit = 1
+        return try? context.fetch(fetch).first
+    }
+
+    /// For her context: what her last photo showed, so she can talk about "that photo".
+    static func lastPhotoLine(history: [ChatMessage], message: ChatMessage) -> String? {
+        guard let last = lastPhoto(in: history), last.createdAt <= message.createdAt else { return nil }
+        let state = last.sceneState ?? fallbackState(last)
+        guard !state.scene.isEmpty else { return nil }
+        let minutes = Int(message.createdAt.timeIntervalSince(last.createdAt) / 60)
+        let since = history.count - 1 - (history.lastIndex { $0.id == last.id } ?? 0)
+        guard since <= PhotoContinuity.messageWindow || minutes < 360 else { return nil }
+        let intent = message.role == .user ? PhotoContinuity.intent(message.text, hasLastPhoto: true) : .none
+        return PhotoContinuity.contextLine(state, minutesAgo: max(0, minutes), intent: intent)
     }
 
     /// His message moves her mood, and any day he names is remembered.
