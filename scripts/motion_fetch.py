@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CI only (motion bench): downloads the optional AI video model from the private video-v1 release of
+"""CI only (motion bench): downloads the optional AI video model from the private video-v2 release of
 grahamdeno/hope-models into a folder, file by file as listed in video.json, each checked against its
 sha256, the way the app installs it, plus the neutral bench picture (bench-picture.png, a still life,
 no people). The token is only read from the environment and only sent to api.github.com; nothing is
@@ -30,7 +30,7 @@ def main():
     token = os.environ.get("HOPE_MODELS_TOKEN", "")
     if not token:
         sys.exit("No HOPE_MODELS_TOKEN")
-    req = urllib.request.Request(f"{API}/releases/tags/video-v1",
+    req = urllib.request.Request(f"{API}/releases/tags/video-v2",
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     release = json.load(urllib.request.urlopen(req))
     assets = {a["name"]: a["id"] for a in release["assets"]}
@@ -51,7 +51,7 @@ def main():
             sys.exit(f"checksum mismatch: {f['path']}")
         total += f["size"]
     get("bench-picture.png", os.path.join(folder, "bench-picture.png"))
-    print(f"video-v1: {len(manifest['files'])} files, {total / 1e9:.2f} GB, all checked")
+    print(f"video-v2: {len(manifest['files'])} files, {total / 1e9:.2f} GB, all checked")
 
 
 main()

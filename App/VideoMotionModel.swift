@@ -8,7 +8,7 @@ import HopeCore
 
 /// The optional AI video model for GIFs (build 19, his request): AnimateDiff-Lightning on SD 1.5,
 /// converted to Core ML (16 frames, 384x512). Downloaded only when he taps Download in Settings or
-/// the GIF maker, from his private `video-v1` release, checked file by file and compiled on the
+/// the GIF maker, from his private `video-v2` release, checked file by file and compiled on the
 /// phone. It runs only on this phone, with the chat and picture models unloaded first.
 @MainActor
 @Observable

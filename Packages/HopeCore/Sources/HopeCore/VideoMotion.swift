@@ -3,9 +3,9 @@ import Foundation
 /// The optional on-device video model for GIFs (build 19): AnimateDiff-Lightning (4 steps, no
 /// guidance) on Stable Diffusion 1.5, converted to Core ML for 16 frames at 384x512. It starts every
 /// frame from his picture (image to video) and draws the motion. Downloaded only when he asks, from
-/// his private `video-v1` release; the app never calls out at runtime.
+/// his private `video-v2` release; the app never calls out at runtime.
 public enum VideoMotion {
-    public static let tag = "video-v1"
+    public static let tag = "video-v2"
     public static let manifestAsset = "video.json"
 
     public static let frames = 16

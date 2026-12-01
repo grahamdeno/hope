@@ -28,7 +28,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - `.github/workflows/motion-bench.yml` runs on pull requests that touch the GIF motion code
   (`App/GIFMotionRender.swift`, `App/VideoPipeline.swift`, `GIFMotion.swift`, `VideoMotion.swift`), `Tools/MotionBench/**`,
   `scripts/motion_fetch.py` or the workflow, and by hand. On Mac runners it checks Vision optical flow and the
-  in-betweens on a synthetic pattern, and runs the optional AI video model from the private `video-v1` release of
+  in-betweens on a synthetic pattern, and runs the optional AI video model from the private `video-v2` release of
   `grahamdeno/hope-models` (`HOPE_MODELS_TOKEN` secret) on a neutral still-life picture, logging only numbers
   (time per stage, peak memory). No artifacts; it uploads and deploys nothing.
 - There is no `testflight` branch trigger, no `release` branch, no site and no listing workflow in this repo.
@@ -82,7 +82,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
   private photo model, portrait and landscape shape packs, the two hosted chat models and the draft model) through
-  `App/PrivateModel.swift` (also the optional AI video model for GIFs, `video-v1`, `App/VideoMotionModel.swift`, only when he
+  `App/PrivateModel.swift` (also the optional AI video model for GIFs, `video-v2`, `App/VideoMotionModel.swift`, only when he
   taps Download); and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
   post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
   GIF on the phone in `App/VideoGIF.swift`); after the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
