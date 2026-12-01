@@ -7,7 +7,7 @@ import PackageDescription
 // numbers are logged. Never part of the app.
 let package = Package(
     name: "MotionBench",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v14)],
     dependencies: [
         .package(path: "../../Packages/HopeCore"),
         // Same commit as the app (Hope.xcodeproj); the privacy guard checks that they match.
