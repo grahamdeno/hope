@@ -297,14 +297,14 @@ public struct PrivateModelManifest: Codable, Sendable, Equatable {
 }
 
 /// Her character model (character A): WAI-Illustrious with the hopechar LoRA merged at 0.85, packed
-/// as the private release `illustrated-v2-char`. She's an original fictional adult. The trigger word
+/// as the private release `illustrated-v2-char2` (the Dec 1 retrain). She's an original fictional adult. The trigger word
 /// and a short look from the training captions lead her description; nothing else changes (the same
 /// adult rules and checks apply to every prompt).
 public enum CharacterModel {
-    public static let tag = "illustrated-v2-char"
+    public static let tag = "illustrated-v2-char2"
     public static let trigger = "hopechar"
     /// About 3.1 GB to download (21 release assets: 20 model files and the manifest).
-    public static let downloadBytes: Int64 = 3_117_637_302
+    public static let downloadBytes: Int64 = 3_117_637_310
     /// The short look from her training captions (no tags that name an age group other than adult).
     public static let look = "hopechar, adult woman, mid 30s, long dark-brown wavy hair, brown eyes"
 

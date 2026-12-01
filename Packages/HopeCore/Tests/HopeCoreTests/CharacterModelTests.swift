@@ -10,7 +10,7 @@ final class CharacterModelTests: XCTestCase {
         XCTAssertTrue(spec.supportsReference)
         XCTAssertTrue(ImageModelSpec.Kind.character.isPrivateRelease)
         XCTAssertFalse(ImageModelSpec.Kind.wai17.isPrivateRelease)
-        XCTAssertEqual(CharacterModel.tag, "illustrated-v2-char")
+        XCTAssertEqual(CharacterModel.tag, "illustrated-v2-char2")
         XCTAssertEqual(CharacterModel.appearance(for: .wai17, saved: "LOOK_A"), "LOOK_A")
         let look = CharacterModel.appearance(for: .character, saved: "LOOK_A")
         XCTAssertTrue(look.hasPrefix("hopechar"))
