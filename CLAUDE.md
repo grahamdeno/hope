@@ -15,6 +15,16 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - `.github/workflows/ci.yml` runs on every pull request and every push to `main`. It runs the privacy guard, the
   core tests (`Packages/HopeCore`) and compiles the iPhone app for the Simulator. It archives nothing, uploads
   nothing and writes nothing to App Store Connect.
+- `.github/workflows/image-smoke.yml` runs on pull requests that touch the image engine, the image model catalog,
+  the shape code, `Tools/ImageSmoke/**`, `scripts/smoke_fetch.py` or the workflow, and by hand. On Mac runners it
+  downloads each photo model (and his private model and the portrait and landscape packs from the private
+  `grahamdeno/hope-models` releases with the `HOPE_MODELS_TOKEN` secret), renders a neutral test picture and fails
+  on a flat or broken one. Pictures are never saved as artifacts; it uploads and deploys nothing.
+- `.github/workflows/chat-bench.yml` runs on pull requests that touch `App/LLMEngine.swift`, `Tools/ChatBench/**`,
+  `scripts/bench_fetch.py` or the workflow itself, and by hand (`workflow_dispatch`). On a Mac runner it downloads
+  the chat models (Hugging Face, and the private `chat-v1` release of `grahamdeno/hope-models` with the
+  `HOPE_MODELS_TOKEN` secret), times replies on placeholder text and scores the yes/no classifier. It uploads only
+  its timing log as a run artifact; it archives nothing and writes nothing to App Store Connect.
 - There is no `testflight` branch trigger, no `release` branch, no site and no listing workflow in this repo.
 - A merge to `main` uploads and deploys nothing.
 - Any change to a workflow, branch or path trigger updates this list in the same PR.
@@ -46,12 +56,29 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   chat shows, and `visibleWhileStreaming` hides half-written ones; photos show only the image and her caption.
 - **Photos stay inside the app.** Application Support/Hope/Images with complete file protection, behind the same
   Face ID lock. This covers both her photos and the ones he attaches. Never write to Photos, never share out.
+  The one exception is his encrypted backup (`App/Backup.swift`, Settings > Backup, his request): everything in
+  Application Support/Hope except the models, in one AES-256-GCM file keyed from his passphrase (PBKDF2-SHA256),
+  handed only to the Files sheet when he taps it. It never goes to iCloud or anywhere else on its own, and the
+  passphrase is never stored.
+  The chat's photo gallery (`App/ChatGallery.swift`, his request) has Share and Save to Files for one of her photos at a
+  time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.
+- **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
+  `ComicJobs.run` and the Studio caption editor): iOS 26 continued processing (identifier
+  `com.grahamdeno.hope.picture.*` in Info.plist), the short background time otherwise; an unfinished job is kept in
+  `PendingRenders` and runs again, same seed, when he's back (comics draw only their missing cover and panels). The only
+  notification text is "Your photo / GIF / comic / captioned photo is ready" (or "Your download is finished" for a
+  chat model he started downloading); never what is in it. Model files come down resumably (`RangedFetch` in
+  `App/PrivateModel.swift`: a kept `.partial` file, Range requests, a stall watchdog, real byte progress).
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
-  before another loads.
+  before another loads. The small draft model for faster replies loads only beside the chat model it speeds up.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient` and `apple/ml-stable-diffusion`, each pinned to a commit in `Hope.xcodeproj`. The only
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
-  `App/ModelStore.swift`; after the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+  `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
+  private photo model, portrait and landscape shape packs, the two hosted chat models and the draft model) through
+  `App/PrivateModel.swift`; and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
+  post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
+  GIF on the phone in `App/VideoGIF.swift`); after the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.

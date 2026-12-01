@@ -10,6 +10,8 @@ on:
       - App/ImageEngine.swift
       - Packages/HopeCore/Sources/HopeCore/ImageModels.swift
       - Tools/ImageSmoke/**
+      - App/ShapeView.swift
+      - Packages/HopeCore/Sources/HopeCore/ImageShapes.swift
       - scripts/smoke_fetch.py
       - .github/workflows/image-smoke.yml
   workflow_dispatch:
@@ -43,10 +45,10 @@ jobs:
           # Apple's own SD 1.5 and SDXL-iOS conversions: their UNet gives only NaNs on GitHub's macOS 26
           # VMs (the probe step shows the text encoder and VAE are fine), and a flat gray picture on
           # macOS 15, though they render on iPhones. Run and logged, but not allowed to block.
-          - { kind: sd15, probe: true, runner_limited: true }
+          - { kind: sd15, probe: true, runner_limited: true, shapes: true }
           - { kind: sdxl, runner_limited: true }
-          - { kind: wai17 }
-          - { kind: private }
+          - { kind: wai17, shapes: true }
+          - { kind: private, shapes: true }
           # The broken release, kept as a check that the test catches it (only its text encoder is read).
           - { kind: private, tag: illustrated-v1, broken: true }
     steps:
@@ -80,6 +82,20 @@ jobs:
       - name: Make a GIF from that picture (the chat's Make a GIF)
         if: matrix.kind == 'private' && steps.fetch.outputs.skip != 'true' && !matrix.broken
         run: Tools/ImageSmoke/.build/release/ImageSmoke gif private "$RUNNER_TEMP/model" "$RUNNER_TEMP/smoke-start.png" "${{ inputs.steps }}"
+      - name: Portrait and landscape (shape packs from the private shapes-v1 release)
+        if: always() && matrix.shapes && steps.fetch.outcome == 'success' && steps.fetch.outputs.skip != 'true'
+        env:
+          HOPE_MODELS_TOKEN: ${{ secrets.HOPE_MODELS_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/smoke_fetch.py shapes "$RUNNER_TEMP/shapes" '${{ matrix.kind }}' > "$RUNNER_TEMP/shapes.txt"
+          cat "$RUNNER_TEMP/shapes.txt"
+          [ -s "$RUNNER_TEMP/shapes.txt" ] || { echo "No shape packs for ${{ matrix.kind }}"; exit 1; }
+          while IFS=$'\t' read -r shape size pack; do
+            echo "== $shape $size"
+            Tools/ImageSmoke/.build/release/ImageSmoke view ${{ matrix.kind }} "$RUNNER_TEMP/model" "$pack" "$RUNNER_TEMP/view-$shape"
+            SMOKE_EXPECT_SIZE="$size" Tools/ImageSmoke/.build/release/ImageSmoke render ${{ matrix.kind }} "$RUNNER_TEMP/view-$shape" "${{ inputs.steps }}"
+          done < "$RUNNER_TEMP/shapes.txt"
       - name: Probe each part on its own (diagnosis)
         if: always() && steps.fetch.outputs.skip != 'true' && matrix.probe
         env:
@@ -87,4 +103,4 @@ jobs:
         run: Tools/ImageSmoke/.build/release/ImageSmoke probe ${{ matrix.kind }} "$RUNNER_TEMP/model"
       - name: Delete the model
         if: always()
-        run: rm -rf "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging" "$RUNNER_TEMP/wai-te" "$RUNNER_TEMP/smoke-start.png"
+        run: rm -rf "$RUNNER_TEMP/shapes" "$RUNNER_TEMP"/view-* "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging" "$RUNNER_TEMP/wai-te" "$RUNNER_TEMP/smoke-start.png"

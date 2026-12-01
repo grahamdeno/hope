@@ -26,6 +26,43 @@ enum InitiativeNotifications {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: names)
     }
 
+    /// A picture that finished while he was away. Only "Your photo is ready" (or GIF), never what is in it.
+    static func pictureReady(_ work: BackgroundPolicy.Work, id: UUID) {
+        let content = UNMutableNotificationContent()
+        content.title = BackgroundPolicy.readyNotice(work)
+        content.body = ""
+        content.sound = .default
+        content.threadIdentifier = "pictures"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "picture-\(id.uuidString)", content: content, trigger: nil))
+    }
+
+    /// Overnight comic: only "Your comic is ready", never what is in it.
+    static func nightlyComicReady(id: UUID) {
+        let content = UNMutableNotificationContent()
+        content.title = NightlyComic.readyNotice()
+        content.body = ""
+        content.sound = .default
+        content.threadIdentifier = "pictures"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "nightly-ready-\(id.uuidString)", content: content, trigger: nil))
+    }
+
+    /// Overnight comic that did not finish by morning. The app offers Finish now; the banner does not say why.
+    static func nightlyComicUnfinished(id: UUID) {
+        let content = UNMutableNotificationContent()
+        content.title = NightlyComic.unfinishedNotice(.outOfTime)
+        content.body = ""
+        content.sound = .default
+        content.threadIdentifier = "pictures"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "nightly-unfinished-\(id.uuidString)", content: content, trigger: nil))
+    }
+
+    /// Asks once, when he first starts a picture, so a "ready" notice can reach him.
+    static func askIfUndecided() async {
+        if await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .notDetermined {
+            _ = await requestPermission()
+        }
+    }
+
     static func clearBadge() {
         UNUserNotificationCenter.current().setBadgeCount(0)
     }

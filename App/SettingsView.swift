@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import HopeCore
 
 struct SettingsView: View {
+    @AppStorage("showPose") private var showPose = true
     @Environment(\.dismiss) private var dismiss
     @Environment(AppSettings.self) private var settings
     @Environment(ModelStore.self) private var modelStore
@@ -30,6 +31,14 @@ struct SettingsView: View {
                     }
                     NavigationLink("Rooms") { RoomsView() }
                     NavigationLink("She writes first") { InitiativeSettingsView() }
+                    NavigationLink("Nightly comic") { NightlyComicSettingsView() }
+                    NavigationLink("Jobs") { JobsView() }
+                    NavigationLink("Backup") { BackupView() }
+                }
+                Section {
+                    Toggle("Show her pose as a photo", isOn: $showPose)
+                } footer: {
+                    Text("When she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos).")
                 }
                 Section("Temperature") {
                     VStack(alignment: .leading) {
@@ -128,6 +137,8 @@ struct MemoryView: View {
             if let relationship = relationships.first {
                 CoreEditor(relationship: relationship)
             }
+            DatedMemorySection()
+            NeverMentionSection()
             Section {
                 ForEach(sortedFacts) { fact in
                     FactRow(fact: fact)
@@ -276,6 +287,9 @@ struct ModelSettingsView: View {
                     LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
                 }
             }
+            if ChatModelChoice.offered(physicalMemory: ProcessInfo.processInfo.physicalMemory).count > 1 {
+                ChatModelChoiceSection()
+            }
             Section {
                 LabeledContent("State", value: text(for: modelStore.imageState))
                 LabeledContent("Model", value: modelStore.imageSpec.displayName)
@@ -288,8 +302,11 @@ struct ModelSettingsView: View {
                         if modelStore.imageKind == .privateModel || ModelStore.imageFilesPresent(ImageModelCatalog.privateModel) {
                             Text(modelStore.privateModelName ?? "Private model").tag(ImageModelSpec.Kind.privateModel)
                         }
+                        Text("Her character model (illustrated, \(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))")
+                            .tag(ImageModelSpec.Kind.character)
                     }
                     .disabled(isImageBusy)
+                    CharacterModelRow()
                 }
                 if let progress = modelStore.defaultImageProgress {
                     LabeledContent("Getting the photo model in the background", value: progress.formatted(.percent.precision(.fractionLength(0))))
@@ -315,6 +332,7 @@ struct ModelSettingsView: View {
             } footer: {
                 Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download.")
             }
+            PhotoShapeSection()
             if modelStore.canUseSDXL {
                 PrivateModelSection()
             }
@@ -465,5 +483,69 @@ struct PrivateModelSection: View {
             modelStore.installPrivateModel()
         }
         .disabled(!saved || !PrivateModelManifest.isValidRepo(repo.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+}
+
+/// Overnight comic: off by default. The phone needs to stay plugged in for the work to run.
+struct NightlyComicSettingsView: View {
+    @State private var settings = NightlyComicStore.settings
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Nightly comic", isOn: $settings.enabled)
+                Stepper("Pages: \(settings.pageCount)", value: $settings.pageCount, in: 1...Comics.maxPages)
+                Stepper("Ready by \(hour(settings.readyByHour))", value: $settings.readyByHour, in: 0...23)
+            } footer: {
+                Text("Each night she writes a new \(settings.pageCount)-page comic from the last comic's premise, the pictures you've hearted, and your recent conversation. \(NightlyComic.durationLabel(pageCount: settings.pageCount)) of drawing, so leave the phone plugged in overnight; it pauses if the phone gets too warm and picks up when it cools or when you open Hope. You'll get a notice that says only “Your comic is ready”, or “Your comic isn't finished yet” with a Finish now button in Comics. Off by default. Adults only, always.")
+            }
+        }
+        .navigationTitle("Nightly comic")
+        .onChange(of: settings) {
+            NightlyComicStore.settings = settings
+            NightlyComicScheduler.shared.schedule()
+            if settings.enabled {
+                Task { _ = await InitiativeNotifications.requestPermission() }
+            }
+        }
+        .onAppear { settings = NightlyComicStore.settings }
+    }
+
+    private func hour(_ h: Int) -> String {
+        var c = DateComponents()
+        c.hour = h
+        let date = Calendar.current.date(from: c) ?? Date()
+        return date.formatted(date: .omitted, time: .shortened)
+    }
+}
+
+/// Her character model (t139): downloaded on demand from the private release, with byte progress,
+/// Stop, and carry-on after a stop or when he leaves the app.
+struct CharacterModelRow: View {
+    @Environment(ModelStore.self) private var modelStore
+
+    var body: some View {
+        switch modelStore.characterInstall {
+        case .working(let what, let fraction):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Her character model: \(what)").font(.footnote)
+                ProgressView(value: fraction)
+                Text(fraction.formatted(.percent.precision(.fractionLength(0)))).font(.caption2).foregroundStyle(.secondary)
+            }
+            Button("Stop the download", role: .destructive) { modelStore.cancelCharacterInstall() }
+        case .failed(let why):
+            Text("Her character model: \(why)").font(.footnote).foregroundStyle(.red)
+            Button("Download her character model") { modelStore.installCharacterModel() }
+        case .installed:
+            Text("Her character model is installed. Photos now use it.").font(.footnote)
+        case nil:
+            if modelStore.imageKind == .character {
+                Text("Photos use her character model.").font(.footnote).foregroundStyle(.secondary)
+            } else if !ModelStore.imageFilesPresent(ImageModelCatalog.character) {
+                Button("Download her character model (\(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))") {
+                    modelStore.installCharacterModel()
+                }
+            }
+        }
     }
 }

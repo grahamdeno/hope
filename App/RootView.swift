@@ -34,6 +34,7 @@ struct RootView: View {
             if settings.faceIDLock { authenticate() }
             modelStore.autoInstallPrivateModelIfNeeded()
         }
+        // Shape packs and the draft model download only from Settings, never on their own.
         .onChange(of: modelStore.everythingReady) { modelStore.autoInstallPrivateModelIfNeeded() }
     }
 

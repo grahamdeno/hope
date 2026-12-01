@@ -295,6 +295,11 @@ struct CaptionEditor: View {
     @State private var caption = ""
     @State private var position: CaptionOverlay.Position = .bottom
     @State private var style: CaptionOverlay.Style = .outline
+    /// His last choice is kept for the next photo (t134u).
+    @AppStorage("captionPlacement") private var lastPlacement = CaptionLayout.Placement.onPhoto.rawValue
+    @AppStorage("captionBand") private var lastBand = CaptionLayout.Band.auto.rawValue
+    @State private var placement: CaptionLayout.Placement = .onPhoto
+    @State private var band: CaptionLayout.Band = .auto
     @State private var hint = ""
     @State private var plain: UIImage?
     @State private var baked: UIImage?
@@ -306,12 +311,60 @@ struct CaptionEditor: View {
     /// For GIFs: the plain GIF and the playable captioned one.
     @State private var gifData: Data?
     @State private var animated: UIImage?
+    @Environment(\.scenePhase) private var scenePhase
+    /// The picture job running now (kept so the background expiry can stop it).
+    @State private var job: Task<Void, Never>?
+    @State private var jobID = UUID()
+    /// Stopped when the background time ran out: made again, same seed, when he's back.
+    @State private var resumeSeed: UInt32??
+    /// Set when the last picture failed or stalled: Try again uses the same seed.
+    @State private var failedSeed: UInt32??
 
     init(photo: CaptionedPhoto?) {
         _photo = State(initialValue: photo)
     }
 
     private var busy: Bool { progress != nil || writing || chat.isBusy }
+    /// Why each button can't run now (never a silently disabled button; see StudioReadiness).
+    private var generateBlock: StudioReadiness.Block? {
+        progress != nil || writing ? nil
+            : StudioReadiness.generate(description: request, picture: modelStore.pictureReadiness, busy: chat.busyReason)
+    }
+    private var writeBlock: StudioReadiness.Block? {
+        progress != nil || writing ? nil
+            : StudioReadiness.write(imported: isImported, description: request, chatReady: modelStore.chatReady,
+                                    visionReady: modelStore.visionState == .ready, busy: chat.busyReason)
+    }
+
+    @ViewBuilder private func blockRow(_ block: StudioReadiness.Block?) -> some View {
+        if let block {
+            Text(StudioReadiness.message(block)).font(.footnote).foregroundStyle(.orange)
+            if case .busy = block {
+                Button("Stop what she's doing") { chat.stop() }
+            } else if StudioReadiness.offersDownload(block) {
+                Button(downloadLabel(block)) { download(block) }
+            }
+        }
+    }
+
+    private func downloadLabel(_ block: StudioReadiness.Block) -> String {
+        switch block {
+        case .chatModel: "Download her chat model"
+        case .visionModel: "Download \"Seeing your photos\""
+        case .pictureModel(.failed): "Try the picture model download again"
+        default: "Download the picture model"
+        }
+    }
+
+    private func download(_ block: StudioReadiness.Block) {
+        switch block {
+        case .chatModel: modelStore.retry()
+        case .visionModel: modelStore.startVisionDownload()
+        case .pictureModel(.failed): modelStore.retryImage()
+        case .pictureModel: modelStore.startImageDownload()
+        default: break
+        }
+    }
     private var isImported: Bool { photo?.imported == true }
 
     var body: some View {
@@ -346,22 +399,43 @@ struct CaptionEditor: View {
                     .lineLimit(1...3)
                     .onChange(of: caption) { rebake(save: true) }
                 Button(writing ? (chat.isLooking ? "Looking…" : "Writing…") : "Let her write it") { writeCaption() }
-                    .disabled(busy || (isImported ? modelStore.visionState != .ready : request.trimmingCharacters(in: .whitespaces).isEmpty))
-                Picker("Placement", selection: $position) {
-                    ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                    .disabled(busy || writeBlock != nil)
+                // Shown once when both buttons are held up by the same thing.
+                blockRow(!isImported && writeBlock == generateBlock ? nil : writeBlock)
+                Picker("Caption", selection: $placement) {
+                    ForEach(CaptionLayout.Placement.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: position) { rebake(save: true) }
-                Picker("Style", selection: $style) {
-                    ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+                .onChange(of: placement) { lastPlacement = placement.rawValue; rebake(save: true) }
+                if placement.isOffPhoto {
+                    Picker("Band color", selection: $band) {
+                        ForEach(CaptionLayout.Band.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: band) { lastBand = band.rawValue; rebake(save: true) }
+                    Text("The words sit in a band \(placement == .above ? "above" : "below") the photo, so none of it is covered.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Picker("Position", selection: $position) {
+                        ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: position) { rebake(save: true) }
+                    Picker("Style", selection: $style) {
+                        ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: style) { rebake(save: true) }
                 }
-                .pickerStyle(.segmented)
-                .onChange(of: style) { rebake(save: true) }
             }
             Section {
                 if !isImported {
                     Button(plain == nil ? "Generate" : "Regenerate") { generate(newSeed: plain != nil) }
-                        .disabled(busy || modelStore.imageState != .ready || request.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(busy || generateBlock != nil)
+                    blockRow(generateBlock)
+                    if let seed = failedSeed, generateBlock == nil, progress == nil {
+                        Button("Try again") { generate(seed: seed) }
+                    }
                 }
                 if let status {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
@@ -378,6 +452,12 @@ struct CaptionEditor: View {
             }
         }
         .navigationTitle(photo == nil ? "New captioned photo" : "Captioned photo")
+        .onChange(of: scenePhase) {
+            if scenePhase == .active, let seed = resumeSeed {
+                resumeSeed = nil
+                generate(seed: seed)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
         .toolbar {
@@ -429,7 +509,14 @@ struct CaptionEditor: View {
                 Image(systemName: "text.below.photo").font(.largeTitle).foregroundStyle(.secondary)
             }
             if progress != nil {
-                ProgressRing(fraction: chat.studioProgress ?? 0).frame(width: 56, height: 56)
+                VStack(spacing: 6) {
+                    ProgressRing(fraction: chat.studioProgress ?? 0).frame(width: 56, height: 56)
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(chat.pictureStatus ?? "Starting…").font(.caption).foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.5), in: .capsule)
+                    }
+                    Button("Stop") { job?.cancel() }.font(.caption).buttonStyle(.borderedProminent).tint(.secondary)
+                }
             }
         }
         .aspectRatio(previewAspect, contentMode: .fit)
@@ -444,11 +531,19 @@ struct CaptionEditor: View {
     }
 
     private func load() {
+        if plain == nil, photo?.caption.isEmpty ?? true {
+            placement = CaptionLayout.Placement(rawValue: lastPlacement) ?? .onPhoto
+            band = CaptionLayout.Band(rawValue: lastBand) ?? .auto
+        }
         guard let photo, plain == nil else { return }
         request = photo.request
         caption = photo.caption
         position = photo.position
         style = photo.style
+        if !photo.caption.isEmpty {
+            placement = photo.placement
+            band = photo.band
+        }
         if photo.isAnimated {
             gifData = photo.plainFileName.flatMap { try? Data(contentsOf: url($0)) }
             let shown = photo.fileName.flatMap { try? Data(contentsOf: url($0)) } ?? gifData
@@ -464,8 +559,14 @@ struct CaptionEditor: View {
     private func writeCaption() {
         writing = true
         status = nil
+        // Short (a few seconds): the background time covers it if he leaves.
+        let id = jobID
+        BackgroundRender.shared.begin(job: id, work: .caption, seed: nil) {}
         Task {
-            defer { writing = false }
+            defer {
+                writing = false
+                BackgroundRender.shared.end(job: id, produced: false, keepQueued: false)
+            }
             do {
                 let instruction: String
                 if let photo, photo.imported, let file = photo.plainFileName {
@@ -509,16 +610,53 @@ struct CaptionEditor: View {
         }
         progress = 0
         status = nil
-        let description = request
         let seed: UInt32? = newSeed ? UInt32.random(in: 1...UInt32.max) : photo?.seed.map { UInt32(truncatingIfNeeded: $0) }
-        Task {
-            defer { progress = nil }
+        generate(seed: seed)
+    }
+
+    /// Makes the picture; keeps going when he leaves the app, with a "ready" notice when done.
+    private func generate(seed: UInt32?) {
+        let words = CaptionOverlay.verbatim(caption)
+        guard !ImagePrompt.mentionsMinor(words) else { return }
+        progress = 0
+        status = nil
+        failedSeed = nil
+        let description = request
+        let id = jobID
+        let stopped = StopFlag()
+        BackgroundRender.shared.begin(job: id, work: .caption, seed: seed) {
+            stopped.value = true
+            job?.cancel()
+        }
+        let cancelFlag = StopFlag()
+        JobCenter.shared.track(id, kind: .caption, title: description.isEmpty ? "Captioned photo" : String(description.prefix(40)),
+                               cancel: { cancelFlag.value = true; job?.cancel() })
+        job = Task {
+            var produced = false
+            defer {
+                progress = nil
+                job = nil
+                BackgroundRender.shared.end(job: id, produced: produced, keepQueued: false)
+                if stopped.value {
+                    status = "Paused when you left. It picks up when you're back."
+                    resumeSeed = .some(seed)
+                    JobCenter.shared.setAside(id, detail: "Paused when you left. It picks up when you open it again.")
+                } else if produced {
+                    JobCenter.shared.finish(id, .done)
+                } else if !cancelFlag.value {
+                    JobCenter.shared.finish(id, failedSeed != nil ? .failed : .cancelled, reason: status ?? "Stopped.")
+                }
+            }
             do {
-                let (image, used) = try await chat.studioPicture(
-                    scene: description, request: description, seed: seed, context: context, modelStore: modelStore
-                )
+                let (image, used) = try await JobCenter.$current.withValue(id) {
+                    try await chat.studioPicture(
+                        scene: description, request: description, seed: seed, context: context, modelStore: modelStore
+                    )
+                }
                 let target = photo ?? {
                     let made = CaptionedPhoto(request: description, caption: words, position: position)
+                    made.placement = placement
+                    made.band = band
                     context.insert(made)
                     return made
                 }()
@@ -531,8 +669,12 @@ struct CaptionEditor: View {
                 target.plainFileName = try write(plainImage)
                 plain = plainImage
                 rebake(save: true)
+                produced = true
             } catch {
-                status = "The photo didn't come out: \(error.localizedDescription)"
+                if !stopped.value, !(error is CancellationError) {
+                    status = "The photo didn't come out: \(error.localizedDescription)"
+                    failedSeed = .some(seed)
+                }
             }
         }
     }
@@ -545,12 +687,14 @@ struct CaptionEditor: View {
         }
         guard let plain else { return }
         let words = CaptionOverlay.verbatim(caption)
-        let image = CaptionRenderer.bake(plain, text: words, position: position, style: style)
+        let image = CaptionRenderer.bake(plain, text: words, position: position, style: style, placement: placement, band: band)
         baked = image
         guard save, let photo else { return }
         photo.caption = words
         photo.position = position
         photo.style = style
+        photo.placement = placement
+        photo.band = band
         if let name = try? write(image) {
             if let old = photo.fileName { try? FileManager.default.removeItem(at: url(old)) }
             photo.fileName = name
@@ -563,15 +707,18 @@ struct CaptionEditor: View {
     private func rebakeGIF() {
         guard let gifData, let photo else { return }
         let words = CaptionOverlay.verbatim(caption)
-        let position = position, style = style
+        let position = position, style = style, placement = placement, band = band
         photo.caption = words
         photo.position = position
         photo.style = style
+        photo.placement = placement
+        photo.band = band
         Task {
             let made = await Task.detached(priority: .userInitiated) {
-                GIFTools.captioned(gifData, text: words, position: position, style: style)
+                GIFTools.captioned(gifData, text: words, position: position, style: style, placement: placement, band: band)
             }.value
-            guard let made, CaptionOverlay.verbatim(caption) == words, position == self.position, style == self.style else { return }
+            guard let made, CaptionOverlay.verbatim(caption) == words, position == self.position, style == self.style,
+                  placement == self.placement, band == self.band else { return }
             animated = GIFTools.animatedImage(made)
             if words.isEmpty {
                 if let old = photo.fileName { try? FileManager.default.removeItem(at: url(old)) }
@@ -604,3 +751,6 @@ struct CaptionEditor: View {
         dismiss()
     }
 }
+
+/// Set when the background time ran out, so the job knows it was stopped rather than failed.
+@MainActor final class StopFlag { var value = false }

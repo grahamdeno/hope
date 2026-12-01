@@ -1,4 +1,6 @@
 import SwiftUI
+import HopeCore
+import AVFoundation
 import SwiftData
 import UIKit
 
@@ -9,12 +11,15 @@ struct HopeApp: App {
     @State private var settings = AppSettings()
 
     init() {
+        NeverMentionSection.apply()
+        NightlyComicScheduler.register()
         #if DEBUG
         if let screen = UITestHarness.screen {
             container = UITestHarness.makeContainer(for: screen)
             return
         }
         #endif
+        HopeBackup.applyPendingRestore()
         container = Storage.makeContainer()
     }
 
@@ -45,7 +50,10 @@ struct HopeApp: App {
 /// pictures of `-HopeUITestSide` pixels, so the test can check that the screen opens without
 /// crashing and how much memory it takes. Nothing here is in TestFlight builds.
 enum UITestHarness {
-    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF }
+    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager, redditGIF, backgroundRender, bigHash, rangedFetch }
+
+    /// The gallery test opens the full-screen pager and swipes through it.
+    static var opensPager: Bool { screen == .galleryPager }
 
     static var screen: Screen? {
         argument("-HopeUITest").flatMap(Screen.init(rawValue:))
@@ -71,7 +79,7 @@ enum UITestHarness {
 
     static func makeContainer(for screen: Screen) -> ModelContainer {
         let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self,
-                             PendingMessage.self, RejectedPhoto.self])
+                             PendingMessage.self, RejectedPhoto.self, DatedMemory.self])
         let container = try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         let count = Int(argument("-HopeUITestPhotos") ?? "") ?? 24
         let side = Int(argument("-HopeUITestSide") ?? "") ?? 1024
@@ -97,6 +105,13 @@ enum UITestHarness {
             photo.hearted = index % 5 == 0
             if index % 3 == 0 { photo.fileName = name; photo.caption = "caption \(index)" }
             context.insert(photo)
+            if screen == .chatGallery || screen == .galleryPager {
+                // Her photos in the chat, one per message, oldest first.
+                let message = ChatMessage(role: .assistant, text: "", createdAt: Date(timeIntervalSinceNow: Double(index - count) * 60))
+                message.imageScene = "test"
+                message.imageFileName = name
+                context.insert(message)
+            }
         }
         // A few animated GIFs too, as in a real library.
         for index in 0..<3 {
@@ -138,6 +153,11 @@ enum UITestHarness {
                 case .gifMaker: GIFMakerView { _ in }
                 case .captions, .studioGIF: CaptionedPhotosView()
                 case .chatGIF: ChatGIFHarness()
+                case .chatGallery, .galleryPager: ChatGalleryView { id in UITestHarness.note("jump to \(id)") }
+                case .redditGIF: RedditGIFHarness()
+                case .backgroundRender: BackgroundRenderHarness()
+                case .bigHash: BigHashHarness()
+                case .rangedFetch: RangedFetchHarness()
                 }
             }
             .environment(chat)
@@ -151,6 +171,191 @@ enum UITestHarness {
                 }
             }
         }
+    }
+
+    /// The Reddit link screen, and a long, large synthetic clip (no network) made into a GIF with the
+    /// app's own VideoGIF limits, to show it stays within memory.
+    struct RedditGIFHarness: View {
+        var body: some View {
+            GIFFromLinkView { _ in }
+                .task {
+                    do {
+                        let file = try await UITestHarness.syntheticVideo(seconds: 12, width: 1280, height: 720)
+                        let started = Date()
+                        let gif = try await Task.detached { try await VideoGIF.make(from: file) }.value
+                        let frames = GIFTools.frameCount(gif)
+                        let size = GIFTools.frames(gif).map { "\($0.images.first?.width ?? 0) x \($0.images.first?.height ?? 0)" } ?? "?"
+                        UITestHarness.note(String(format: "VIDEO GIF OK: %d frames, %@, %d KB, %.1f s", frames, size, gif.count / 1024, Date().timeIntervalSince(started)))
+                        try? FileManager.default.removeItem(at: file)
+                    } catch {
+                        UITestHarness.note("VIDEO GIF FAILED: \(error.localizedDescription)")
+                    }
+                }
+        }
+    }
+
+    /// The background picture path without the image model: the Info.plist entry, the saved queue
+    /// across an expiry, and a 12 s stand-in job that the UI test sends to the background part way.
+    struct BackgroundRenderHarness: View {
+        @Environment(\.scenePhase) private var scenePhase
+
+        var body: some View {
+            Text("Background picture test")
+                .onChange(of: scenePhase) {
+                    let remaining = UIApplication.shared.backgroundTimeRemaining
+                    UITestHarness.note("BG PHASE \(scenePhase == .background ? "background" : scenePhase == .active ? "active" : "inactive")"
+                        + (scenePhase == .background ? String(format: ", background time left %.0f s", remaining > 1e6 ? -1 : remaining) : ""))
+                }
+                .task { await run() }
+        }
+
+        private func state() -> String {
+            switch UIApplication.shared.applicationState {
+            case .background: "background"
+            case .active: "active"
+            default: "inactive"
+            }
+        }
+
+        @MainActor private func run() async {
+            var problems: [String] = []
+            let ids = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
+            if !ids.contains(BackgroundPolicy.identifierPrefix + "*") { problems.append("Info.plist has no picture identifier") }
+            BackgroundRender.queue = PendingRenders()
+            // An expiry: the stop hook runs once and the job stays queued with how far it got.
+            let expiring = UUID()
+            var stops = 0
+            BackgroundRender.shared.begin(job: expiring, isGIF: false, seed: 42) { stops += 1 }
+            BackgroundRender.shared.progress(job: expiring, fraction: 0.5)
+            BackgroundRender.shared.debugExpire(expiring)
+            BackgroundRender.shared.debugExpire(expiring)
+            BackgroundRender.shared.end(job: expiring, produced: false, keepQueued: true)
+            let kept = BackgroundRender.queue.jobs.first { $0.messageID == expiring }
+            if stops != 1 { problems.append("stop hook ran \(stops) times") }
+            if kept?.fraction != 0.5 || kept?.seed != 42 || kept?.checkpointedAt == nil { problems.append("expired job not kept with its checkpoint") }
+            // A finished job leaves the queue.
+            let done = UUID()
+            BackgroundRender.shared.begin(job: done, isGIF: true, seed: nil) {}
+            BackgroundRender.shared.end(job: done, produced: false)
+            if BackgroundRender.queue.jobs.contains(where: { $0.messageID == done }) { problems.append("finished job still queued") }
+            BackgroundRender.queue = PendingRenders()
+            UITestHarness.note(problems.isEmpty ? "BG CHECKS OK" : "BG CHECKS FAILED: \(problems.joined(separator: "; "))")
+
+            // The stand-in job: 12 s of steps; the test leaves the app 4 s in.
+            let job = UUID()
+            var stopped = false
+            BackgroundRender.shared.begin(job: job, isGIF: false, seed: 1) { stopped = true }
+            UITestHarness.note("BG PLAN \(BackgroundRender.shared.lastPlan)")
+            for step in 1...24 {
+                try? await Task.sleep(for: .milliseconds(500))
+                if stopped { break }
+                BackgroundRender.shared.progress(job: job, fraction: Double(step) / 24)
+                if step % 4 == 0 || state() == "background" { UITestHarness.note("BG STEP \(step)/24 app \(state())") }
+            }
+            if stopped {
+                BackgroundRender.shared.end(job: job, produced: false, keepQueued: true)
+                UITestHarness.note("BG JOB STOPPED (time ran out), queued: \(BackgroundRender.queue.jobs.count)")
+            } else {
+                let where_ = state()
+                BackgroundRender.shared.end(job: job, produced: true)
+                UITestHarness.note("BG JOB DONE app \(where_), notice \(where_ == "active" ? "not needed" : "posted"), queued: \(BackgroundRender.queue.jobs.count)")
+            }
+        }
+    }
+
+    /// Build 14's model-download crash: checking a multi-GB download kept every 8 MB chunk in memory.
+    /// Hashes a 3 GB file (sparse, so it takes no real disk) the way a model download is checked and
+    /// records the most memory the app used while doing it.
+    struct BigHashHarness: View {
+        var body: some View {
+            Text("Big file check test")
+                .task {
+                    let url = FileManager.default.temporaryDirectory.appending(path: "uitest-big.bin")
+                    try? FileManager.default.removeItem(at: url)
+                    FileManager.default.createFile(atPath: url.path, contents: nil)
+                    do {
+                        let handle = try FileHandle(forWritingTo: url)
+                        try handle.truncate(atOffset: 3 << 30)
+                        try handle.close()
+                        let before = UITestHarness.footprintMB()
+                        let peakBox = PeakBox(before)
+                        let sampler = Task { @MainActor in
+                            while !Task.isCancelled {
+                                peakBox.value = max(peakBox.value, UITestHarness.footprintMB())
+                                try? await Task.sleep(for: .milliseconds(100))
+                            }
+                        }
+                        let started = Date()
+                        let hash = try await Task.detached { try PrivateModelInstaller.sha256(of: url) }.value
+                        sampler.cancel()
+                        let peak = max(peakBox.value, UITestHarness.footprintMB())
+                        UITestHarness.note(String(format: "HASH OK: 3072 MB in %.1f s, memory %d MB before, peak %d MB (%@)",
+                                                  Date().timeIntervalSince(started), before, peak, String(hash.prefix(8))))
+                    } catch {
+                        UITestHarness.note("HASH FAILED: \(error.localizedDescription)")
+                    }
+                    try? FileManager.default.removeItem(at: url)
+                }
+        }
+    }
+
+    /// The model download (build 18): see RangedFetch.selfTest.
+    struct RangedFetchHarness: View {
+        var body: some View {
+            Text("Model download test")
+                .task { UITestHarness.note(await RangedFetch.selfTest()) }
+        }
+    }
+
+    @MainActor final class PeakBox {
+        var value: Int
+        init(_ value: Int) { self.value = value }
+    }
+
+    /// The app's memory footprint (what the system counts toward its limit), in MB.
+    static func footprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return result == KERN_SUCCESS ? Int(info.phys_footprint >> 20) : -1
+    }
+
+    /// A plain test clip: moving color bands, H.264, written on the device.
+    static func syntheticVideo(seconds: Int, width: Int, height: Int) async throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "uitest-clip.mp4")
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+        ])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        let fps = 15
+        for frame in 0..<(seconds * fps) {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            guard let pool = adaptor.pixelBufferPool else { break }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+            guard let buffer else { continue }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let base = CVPixelBufferGetBaseAddress(buffer) {
+                let row = CVPixelBufferGetBytesPerRow(buffer)
+                let shade = UInt8((frame * 6) % 255)
+                for y in 0..<height { memset(base + y * row, Int32((Int(shade) + y / 8) % 255), row) }
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw VideoGIF.Failure.unreadable }
+        return url
     }
 
     /// Her GIF reply as the chat shows it.

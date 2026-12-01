@@ -62,7 +62,7 @@ public enum Comics {
 
     /// Pages are drawn at this aspect ratio (width / height): 1414 x 2000, like a printed comic page.
     public static let pageAspect = 1414.0 / 2000.0
-    public static let maxPages = 12
+    public static let maxPages = 20
     public static let defaultPageCount = 8
 
     /// The locked comic look: one model, one sampler setup and fixed neutral style words, so every
@@ -111,6 +111,9 @@ public enum Comics {
         public var seed: Int?
         /// Set when the panel can't be drawn.
         public var note: String?
+        /// He hearted this panel's picture (nil in comics saved before build 18).
+        public var hearted: Bool?
+        public var isHearted: Bool { hearted == true }
 
         public init(id: UUID = UUID(), scene: String = "", framing: ImagePrompt.Framing = .waistUp,
                     speaker: String = "", dialogue: String = "", caption: String = "") {
@@ -157,35 +160,129 @@ public enum Comics {
         PANEL n | FRAMING: close-up or waist-up or full-body | SCENE: what the camera sees, under 25 words, no \
         text or signs | SPEAKER: a name from the cast, or none | DIALOGUE: what they say, under 15 words, or none \
         | CAPTION: narration, under 12 words, or none
-        Everyone is an adult. Never include anyone under 18.
+        Everyone is an adult. Never include anyone under 18, and never mention or show his children or anyone's children.
         """
     }
 
     /// Reads the chat model's script lines. Lines that aren't panels are ignored; missing fields are empty.
+    /// Accepts one line per panel ("PANEL 1 | SCENE: …") and panels written over several lines
+    /// ("PANEL 1" then "SCENE: …" on the next lines).
     public static func parseScript(_ text: String) -> [Panel] {
-        var panels: [Panel] = []
+        parseNumberedScript(text).map(\.panel)
+    }
+
+    /// The panels in the order written, with the number each was given (nil when unnumbered).
+    public static func parseNumberedScript(_ text: String) -> [(number: Int?, panel: Panel)] {
+        var result: [(number: Int?, panel: Panel)] = []
+        let keys: Set<String> = ["FRAMING", "SCENE", "SPEAKER", "DIALOGUE", "CAPTION"]
+        func apply(_ field: Substring, to panel: inout Panel) {
+            let parts = field.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2 else { return }
+            let key = parts[0].trimmingCharacters(in: CharacterSet(charactersIn: " *-#")).uppercased()
+            guard keys.contains(key) else { return }
+            var value = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " *\"“”"))
+            if value.lowercased() == "none" || value.lowercased() == "n/a" { value = "" }
+            switch key {
+            case "FRAMING": panel.framing = ImagePrompt.explicitFraming(value.replacingOccurrences(of: "-", with: " ")) ?? .waistUp
+            case "SCENE": panel.scene = value
+            case "SPEAKER": panel.speaker = value
+            case "DIALOGUE": panel.dialogue = value
+            case "CAPTION": panel.caption = value
+            default: break
+            }
+        }
         for rawLine in text.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: CharacterSet(charactersIn: " *-#"))
-            guard line.uppercased().hasPrefix("PANEL") else { continue }
-            var panel = Panel()
-            for field in line.split(separator: "|").dropFirst() {
-                let parts = field.split(separator: ":", maxSplits: 1)
-                guard parts.count == 2 else { continue }
-                let key = parts[0].trimmingCharacters(in: CharacterSet(charactersIn: " *")).uppercased()
-                var value = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " *\"“”"))
-                if value.lowercased() == "none" || value.lowercased() == "n/a" { value = "" }
-                switch key {
-                case "FRAMING": panel.framing = ImagePrompt.explicitFraming(value.replacingOccurrences(of: "-", with: " ")) ?? .waistUp
-                case "SCENE": panel.scene = value
-                case "SPEAKER": panel.speaker = value
-                case "DIALOGUE": panel.dialogue = value
-                case "CAPTION": panel.caption = value
-                default: break
-                }
+            if line.uppercased().hasPrefix("PANEL") {
+                var panel = Panel()
+                let segments = line.split(separator: "|")
+                // "PANEL 2", "PANEL 2:", "PANEL 2: SCENE: …" — the number, then maybe a field.
+                let head: Substring = segments.first.map { $0.dropFirst(5) } ?? ""
+                let fromNumber: Substring = head.drop(while: { (c: Swift.Character) in !c.isNumber })
+                let digits: Substring = fromNumber.prefix(while: { (c: Swift.Character) in c.isNumber })
+                let afterNumber: Substring = fromNumber.dropFirst(digits.count)
+                    .drop(while: { (c: Swift.Character) in c == ":" || c == "." || c == ")" || c == "*" || c == " " })
+                apply(afterNumber, to: &panel)
+                for field in segments.dropFirst() { apply(field, to: &panel) }
+                result.append((Int(digits), panel))
+            } else if !result.isEmpty {
+                // A field on its own line belongs to the panel above it.
+                var panel = result[result.count - 1].panel
+                for field in line.split(separator: "|") { apply(field, to: &panel) }
+                result[result.count - 1].panel = panel
             }
-            panels.append(panel)
         }
-        return panels
+        return result
+    }
+
+    // MARK: Every page gets its text
+
+    /// Enough room for every panel line (about 80 tokens each) so a long page isn't cut off.
+    public static func scriptTokens(panelCount: Int) -> Int { 80 + 120 * min(max(panelCount, 1), 6) }
+
+    /// A panel counts as written when it has a scene (a refused panel carries a note instead).
+    public static func isWritten(_ panel: Panel) -> Bool {
+        !panel.scene.isEmpty || (panel.note.map { !$0.hasPrefix(unwrittenPrefix) } ?? false)
+    }
+    static let unwrittenPrefix = "She couldn't write this panel"
+
+    /// Pages (0-based) with a panel that hasn't been written.
+    public static func unwrittenPages(_ pages: [Page]) -> [Int] {
+        pages.indices.filter { pages[$0].panels.contains { !isWritten($0) } }
+    }
+
+    /// Asks again for only the panels that were left out.
+    public static func missingPanelsInstruction(_ base: String, missing: [Int]) -> String {
+        let list = missing.map { String($0 + 1) }.joined(separator: ", ")
+        return base + "\nWrite only panel\(missing.count == 1 ? "" : "s") \(list) of this page now, one line each, numbered PANEL \(list)."
+    }
+
+    public struct PageResult: Sendable {
+        public var panels: [Panel]
+        /// Panels (0-based) still not written after every attempt.
+        public var missing: [Int]
+        public var error: String?
+    }
+
+    /// Writes one page so every panel gets its text: asks, places each panel by its number, and asks
+    /// again (up to `attempts` times in all) for only the ones left out. Never returns a silent blank:
+    /// anything still missing is listed, with the error if there was one.
+    public static func writePage(panelCount: Int, attempts: Int = 3, isCancelled: @Sendable () -> Bool = { false },
+                                 ask: (_ missing: [Int]?) async throws -> String) async -> PageResult {
+        let count = min(max(panelCount, 1), 6)
+        var panels = Array(repeating: Panel(), count: count)
+        var missing = Array(0..<count)
+        var lastError: String?
+        for attempt in 0..<max(attempts, 1) where !missing.isEmpty && !isCancelled() {
+            do {
+                let text = try await ask(attempt == 0 ? nil : missing)
+                lastError = nil
+                let written = parseNumberedScript(text)
+                var unplaced: [Panel] = []
+                for item in written {
+                    if let n = item.number, (1...count).contains(n), missing.contains(n - 1), isWritten(item.panel) {
+                        panels[n - 1] = item.panel
+                        missing.removeAll { $0 == n - 1 }
+                    } else if isWritten(item.panel) {
+                        unplaced.append(item.panel)
+                    }
+                }
+                // Unnumbered (or misnumbered) panels fill the gaps in order.
+                for panel in unplaced {
+                    guard let slot = missing.first else { break }
+                    panels[slot] = panel
+                    missing.removeFirst()
+                }
+            } catch {
+                lastError = error.localizedDescription
+            }
+        }
+        return PageResult(panels: panels, missing: missing, error: lastError)
+    }
+
+    /// The note on a panel she couldn't write.
+    public static func unwrittenNote(_ error: String?) -> String {
+        unwrittenPrefix + (error.map { " (\($0))" } ?? "") + ". Tap “Write the missing pages” to try again."
     }
 
     /// Hard rule: any text in the comic that mentions a minor is refused.
@@ -205,14 +302,35 @@ public enum Comics {
         }
         var scene = panel.scene
         for c in present {
+            // A short version of their fixed look, so the panel's action still fits in the prompt.
+            let look = ImagePrompt.clipWords(c.look, budget: 8)
             if scene.localizedCaseInsensitiveContains(c.name) {
-                scene = scene.replacingOccurrences(of: c.name, with: "an adult (\(c.look))", options: .caseInsensitive)
+                scene = scene.replacingOccurrences(of: c.name, with: "an adult (\(look))", options: .caseInsensitive)
             } else {
                 // Only named as the speaker: they're in the panel too, with their fixed look.
-                scene += ", with an adult (\(c.look))"
+                scene += ", with an adult (\(look))"
             }
         }
-        return "comic book panel, \(scene)"
+        return scene
+    }
+
+    /// His change for one panel ("make it night") leads its scene, so it wins CLIP's room.
+    public static func editedScene(_ scene: String, edit: String) -> String {
+        let edit = edit.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !edit.isEmpty else { return scene }
+        let base = scene.trimmingCharacters(in: .whitespacesAndNewlines)
+        return base.isEmpty ? edit : edit + ", " + base
+    }
+
+    /// A hearted panel as a recipe for the favored words (photos, comics, the nightly premise). The
+    /// other characters' names never leave the comic; they become "another adult". Seed 0: a comic
+    /// panel's seed is never reused for a chat photo.
+    public static func heartRecipe(_ panel: Panel, others: [Character]) -> PhotoRecipe? {
+        guard panel.isHearted, !panel.scene.isEmpty, !mentionsMinor(panel) else { return nil }
+        var scene = panel.scene
+        for c in others where !c.name.isEmpty { scene = scene.replacingOccurrences(of: c.name, with: "another adult", options: .caseInsensitive) }
+        return PhotoRecipe(prompt: scene, negative: "", scene: scene, request: panel.framing.keywords, framing: panel.framing.label,
+                           seed: 0, model: "comic panel", steps: Look.stepCount, guidance: Look.guidance, size: 0)
     }
 
     /// A short line about a written page, for the next page's context.
@@ -242,11 +360,13 @@ public enum Comics {
         CHARACTER: name | fixed look tags (adult, hair, eyes, build, outfit), under 20 words
         (one CHARACTER line per other cast member; don't list yourself)
         PAGE n | PANELS: 1 to 6 | SUMMARY: what happens on the page, under 25 words
-        Write exactly \(pageCount) PAGE lines. Never include anyone under 18.
+        Write exactly \(pageCount) PAGE lines. Never include anyone under 18, and never mention or show his children or anyone's children.
         """
     }
 
-    public static func parseOutline(_ text: String, pageCount: Int) -> Outline {
+    public static func parseOutline(_ text: String, pageCount: Int, maxPanelsPerPage: Int = 6) -> Outline {
+        let panelCap = min(max(maxPanelsPerPage, 1), 6)
+
         var title = ""
         var cast: [Character] = []
         var pages: [(panels: Int, summary: String)] = []
@@ -267,7 +387,7 @@ public enum Comics {
                     guard kv.count == 2 else { continue }
                     let key = kv[0].trimmingCharacters(in: .whitespaces).uppercased()
                     let value = kv[1].trimmingCharacters(in: .whitespaces)
-                    if key == "PANELS", let n = Int(value.filter(\.isNumber).prefix(1)) { panels = min(max(n, 1), 6) }
+                    if key == "PANELS", let n = Int(value.filter(\.isNumber).prefix(1)) { panels = min(max(n, 1), panelCap) }
                     if key == "SUMMARY" { summary = value }
                 }
                 pages.append((panels, summary))

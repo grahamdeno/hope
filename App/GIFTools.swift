@@ -61,11 +61,16 @@ enum GIFTools {
     }
 
     /// The caption drawn on every frame (same placement and style as still photos).
-    static func captioned(_ data: Data, text: String, position: CaptionOverlay.Position, style: CaptionOverlay.Style) -> Data? {
+    static func captioned(_ data: Data, text: String, position: CaptionOverlay.Position, style: CaptionOverlay.Style,
+                          placement: CaptionLayout.Placement = .onPhoto, band: CaptionLayout.Band = .auto) -> Data? {
         guard var frames = frames(data) else { return nil }
         guard !text.isEmpty else { return data }
+        // Off the photo, every frame gets the first frame's band color so the band doesn't flicker.
+        let fixedBand: CaptionLayout.Band = band
+        let firstColor = frames.images.first.map { CaptionRenderer.bandColor(fixedBand, image: UIImage(cgImage: $0)) }
         frames.images = frames.images.map { image in
-            CaptionRenderer.bake(UIImage(cgImage: image), text: text, position: position, style: style).cgImage ?? image
+            CaptionRenderer.bake(UIImage(cgImage: image), text: text, position: position, style: style,
+                                 placement: placement, band: fixedBand, fixedColor: firstColor).cgImage ?? image
         }
         return encode(frames)
     }
@@ -89,8 +94,7 @@ enum GIFTools {
     static func write(_ data: Data) throws -> String {
         let name = "studio-\(UUID().uuidString).gif"
         let url = Storage.imagesDirectory.appending(path: name)
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
-        Storage.protect(url)
+        try Storage.writePicture(data, to: url)
         return name
     }
 

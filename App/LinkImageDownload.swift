@@ -19,23 +19,85 @@ enum LinkImageDownload {
 
     static func fetch(_ text: String) async throws -> (data: Data, kind: ImageImport.Kind, url: URL) {
         guard let url = ImageImport.link(text) else { throw Failure.badLink }
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        let (data, final) = try await get(url, accept: "image/gif,image/*;q=0.9", session: session)
+        guard let kind = ImageImport.kind(data) else { throw Failure.notImage }
+        return (data, kind, final)
+    }
+
+    static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 60
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
+        return URLSession(configuration: configuration)
+    }
+
+    /// A plain browser-like agent; Reddit refuses requests without one.
+    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    /// Size-capped GET, https only (redirects too).
+    static func get(_ url: URL, accept: String, session: URLSession, limit: Int = ImageImport.maxBytes,
+                    onStatus: ((Int) -> Error?)? = nil) async throws -> (Data, URL) {
+        guard url.scheme?.lowercased() == "https" else { throw Failure.badLink }
         var request = URLRequest(url: url)
-        request.setValue("image/gif,image/*;q=0.9", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         let (bytes, response) = try await session.bytes(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw Failure.http(http.statusCode) }
-        if response.expectedContentLength > Int64(ImageImport.maxBytes) { throw Failure.tooBig }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw onStatus?(http.statusCode) ?? Failure.http(http.statusCode)
+        }
+        if let final = response.url, final.scheme?.lowercased() != "https" { throw Failure.badLink }
+        if response.expectedContentLength > Int64(limit) { throw Failure.tooBig }
         var data = Data()
         for try await byte in bytes {
             data.append(byte)
-            if data.count > ImageImport.maxBytes { throw Failure.tooBig }
+            if data.count > limit { throw Failure.tooBig }
         }
-        guard let kind = ImageImport.kind(data) else { throw Failure.notImage }
-        return (data, kind, response.url ?? url)
+        return (data, response.url ?? url)
+    }
+
+    // MARK: Reddit (build 14)
+
+    /// The media in a Reddit post he linked: the post's public JSON, read on the phone.
+    static func redditMedia(_ link: URL) async throws -> [RedditLink.Media] {
+        guard var target = RedditLink.target(link) else { throw RedditLink.Failure.notAPost }
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        if case .resolve(let short) = target {
+            // v.redd.it and share links redirect to the post page.
+            let (_, final) = try await get(short, accept: "text/html", session: session, limit: 4 << 20) { RedditLink.failure(status: $0) }
+            guard let resolved = RedditLink.target(final), case .post = resolved else { throw RedditLink.Failure.notAPost }
+            target = resolved
+        }
+        switch target {
+        case .file(let url):
+            let kind: RedditLink.Media.Kind = url.pathExtension.lowercased() == "gif" && !(url.query ?? "").contains("format=mp4") ? .gif
+                : (url.query ?? "").contains("format=mp4") || url.pathExtension.lowercased() == "mp4" ? .video : .image
+            return [RedditLink.Media(url: url, kind: kind, width: 0, height: 0, label: "File")]
+        case .post(let json):
+            let (data, _) = try await get(json, accept: "application/json", session: session, limit: 8 << 20) { RedditLink.failure(status: $0) }
+            return try RedditLink.media(json: data)
+        case .resolve:
+            throw RedditLink.Failure.notAPost
+        }
+    }
+
+    /// Downloads one item: a GIF or image as it is, a video into a temporary file (deleted by the caller).
+    static func download(_ media: RedditLink.Media) async throws -> (data: Data?, videoFile: URL?) {
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        switch media.kind {
+        case .video:
+            let (data, _) = try await get(media.url, accept: "video/mp4,*/*;q=0.5", session: session)
+            let file = FileManager.default.temporaryDirectory.appending(path: "reddit-\(UUID().uuidString).mp4")
+            try data.write(to: file, options: [.completeFileProtection])
+            return (nil, file)
+        case .gif, .image:
+            let (data, _) = try await get(media.url, accept: "image/gif,image/*;q=0.9", session: session)
+            guard ImageImport.kind(data) != nil else { throw Failure.notImage }
+            return (data, nil)
+        }
     }
 }
