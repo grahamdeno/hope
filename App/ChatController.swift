@@ -125,6 +125,10 @@ final class ChatController {
 
     /// The Studio picture running now can be stopped at once (see studioPicture).
     private var studioAbort: (() -> Void)?
+    /// Sets the running Studio step aside so she can answer him first (t135u).
+    private var studioPreempt: (() -> Void)?
+    private(set) var studioTextRunning = false
+    private(set) var studioWaitingForChat = false
 
     struct PictureStalled: LocalizedError {
         var reason: String
@@ -230,6 +234,20 @@ final class ChatController {
     /// case she answers the moment it is. Returns true when the reply was queued.
     private func queueIfBusy(context: ModelContext, modelStore: ModelStore, settings: AppSettings) -> Bool {
         queueEnv = (context, modelStore, settings)
+        // His chat comes first (t135u). A comic or caption writing with her text model stops that
+        // step and writes it again after her reply. A Studio picture (cover, panel, caption photo)
+        // can't share memory with the text model, so it's set aside and drawn again from the start
+        // once she has answered, unless it's nearly done, in which case she answers right after it.
+        if isGenerating, studioTextRunning {
+            replyQueued = true
+            studioPreempt?()
+            return true
+        }
+        if isRendering, studioToken != nil {
+            replyQueued = true
+            if (studioProgress ?? 0) < 0.7 { studioPreempt?() }
+            return true
+        }
         if isGenerating {
             replyQueued = true
             return true
@@ -320,10 +338,17 @@ final class ChatController {
         drainSoon()
     }
 
+    /// Stop everywhere (the Studio and comic screens): her chat work and any Studio picture.
     func stop() {
+        studioAbort?()
+        stopChat()
+    }
+
+    /// The chat's own Stop: her reply or chat photo only. Studio pictures, comics and captions
+    /// running in the background keep going (t135u).
+    func stopChat() {
         generationTask?.cancel()
         renderTask?.cancel()
-        studioAbort?()
         // A chat photo stuck in a model load that can't be interrupted: free the chat now; the engine
         // lets go of the load when it ends (a newer render isn't touched by the old one's cleanup).
         if isRendering, let id = renderInfo?.messageID {
@@ -902,7 +927,10 @@ final class ChatController {
             // Follows on from her last photo: what it had and he didn't change carries over.
             scene = PhotoContinuity.merge(previous: continuation.state, scene: scene, request: request ?? "")
             message.imageContinuesFrom = continuation.from
-            message.imageContinuityRaw = continuation.intent == .edit ? "edit" : "follow"
+            let last = Self.message(id: continuation.from, context: context)
+            message.imageChainRoot = PhotoContinuity.startImage(intent: continuation.intent, lastID: continuation.from,
+                                                                lastRoot: last?.imageChainRoot)
+            message.imageContinuityRaw = message.imageChainRoot != nil ? "edit" : "follow"
             self.continuation = nil
         }
         message.imageScene = scene
@@ -989,6 +1017,7 @@ final class ChatController {
                     scene: scene, request: message.imageRequest, seed: seed, roomID: message.imageRoomID,
                     continueFrom: Self.message(id: message.imageContinuesFrom, context: context),
                     edit: message.imageContinuityRaw == "edit",
+                    startFrom: message.imageContinuityRaw == "edit" ? Self.message(id: message.imageChainRoot, context: context) : nil,
                     context: context, modelStore: modelStore
                 ) { fraction in
                     Task { @MainActor [weak self] in
@@ -1094,6 +1123,7 @@ final class ChatController {
     /// Used by her chat photos and by the Studio.
     func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
                      shape wantedShape: ImageShape? = nil, continueFrom: ChatMessage? = nil, edit: Bool = false,
+                     startFrom: ChatMessage? = nil,
                      context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         if backgroundTask != nil, !Self.inBackground { notePicture(.waiting("her to stop what she was preparing on her own")) }
@@ -1111,8 +1141,12 @@ final class ChatController {
         let useSeed: UInt32
         if let seed {
             useSeed = seed
+        } else if edit, let root = startFrom.flatMap({ $0.sceneState ?? Self.fallbackState($0) }), root.seed != 0 {
+            // An edit keeps the chain's first photo's seed (it starts from that photo).
+            useSeed = root.seed
         } else if let previousState, previousState.seed != 0 {
-            useSeed = previousState.seed
+            // A follow-on is a new picture in the same seed family, not a near copy of the last one.
+            useSeed = PhotoContinuity.followOnSeed(previousState.seed)
         } else if let similar {
             useSeed = similar.seed
         } else if let saved = relationship.lookSeed {
@@ -1163,14 +1197,14 @@ final class ChatController {
             }
         }
         var startNote = reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))"
-        // Follow-on: start from her last photo at moderate strength, so setting, outfit and light stay
-        // while the pose or the asked-for change comes through.
-        if !comic, modelStore.canUseReference, let continueFrom, !continueFrom.imageIsAnimated,
-           let url = Self.imageURL(continueFrom), FileManager.default.fileExists(atPath: url.path),
+        // An edit ("that photo but...") starts from the first photo of its chain at moderate strength.
+        // A follow-on never reuses pixels: its setting, outfit and style come through as words.
+        if !comic, edit, modelStore.canUseReference, let startFrom, !startFrom.imageIsAnimated,
+           let url = Self.imageURL(startFrom), FileManager.default.fileExists(atPath: url.path),
            let start = Self.gifStartImage(url, width: pixels.width, height: pixels.height) {
             reference = start
-            strength = PhotoContinuity.strength(edit ? .edit : .none)
-            startNote = "her last photo (\(edit ? "edit" : "follow-on")), strength \(String(format: "%.2f", strength))"
+            strength = PhotoContinuity.strength(.edit)
+            startNote = "the chain's first photo (edit), strength \(String(format: "%.2f", strength))"
         }
         // The intimate reference set guides likeness only when the request calls for it (a matching
         // body part, a close-up of her face, an explicit full-body ask) and no room photo is in use.
@@ -1246,6 +1280,51 @@ final class ChatController {
     func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
                        shape: ImageShape? = nil,
                        context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
+        var pauses = 0
+        while true {
+            try await waitForChatTurn(picture: true)
+            do {
+                return try await studioPictureOnce(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic,
+                                                   shape: shape, context: context, modelStore: modelStore)
+            } catch is PausedForChat where pauses < 6 {
+                pauses += 1
+            }
+        }
+    }
+
+    /// Set aside so she can answer him first; the job draws or writes that step again afterwards.
+    struct PausedForChat: LocalizedError {
+        var errorDescription: String? { "Paused while she answered you in the chat." }
+    }
+
+    /// Background Studio work runs now (writing or drawing), for the chat's small indicator.
+    var backgroundStudioText: String? {
+        if studioToken != nil { return "Drawing in the background" + (pictureStatus.map { " · \($0)" } ?? "") }
+        if studioTextRunning { return "Writing your comic or caption in the background" }
+        if studioWaitingForChat { return "Drawing in the background · waits for her reply" }
+        return nil
+    }
+
+    /// The chat's own work only (her reply or a chat photo), for the chat's Send/Stop button.
+    var chatOwnBusy: Bool { (isGenerating && !studioTextRunning) || (isRendering && studioToken == nil) }
+
+    /// Waits while she's answering him (or about to), so Studio work never holds up the chat.
+    private func waitForChatTurn(picture: Bool) async throws {
+        let started = Date()
+        defer { studioWaitingForChat = false }
+        while isBusy || replyQueued {
+            try Task.checkCancellation()
+            studioWaitingForChat = true
+            if Date().timeIntervalSince(started) > 900 {
+                throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message)
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func studioPictureOnce(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
+                                   shape: ImageShape? = nil,
+                                   context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
         isRendering = true
         studioProgress = 0
@@ -1255,6 +1334,7 @@ final class ChatController {
             guard let self, self.studioToken == token else { return }
             self.studioToken = nil
             self.studioAbort = nil
+            self.studioPreempt = nil
             self.isRendering = false
             self.studioProgress = nil
             self.picturePhase = nil
@@ -1274,6 +1354,11 @@ final class ChatController {
             work.cancel()
             self?.images.activity.abandon()
             answer.fail(CancellationError())
+        }
+        studioPreempt = { [weak self] in
+            work.cancel()
+            self?.images.activity.abandon()
+            answer.fail(PausedForChat())
         }
         // The watchdog: no change in the phase for longer than its limit (time the app was suspended
         // doesn't count) stops it with a clear error.
@@ -1308,13 +1393,42 @@ final class ChatController {
     }
 
     /// Studio: a short piece of text from her (a caption, a script), with her persona as the system prompt.
+    /// Waits for his chat first, and when he writes to her mid-way, stops and writes it again after
+    /// her reply (t135u).
     func studioText(instruction: String, maxTokens: Int, context: ModelContext, modelStore: ModelStore, settings: AppSettings) async throws -> String {
+        var pauses = 0
+        while true {
+            try await waitForChatTurn(picture: false)
+            do {
+                return try await studioTextOnce(instruction: instruction, maxTokens: maxTokens, context: context,
+                                                modelStore: modelStore, settings: settings)
+            } catch is PausedForChat where pauses < 8 {
+                pauses += 1
+            }
+        }
+    }
+
+    private func studioTextOnce(instruction: String, maxTokens: Int, context: ModelContext, modelStore: ModelStore,
+                                settings: AppSettings) async throws -> String {
         guard !isBusy else { throw StudioBusy() }
         isGenerating = true
-        defer { isGenerating = false }
+        studioTextRunning = true
+        let flag = StopFlag()
+        defer {
+            studioPreempt = nil
+            studioTextRunning = false
+            isGenerating = false
+        }
         guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings) else { throw StudioBusy(message: errorText ?? "She couldn't wake up.") }
+        if flag.value { throw PausedForChat() }
         let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction)
-        return try await engine.complete(prompt, maxTokens: maxTokens)
+        let llm = self.engine
+        let work = Task { try await llm.complete(prompt, maxTokens: maxTokens) }
+        studioPreempt = { flag.value = true; work.cancel() }
+        let text = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+        if flag.value { throw PausedForChat() }
+        try Task.checkCancellation()
+        return text
     }
 
     struct StudioBusy: LocalizedError {

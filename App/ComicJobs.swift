@@ -44,6 +44,8 @@ final class ComicJobs {
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
     /// Running and still making progress. A stalled job doesn't count: a new request replaces it.
+    /// Any comic working now (for the chat's small background indicator).
+    var anyRunning: Bool { tasks.keys.contains { !gate.isStalled($0) } }
     func isRunning(_ comic: Comic) -> Bool { tasks[comic.id] != nil && !gate.isStalled(comic.id) }
     func isStalled(_ comic: Comic) -> Bool { tasks[comic.id] != nil && gate.isStalled(comic.id) }
 

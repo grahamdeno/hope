@@ -295,6 +295,11 @@ struct CaptionEditor: View {
     @State private var caption = ""
     @State private var position: CaptionOverlay.Position = .bottom
     @State private var style: CaptionOverlay.Style = .outline
+    /// His last choice is kept for the next photo (t134u).
+    @AppStorage("captionPlacement") private var lastPlacement = CaptionLayout.Placement.onPhoto.rawValue
+    @AppStorage("captionBand") private var lastBand = CaptionLayout.Band.auto.rawValue
+    @State private var placement: CaptionLayout.Placement = .onPhoto
+    @State private var band: CaptionLayout.Band = .auto
     @State private var hint = ""
     @State private var plain: UIImage?
     @State private var baked: UIImage?
@@ -397,16 +402,31 @@ struct CaptionEditor: View {
                     .disabled(busy || writeBlock != nil)
                 // Shown once when both buttons are held up by the same thing.
                 blockRow(!isImported && writeBlock == generateBlock ? nil : writeBlock)
-                Picker("Placement", selection: $position) {
-                    ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                Picker("Caption", selection: $placement) {
+                    ForEach(CaptionLayout.Placement.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: position) { rebake(save: true) }
-                Picker("Style", selection: $style) {
-                    ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+                .onChange(of: placement) { lastPlacement = placement.rawValue; rebake(save: true) }
+                if placement.isOffPhoto {
+                    Picker("Band color", selection: $band) {
+                        ForEach(CaptionLayout.Band.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: band) { lastBand = band.rawValue; rebake(save: true) }
+                    Text("The words sit in a band \(placement == .above ? "above" : "below") the photo, so none of it is covered.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Picker("Position", selection: $position) {
+                        ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: position) { rebake(save: true) }
+                    Picker("Style", selection: $style) {
+                        ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: style) { rebake(save: true) }
                 }
-                .pickerStyle(.segmented)
-                .onChange(of: style) { rebake(save: true) }
             }
             Section {
                 if !isImported {
@@ -511,11 +531,19 @@ struct CaptionEditor: View {
     }
 
     private func load() {
+        if plain == nil, photo?.caption.isEmpty ?? true {
+            placement = CaptionLayout.Placement(rawValue: lastPlacement) ?? .onPhoto
+            band = CaptionLayout.Band(rawValue: lastBand) ?? .auto
+        }
         guard let photo, plain == nil else { return }
         request = photo.request
         caption = photo.caption
         position = photo.position
         style = photo.style
+        if !photo.caption.isEmpty {
+            placement = photo.placement
+            band = photo.band
+        }
         if photo.isAnimated {
             gifData = photo.plainFileName.flatMap { try? Data(contentsOf: url($0)) }
             let shown = photo.fileName.flatMap { try? Data(contentsOf: url($0)) } ?? gifData
@@ -617,6 +645,8 @@ struct CaptionEditor: View {
                 )
                 let target = photo ?? {
                     let made = CaptionedPhoto(request: description, caption: words, position: position)
+                    made.placement = placement
+                    made.band = band
                     context.insert(made)
                     return made
                 }()
@@ -647,12 +677,14 @@ struct CaptionEditor: View {
         }
         guard let plain else { return }
         let words = CaptionOverlay.verbatim(caption)
-        let image = CaptionRenderer.bake(plain, text: words, position: position, style: style)
+        let image = CaptionRenderer.bake(plain, text: words, position: position, style: style, placement: placement, band: band)
         baked = image
         guard save, let photo else { return }
         photo.caption = words
         photo.position = position
         photo.style = style
+        photo.placement = placement
+        photo.band = band
         if let name = try? write(image) {
             if let old = photo.fileName { try? FileManager.default.removeItem(at: url(old)) }
             photo.fileName = name
@@ -665,15 +697,18 @@ struct CaptionEditor: View {
     private func rebakeGIF() {
         guard let gifData, let photo else { return }
         let words = CaptionOverlay.verbatim(caption)
-        let position = position, style = style
+        let position = position, style = style, placement = placement, band = band
         photo.caption = words
         photo.position = position
         photo.style = style
+        photo.placement = placement
+        photo.band = band
         Task {
             let made = await Task.detached(priority: .userInitiated) {
-                GIFTools.captioned(gifData, text: words, position: position, style: style)
+                GIFTools.captioned(gifData, text: words, position: position, style: style, placement: placement, band: band)
             }.value
-            guard let made, CaptionOverlay.verbatim(caption) == words, position == self.position, style == self.style else { return }
+            guard let made, CaptionOverlay.verbatim(caption) == words, position == self.position, style == self.style,
+                  placement == self.placement, band == self.band else { return }
             animated = GIFTools.animatedImage(made)
             if words.isEmpty {
                 if let old = photo.fileName { try? FileManager.default.removeItem(at: url(old)) }

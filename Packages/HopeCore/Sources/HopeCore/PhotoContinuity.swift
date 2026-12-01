@@ -121,10 +121,25 @@ public enum PhotoContinuity {
         return now.timeIntervalSince(lastAt) <= window && messagesSince <= messageWindow
     }
 
-    /// Image-to-image strength from the last photo: an edit keeps more of it than a follow-on that
-    /// may change the pose. (0 = same picture, 1 = ignores it.)
-    public static func strength(_ intent: Intent) -> Float {
-        intent == .edit ? 0.5 : 0.68
+    /// Image-to-image strength from the chain's first photo, for an edit only (moderate; 0 = same
+    /// picture, 1 = ignores it).
+    public static func strength(_ intent: Intent) -> Float { 0.5 }
+
+    /// Which photo's pixels a new photo starts from (t136u). Only when he points at the last photo
+    /// ("that photo", "same but...") and then always the first photo of that chain, never an
+    /// output made from another output: feeding outputs back in compounded their flaws (freckles,
+    /// then spots, then splotches). Everything else is drawn fresh from text; the outfit, setting
+    /// and style carry over as words (merge) and the seed stays in the same family.
+    /// `lastRoot` is the chain's first photo when the last photo was itself an edit.
+    public static func startImage(intent: Intent, lastID: UUID, lastRoot: UUID?) -> UUID? {
+        guard intent == .edit || intent == .aboutLast else { return nil }
+        return lastRoot ?? lastID
+    }
+
+    /// A follow-on photo's seed: next in the last one's family, so it's a new picture, not a near copy.
+    public static func followOnSeed(_ previous: UInt32) -> UInt32 {
+        let next = previous &+ 7919
+        return next == 0 ? 1 : next
     }
 
     /// The slots his words change: anything he names isn't carried over.

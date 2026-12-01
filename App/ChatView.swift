@@ -269,7 +269,21 @@ struct ChatView: View {
                 if showLookOffer {
                     LookReferenceOffer()
                 }
-                Composer(text: $draft, focused: $focused, isGenerating: chat.isBusy, onSend: {
+                // Studio work keeps going while he chats (t135u); a small note says so.
+                if let note = chat.backgroundStudioText ?? (ComicJobs.shared.anyRunning ? "Your comic is working in the background" : nil) {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Label(chat.backgroundStudioText ?? note, systemImage: "paintbrush.pointed")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color(white: 0.12), in: .capsule)
+                    }
+                    .padding(.top, 2)
+                    .accessibilityLabel(note)
+                }
+                Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
                     if let photo = pendingPhoto {
                         chat.send(draft, photo: photo, context: context, modelStore: modelStore, settings: settings)
                         pendingPhoto = nil
@@ -277,7 +291,7 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stop() }, attach: attachControls, allowsQueue: true)
+                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true)
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)

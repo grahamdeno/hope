@@ -26,6 +26,10 @@ struct GIFMakerView: View {
     @State private var caption = ""
     @State private var position: CaptionOverlay.Position = .bottom
     @State private var style: CaptionOverlay.Style = .outline
+    @AppStorage("captionPlacement") private var placementRaw = CaptionLayout.Placement.onPhoto.rawValue
+    @AppStorage("captionBand") private var bandRaw = CaptionLayout.Band.auto.rawValue
+    private var placement: CaptionLayout.Placement { CaptionLayout.Placement(rawValue: placementRaw) ?? .onPhoto }
+    private var band: CaptionLayout.Band { CaptionLayout.Band(rawValue: bandRaw) ?? .auto }
     @State private var working: String?
     @State private var status: String?
     @State private var task: Task<Void, Never>?
@@ -110,14 +114,25 @@ struct GIFMakerView: View {
                 GIFBlock(title: "Caption (on every frame)") {
                     TextField("Words to put on it", text: $caption, axis: .vertical).lineLimit(1...3)
                         .textFieldStyle(.roundedBorder)
-                    Picker("Placement", selection: $position) {
-                        ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                    Picker("Caption", selection: $placementRaw) {
+                        ForEach(CaptionLayout.Placement.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
-                    Picker("Style", selection: $style) {
-                        ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+                    if placement.isOffPhoto {
+                        Picker("Band color", selection: $bandRaw) {
+                            ForEach(CaptionLayout.Band.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                        }
+                        .pickerStyle(.segmented)
+                    } else {
+                        Picker("Position", selection: $position) {
+                            ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Picker("Style", selection: $style) {
+                            ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
                 }
                 GIFBlock(footer: "Kept inside Hope only, never saved to Photos or shared.") {
                     if let working {
@@ -209,10 +224,11 @@ struct GIFMakerView: View {
             }
             working = "Writing the GIF…"
             let gifFrames = GIFTools.Frames(images: GIFTools.fitted(frames), delays: Array(repeating: delay, count: frames.count), loops: loops)
-            let delayValue = delay, loopsValue = loops, position = position, style = style
+            let delayValue = delay, loopsValue = loops, position = position, style = style, placement = placement, band = band
             let result: (plain: Data, captioned: Data?)? = await Task.detached(priority: .userInitiated) {
                 guard let plain = GIFTools.encode(gifFrames) else { return nil }
-                let captioned = words.isEmpty ? nil : GIFTools.captioned(plain, text: words, position: position, style: style)
+                let captioned = words.isEmpty ? nil : GIFTools.captioned(plain, text: words, position: position, style: style,
+                                                                          placement: placement, band: band)
                 return (plain, captioned)
             }.value
             guard let result, let plainName = try? GIFTools.write(result.plain) else {
@@ -221,6 +237,8 @@ struct GIFMakerView: View {
             }
             let made = CaptionedPhoto(request: request, caption: words, position: position)
             made.style = style
+            made.placement = placement
+            made.band = band
             made.imported = true
             made.isAnimated = true
             made.frameDelay = delayValue
