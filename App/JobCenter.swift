@@ -18,10 +18,10 @@ final class JobCenter {
         didSet { if board != oldValue { UserDefaults.standard.set(board.encoded(), forKey: Self.key) } }
     }
     private static let key = "jobBoard"
-    private var cancelers: [UUID: () -> Void] = [:]
-    private var outcomes: [UUID: () -> (JobBoard.Status, String?)] = [:]
+    private var cancelers: [UUID: @MainActor () -> Void] = [:]
+    private var outcomes: [UUID: @MainActor () -> (JobBoard.Status, String?)] = [:]
     /// Retry for a finished job, set by the chat screen (it has what the jobs need).
-    var retry: ((JobBoard.Entry) -> Bool)?
+    var retry: (@MainActor (JobBoard.Entry) -> Bool)?
     private let launchedAt = Date()
 
     private init() {
@@ -39,9 +39,9 @@ final class JobCenter {
     var running: JobBoard.Entry? { board.queue.first { $0.status == .running } }
 
     /// A job starts (or comes back after a relaunch, keeping its place and pause).
-    func track(_ id: UUID, kind: JobBoard.Kind, title: String, cancel: @escaping () -> Void,
-               outcome: (() -> (JobBoard.Status, String?))? = nil,
-               pause: (() -> Void)? = nil, resume: (() -> Void)? = nil) {
+    func track(_ id: UUID, kind: JobBoard.Kind, title: String, cancel: @escaping @MainActor () -> Void,
+               outcome: (@MainActor () -> (JobBoard.Status, String?))? = nil,
+               pause: (@MainActor () -> Void)? = nil, resume: (@MainActor () -> Void)? = nil) {
         board.add(JobBoard.Entry(id: id, kind: kind, title: title.isEmpty ? kind.label : title))
         cancelers[id] = cancel
         outcomes[id] = outcome
@@ -49,8 +49,8 @@ final class JobCenter {
         if let resume { resumers[id] = resume }
     }
     /// Jobs that pause themselves (downloads stop and keep what came down).
-    private var pausers: [UUID: () -> Void] = [:]
-    private var resumers: [UUID: () -> Void] = [:]
+    private var pausers: [UUID: @MainActor () -> Void] = [:]
+    private var resumers: [UUID: @MainActor () -> Void] = [:]
 
     func progress(_ id: UUID, _ fraction: Double?, detail: String? = nil) {
         guard board.entry(id) != nil else { return }
