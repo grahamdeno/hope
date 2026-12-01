@@ -44,7 +44,8 @@ PY
   fi
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
 }
-run captions 40 3024
-run gifMaker 2 1024
-run gifMaker 40 3024
+run captions 40 2048
+run studioGIF 2 1024
+run studioGIF 60 2048
+run gifMaker 60 2048
 exit $status

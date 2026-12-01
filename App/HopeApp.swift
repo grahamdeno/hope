@@ -45,7 +45,7 @@ struct HopeApp: App {
 /// pictures of `-HopeUITestSide` pixels, so the test can check that the screen opens without
 /// crashing and how much memory it takes. Nothing here is in TestFlight builds.
 enum UITestHarness {
-    enum Screen: String { case gifMaker, captions }
+    enum Screen: String { case gifMaker, captions, studioGIF }
 
     static var screen: Screen? {
         argument("-HopeUITest").flatMap(Screen.init(rawValue:))
@@ -80,7 +80,27 @@ enum UITestHarness {
             photo.plainFileName = name
             photo.seed = index % 2 == 0 ? 1000 + index : nil
             photo.imported = index % 2 == 1
+            photo.hearted = index % 5 == 0
+            if index % 3 == 0 { photo.fileName = name; photo.caption = "caption \(index)" }
             context.insert(photo)
+        }
+        // A few animated GIFs too, as in a real library.
+        for index in 0..<3 {
+            let frames = (0..<4).compactMap { frame -> CGImage? in
+                UIGraphicsImageRenderer(size: CGSize(width: 320, height: 320)).image { ctx in
+                    UIColor(hue: CGFloat(frame) / 4, saturation: 0.7, brightness: 0.9, alpha: 1).setFill()
+                    ctx.fill(CGRect(x: 0, y: 0, width: 320, height: 320))
+                }.cgImage
+            }
+            if let data = GIFTools.encode(GIFTools.Frames(images: frames, delays: [0.2, 0.2, 0.2, 0.2], loops: 0)),
+               let name = try? GIFTools.write(data) {
+                let gif = CaptionedPhoto(request: "", caption: "", position: .bottom)
+                gif.isAnimated = true
+                gif.imported = true
+                gif.plainFileName = name
+                gif.fileName = index == 0 ? name : nil
+                context.insert(gif)
+            }
         }
         try? context.save()
         return container
@@ -94,7 +114,7 @@ enum UITestHarness {
             NavigationStack {
                 switch screen {
                 case .gifMaker: GIFMakerView { _ in }
-                case .captions: CaptionedPhotosView()
+                case .captions, .studioGIF: CaptionedPhotosView()
                 }
             }
             .environment(chat)

@@ -133,6 +133,14 @@ struct CaptionedPhotosView: View {
         }
         .navigationDestination(isPresented: $creating) { CaptionEditor(photo: nil) }
         .navigationDestination(isPresented: $makingGIF) { GIFMakerView { made in makingGIF = false; open(made) } }
+        #if DEBUG
+        .task {
+            // UI test: opens the GIF maker the way the + menu does.
+            guard UITestHarness.screen == .studioGIF else { return }
+            try? await Task.sleep(for: .seconds(2))
+            makingGIF = true
+        }
+        #endif
         .navigationDestination(isPresented: $linkingGIF) { GIFFromLinkView { made in linkingGIF = false; open(made) } }
         .navigationDestination(item: $editing) { photo in CaptionEditor(photo: photo) }
     }
