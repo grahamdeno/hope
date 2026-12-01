@@ -311,6 +311,20 @@ final class ModelStore {
         startDownload()
     }
 
+    /// The picture model's state, for the Studio readiness check.
+    var pictureReadiness: StudioReadiness.Model {
+        switch imageState {
+        case .ready: .ready
+        case .missing: .missing
+        case .checking: .checking
+        case .downloading(let f): .downloading(f)
+        case .failed(let why): .failed(why)
+        }
+    }
+    /// Her chat model (Lexi, or the hosted one he chose) is on the phone. A hosted model that's
+    /// downloaded but not chosen changes nothing here.
+    var chatReady: Bool { state == .ready && installed != nil }
+
     /// True when both models are on the phone.
     var everythingReady: Bool { state == .ready && imageState == .ready }
 
