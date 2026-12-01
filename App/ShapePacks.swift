@@ -109,6 +109,11 @@ final class ShapePackStore {
 
     var isWorking: Bool { task != nil }
 
+    /// A pack not published yet (or a failed list) is looked for again on the next launch, not given up on.
+    nonisolated static func tryAgainNextLaunch(_ kind: ImageModelSpec.Kind) {
+        UserDefaults.standard.removeObject(forKey: "shapePacksTried.\(kind.rawValue)")
+    }
+
     func cancel() { task?.cancel() }
 
     func remove(_ kind: ImageModelSpec.Kind) {
@@ -131,6 +136,7 @@ final class ShapePackStore {
             manifest = try await installer.json(ShapePackManifest.self, asset: PrivateReleases.shapesManifest, in: assets)
         } catch {
             for shape in [ImageShape.portrait, .landscape] { states[Self.key(kind, shape)] = .failed(error.localizedDescription) }
+            Self.tryAgainNextLaunch(kind)
             return
         }
         for shape in [ImageShape.portrait, .landscape] {
@@ -138,6 +144,7 @@ final class ShapePackStore {
             if Self.isInstalled(kind, shape) { states[key] = .ready; continue }
             guard let pack = manifest.pack(kind, shape) else {
                 states[key] = .failed("No \(shape.label.lowercased()) pack for this photo model yet.")
+                Self.tryAgainNextLaunch(kind)
                 continue
             }
             do {
