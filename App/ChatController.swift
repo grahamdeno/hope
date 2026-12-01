@@ -32,6 +32,7 @@ final class ChatController {
     private var drainScheduled = false
     /// Progress of the Studio picture being made, if any.
     private(set) var studioProgress: Double?
+    private var studioToken: UUID?
     /// True while the vision model is looking at a photo he attached.
     private(set) var isLooking = false
     /// Writing the hidden description and caption for a photo he asked for.
@@ -105,8 +106,60 @@ final class ChatController {
     }
 
     var isBusy: Bool { isGenerating || isRendering }
+
+    // MARK: Picture progress (every image job shows what it's doing; see PictureProgress)
+
+    private(set) var picturePhase: PictureProgress.Phase?
+    private(set) var pictureChangedAt = Date()
+    private(set) var pictureFirstLoad = false
+    /// "Drawing 7/24", "Loading picture model… 1:20", or what it's waiting for. Nil when idle.
+    var pictureStatus: String? {
+        picturePhase.map { PictureProgress.text($0, elapsed: Date().timeIntervalSince(pictureChangedAt), firstLoad: pictureFirstLoad) }
+    }
+
+    func notePicture(_ phase: PictureProgress.Phase?) {
+        guard !Self.inBackground, phase != picturePhase else { return }
+        picturePhase = phase
+        pictureChangedAt = Date()
+    }
+
+    /// The Studio picture running now can be stopped at once (see studioPicture).
+    private var studioAbort: (() -> Void)?
+
+    struct PictureStalled: LocalizedError {
+        var reason: String
+        var errorDescription: String? { "The picture stopped (\(reason)). Tap Try again." }
+    }
+
+    struct PictureEngineStuck: LocalizedError {
+        var errorDescription: String? {
+            "The picture model is still stuck loading a stopped picture. Close Hope (swipe it away) and open it again, then try again."
+        }
+    }
+
+    /// Waits (visibly) while the image engine finishes a stopped picture's model load, which can't
+    /// be interrupted. Gives up with a clear error after the loading limit.
+    func waitForPictureEngine() async throws {
+        let started = Date()
+        while let since = images.activity.busySince {
+            try Task.checkCancellation()
+            if images.activity.isLettingGo {
+                notePictureIfWaiting("the picture model to let go of a stopped picture")
+                if Date().timeIntervalSince(max(since, started)) > PictureProgress.limit(.loading, firstLoad: true) { throw PictureEngineStuck() }
+            } else if Date().timeIntervalSince(started) > PictureProgress.limit(.waiting(""), firstLoad: false) {
+                throw PictureEngineStuck()
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func notePictureIfWaiting(_ what: String) {
+        if picturePhase == .waiting(what) { return }
+        notePicture(.waiting(what))
+    }
     /// What she's doing while busy, in words for the Studio screens (nil when free).
     var busyReason: String? {
+        if images.activity.isLettingGo { return "letting go of a stopped picture" }
         if isLooking { return "looking at a photo" }
         if isRendering { return "making a photo in the chat" }
         if isGenerating { return "writing in the chat" }
@@ -131,7 +184,12 @@ final class ChatController {
         }
         isLoadingModel = true
         defer { isLoadingModel = false }
-        // The image model and the chat model are never in memory together.
+        // The image model and the chat model are never in memory together. A stopped picture whose
+        // model load is still finishing is waited for with a time limit, not forever.
+        do { try await waitForPictureEngine() } catch {
+            errorText = error.localizedDescription
+            return nil
+        }
         await images.unload()
         do {
             let draft = modelStore.hosted.draftURL
@@ -265,6 +323,14 @@ final class ChatController {
     func stop() {
         generationTask?.cancel()
         renderTask?.cancel()
+        studioAbort?()
+        // A chat photo stuck in a model load that can't be interrupted: free the chat now; the engine
+        // lets go of the load when it ends (a newer render isn't touched by the old one's cleanup).
+        if isRendering, let id = renderInfo?.messageID {
+            images.activity.abandon()
+            renderGeneration += 1
+            finishRender(id: id)
+        }
         replyQueued = false
         if let env = queueEnv {
             for paused in pausedRenders {
@@ -990,6 +1056,7 @@ final class ChatController {
     }
 
     private func finishRender(id: UUID) {
+        picturePhase = nil
         renderProgress[id] = nil
         renderInfo = nil
         isRendering = false
@@ -1029,6 +1096,7 @@ final class ChatController {
                      shape wantedShape: ImageShape? = nil, continueFrom: ChatMessage? = nil, edit: Bool = false,
                      context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
+        if backgroundTask != nil, !Self.inBackground { notePicture(.waiting("her to stop what she was preparing on her own")) }
         await yieldToHim()
         let relationship = Relationship.current(in: context)
         let extraParts = Self.extraDetailWords
@@ -1145,31 +1213,96 @@ final class ChatController {
             steps: spec.stepCount, size: spec.imageSize
         ))
         // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
+        if upkeepTask != nil { notePicture(.waiting("her to finish saving what she remembers")) }
         await upkeepTask?.value
+        try await waitForPictureEngine()
+        try Task.checkCancellation()
         await engine.unload()
+        let steps = spec.stepCount
+        pictureFirstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)")
+        notePicture(.loading)
+        let inBackground = Self.inBackground
         let image = try await images.render(
             spec: spec, folder: folder, prompt: prompt, negative: negativeUsed, seed: useSeed,
-            reference: reference, strength: strength, progress: progress
+            reference: reference, strength: strength, progress: { [weak self] fraction in
+                progress(fraction)
+                guard !inBackground else { return }
+                Task { @MainActor [weak self] in
+                    self?.notePicture(fraction >= 1 ? .finishing : .drawing(step: PictureProgress.step(fraction: fraction, of: steps), of: steps))
+                }
+            }
         )
+        UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
         let touchUp = !comic && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
         return (touchUp ? PhotoFinish.apply(image) : image, useSeed)
     }
 
-    /// Studio: renders a picture with the chat's busy state, so chat and Studio never run models at once.
+    /// Studio (captioned photos, comic covers and panels): renders a picture with the chat's busy
+    /// state, so chat and Studio never run models at once. Shows its phase and step; Stop (cancelling
+    /// the calling task, or chat.stop()) and the stall watchdog return at once and free the busy
+    /// state, even when the model load underneath can't be interrupted (the engine lets go of it
+    /// as soon as the load ends; see ImageEngine.render).
     func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
                        shape: ImageShape? = nil,
                        context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
-        guard !isBusy else { throw StudioBusy() }
+        guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
         isRendering = true
         studioProgress = 0
-        defer {
-            isRendering = false
-            studioProgress = nil
+        let token = UUID()
+        studioToken = token
+        let release = { [weak self] in
+            guard let self, self.studioToken == token else { return }
+            self.studioToken = nil
+            self.studioAbort = nil
+            self.isRendering = false
+            self.studioProgress = nil
+            self.picturePhase = nil
         }
-        return try await makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, shape: shape, context: context, modelStore: modelStore) { fraction in
-            Task { @MainActor [weak self] in
-                if self?.studioProgress != nil { self?.studioProgress = fraction }
+        defer { release() }
+        let work = Task { @MainActor [weak self] () throws -> (CGImage, UInt32) in
+            guard let self else { throw CancellationError() }
+            return try await self.makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, shape: shape,
+                                              context: context, modelStore: modelStore) { fraction in
+                Task { @MainActor [weak self] in
+                    if self?.studioToken == token { self?.studioProgress = fraction }
+                }
             }
+        }
+        let answer = OneShot<(CGImage, UInt32)>()
+        studioAbort = { [weak self] in
+            work.cancel()
+            self?.images.activity.abandon()
+            answer.fail(CancellationError())
+        }
+        // The watchdog: no change in the phase for longer than its limit (time the app was suspended
+        // doesn't count) stops it with a clear error.
+        let watchdog = Task { @MainActor [weak self] in
+            var lastTick = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, self.studioToken == token else { return }
+                let now = Date()
+                if now.timeIntervalSince(lastTick) > 30 { self.pictureChangedAt = now }
+                lastTick = now
+                if let phase = self.picturePhase,
+                   let reason = PictureProgress.stalled(phase, since: self.pictureChangedAt, firstLoad: self.pictureFirstLoad, now: now) {
+                    work.cancel()
+                    self.images.activity.abandon()
+                    answer.fail(PictureStalled(reason: reason))
+                    return
+                }
+            }
+        }
+        defer { watchdog.cancel() }
+        Task { @MainActor in
+            do { answer.succeed(try await work.value) } catch { answer.fail(error) }
+        }
+        return try await withTaskCancellationHandler {
+            try await answer.value()
+        } onCancel: {
+            work.cancel()
+            answer.fail(CancellationError())
+            Task { @MainActor [weak self] in self?.images.activity.abandon() }
         }
     }
 
@@ -2494,5 +2627,37 @@ extension ChatController {
         var note = " " + Mood.noteLine(relationship.mood, now: date)
         if !lines.isEmpty { note += " Worth bringing up, if it fits: " + lines.joined(separator: "; ") + "." }
         return note
+    }
+}
+
+/// A value delivered once, by whichever comes first: the work, Stop, or the watchdog.
+final class OneShot<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<T, Error>?
+    private var waiter: CheckedContinuation<T, Error>?
+
+    func succeed(_ value: T) { finish(.success(value)) }
+    func fail(_ error: Error) { finish(.failure(error)) }
+
+    private func finish(_ outcome: Result<T, Error>) {
+        let waiting: CheckedContinuation<T, Error>? = lock.withLock {
+            guard result == nil else { return nil }
+            result = outcome
+            let w = waiter
+            waiter = nil
+            return w
+        }
+        waiting?.resume(with: outcome)
+    }
+
+    func value() async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            let ready: Result<T, Error>? = lock.withLock {
+                if let result { return result }
+                waiter = continuation
+                return nil
+            }
+            if let ready { continuation.resume(with: ready) }
+        }
     }
 }

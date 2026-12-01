@@ -312,6 +312,8 @@ struct CaptionEditor: View {
     @State private var jobID = UUID()
     /// Stopped when the background time ran out: made again, same seed, when he's back.
     @State private var resumeSeed: UInt32??
+    /// Set when the last picture failed or stalled: Try again uses the same seed.
+    @State private var failedSeed: UInt32??
 
     init(photo: CaptionedPhoto?) {
         _photo = State(initialValue: photo)
@@ -411,6 +413,9 @@ struct CaptionEditor: View {
                     Button(plain == nil ? "Generate" : "Regenerate") { generate(newSeed: plain != nil) }
                         .disabled(busy || generateBlock != nil)
                     blockRow(generateBlock)
+                    if let seed = failedSeed, generateBlock == nil, progress == nil {
+                        Button("Try again") { generate(seed: seed) }
+                    }
                 }
                 if let status {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
@@ -484,7 +489,14 @@ struct CaptionEditor: View {
                 Image(systemName: "text.below.photo").font(.largeTitle).foregroundStyle(.secondary)
             }
             if progress != nil {
-                ProgressRing(fraction: chat.studioProgress ?? 0).frame(width: 56, height: 56)
+                VStack(spacing: 6) {
+                    ProgressRing(fraction: chat.studioProgress ?? 0).frame(width: 56, height: 56)
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(chat.pictureStatus ?? "Starting…").font(.caption).foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.5), in: .capsule)
+                    }
+                    Button("Stop") { job?.cancel() }.font(.caption).buttonStyle(.borderedProminent).tint(.secondary)
+                }
             }
         }
         .aspectRatio(previewAspect, contentMode: .fit)
@@ -580,6 +592,7 @@ struct CaptionEditor: View {
         guard !ImagePrompt.mentionsMinor(words) else { return }
         progress = 0
         status = nil
+        failedSeed = nil
         let description = request
         let id = jobID
         let stopped = StopFlag()
@@ -618,7 +631,10 @@ struct CaptionEditor: View {
                 rebake(save: true)
                 produced = true
             } catch {
-                if !stopped.value { status = "The photo didn't come out: \(error.localizedDescription)" }
+                if !stopped.value, !(error is CancellationError) {
+                    status = "The photo didn't come out: \(error.localizedDescription)"
+                    failedSeed = .some(seed)
+                }
             }
         }
     }

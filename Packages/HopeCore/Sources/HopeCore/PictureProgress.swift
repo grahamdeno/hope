@@ -1,0 +1,54 @@
+import Foundation
+
+/// What a picture job is doing right now, in words, and when it counts as stuck (build 18).
+/// Every image job (chat photo, captioned photo, comic cover or panel) shows this, so slow and
+/// stuck can be told apart.
+public enum PictureProgress {
+    public enum Phase: Equatable, Sendable {
+        /// Waiting for something else to let go of the models (named).
+        case waiting(String)
+        case loading
+        case drawing(step: Int, of: Int)
+        case finishing
+    }
+
+    /// Longest time with no change before it's called stuck.
+    public static func limit(_ phase: Phase, firstLoad: Bool) -> TimeInterval {
+        switch phase {
+        case .waiting: 300
+        case .loading: firstLoad ? 900 : 300
+        case .drawing: 180
+        case .finishing: 120
+        }
+    }
+
+    /// The step reached for a 0...1 fraction (1-based, never past the last).
+    public static func step(fraction: Double, of total: Int) -> Int {
+        guard total > 0, fraction.isFinite else { return 0 }
+        return min(total, max(1, Int((fraction * Double(total)).rounded())))
+    }
+
+    public static func text(_ phase: Phase, elapsed: TimeInterval, firstLoad: Bool) -> String {
+        let clock = String(format: "%d:%02d", Int(elapsed) / 60, Int(elapsed) % 60)
+        switch phase {
+        case .waiting(let what): return "Waiting for \(what)… \(clock)"
+        case .loading:
+            return "Loading picture model… \(clock)" + (firstLoad ? " (the first time can take several minutes)" : "")
+        case .drawing(let step, let total): return "Drawing \(step)/\(total)"
+        case .finishing: return "Finishing the picture…"
+        }
+    }
+
+    /// Nil while it's fine; otherwise the reason it's stuck, for the error with Try again.
+    public static func stalled(_ phase: Phase, since lastChange: Date, firstLoad: Bool, now: Date = Date()) -> String? {
+        let limit = limit(phase, firstLoad: firstLoad)
+        guard now.timeIntervalSince(lastChange) > limit else { return nil }
+        let minutes = Int(limit / 60)
+        switch phase {
+        case .waiting(let what): return "it waited over \(minutes) minutes for \(what)"
+        case .loading: return "the picture model didn't load in \(minutes) minutes"
+        case .drawing(let step, let total): return "step \(step) of \(total) took over \(minutes) minutes"
+        case .finishing: return "finishing took over \(minutes) minutes"
+        }
+    }
+}

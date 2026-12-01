@@ -30,6 +30,7 @@ final class ComicJobs {
     }
     /// Which job is running for each comic, and whether it has stalled (see ComicJobGate).
     private var gate = ComicJobGate()
+    private static var firstResume = true
     /// Why the last request for a comic didn't (fully) work, shown on the comic until the next one.
     private(set) var problems: [UUID: String] = [:]
     /// Set when the problem is a model that isn't on the phone (the comic screen offers the download).
@@ -111,6 +112,17 @@ final class ComicJobs {
     /// cover and panels they're missing. Pages already drawn are kept.
     func resumeQueued(_ jobs: [PendingRenders.Job], chat: ChatController, context: ModelContext, modelStore: ModelStore,
                       settings: AppSettings) {
+        // Fresh launch: comics left in the queue (a draw that hung or the app closed part-way) are not
+        // started again on their own, so a stuck job can't come back and hold the picture model. They
+        // show as unfinished, with Write the missing pages and Draw.
+        if Self.firstResume {
+            Self.firstResume = false
+            for job in jobs where job.kind == .comic {
+                BackgroundRender.updateQueue { $0.remove(job.messageID) }
+                progress[job.messageID] = nil
+            }
+            return
+        }
         // A "Paused" line left from a job that isn't running any more.
         for id in progress.keys where tasks[id] == nil && !jobs.contains(where: { $0.messageID == id }) { progress[id] = nil }
         for job in jobs where job.kind == .comic && !isRunning(comicID: job.messageID) {

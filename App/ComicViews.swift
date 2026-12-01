@@ -372,7 +372,8 @@ struct ComicEditor: View {
                         ProgressView(value: job.fraction).tint(.pink)
                         if chat.studioProgress != nil, let page = job.page {
                             ProgressView(value: chat.studioProgress ?? 0) {
-                                Text(page == 0 ? "Cover" : "Page \(page)").font(.caption2).foregroundStyle(.secondary)
+                                Text((page == 0 ? "Cover" : "Page \(page)") + (chat.pictureStatus.map { " · " + $0 } ?? ""))
+                                    .font(.caption2).foregroundStyle(.secondary)
                             }
                             .tint(.secondary)
                         }
