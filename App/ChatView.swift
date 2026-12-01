@@ -17,6 +17,9 @@ struct ChatView: View {
     @State private var editing: ChatMessage?
     @State private var editText = ""
     @State private var showSettings = false
+    @State private var showGallery = false
+    /// A message to scroll to (from the gallery's "Show in chat").
+    @State private var jumpTo: UUID?
     /// True while the newest text is on screen. Streaming only keeps the view pinned to the
     /// bottom in that case, so scrolling up to read earlier messages is never yanked back.
     @State private var nearBottom = true
@@ -221,6 +224,16 @@ struct ChatView: View {
                         withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                     .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+                    .onChange(of: jumpTo) {
+                        guard let id = jumpTo else { return }
+                        nearBottom = false
+                        // After the gallery sheet has gone, so the scroll isn't lost under it.
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(450))
+                            withAnimation { proxy.scrollTo(id, anchor: .center) }
+                            jumpTo = nil
+                        }
+                    }
                 }
                 if let error = chat.errorText {
                     HStack(alignment: .firstTextBaseline) {
@@ -272,13 +285,23 @@ struct ChatView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     if modelStore.imageState == .ready { RoomPicker() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { showGallery = true } label: { Image(systemName: "photo.on.rectangle.angled") }
+                        .accessibilityLabel("Her photos")
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+            }
+            .sheet(isPresented: $showGallery) {
+                NavigationStack {
+                    ChatGalleryView { id in
+                        showGallery = false
+                        jumpTo = id
+                    }
+                }
             }
             .environment(\.openImage) { viewing = $0 }
             .fullScreenCover(item: $viewing) { item in

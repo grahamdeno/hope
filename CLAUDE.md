@@ -60,6 +60,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Application Support/Hope except the models, in one AES-256-GCM file keyed from his passphrase (PBKDF2-SHA256),
   handed only to the Files sheet when he taps it. It never goes to iCloud or anywhere else on its own, and the
   passphrase is never stored.
+  The chat's photo gallery (`App/ChatGallery.swift`, his request) has Share and Save to Files for one of her photos at a
+  time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
   before another loads. The small draft model for faster replies loads only beside the chat model it speeds up.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides

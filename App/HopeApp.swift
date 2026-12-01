@@ -46,7 +46,10 @@ struct HopeApp: App {
 /// pictures of `-HopeUITestSide` pixels, so the test can check that the screen opens without
 /// crashing and how much memory it takes. Nothing here is in TestFlight builds.
 enum UITestHarness {
-    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF }
+    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager }
+
+    /// The gallery test opens the full-screen pager and swipes through it.
+    static var opensPager: Bool { screen == .galleryPager }
 
     static var screen: Screen? {
         argument("-HopeUITest").flatMap(Screen.init(rawValue:))
@@ -98,6 +101,13 @@ enum UITestHarness {
             photo.hearted = index % 5 == 0
             if index % 3 == 0 { photo.fileName = name; photo.caption = "caption \(index)" }
             context.insert(photo)
+            if screen == .chatGallery || screen == .galleryPager {
+                // Her photos in the chat, one per message, oldest first.
+                let message = ChatMessage(role: .assistant, text: "", createdAt: Date(timeIntervalSinceNow: Double(index - count) * 60))
+                message.imageScene = "test"
+                message.imageFileName = name
+                context.insert(message)
+            }
         }
         // A few animated GIFs too, as in a real library.
         for index in 0..<3 {
@@ -139,6 +149,7 @@ enum UITestHarness {
                 case .gifMaker: GIFMakerView { _ in }
                 case .captions, .studioGIF: CaptionedPhotosView()
                 case .chatGIF: ChatGIFHarness()
+                case .chatGallery, .galleryPager: ChatGalleryView { id in UITestHarness.note("jump to \(id)") }
                 }
             }
             .environment(chat)

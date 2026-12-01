@@ -1,5 +1,5 @@
 #!/bin/bash
-# CI only: opens Studio screens in the iPhone Simulator through the Debug-only UI test harness
+# CI only: opens Studio screens and the chat's photo gallery in the iPhone Simulator through the Debug-only UI test harness
 # (HopeApp.swift, -HopeUITest) and fails if the app crashes or is gone after opening them.
 # Prints the memory the app uses with each screen open, and the crash report if there is one.
 #   ui_smoke.sh <simulator udid> <path to Hope.app>
@@ -72,4 +72,6 @@ run studioGIF 2 1024
 run studioGIF 60 2048
 run gifMaker 60 2048
 run chatGIF 2 1024
+run chatGallery 80 2048
+run galleryPager 80 2048
 exit $status
