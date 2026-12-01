@@ -1195,7 +1195,8 @@ final class ChatController {
             avoid: comic ? [] : HeartBias.disfavored(rejected: Self.rejectedPrompts(in: context), hearted: hearted.map(\.prompt),
                                         current: setScene + ", " + (request ?? "")),
             style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly,
-            styleOverride: comic ? (spec.illustrated ? ImagePrompt.illustratedStyle + ", " : "") + Comics.Look.styleTags : nil
+            styleOverride: comic ? (spec.illustrated ? ImagePrompt.illustratedStyle + ", " : "") + Comics.Look.styleTags : nil,
+            sceneFirst: comic
         ) else { throw PictureError.refused }
         let negativeUsed = comic ? negative + ", " + Comics.Look.negative : negative
         lastRecipe = PhotoRecipe(

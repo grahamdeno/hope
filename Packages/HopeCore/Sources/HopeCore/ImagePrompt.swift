@@ -201,6 +201,9 @@ public enum ImagePrompt {
     public static let clipBudget = 75
     /// Most CLIP tokens her look may take, so his request and the pose still fit after it.
     public static let appearanceCap = 30
+    /// Comic panels: room for the panel's scene and action (first), and for her look (short).
+    public static let comicSceneCap = 38
+    public static let comicLookCap = 12
 
     /// A conservative stand-in for CLIP's tokenizer: every word is at least one token, long words count
     /// as two, and punctuation counts as one. Real counts are equal or lower, so text that fits here fits CLIP.
@@ -318,7 +321,7 @@ public enum ImagePrompt {
     public static func build(appearance: String, scene: String, request: String? = nil, hasReference: Bool = false,
                              illustrated: Bool = false, extraParts: [String] = [], favored: [String] = [],
                              avoid: [String] = [], style artStyle: Style = .painterly,
-                             styleOverride: String? = nil) -> Outcome {
+                             styleOverride: String? = nil, sceneFirst: Bool = false) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullScene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullRequest = (request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -343,6 +346,20 @@ public enum ImagePrompt {
             guard room > 2 else { return }
             let piece = clipWords(text, budget: room)
             if !piece.isEmpty { parts.append(piece) }
+        }
+        if sceneFirst {
+            // Comic panels: the panel's own scene, setting and action lead and keep most of the room;
+            // then the framing, a short version of her look, and as much of the locked style as fits.
+            // (Before build 18 her look and the framing came first and CLIP's cut fell on the action.)
+            add(setScene, cap: comicSceneCap)
+            parts.append(shot.keywords(part: part, zoom: zoomStep(request)))
+            add(look, cap: comicLookCap)
+            var style = styleOverride ?? (illustrated ? illustratedStyle : painterlyStyle)
+            if styleOverride == nil, !illustrated { style = artStyle == .realistic ? photoStyle : painterlyStyle }
+            let styleTerms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let styleFit = fit(styleTerms, budget: clipBudget - used() - 1)
+            if !styleFit.isEmpty { parts.append(styleFit) }
+            return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }))
         }
         parts.append(shot.keywords(part: part, zoom: zoomStep(request)))
         // His own words (outfit, setting, pose) keep their room too, since he asked for them.

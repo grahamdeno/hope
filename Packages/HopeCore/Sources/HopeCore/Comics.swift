@@ -299,14 +299,16 @@ public enum Comics {
         }
         var scene = panel.scene
         for c in present {
+            // A short version of their fixed look, so the panel's action still fits in the prompt.
+            let look = ImagePrompt.clipWords(c.look, budget: 8)
             if scene.localizedCaseInsensitiveContains(c.name) {
-                scene = scene.replacingOccurrences(of: c.name, with: "an adult (\(c.look))", options: .caseInsensitive)
+                scene = scene.replacingOccurrences(of: c.name, with: "an adult (\(look))", options: .caseInsensitive)
             } else {
                 // Only named as the speaker: they're in the panel too, with their fixed look.
-                scene += ", with an adult (\(c.look))"
+                scene += ", with an adult (\(look))"
             }
         }
-        return "comic book panel, \(scene)"
+        return scene
     }
 
     /// A short line about a written page, for the next page's context.
