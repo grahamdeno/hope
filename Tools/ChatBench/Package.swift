@@ -19,8 +19,7 @@ let package = Package(
             dependencies: [
                 "HopeCore",
                 .product(name: "LocalLLMClientLlama", package: "LocalLLMClient"),
-            ],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            ]
         ),
     ]
 )
