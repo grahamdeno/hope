@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import HopeCore
 
 struct SettingsView: View {
+    @AppStorage("showPose") private var showPose = true
     @Environment(\.dismiss) private var dismiss
     @Environment(AppSettings.self) private var settings
     @Environment(ModelStore.self) private var modelStore
@@ -30,6 +31,12 @@ struct SettingsView: View {
                     }
                     NavigationLink("Rooms") { RoomsView() }
                     NavigationLink("She writes first") { InitiativeSettingsView() }
+                    NavigationLink("Backup") { BackupView() }
+                }
+                Section {
+                    Toggle("Show her pose as a photo", isOn: $showPose)
+                } footer: {
+                    Text("When she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos).")
                 }
                 Section("Temperature") {
                     VStack(alignment: .leading) {
@@ -128,6 +135,7 @@ struct MemoryView: View {
             if let relationship = relationships.first {
                 CoreEditor(relationship: relationship)
             }
+            DatedMemorySection()
             Section {
                 ForEach(sortedFacts) { fact in
                     FactRow(fact: fact)
@@ -276,6 +284,9 @@ struct ModelSettingsView: View {
                     LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
                 }
             }
+            if ChatModelChoice.offered(physicalMemory: ProcessInfo.processInfo.physicalMemory).count > 1 {
+                ChatModelChoiceSection()
+            }
             Section {
                 LabeledContent("State", value: text(for: modelStore.imageState))
                 LabeledContent("Model", value: modelStore.imageSpec.displayName)
@@ -315,6 +326,7 @@ struct ModelSettingsView: View {
             } footer: {
                 Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download.")
             }
+            PhotoShapeSection()
             if modelStore.canUseSDXL {
                 PrivateModelSection()
             }

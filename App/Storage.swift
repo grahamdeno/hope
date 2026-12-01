@@ -165,6 +165,31 @@ final class RememberedFact {
     }
 }
 
+/// A dated memory: an anniversary, a birthday, a plan or something he mentioned for a day. Found in
+/// his messages on the phone; she brings it up on the day (or the day before) and when it's relevant.
+@Model
+final class DatedMemory {
+    var id: UUID = UUID()
+    var text: String = ""
+    var date: Date = Date()
+    var kindRaw: String = DatedKind.mention.rawValue
+    var createdAt: Date = Date()
+    var lastRaisedAt: Date?
+
+    init(text: String, date: Date, kind: DatedKind) {
+        self.text = text
+        self.date = date
+        self.kindRaw = kind.rawValue
+    }
+
+    var kind: DatedKind {
+        get { DatedKind(rawValue: kindRaw) ?? .mention }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    var item: DatedItem { DatedItem(id: id, text: text, date: date, kind: kind, lastRaisedAt: lastRaisedAt) }
+}
+
 /// A message or photo she has ready to send first, at `deliverAt`. Made while the app is open;
 /// shown in the chat (timestamped at delivery) once that time comes. The notification says only "Hope".
 @Model
@@ -249,6 +274,13 @@ final class Relationship {
     var coreSheet: String = ""
     /// Lines he wrote showing how she texts, one per line.
     var voiceExamplesText: String = ""
+    /// Her mood (MoodState JSON), carried across days.
+    var moodData: Data?
+
+    var mood: MoodState {
+        get { moodData.flatMap { try? JSONDecoder().decode(MoodState.self, from: $0) } ?? MoodState(updatedAt: Date()) }
+        set { moodData = try? JSONEncoder().encode(newValue) }
+    }
 
     var voiceExamples: [String] {
         voiceExamplesText.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -348,7 +380,7 @@ enum Storage {
 
     static func makeContainer() -> ModelContainer {
         let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self,
-                             PendingMessage.self, RejectedPhoto.self])
+                             PendingMessage.self, RejectedPhoto.self, DatedMemory.self])
         let storeURL = directory.appending(path: "Hope.store")
         let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
         do {

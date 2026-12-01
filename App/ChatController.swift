@@ -51,10 +51,12 @@ final class ChatController {
     private var renderGeneration = 0
     /// The recipe of the photo being made (set by makePicture), saved with it.
     private var lastRecipe: PhotoRecipe?
+    /// How the last "is he asking for a photo?" call went (Settings > Model shows it).
+    private(set) var lastPhotoDecision: String?
     /// The hidden note on his newest message, built once per message so every prompt for that turn
     /// (reply, photo, memory, check) starts the same way.
     private var turnNoteCache: (id: UUID, note: String)?
-    static let memoryBudget = 700
+    static let memoryBudget = ContextTrim.memoryBudget
     /// Her unprompted messages being written or drawn while the app is idle. Stopped the moment he
     /// does anything, so it never holds up the chat.
     private var backgroundTask: Task<Void, Never>?
@@ -110,7 +112,7 @@ final class ChatController {
 
     func ensureLoaded(modelStore: ModelStore, settings: AppSettings) async -> Int? {
         await yieldToHim()
-        guard let url = modelStore.modelURL, let installed = modelStore.installed else {
+        guard let url = modelStore.modelURL, modelStore.installed != nil else {
             errorText = "The model is not installed."
             return nil
         }
@@ -119,7 +121,9 @@ final class ChatController {
         // The image model and the chat model are never in memory together.
         await images.unload()
         do {
-            let tokens = try await engine.prepare(modelURL: url, sizeBytes: installed.sizeBytes, temperature: Float(settings.temperature))
+            let draft = modelStore.hosted.draftURL
+            let tokens = try await engine.prepare(modelURL: url, sizeBytes: modelStore.modelBytes, temperature: Float(settings.temperature),
+                                                  draftURL: draft, draftBytes: draft == nil ? 0 : HostedCatalog.draft.size)
             UserDefaults.standard.set(tokens, forKey: "loadedContextTokens")
             errorText = nil
             return tokens
@@ -138,6 +142,7 @@ final class ChatController {
         let message = ChatMessage(role: .user, text: clean)
         Self.embed(message)
         context.insert(message)
+        Self.noteMoodAndDates(clean, at: message.createdAt, context: context)
         try? context.save()
         // "Turn this into a gif": her answer is the GIF of the latest photo in the chat.
         if ChatGIF.isAsk(clean), let source = Self.latestGIFSource(in: context, before: message) {
@@ -403,9 +408,11 @@ final class ChatController {
         self.photosInPrompt = photos
         // He asked for a photo in plain text: nudge her reply to include one, and make sure one is sent.
         let lastFromHim = history.last { $0.role == .user }
-        let wantsPhoto = photos && history.last?.role == .user
-            && lastFromHim?.attachmentFileName == nil
-            && PhotoIntent.isRequest(lastFromHim?.text ?? "")
+        var wantsPhoto = false
+        if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil, let asked = lastFromHim?.text {
+            let herPrevious = history.dropLast().last { $0.role == .assistant && !$0.text.isEmpty }?.text
+            wantsPhoto = await self.isPhotoRequest(asked, herPrevious: herPrevious)
+        }
         // "closer" / "zoom out" right after one of her photos: the same photo again, tighter or wider.
         if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil,
            let text = lastFromHim?.text, ImagePrompt.isZoomFollowUp(text),
@@ -489,9 +496,30 @@ final class ChatController {
                 }
             }
         }
+        // Show, don't describe: her reply describes her own pose right now, so a photo of her in that pose
+        // goes with it (her text stays). Same look, seed, rooms and adult-only rules as any photo of hers.
+        var poseShot = false
+        if scene == nil, photos, !Task.isCancelled, UserDefaults.standard.object(forKey: "showPose") as? Bool ?? true {
+            let hers = Self.chatMessages(in: context).filter { $0.role == .assistant }.dropLast().map { $0.imageScene != nil }
+            if PoseIntent.allowed(herRecentHadPhoto: Array(hers)) {
+                let fast = PoseIntent.fastPath(answer.text)
+                var probability: Double?
+                if fast == .ask { probability = await engine.poseProbability(reply: answer.text) }
+                if PoseIntent.decide(fast, probability: probability), !Task.isCancelled {
+                    let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.sceneFromReplyInstruction(answer.text))
+                    if let written = try? await self.engine.complete(request, maxTokens: 160) {
+                        let parsed = ImagePrompt.parsePhotoReply(written)
+                        if !parsed.scene.isEmpty {
+                            scene = parsed.scene
+                            poseShot = true
+                        }
+                    }
+                }
+            }
+        }
         // The chat shows only the photo and a short caption she writes for it; the description stays hidden.
         var caption = convertedCaption
-        if let scene, caption == nil, !Task.isCancelled {
+        if let scene, caption == nil, !poseShot, !Task.isCancelled {
             caption = await self.writeCaption(scene: scene, context: context, tokens: tokens)
         }
         self.isGenerating = false
@@ -501,7 +529,7 @@ final class ChatController {
         self.scheduleUpkeep(context: context, tokens: tokens, deferred: scene != nil)
         if let scene, !Task.isCancelled {
             // His own words (framing, outfit, setting) go to the image prompt along with her description.
-            let request = (history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
+            let request = (!poseShot && history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
             self.sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
         }
     }
@@ -898,6 +926,7 @@ final class ChatController {
     /// seed unless `seed` is given, and the adult-only prompt rules. The chat model leaves memory first.
     /// Used by her chat photos and by the Studio.
     func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
+                     shape wantedShape: ImageShape? = nil,
                      context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         await yieldToHim()
@@ -920,8 +949,6 @@ final class ChatController {
             useSeed = UInt32.random(in: 1...UInt32.max)
             relationship.lookSeed = Int(useSeed)
         }
-        // The reference whose framing matches this photo; none fits means text-to-image with her seed.
-        let side = modelStore.imageSpec.imageSize
         // A room wins over her look photo: its photo is the starting image, kept mostly as it is, and
         // she is added into it. Without a room photo (or a model that can start from one) the room's
         // name still sets the scene.
@@ -937,6 +964,13 @@ final class ChatController {
             }
             spec = Comics.Look.spec(from: spec)
         }
+        // Portrait or landscape when that shape's pack is installed: his pick in Settings (or the
+        // automatic one from the framing and his words), or the comic panel's own shape.
+        let available = modelStore.shapes.available(spec.kind, baseFolder: folder)
+        let shape = wantedShape.map { available.contains($0) ? $0 : .square }
+            ?? modelStore.shapes.shape(request: request, scene: scene, framing: shot, available: available)
+        if let shaped = modelStore.shapes.folder(spec.kind, shape, baseFolder: folder) { folder = shaped }
+        let pixels = shape.size(xl: spec.isXL)
         // The broken private release made only textures: no pictures with it until the fix is in.
         if spec.kind == .privateModel, modelStore.privateModelNeedsUpdate {
             if modelStore.privateInstall == nil { modelStore.autoInstallPrivateModelIfNeeded() }
@@ -950,7 +984,7 @@ final class ChatController {
         if let room {
             setScene = Rooms.setting(room.name) + ", " + scene
             if modelStore.canUseReference, let index = Rooms.photoIndex(count: room.photos.count, seed: useSeed) {
-                reference = Self.roomStartImage(room.photos[index], side: side)
+                reference = Self.roomStartImage(room.photos[index], width: pixels.width, height: pixels.height)
                 strength = Rooms.defaultStrength
             }
         }
@@ -959,7 +993,7 @@ final class ChatController {
         var startNote = reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))"
         if reference == nil, !comic, modelStore.canUseReference,
            let ref = PrivateRef.pick(relationship.privateRefs, request: request, framing: shot, extraParts: extraParts, seed: useSeed),
-           let start = Self.roomStartImage(ref.fileName, side: side) {
+           let start = Self.roomStartImage(ref.fileName, width: pixels.width, height: pixels.height) {
             reference = start
             strength = PrivateRef.strength
             startNote = "intimate reference (\(ref.tag)), strength \(String(format: "%.2f", strength))"
@@ -987,7 +1021,7 @@ final class ChatController {
         )
         PhotoDebugLog.add(PhotoDebugEntry(
             model: spec.displayName, framing: shot.label, request: request ?? "", prompt: prompt, negative: negativeUsed,
-            start: startNote,
+            start: startNote + ", \(shape.rawValue) \(pixels.width) x \(pixels.height)",
             steps: spec.stepCount, size: spec.imageSize
         ))
         // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
@@ -1003,6 +1037,7 @@ final class ChatController {
 
     /// Studio: renders a picture with the chat's busy state, so chat and Studio never run models at once.
     func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
+                       shape: ImageShape? = nil,
                        context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         guard !isBusy else { throw StudioBusy() }
         isRendering = true
@@ -1011,7 +1046,7 @@ final class ChatController {
             isRendering = false
             studioProgress = nil
         }
-        return try await makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, context: context, modelStore: modelStore) { fraction in
+        return try await makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, shape: shape, context: context, modelStore: modelStore) { fraction in
             Task { @MainActor [weak self] in
                 if self?.studioProgress != nil { self?.studioProgress = fraction }
             }
@@ -1539,16 +1574,21 @@ extension ChatController {
     /// The starting image from a room photo: filled and center-cropped to the model's square size, so
     /// the room keeps its proportions.
     static func roomStartImage(_ name: String, side pixels: Int) -> CGImage? {
+        roomStartImage(name, width: pixels, height: pixels)
+    }
+
+    /// The photo filled and center-cropped to `width` x `height` (the shape being drawn).
+    static func roomStartImage(_ name: String, width: Int, height: Int) -> CGImage? {
         guard let image = UIImage(contentsOfFile: roomPhotoURL(name).path) else { return nil }
-        let side = CGFloat(pixels)
+        let tw = CGFloat(width), th = CGFloat(height)
         let w = image.size.width, h = image.size.height
         guard w > 0, h > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let fill = max(side / w, side / h)
-        let rect = CGRect(x: (side - w * fill) / 2, y: (side - h * fill) / 2, width: w * fill, height: h * fill)
-        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+        let fill = max(tw / w, th / h)
+        let rect = CGRect(x: (tw - w * fill) / 2, y: (th - h * fill) / 2, width: w * fill, height: h * fill)
+        return UIGraphicsImageRenderer(size: CGSize(width: tw, height: th), format: format).image { _ in
             image.draw(in: rect)
         }.cgImage
     }
@@ -1609,6 +1649,7 @@ extension ChatController {
         var builder = PromptBuilder(userName: userName, contextTokens: tokens, photosEnabled: photos)
         builder.coreSheet = relationship.coreSheet
         builder.voiceExamples = relationship.voiceExamples
+        builder.turnTokenCap = ContextTrim.turnTokensWithSummary
         return builder
     }
 
@@ -1643,7 +1684,7 @@ extension ChatController {
             // Older than what the prompt already holds.
             let older = history.dropLast(40).filter { !$0.isSetup && $0.embeddingData != nil && !$0.text.isEmpty }
             let byID = Dictionary(uniqueKeysWithValues: older.map { ($0.id, $0) })
-            let found = Retrieval.top(4, for: query, in: older.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.55)
+            let found = Retrieval.top(ContextTrim.recalledMoments, for: query, in: older.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.55)
             let day = DateFormatter()
             day.dateFormat = "MMM d"
             recalled = found.compactMap { id, _ in
@@ -1651,10 +1692,16 @@ extension ChatController {
             }
             let hearts = history.filter { $0.role == .assistant && $0.hearted && $0.imageScene == nil && $0.embeddingData != nil && !$0.text.isEmpty }
             let heartByID = Dictionary(uniqueKeysWithValues: hearts.map { ($0.id, $0) })
-            loved = Retrieval.top(2, for: query, in: hearts.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.3)
+            loved = Retrieval.top(ContextTrim.lovedReplies, for: query, in: hearts.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.3)
                 .compactMap { heartByID[$0.0].map { String($0.text.prefix(220)) } }
         }
-        return TurnNote.build(time: time, plans: Array(plans), recalled: recalled, loved: loved)
+        // Her mood, carried across days, and dated memories that are due or bear on what he said.
+        let relationship = Relationship.current(in: context)
+        let moodLine = Mood.noteLine(relationship.mood, now: message.createdAt)
+        let dated = Self.datedMemories(in: context)
+        let (datedLines, raised) = DatedMemories.noteLines(dated.map(\.item), message: message.text, now: message.createdAt)
+        Self.markRaised(raised, in: dated, at: message.createdAt, context: context)
+        return TurnNote.build(time: time + "\n" + moodLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 
     /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.
@@ -1897,6 +1944,7 @@ extension ChatController {
         promptCompact = !(await engine.isWarm)
         let instruction = InitiativePlanner.textInstruction(deliverAt: deliverAtText(item.deliverAt),
                                                            gap: gapText(until: item.deliverAt, context: context), userName: userName)
+            + moodAndDatesNote(context: context, at: item.deliverAt)
         guard let written = try? await engine.complete(basePrompt(context: context, tokens: tokens, instruction: instruction), maxTokens: 120),
               !Task.isCancelled else { return }
         let text = ImagePrompt.extractMarker(written).text.trimmingCharacters(in: CharacterSet(charactersIn: " \n\"“”"))
@@ -2104,8 +2152,18 @@ extension ChatController {
         }
         let base = recipe?.seed ?? source.imageSeed.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32.random(in: 1...UInt32.max)
         let seeds = ChatGIF.seeds(base: base)
-        let folder = modelStore.imageFolder
-        let side = spec.imageSize
+        // The GIF keeps the photo's shape when that shape's pack is installed.
+        var shapedFolder = modelStore.imageFolder
+        let sourceAspect: Double = {
+            guard let src = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
+                  let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+                  let w = props[kCGImagePropertyPixelWidth] as? Double, let h = props[kCGImagePropertyPixelHeight] as? Double, h > 0 else { return 1 }
+            return w / h
+        }()
+        let gifShape = ImageShape.closest(toAspect: sourceAspect, xl: spec.isXL, among: modelStore.shapes.available(spec.kind, baseFolder: shapedFolder))
+        if let shaped = modelStore.shapes.folder(spec.kind, gifShape, baseFolder: shapedFolder) { shapedFolder = shaped }
+        let folder = shapedFolder
+        let gifPixels = gifShape.size(xl: spec.isXL)
         isRendering = true
         let id = message.id
         renderGeneration += 1
@@ -2117,7 +2175,7 @@ extension ChatController {
             guard let self else { return }
             defer { if self.renderGeneration == generation { self.finishRender(id: id) } }
             do {
-                guard let start = await Task.detached(priority: .userInitiated, operation: { Self.gifStartImage(sourceURL, side: side) }).value else {
+                guard let start = await Task.detached(priority: .userInitiated, operation: { Self.gifStartImage(sourceURL, width: gifPixels.width, height: gifPixels.height) }).value else {
                     throw ImageEngine.ImageError.noImage
                 }
                 await self.upkeepTask?.value
@@ -2185,20 +2243,24 @@ extension ChatController {
     /// The source photo at the model's size (read at that size with ImageIO, never decoded larger),
     /// center-cropped to a square.
     nonisolated static func gifStartImage(_ url: URL, side: Int) -> CGImage? {
+        gifStartImage(url, width: side, height: side)
+    }
+
+    nonisolated static func gifStartImage(_ url: URL, width: Int, height: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
                   kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: side * 2,
+                  kCGImageSourceThumbnailMaxPixelSize: max(width, height) * 2,
               ] as CFDictionary) else { return nil }
         let w = CGFloat(image.width), h = CGFloat(image.height)
-        let target = CGFloat(side)
-        let fill = max(target / w, target / h)
+        let tw = CGFloat(width), th = CGFloat(height)
+        let fill = max(tw / w, th / h)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: target, height: target), format: format).image { _ in
-            UIImage(cgImage: image).draw(in: CGRect(x: (target - w * fill) / 2, y: (target - h * fill) / 2, width: w * fill, height: h * fill))
+        return UIGraphicsImageRenderer(size: CGSize(width: tw, height: th), format: format).image { _ in
+            UIImage(cgImage: image).draw(in: CGRect(x: (tw - w * fill) / 2, y: (th - h * fill) / 2, width: w * fill, height: h * fill))
         }.cgImage
     }
 
@@ -2214,5 +2276,56 @@ extension ChatController {
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: size))
         }.cgImage ?? image
+    }
+}
+
+
+// MARK: Build 14: photo requests, mood and dated memories
+
+extension ChatController {
+    /// Keywords first; anything they don't settle goes to the chat model as a yes/no question.
+    func isPhotoRequest(_ text: String, herPrevious: String?) async -> Bool {
+        let fast = PhotoRequestClassifier.fastPath(text)
+        var probability: Double?
+        if fast == .ask, !ImagePrompt.isZoomFollowUp(text) {
+            probability = await engine.photoRequestProbability(message: text, herPrevious: herPrevious)
+        }
+        let decided = PhotoRequestClassifier.decide(fast, probability: probability)
+        lastPhotoDecision = "\(fast) \(probability.map { String(format: "p=%.2f", $0) } ?? "") -> \(decided ? "photo" : "no photo")"
+        return decided
+    }
+
+    /// His message moves her mood, and any day he names is remembered.
+    static func noteMoodAndDates(_ text: String, at now: Date, context: ModelContext) {
+        let relationship = Relationship.current(in: context)
+        relationship.mood = Mood.update(relationship.mood, message: text, now: now)
+        let existing = datedMemories(in: context)
+        for found in DateMention.find(in: text, now: now) {
+            let memoryText = DatedMemories.text(for: text, phrase: found.phrase)
+            // The same day said again in other words isn't stored twice.
+            if existing.contains(where: { Calendar.current.isDate($0.date, inSameDayAs: found.date) && MemoryRanking.similarity($0.text, memoryText) >= 0.5 }) { continue }
+            context.insert(DatedMemory(text: memoryText, date: found.date, kind: found.kind))
+        }
+    }
+
+    static func datedMemories(in context: ModelContext) -> [DatedMemory] {
+        (try? context.fetch(FetchDescriptor<DatedMemory>(sortBy: [SortDescriptor(\.date)]))) ?? []
+    }
+
+    static func markRaised(_ ids: [UUID], in items: [DatedMemory], at now: Date, context: ModelContext) {
+        guard !ids.isEmpty else { return }
+        for item in items where ids.contains(item.id) { item.lastRaisedAt = now }
+        try? context.save()
+    }
+
+    /// Mood and due dates for a text she sends first.
+    func moodAndDatesNote(context: ModelContext, at date: Date) -> String {
+        let relationship = Relationship.current(in: context)
+        let dated = Self.datedMemories(in: context)
+        let (lines, raised) = DatedMemories.noteLines(dated.map(\.item), message: nil, now: date)
+        Self.markRaised(raised, in: dated, at: date, context: context)
+        var note = " " + Mood.noteLine(relationship.mood, now: date)
+        if !lines.isEmpty { note += " Worth bringing up, if it fits: " + lines.joined(separator: "; ") + "." }
+        return note
     }
 }

@@ -34,6 +34,9 @@ public struct PromptBuilder: Sendable {
     public var coreSheet: String = ""
     /// Lines he wrote on the phone showing how she texts.
     public var voiceExamples: [String] = []
+    /// When set and there is a running summary, the recent turns get at most this many tokens
+    /// (`ContextTrim.turnTokensWithSummary` in the app); older ones are covered by the summary.
+    public var turnTokenCap: Int?
     /// Most tokens the voice examples may take.
     public static let voiceBudget = 250
 
@@ -130,7 +133,8 @@ public struct PromptBuilder: Sendable {
             .compactMap { $0 }
             .joined(separator: "\n\n")
         let systemMessage = PromptMessage(role: .system, content: system)
-        let budget = contextTokens - replyReserve - Self.estimateTokens(system)
+        var budget = contextTokens - replyReserve - Self.estimateTokens(system)
+        if let turnTokenCap, !summary.trimmed.isEmpty { budget = min(budget, turnTokenCap) }
         return [systemMessage] + Self.fit(turns: turns, budget: budget)
     }
 

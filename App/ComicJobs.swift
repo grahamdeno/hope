@@ -167,13 +167,14 @@ final class ComicJobs {
         }
     }
 
-    private func picture(_ chat: ChatController, scene: String, request: String, seed: UInt32?, context: ModelContext,
+    private func picture(_ chat: ChatController, scene: String, request: String, seed: UInt32?, shape: ImageShape, context: ModelContext,
                          modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         while chat.isBusy {
             try Task.checkCancellation()
             try await Task.sleep(for: .seconds(2))
         }
-        return try await chat.studioPicture(scene: scene, request: request, seed: seed, comic: true, context: context, modelStore: modelStore)
+        // Drawn at the shape closest to its frame (portrait or landscape when the comic model's packs are in).
+        return try await chat.studioPicture(scene: scene, request: request, seed: seed, comic: true, shape: shape, context: context, modelStore: modelStore)
     }
 
     private func drawCover(_ comic: Comic, summary: String, newSeed: Bool, chat: ChatController, context: ModelContext, modelStore: ModelStore) async {
@@ -181,13 +182,20 @@ final class ComicJobs {
         guard !Comics.mentionsMinor([scene, comic.title]) else { return }
         do {
             let (image, _) = try await picture(chat, scene: scene, request: ImagePrompt.Framing.fullBody.keywords,
-                                               seed: newSeed ? UInt32.random(in: 1...UInt32.max) : nil, context: context, modelStore: modelStore)
+                                               seed: newSeed ? UInt32.random(in: 1...UInt32.max) : nil,
+                                               shape: Comics.coverShape(available: ImageShape.allCases), context: context, modelStore: modelStore)
             guard let name = Self.write(image) else { return }
             if let old = comic.coverFileName { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: old)) }
             comic.coverFileName = name
             try? context.save()
             bump(comic)
         } catch {}
+    }
+
+    static func panelShape(_ page: Comics.Page, index: Int) -> ImageShape {
+        let frames = page.layout.frames()
+        guard frames.indices.contains(index) else { return .square }
+        return Comics.shape(for: frames[index], available: ImageShape.allCases)
     }
 
     private func drawOne(_ comic: Comic, panelID: UUID, newSeed: Bool, chat: ChatController, context: ModelContext, modelStore: ModelStore) async {
@@ -209,7 +217,7 @@ final class ComicJobs {
             : (panel.seed.map { UInt32(truncatingIfNeeded: $0) } ?? Comics.panelSeed(panel, others: others, herName: herName))
         do {
             let (image, used) = try await picture(chat, scene: Comics.panelScene(panel, others: others), request: panel.framing.keywords,
-                                                  seed: seed, context: context, modelStore: modelStore)
+                                                  seed: seed, shape: Self.panelShape(comic.pages[p], index: i), context: context, modelStore: modelStore)
             guard let name = Self.write(image) else { return }
             pages = comic.pages
             guard let (p2, i2) = Self.locate(panelID, in: pages) else {

@@ -1,7 +1,27 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import LocalLLMClientLlama
 import HopeCore
+
+/// How the last reply went: what had to be read, how long until the first word, and how fast the rest
+/// came. Shown in Settings > Chat model and printed by the CI chat benchmark.
+struct ReplyStats: Sendable, Equatable {
+    var promptTokens = 0
+    /// Prompt tokens already in the cache (not read again).
+    var reusedTokens = 0
+    var firstTokenSeconds: Double = 0
+    var tokens = 0
+    /// From the first token to the last.
+    var generateSeconds: Double = 0
+    var drafted = 0
+    var accepted = 0
+    var usedDraft = false
+
+    var tokensPerSecond: Double { generateSeconds > 0 && tokens > 1 ? Double(tokens - 1) / generateSeconds : 0 }
+    var acceptance: Double { drafted > 0 ? Double(accepted) / Double(drafted) : 0 }
+}
 
 /// Runs the chat GGUF on the device with llama.cpp's C API (the copy LocalLLMClient ships).
 /// One generation at a time.
@@ -11,13 +31,19 @@ import HopeCore
 /// summary, a removed photo line), so the context filled up and replies failed with "context size
 /// exceeded". Here the cache keeps the longest common token prefix and drops the rest, prompts are
 /// counted with the model's own tokenizer and chat template, and prompt + reply always fit.
+///
+/// Faster replies (build 14): an optional 1B draft model from the same tokenizer family guesses a
+/// few tokens at a time and the chat model checks them in one batch (`Speculative`), keeping only the
+/// tokens its own sampler picks. The KV cache is 8-bit (q8_0).
 actor LLMEngine {
     static let shared = LLMEngine()
 
     private var runner: ChatRunner?
     private var loadedURL: URL?
+    private var loadedDraftURL: URL?
     private var loadedSettings: LoadSettings?
     private(set) var contextTokens: Int = LoadSettings.fullContext
+    private(set) var lastStats: ReplyStats?
 
     enum EngineError: LocalizedError {
         case noModel
@@ -35,14 +61,29 @@ actor LLMEngine {
         }
     }
 
-    /// Loads (or reloads, when the file or settings changed) the model. Returns the context size.
-    func prepare(modelURL: URL, sizeBytes: Int64, temperature: Float) async throws -> Int {
-        if let loadedURL, loadedURL == modelURL, let loadedSettings, loadedSettings.temperature == temperature, runner != nil {
+    static var availableMemory: UInt64 {
+        #if os(iOS)
+        UInt64(os_proc_available_memory())
+        #else
+        0
+        #endif
+    }
+
+    /// Loads (or reloads, when the file or settings changed) the model, and the draft model when one is
+    /// given and both fit with the full context. Returns the context size.
+    func prepare(modelURL: URL, sizeBytes: Int64, temperature: Float, draftURL: URL? = nil, draftBytes: Int64 = 0,
+                 availableMemory: UInt64? = nil) async throws -> Int {
+        let available = availableMemory ?? Self.availableMemory
+        let wantDraft = draftURL.flatMap { url in
+            // On the Mac benchmark there is no app memory limit to read (0): the draft is always tried.
+            (available == 0 || Speculative.canUseDraft(availableMemory: available, modelBytes: sizeBytes, draftBytes: draftBytes)) ? url : nil
+        }
+        if let loadedURL, loadedURL == modelURL, let loadedSettings, loadedSettings.temperature == temperature, runner != nil,
+           loadedDraftURL == wantDraft {
             return loadedSettings.contextTokens
         }
         runner = nil
-        let available = UInt64(os_proc_available_memory())
-        var settings = LoadSettings.make(availableMemory: available, modelBytes: sizeBytes, temperature: temperature)
+        var settings = LoadSettings.make(availableMemory: available, modelBytes: sizeBytes + (wantDraft == nil ? 0 : draftBytes), temperature: temperature)
         do {
             runner = try ChatRunner(url: modelURL, settings: settings)
         } catch where settings.contextTokens > LoadSettings.tightContext {
@@ -50,11 +91,22 @@ actor LLMEngine {
             settings.contextTokens = LoadSettings.tightContext
             runner = try ChatRunner(url: modelURL, settings: settings)
         }
+        loadedDraftURL = nil
+        if let wantDraft, let runner {
+            // A draft that can't load (or doesn't share the tokenizer) only means plain decoding.
+            if let draft = try? DraftRunner(url: wantDraft, contextTokens: runner.contextTokens), draft.matches(runner) {
+                runner.draft = draft
+                loadedDraftURL = wantDraft
+            }
+        }
         loadedURL = modelURL
         loadedSettings = settings
         contextTokens = settings.contextTokens
         return settings.contextTokens
     }
+
+    /// True when the draft model is loaded next to the chat model.
+    var hasDraft: Bool { runner?.draft != nil }
 
     /// True when the KV cache already holds a prompt (her last chat turn), so a prompt that starts
     /// with the same text is read almost for free. False right after a (re)load.
@@ -64,6 +116,7 @@ actor LLMEngine {
         // A generation in progress keeps its own reference; memory is freed when it ends.
         runner = nil
         loadedURL = nil
+        loadedDraftURL = nil
         loadedSettings = nil
     }
 
@@ -71,6 +124,20 @@ actor LLMEngine {
     func countTokens(_ messages: [PromptMessage]) throws -> Int {
         guard let runner else { throw EngineError.noModel }
         return runner.tokens(for: messages).count
+    }
+
+    /// The chance (0...1) that his message asks her for a photo, from the chat model's own next-token
+    /// logits for "yes" and "no" (see `PhotoRequestClassifier`). Read in a small side context, so the
+    /// chat's cached prompt is untouched. Nil when there's no model or it can't answer.
+    func photoRequestProbability(message: String, herPrevious: String?) -> Double? {
+        guard let runner else { return nil }
+        return runner.yesProbability(PhotoRequestClassifier.prompt(message: message, herPrevious: herPrevious))
+    }
+
+    /// The chance her reply describes her own pose right now (`PoseIntent`), the same way.
+    func poseProbability(reply: String) -> Double? {
+        guard let runner else { return nil }
+        return runner.yesProbability(PoseIntent.prompt(reply: reply))
     }
 
     /// Streams her reply, at most `maxTokens` long. The prompt is trimmed with the real tokenizer so
@@ -100,26 +167,39 @@ actor LLMEngine {
     /// Returns the whole reply as well as streaming it.
     private func generate(_ runner: ChatRunner, _ messages: [PromptMessage], maxTokens: Int, tighten: Int,
                           onToken: @Sendable (String) async -> Void) async throws -> String {
+        let started = Date()
         let limit = PromptFit.promptLimit(contextTokens: runner.contextTokens, replyTokens: maxTokens) - tighten
         guard let fitted = PromptFit.fit(messages, limit: limit, count: { runner.tokens(for: $0).count }) else {
             throw EngineError.tooLong(prompt: runner.tokens(for: messages).count, limit: limit)
         }
         let prompt = runner.tokens(for: fitted)
-        try runner.ingest(prompt)
+        var stats = ReplyStats()
+        stats.promptTokens = prompt.count
+        stats.reusedTokens = try runner.ingest(prompt)
+        stats.usedDraft = runner.draft != nil
+        runner.resetDraftCounts()
         var produced = 0
         var pending: [UInt8] = []
         var whole = ""
-        while produced < maxTokens, !Task.isCancelled {
-            guard let piece = try runner.next() else { break }
-            produced += 1
-            pending.append(contentsOf: piece.map { UInt8(bitPattern: $0) })
-            // Emit once the bytes form whole UTF-8 characters (an emoji can span several tokens).
-            if let text = String(validating: pending, as: UTF8.self) ?? (pending.count > 16 ? String(decoding: pending, as: UTF8.self) : nil) {
-                pending.removeAll()
-                if !text.isEmpty {
-                    whole += text
-                    await onToken(text)
+        var firstAt: Date?
+        generation: while produced < maxTokens, !Task.isCancelled {
+            guard let pieces = try runner.nextPieces(limit: maxTokens - produced) else { break }
+            for piece in pieces {
+                if firstAt == nil {
+                    firstAt = Date()
+                    stats.firstTokenSeconds = firstAt!.timeIntervalSince(started)
                 }
+                produced += 1
+                pending.append(contentsOf: piece.map { UInt8(bitPattern: $0) })
+                // Emit once the bytes form whole UTF-8 characters (an emoji can span several tokens).
+                if let text = String(validating: pending, as: UTF8.self) ?? (pending.count > 16 ? String(decoding: pending, as: UTF8.self) : nil) {
+                    pending.removeAll()
+                    if !text.isEmpty {
+                        whole += text
+                        await onToken(text)
+                    }
+                }
+                if produced >= maxTokens || Task.isCancelled { break generation }
             }
         }
         if !pending.isEmpty {
@@ -127,7 +207,25 @@ actor LLMEngine {
             whole += text
             await onToken(text)
         }
+        stats.tokens = produced
+        stats.generateSeconds = firstAt.map { Date().timeIntervalSince($0) } ?? 0
+        stats.drafted = runner.draftedCount
+        stats.accepted = runner.acceptedCount
+        lastStats = stats
         return whole
+    }
+}
+
+/// Fills a llama_batch with `tokens` at positions `from...`, sequence 0, asking for logits where
+/// `logits(i)` is true.
+private func fillBatch(_ batch: inout llama_batch, _ tokens: [llama_token], from position: Int, logits: (Int) -> Bool) {
+    batch.n_tokens = Int32(tokens.count)
+    for (i, token) in tokens.enumerated() {
+        batch.token[i] = token
+        batch.pos[i] = llama_pos(position + i)
+        batch.n_seq_id[i] = 1
+        batch.seq_id[i]![0] = 0
+        batch.logits[i] = logits(i) ? 1 : 0
     }
 }
 
@@ -137,7 +235,7 @@ final class ChatRunner: @unchecked Sendable {
     let contextTokens: Int
     private let model: OpaquePointer
     private let context: OpaquePointer
-    private let vocab: OpaquePointer?
+    let vocab: OpaquePointer?
     private let sampler: UnsafeMutablePointer<llama_sampler>
     private let template: String?
     private let batchSize: Int
@@ -146,6 +244,13 @@ final class ChatRunner: @unchecked Sendable {
     /// The last token sampled and not yet decoded.
     private var pendingToken: llama_token?
     var cachedCount: Int { cached.count }
+    /// The draft model, when it's loaded (faster replies).
+    var draft: DraftRunner?
+    private(set) var draftedCount = 0
+    private(set) var acceptedCount = 0
+    /// A small side context on the same weights for yes/no questions, made the first time it's needed.
+    private var sideContext: OpaquePointer?
+    private var verifyBatch: llama_batch?
 
     init(url: URL, settings: LoadSettings) throws {
         initializeLlama()
@@ -158,14 +263,13 @@ final class ChatRunner: @unchecked Sendable {
         params.n_ctx = UInt32(settings.contextTokens)
         params.n_batch = 512
         params.n_ubatch = 512
-        let cores = ProcessInfo.processInfo.activeProcessorCount
-        let threads = Int32(cores > 4 ? min(8, cores - 2) : max(1, cores))
+        let threads = Self.threads
         params.n_threads = threads
         params.n_threads_batch = threads
         // 8-bit KV cache (needs flash attention): half the memory of f16, so 8192 tokens fit.
         params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED
-        params.type_k = GGML_TYPE_Q8_0
-        params.type_v = GGML_TYPE_Q8_0
+        params.type_k = Self.kvType
+        params.type_v = Self.kvType
         var made = llama_init_from_model(model, params)
         if made == nil {
             // Fall back to the default cache type at the same size.
@@ -195,7 +299,18 @@ final class ChatRunner: @unchecked Sendable {
         self.sampler = chain
     }
 
+    /// The CI benchmark compares against the f16 cache; the app always asks for q8_0.
+    nonisolated(unsafe) static var kvType: ggml_type = GGML_TYPE_Q8_0
+
+    static var threads: Int32 {
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        return Int32(cores > 4 ? min(8, cores - 2) : max(1, cores))
+    }
+
     deinit {
+        draft = nil
+        if let batch = verifyBatch { llama_batch_free(batch) }
+        if let sideContext { llama_free(sideContext) }
         llama_sampler_free(sampler)
         llama_free(context)
         llama_model_free(model)
@@ -254,7 +369,9 @@ final class ChatRunner: @unchecked Sendable {
     // MARK: Generation
 
     /// Puts `prompt` in the KV cache, reusing the longest common prefix with what's already there.
-    func ingest(_ prompt: [llama_token]) throws {
+    /// Returns how many tokens were reused.
+    @discardableResult
+    func ingest(_ prompt: [llama_token]) throws -> Int {
         guard !prompt.isEmpty, prompt.count < contextTokens else {
             throw LLMEngine.EngineError.tooLong(prompt: prompt.count, limit: contextTokens)
         }
@@ -288,6 +405,34 @@ final class ChatRunner: @unchecked Sendable {
             cached.append(contentsOf: chunk)
             start = end
         }
+        // The draft reads the same prompt (it keeps its own common prefix too). If it can't, it's
+        // dropped for this reply and the chat model carries on alone.
+        if let draft, !draft.sync(to: prompt) { self.draft = nil }
+        return common
+    }
+
+    func resetDraftCounts() {
+        draftedCount = 0
+        acceptedCount = 0
+    }
+
+    private func piece(_ token: llama_token) -> [CChar] {
+        var piece = [CChar](repeating: 0, count: 64)
+        var n = llama_token_to_piece(vocab, token, &piece, Int32(piece.count), 0, false)
+        if n < 0 {
+            piece = [CChar](repeating: 0, count: Int(-n))
+            n = llama_token_to_piece(vocab, token, &piece, Int32(piece.count), 0, false)
+        }
+        return Array(piece.prefix(Int(max(0, n))))
+    }
+
+    /// The next token's text, or several tokens' when the draft's guesses were right. Nil at the end of
+    /// the reply or when the context is full.
+    func nextPieces(limit: Int) throws -> [[CChar]]? {
+        if let draft, let last = pendingToken, limit > 1 {
+            return speculate(draft: draft, last: last, limit: limit)
+        }
+        return try next().map { [$0] }
     }
 
     /// Samples the next token, decodes it and returns its text bytes. Nil at the end of the reply
@@ -304,12 +449,195 @@ final class ChatRunner: @unchecked Sendable {
         let token = llama_sampler_sample(sampler, context, -1)
         if llama_vocab_is_eog(vocab, token) { return nil }
         pendingToken = token
-        var piece = [CChar](repeating: 0, count: 64)
-        var n = llama_token_to_piece(vocab, token, &piece, Int32(piece.count), 0, false)
-        if n < 0 {
-            piece = [CChar](repeating: 0, count: Int(-n))
-            n = llama_token_to_piece(vocab, token, &piece, Int32(piece.count), 0, false)
+        return piece(token)
+    }
+
+    /// One round of speculative decoding: the draft guesses up to `Speculative.draftTokens` tokens
+    /// after `last`; the chat model decodes `last` and the guesses in one batch and samples each
+    /// position with its own sampler, keeping guesses while they match what it picks.
+    private func speculate(draft: DraftRunner, last: llama_token, limit: Int) -> [[CChar]]? {
+        let room = contextTokens - 2 - cached.count
+        let k = min(Speculative.draftTokens, limit - 1, room - 1)
+        guard k > 0 else { return (try? next()).flatMap { $0.map { [$0] } } }
+        let guesses = draft.guesses(after: cached + [last], count: k)
+        if guesses.isEmpty { return (try? next()).flatMap { $0.map { [$0] } } }
+        if verifyBatch == nil { verifyBatch = llama_batch_init(Int32(Speculative.draftTokens + 1), 0, 1) }
+        let start = cached.count
+        fillBatch(&verifyBatch!, [last] + guesses, from: start) { _ in true }
+        guard llama_decode(context, verifyBatch!) == 0 else {
+            // Back to plain decoding for the rest of this reply.
+            llama_memory_seq_rm(llama_get_memory(context), 0, llama_pos(start), -1)
+            self.draft = nil
+            return (try? next()).flatMap { $0.map { [$0] } }
         }
-        return Array(piece.prefix(Int(max(0, n))))
+        let (tokens, accepted) = Speculative.verify(drafted: guesses) { i -> llama_token? in
+            let token = llama_sampler_sample(sampler, context, Int32(i))
+            return llama_vocab_is_eog(vocab, token) ? nil : token
+        }
+        draftedCount += guesses.count
+        acceptedCount += accepted
+        // Keep `last` and the accepted guesses in the cache; drop the rest.
+        cached.append(last)
+        cached.append(contentsOf: guesses.prefix(accepted))
+        llama_memory_seq_rm(llama_get_memory(context), 0, llama_pos(cached.count), -1)
+        // The model's own pick where it disagreed (or after all of them) is decoded next round.
+        pendingToken = tokens.count > accepted ? tokens[accepted] : nil
+        let out = tokens.map(piece)
+        if out.isEmpty { return nil }
+        return out
+    }
+
+    // MARK: Yes / no
+
+    /// P(yes) for a yes/no question, from the logits of the first answer token. Uses a 1024-token side
+    /// context on the same weights, so the chat's KV cache is left alone.
+    func yesProbability(_ messages: [PromptMessage]) -> Double? {
+        if sideContext == nil {
+            var params = llama_context_default_params()
+            params.n_ctx = 1024
+            params.n_batch = 512
+            params.n_ubatch = 512
+            params.n_threads = Self.threads
+            params.n_threads_batch = Self.threads
+            params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED
+            params.type_k = GGML_TYPE_Q8_0
+            params.type_v = GGML_TYPE_Q8_0
+            sideContext = llama_init_from_model(model, params)
+        }
+        guard let side = sideContext else { return nil }
+        let tokens = tokens(for: messages)
+        guard !tokens.isEmpty, tokens.count < 1000 else { return nil }
+        llama_memory_clear(llama_get_memory(side), true)
+        var start = 0
+        while start < tokens.count {
+            let end = min(tokens.count, start + 512)
+            var chunk = Array(tokens[start..<end])
+            let ok = chunk.withUnsafeMutableBufferPointer { llama_decode(side, llama_batch_get_one($0.baseAddress, Int32($0.count))) } == 0
+            guard ok else { return nil }
+            start = end
+        }
+        guard let logits = llama_get_logits_ith(side, -1) else { return nil }
+        func ids(_ words: [String]) -> [llama_token] {
+            Array(Set(words.compactMap { word -> llama_token? in
+                let t = tokenize(word, special: false)
+                return t.count == 1 ? t[0] : nil
+            }))
+        }
+        let yes = ids(PhotoRequestClassifier.yesWords).map { logits[Int($0)] }
+        let no = ids(PhotoRequestClassifier.noWords).map { logits[Int($0)] }
+        return PhotoRequestClassifier.probability(yesLogits: yes, noLogits: no)
+    }
+
+    func tokenize(_ text: String, special: Bool) -> [llama_token] {
+        let count = Int32(text.utf8.count)
+        var tokens = [llama_token](repeating: 0, count: Int(count) + 8)
+        var n = llama_tokenize(vocab, text, count, &tokens, Int32(tokens.count), special, special)
+        if n < 0 {
+            tokens = [llama_token](repeating: 0, count: Int(-n))
+            n = llama_tokenize(vocab, text, count, &tokens, Int32(tokens.count), special, special)
+        }
+        return Array(tokens.prefix(Int(max(0, n))))
+    }
+}
+
+/// The 1B draft model: its own context and greedy sampler, and the tokens its cache holds.
+final class DraftRunner: @unchecked Sendable {
+    private let model: OpaquePointer
+    private let context: OpaquePointer
+    private let vocab: OpaquePointer?
+    private let sampler: UnsafeMutablePointer<llama_sampler>
+    private var cached: [llama_token] = []
+    private let contextTokens: Int
+
+    init(url: URL, contextTokens: Int) throws {
+        initializeLlama()
+        var modelParams = llama_model_default_params()
+        modelParams.n_gpu_layers = 999
+        guard let model = llama_model_load_from_file(url.path(percentEncoded: false), modelParams) else {
+            throw LLMEngine.EngineError.loadFailed("load the draft model")
+        }
+        var params = llama_context_default_params()
+        params.n_ctx = UInt32(contextTokens)
+        params.n_batch = 512
+        params.n_ubatch = 512
+        params.n_threads = ChatRunner.threads
+        params.n_threads_batch = ChatRunner.threads
+        params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED
+        params.type_k = GGML_TYPE_Q8_0
+        params.type_v = GGML_TYPE_Q8_0
+        guard let context = llama_init_from_model(model, params) else {
+            llama_model_free(model)
+            throw LLMEngine.EngineError.loadFailed("make room for the draft model")
+        }
+        self.model = model
+        self.context = context
+        self.vocab = llama_model_get_vocab(model)
+        self.contextTokens = Int(llama_n_ctx(context))
+        let chain = llama_sampler_chain_init(llama_sampler_chain_default_params())!
+        llama_sampler_chain_add(chain, llama_sampler_init_greedy())
+        self.sampler = chain
+    }
+
+    deinit {
+        llama_sampler_free(sampler)
+        llama_free(context)
+        llama_model_free(model)
+    }
+
+    /// Same vocabulary as the chat model (size and the first and last tokens' text).
+    func matches(_ chat: ChatRunner) -> Bool {
+        guard let mine = vocab, let theirs = chat.vocab else { return false }
+        let n = llama_vocab_n_tokens(mine)
+        guard n == llama_vocab_n_tokens(theirs), n > 0 else { return false }
+        func text(_ v: OpaquePointer, _ t: llama_token) -> String { llama_vocab_get_text(v, t).map { String(cString: $0) } ?? "" }
+        for t in [0, 1000, n / 2, n - 1] where text(mine, t) != text(theirs, t) { return false }
+        return llama_vocab_bos(mine) == llama_vocab_bos(theirs) && llama_vocab_eos(mine) == llama_vocab_eos(theirs)
+    }
+
+    /// Makes the cache hold exactly `tokens` (common prefix kept, the rest decoded), leaving fresh
+    /// logits for the last one. False when it can't.
+    @discardableResult
+    func sync(to tokens: [llama_token]) -> Bool {
+        guard !tokens.isEmpty, tokens.count < contextTokens - Speculative.draftTokens - 2 else { return false }
+        var common = 0
+        while common < cached.count, common < tokens.count, cached[common] == tokens[common] { common += 1 }
+        common = min(common, tokens.count - 1)
+        let memory = llama_get_memory(context)
+        if !llama_memory_seq_rm(memory, 0, llama_pos(common), -1) {
+            llama_memory_clear(memory, true)
+            common = 0
+        }
+        cached = Array(tokens.prefix(common))
+        var start = common
+        while start < tokens.count {
+            let end = min(tokens.count, start + 512)
+            var chunk = Array(tokens[start..<end])
+            let ok = chunk.withUnsafeMutableBufferPointer { llama_decode(context, llama_batch_get_one($0.baseAddress, Int32($0.count))) } == 0
+            guard ok else {
+                llama_memory_clear(memory, true)
+                cached = []
+                return false
+            }
+            cached.append(contentsOf: chunk)
+            start = end
+        }
+        return true
+    }
+
+    /// Up to `count` greedy guesses after `tokens`. Stops early at the end of a reply.
+    func guesses(after tokens: [llama_token], count: Int) -> [llama_token] {
+        guard sync(to: tokens) else { return [] }
+        var out: [llama_token] = []
+        for i in 0..<count {
+            let token = llama_sampler_sample(sampler, context, -1)
+            if llama_vocab_is_eog(vocab, token) { break }
+            out.append(token)
+            guard i < count - 1 else { break }
+            var t = token
+            let ok = withUnsafeMutablePointer(to: &t) { llama_decode(context, llama_batch_get_one($0, 1)) } == 0
+            guard ok else { break }
+            cached.append(token)
+        }
+        return out
     }
 }

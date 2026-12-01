@@ -33,8 +33,9 @@ struct RootView: View {
         .onAppear {
             if settings.faceIDLock { authenticate() }
             modelStore.autoInstallPrivateModelIfNeeded()
+            modelStore.fetchShapePacksIfNeeded()
         }
-        .onChange(of: modelStore.everythingReady) { modelStore.autoInstallPrivateModelIfNeeded() }
+        .onChange(of: modelStore.everythingReady) { modelStore.autoInstallPrivateModelIfNeeded(); modelStore.fetchShapePacksIfNeeded() }
     }
 
     @ViewBuilder

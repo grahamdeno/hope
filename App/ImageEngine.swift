@@ -14,6 +14,8 @@ actor ImageEngine {
 
     private var pipeline: (any StableDiffusionPipelineProtocol)?
     private var loadedKind: ImageModelSpec.Kind?
+    /// Each shape (square, portrait, landscape) is its own folder and its own loaded pipeline.
+    private var loadedFolder: URL?
 
     enum ImageError: LocalizedError {
         case notInstalled, noImage
@@ -26,7 +28,7 @@ actor ImageEngine {
     }
 
     private func load(kind: ImageModelSpec.Kind, folder: URL) throws -> any StableDiffusionPipelineProtocol {
-        if let pipeline, loadedKind == kind { return pipeline }
+        if let pipeline, loadedKind == kind, loadedFolder == folder { return pipeline }
         unload()
         let config = MLModelConfiguration()
         config.computeUnits = Self.computeUnits
@@ -46,6 +48,7 @@ actor ImageEngine {
         try made.loadResources()
         pipeline = made
         loadedKind = kind
+        loadedFolder = folder
         return made
     }
 
@@ -53,6 +56,7 @@ actor ImageEngine {
         pipeline?.unloadResources()
         pipeline = nil
         loadedKind = nil
+        loadedFolder = nil
     }
 
     /// Renders one image. `progress` gets 0...1; cancelling the task stops it. `latentsFinite` (CI only)

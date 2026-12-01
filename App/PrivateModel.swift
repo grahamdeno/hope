@@ -115,6 +115,22 @@ struct PrivateModelInstaller {
         return (release.tag_name, release.assets)
     }
 
+    /// A release by its fixed tag (shape packs, chat models), never "latest".
+    func assets(tag: String) async throws -> [Asset] {
+        guard PrivateModelManifest.isValidRepo(repo) else { throw InstallError.badRepo }
+        let (data, response) = try await URLSession.shared.data(for: apiRequest("/releases/tags/\(tag)"))
+        try Self.check(response)
+        return try JSONDecoder().decode(Release.self, from: data).assets
+    }
+
+    /// Reads a small JSON asset (a manifest) from a release.
+    func json<T: Decodable>(_ type: T.Type, asset name: String, in assets: [Asset]) async throws -> T {
+        guard let asset = assets.first(where: { $0.name == name }) else { throw InstallError.noManifest }
+        let (data, response) = try await URLSession.shared.data(from: try await signedURL(for: asset))
+        try Self.check(response)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
     /// GitHub answers an asset request with a redirect to short-lived signed storage. The token must
     /// not follow it there, so the redirect is read here and the file is fetched from it without it.
     private func signedURL(for asset: Asset) async throws -> URL {

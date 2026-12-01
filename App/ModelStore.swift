@@ -30,6 +30,11 @@ final class ModelStore {
 
     private var downloadTask: Task<Void, Never>?
 
+    /// The alternative chat models and the draft model from his private release.
+    let hosted = HostedModelStore()
+    /// Portrait and landscape packs for the photo models.
+    let shapes = ShapePackStore()
+
     /// The optional vision model, downloaded the first time he attaches a photo (or from Settings).
     private(set) var visionState: State = .missing
     let visionSpec = VisionCatalog.current
@@ -92,6 +97,7 @@ final class ModelStore {
            FileManager.default.fileExists(atPath: url.path) {
             installed = model
             state = .ready
+            if canUseSDXL { hosted.fetchDraftIfNeeded() }
             if model.source == "huggingface", let target = ModelCatalog.upgrade(from: model.fileName) {
                 startUpgrade(to: target)
             }
@@ -101,8 +107,16 @@ final class ModelStore {
         }
     }
 
+    /// The chat model file to load: his pick in Settings when it's downloaded, else the installed one.
     var modelURL: URL? {
-        installed.flatMap(Self.fileURL(for:))
+        guard installed != nil else { return nil }
+        return hosted.chosenURL ?? installed.flatMap(Self.fileURL(for:))
+    }
+
+    /// Size of the file `modelURL` points at.
+    var modelBytes: Int64 {
+        if hosted.chosenURL != nil, let size = hosted.choice.hosted?.size { return size }
+        return installed?.sizeBytes ?? 0
     }
 
     private static func downloader(for spec: ModelSpec) -> FileDownloader {
@@ -244,6 +258,7 @@ final class ModelStore {
             UserDefaults.standard.set(false, forKey: "downloadStarted")
             installed = model
             state = .ready
+            if canUseSDXL { hosted.fetchDraftIfNeeded() }
             if imageState != .ready { startImageDownload() }
         case .failure(let error):
             try? FileManager.default.removeItem(at: file)
@@ -582,7 +597,7 @@ final class ModelStore {
         try? FileManager.default.removeItem(at: staging)
         // Only one image model is kept on the phone, and only one is ever loaded.
         for other in ImageModelSpec.Kind.allCases where other != spec.kind && other != fallbackKind {
-            try? FileManager.default.removeItem(at: Self.imageFolder(other))
+            try? FileManager.default.removeItem(at: Self.imageFolder(other)); shapes.remove(other)
         }
         try? spec.kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
         Storage.protectModel(Self.imageMarkerURL)
@@ -682,7 +697,7 @@ final class ModelStore {
         try FileManager.default.moveItem(at: building, to: final)
         if imageKind != .privateModel, Self.imageFilesPresent(imageSpec) { fallbackKind = imageKind }
         for other in ImageModelSpec.Kind.allCases where other != .privateModel && other != fallbackKind {
-            try? FileManager.default.removeItem(at: Self.imageFolder(other))
+            try? FileManager.default.removeItem(at: Self.imageFolder(other)); shapes.remove(other)
         }
         UserDefaults.standard.set(manifest.name, forKey: "privateModelName")
         UserDefaults.standard.set(tag, forKey: "privateModelTag")
@@ -716,6 +731,20 @@ final class ModelStore {
         guard !Self.imageFilesPresent(ImageModelCatalog.privateModel),
               !UserDefaults.standard.bool(forKey: "privateAutoInstallStopped") else { return }
         installPrivateModel()
+    }
+
+    /// Fetches the portrait and landscape packs for the photo model in use (and the comic model) once,
+    /// in the background. A pack that isn't published yet just leaves photos square.
+    func fetchShapePacksIfNeeded() {
+        guard imageState == .ready, !shapes.isWorking else { return }
+        for kind in [imageKind, Comics.Look.modelKind] where Self.imageFilesPresent(ImageModelCatalog.spec(kind)) {
+            let missing = [ImageShape.portrait, .landscape].contains { !ShapePackStore.isInstalled(kind, $0) }
+            if missing, !UserDefaults.standard.bool(forKey: "shapePacksTried.\(kind.rawValue)") {
+                UserDefaults.standard.set(true, forKey: "shapePacksTried.\(kind.rawValue)")
+                shapes.install(kind)
+                return
+            }
+        }
     }
 
     /// True when the private model on the phone is a broken release that has to be downloaded again.
