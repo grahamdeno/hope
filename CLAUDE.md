@@ -15,6 +15,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - `.github/workflows/ci.yml` runs on every pull request and every push to `main`. It runs the privacy guard, the
   core tests (`Packages/HopeCore`) and compiles the iPhone app for the Simulator. It archives nothing, uploads
   nothing and writes nothing to App Store Connect.
+- `.github/workflows/image-smoke.yml` runs on pull requests that touch the image engine, the image model catalog,
+  the shape code, `Tools/ImageSmoke/**`, `scripts/smoke_fetch.py` or the workflow, and by hand. On Mac runners it
+  downloads each photo model (and his private model and the portrait and landscape packs from the private
+  `grahamdeno/hope-models` releases with the `HOPE_MODELS_TOKEN` secret), renders a neutral test picture and fails
+  on a flat or broken one. Pictures are never saved as artifacts; it uploads and deploys nothing.
 - `.github/workflows/chat-bench.yml` runs on pull requests that touch `App/LLMEngine.swift`, `Tools/ChatBench/**`,
   `scripts/bench_fetch.py` or the workflow itself, and by hand (`workflow_dispatch`). On a Mac runner it downloads
   the chat models (Hugging Face, and the private `chat-v1` release of `grahamdeno/hope-models` with the

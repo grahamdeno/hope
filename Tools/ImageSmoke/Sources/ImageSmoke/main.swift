@@ -11,6 +11,9 @@ import HopeCore
 //   ImageSmoke gif <kind> <folder> <start.png> [steps]  the chat's Make a GIF frames, checked
 //   ImageSmoke te <folder> <folder>               compares the first text encoders of two models
 //   ImageSmoke probe <kind> <folder>              runs each Core ML part once, reports NaNs
+//   ImageSmoke view <kind> <base> <pack> <view>   builds a shape view the way the app does (ShapeView)
+//
+// SMOKE_EXPECT_SIZE=WxH makes render also fail when the picture isn't that size (portrait, landscape).
 //
 // <kind> is an ImageModelSpec.Kind raw value: sd15, sdxl, wai17, private. The render goes through
 // the app's own ImageEngine with the model's own settings (steps can be lowered for CI time). Only
@@ -158,6 +161,9 @@ case "render":
     print("thumbnail (luminance, 48 x 24):")
     for line in s.thumbnail { print("|" + line + "|") }
     var problems: [String] = []
+    if let expected = env["SMOKE_EXPECT_SIZE"], !expected.isEmpty, expected != "\(s.width)x\(s.height)" {
+        problems.append("the picture is \(s.width) x \(s.height), not \(expected)")
+    }
     if nonFinite.seen { problems.append("NaN or inf in the latents") }
     if s.pixelStd < Bar.pixelStd { problems.append("near-uniform picture") }
     if s.layoutStd < Bar.layoutStd { problems.append("no layout (a texture, no subject)") }
@@ -224,6 +230,16 @@ case "gif":
     if readBack != frames.count { problems.append("the GIF has \(readBack) frames, not \(frames.count)") }
     if !problems.isEmpty { fail(problems.joined(separator: ", ")) }
     print("PASS gif")
+case "view":
+    guard args.count >= 6 else { fail("view needs <base> <pack> <view>") }
+    let base = URL(fileURLWithPath: args[3], isDirectory: true), pack = URL(fileURLWithPath: args[4], isDirectory: true)
+    let view = URL(fileURLWithPath: args[5], isDirectory: true)
+    do { try ShapeView.build(base: base, pack: pack, view: view) } catch { fail("view: \(error.localizedDescription)") }
+    guard ShapeView.isIntact(view) else { fail("view: not intact") }
+    for name in ((try? FileManager.default.contentsOfDirectory(atPath: view.path)) ?? []).sorted() {
+        print("\(name) -> \(view.appending(path: name).resolvingSymlinksInPath().path.hasPrefix(pack.resolvingSymlinksInPath().path) ? "pack" : "base")")
+    }
+    print("PASS view")
 case "te":
     // Compares the first text encoder (CLIP-L) of two SDXL-family folders on the same tokens. The
     // private model's first text encoder carries WAI-Illustrious v17's weights unchanged (its LoRA
