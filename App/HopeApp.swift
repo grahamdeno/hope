@@ -1,4 +1,5 @@
 import SwiftUI
+import HopeCore
 import AVFoundation
 import SwiftData
 import UIKit
