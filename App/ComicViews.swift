@@ -33,6 +33,11 @@ struct ComicsListView: View {
                                 } else {
                                     Text("\(comic.pages.count) page\(comic.pages.count == 1 ? "" : "s")" + (readable ? " · Tap to read" : " · Not drawn yet"))
                                         .font(.footnote).foregroundStyle(.secondary)
+                                    let unwritten = Comics.unwrittenPages(comic.pages)
+                                    if !unwritten.isEmpty {
+                                        Text("Page\(unwritten.count == 1 ? "" : "s") \(unwritten.map { String($0 + 1) }.joined(separator: ", ")) not written yet")
+                                            .font(.footnote).foregroundStyle(.orange)
+                                    }
                                 }
                             }
                             Spacer()
@@ -250,6 +255,16 @@ struct ComicEditor: View {
             Section {
                 Button("Write the script with her") { writeScript() }
                     .disabled(busy || premise.trimmingCharacters(in: .whitespaces).isEmpty)
+                if !Comics.unwrittenPages(pages).isEmpty {
+                    Button("Write the missing pages") {
+                        save()
+                        status = nil
+                        ComicJobs.shared.writeMissing(comic, herName: herName, chat: chat, context: context,
+                                                      modelStore: modelStore, settings: settings)
+                    }
+                    .disabled(busy)
+                    .foregroundStyle(.orange)
+                }
                 Button("Draw the cover and all missing panels") { drawAll() }
                     .disabled(busy || modelStore.imageState != .ready)
                 Button(comic.coverFileName == nil ? "Draw the cover" : "Redraw the cover") {
@@ -388,13 +403,20 @@ struct ComicEditor: View {
                     premise: premise, herName: herName, others: others, page: index + 1, pageCount: pages.count,
                     panelCount: pages[index].layout.panelCount, story: story
                 )
-                do {
-                    let text = try await chat.studioText(instruction: instruction, maxTokens: 480, context: context,
-                                                         modelStore: modelStore, settings: settings)
-                    var written = Comics.parseScript(text)
-                    if written.isEmpty {
-                        status = "She didn't write page \(index + 1) in panels. Try again."
-                        continue
+                do /* every page is tried; failures are shown on the panels */ {
+                    // Every panel gets its text: placed by number, asked for again if left out.
+                    let panelCount = pages[index].layout.panelCount
+                    let result = await Comics.writePage(panelCount: panelCount, isCancelled: { Task.isCancelled }) { missing in
+                        let ask = missing.map { Comics.missingPanelsInstruction(instruction, missing: $0) } ?? instruction
+                        return try await chat.studioText(instruction: ask, maxTokens: Comics.scriptTokens(panelCount: panelCount),
+                                                         context: context, modelStore: modelStore, settings: settings)
+                    }
+                    var written = result.panels
+                    for i in result.missing where i < written.count { written[i].note = Comics.unwrittenNote(result.error) }
+                    if !result.missing.isEmpty {
+                        let left = result.missing.map { String($0 + 1) }.joined(separator: ", ")
+                        status = "Page \(index + 1): panel\(result.missing.count == 1 ? "" : "s") \(left) couldn't be written"
+                            + (result.error.map { " (\($0))" } ?? "") + ". Tap “Write the missing pages” to try again."
                     }
                     for i in written.indices where Comics.mentionsMinor(written[i]) {
                         written[i] = Comics.Panel()
@@ -414,9 +436,6 @@ struct ComicEditor: View {
                     pages[index] = page
                     story = [story, Comics.storyLine(written)].filter { !$0.isEmpty }.joined(separator: "; ")
                     if story.count > 600 { story = String(story.suffix(600)) }
-                } catch {
-                    status = error.localizedDescription
-                    break
                 }
             }
         }

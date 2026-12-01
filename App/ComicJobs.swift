@@ -101,34 +101,74 @@ final class ComicJobs {
             self.bump(comic)
 
             // The script, one page at a time; each page knows the outline line and what came before.
-            var story = ""
-            for (index, plan) in outline.pages.enumerated() {
-                if Task.isCancelled { return }
-                self.progress[id] = Progress(phase: "Writing page \(index + 1) of \(outline.pages.count)…",
-                                             fraction: 0.02 + 0.13 * Double(index) / Double(outline.pages.count))
-                var pages = comic.pages
-                let pagePremise = plan.summary.isEmpty ? prompt : prompt + ". This page: " + plan.summary
-                let instruction = Comics.scriptInstruction(premise: pagePremise, herName: herName, others: comic.others,
-                                                           page: index + 1, pageCount: pages.count,
-                                                           panelCount: pages[index].layout.panelCount, story: story)
-                guard let text = await self.studioText(chat, instruction, maxTokens: 480, context: context, modelStore: modelStore,
-                                                       settings: settings, comic: comic) else { return }
-                var written = Comics.parseScript(text)
-                for i in written.indices where Comics.mentionsMinor(written[i]) {
-                    written[i] = Comics.Panel()
-                    written[i].note = "That panel was left out: everyone has to be an adult."
-                }
-                for i in pages[index].panels.indices where i < written.count {
-                    written[i].id = pages[index].panels[i].id
-                    pages[index].panels[i] = written[i]
-                }
-                comic.pages = pages
-                try? context.save()
-                self.bump(comic)
-                story = [story, Comics.storyLine(written)].filter { !$0.isEmpty }.joined(separator: "; ")
-                if story.count > 600 { story = String(story.suffix(600)) }
-            }
+            await self.writePages(comic, Array(outline.pages.indices), prompt: prompt, summaries: outline.pages.map(\.summary),
+                                  herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
+            if Task.isCancelled { return }
             await self.drawEverything(comic, summary: outline.pages.first?.summary ?? prompt, chat: chat, context: context, modelStore: modelStore)
+        }
+    }
+
+    /// Writes every page that has a panel without text (a reply that was cut off, failed or came
+    /// back in another form), then draws what's missing.
+    func writeMissing(_ comic: Comic, herName: String, chat: ChatController, context: ModelContext,
+                      modelStore: ModelStore, settings: AppSettings) {
+        run(comic) { [weak self] in
+            guard let self else { return }
+            let prompt = comic.storyPrompt.flatMap { $0.isEmpty ? nil : $0 } ?? comic.premise
+            await self.writePages(comic, Comics.unwrittenPages(comic.pages), prompt: prompt, summaries: [],
+                                  herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
+            if Task.isCancelled || modelStore.imageState != .ready { return }
+            await self.drawEverything(comic, summary: comic.premise, chat: chat, context: context, modelStore: modelStore)
+        }
+    }
+
+    /// Every page listed gets its text: each panel is asked for, placed by its number, and asked
+    /// for again if left out. A panel that still can't be written says so (never a silent blank),
+    /// and the next page is still written.
+    private func writePages(_ comic: Comic, _ indices: [Int], prompt: String, summaries: [String], herName: String,
+                            chat: ChatController, context: ModelContext, modelStore: ModelStore, settings: AppSettings) async {
+        let id = comic.id
+        var story = ""
+        for (n, index) in indices.enumerated() where index < comic.pages.count {
+            if Task.isCancelled { return }
+            progress[id] = Progress(phase: "Writing page \(index + 1) of \(comic.pages.count)…",
+                                    fraction: 0.02 + 0.13 * Double(n) / Double(max(1, indices.count)))
+            let summary = index < summaries.count ? summaries[index] : ""
+            let pagePremise = summary.isEmpty ? prompt : prompt + ". This page: " + summary
+            let panelCount = comic.pages[index].layout.panelCount
+            let base = Comics.scriptInstruction(premise: pagePremise, herName: herName, others: comic.others,
+                                                page: index + 1, pageCount: comic.pages.count,
+                                                panelCount: panelCount, story: story)
+            let result = await Comics.writePage(panelCount: panelCount, isCancelled: { Task.isCancelled }) { missing in
+                while chat.isBusy {
+                    if Task.isCancelled { throw CancellationError() }
+                    try await Task.sleep(for: .seconds(2))
+                }
+                let instruction = missing.map { Comics.missingPanelsInstruction(base, missing: $0) } ?? base
+                return try await chat.studioText(instruction: instruction, maxTokens: Comics.scriptTokens(panelCount: panelCount),
+                                                 context: context, modelStore: modelStore, settings: settings)
+            }
+            if Task.isCancelled { return }
+            var written = result.panels
+            for i in written.indices where Comics.mentionsMinor(written[i]) {
+                written[i] = Comics.Panel()
+                written[i].note = "That panel was left out: everyone has to be an adult."
+            }
+            for i in result.missing where i < written.count { written[i].note = Comics.unwrittenNote(result.error) }
+            var pages = comic.pages
+            for i in pages[index].panels.indices where i < written.count {
+                let old = pages[index].panels[i]
+                written[i].id = old.id
+                // Keep a drawn picture only if the scene didn't change.
+                if old.scene == written[i].scene { written[i].fileName = old.fileName; written[i].seed = old.seed }
+                else if let name = old.fileName { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name)) }
+                pages[index].panels[i] = written[i]
+            }
+            comic.pages = pages
+            try? context.save()
+            bump(comic)
+            story = [story, Comics.storyLine(written)].filter { !$0.isEmpty }.joined(separator: "; ")
+            if story.count > 600 { story = String(story.suffix(600)) }
         }
     }
 
