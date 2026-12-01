@@ -105,7 +105,7 @@ enum HopeBackup {
         try? fm.removeItem(at: restoreMarker)
         let settingsURL = restoreDirectory.appending(path: settingsName)
         if let data = try? Data(contentsOf: settingsURL),
-           let values = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] {
+           let values = try? PropertyListSerialization.propertyList(from: data, options: .init(), format: nil) as? [String: Any] {
             for (key, value) in values { UserDefaults.standard.set(value, forKey: key) }
         }
         try? fm.removeItem(at: settingsURL)
