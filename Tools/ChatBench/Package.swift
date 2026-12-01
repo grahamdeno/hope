@@ -7,7 +7,7 @@ import PackageDescription
 // set. Placeholder text only. Never part of the app.
 let package = Package(
     name: "ChatBench",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS("15.0")],
     dependencies: [
         .package(path: "../../Packages/HopeCore"),
         // Same commit as the app (Hope.xcodeproj); the privacy guard checks that they match.
