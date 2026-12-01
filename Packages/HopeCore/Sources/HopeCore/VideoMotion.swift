@@ -22,6 +22,21 @@ public enum VideoMotion {
 
     /// The prompt for a video of his photo: the photo's description (refused if it mentions a minor)
     /// plus the motion words, kept within CLIP's 77 tokens by the tokenizer.
+    /// What the AI video is doing at a progress fraction (as VideoPipeline reports it), for the
+    /// GIF maker and the Jobs screen.
+    public static func stageText(_ fraction: Double) -> String {
+        let steps = Schedule().timesteps.count
+        switch fraction {
+        case ..<0.04: return "Reading the words"
+        case ..<0.08: return "Reading the picture"
+        case ..<0.78:
+            let step = min(steps, Int((fraction - 0.08) / 0.7 * Double(steps)) + 1)
+            return "Drawing the motion, step \(step) of \(steps)"
+        case ..<1: return "Finishing frame \(min(frames, Int((fraction - 0.78) / 0.22 * Double(frames)) + 1)) of \(frames)"
+        default: return "Writing the GIF"
+        }
+    }
+
     public static func prompt(description: String) -> String? {
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
         if ImagePrompt.mentionsMinor(trimmed) { return nil }

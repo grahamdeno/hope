@@ -23,6 +23,11 @@ final class Peak: @unchecked Sendable {
         t.resume(); timer = t
     }
 }
+final class Counter: @unchecked Sendable {
+    private var n = 0
+    private let lock = NSLock()
+    func next() -> Int { lock.lock(); defer { lock.unlock() }; n += 1; return n }
+}
 func fail(_ s: String) -> Never { print("FAIL " + s); exit(1) }
 
 func pattern(_ w: Int, _ h: Int, disc cx: Double) -> RGBAImage { MotionTestPattern.disc(width: w, height: h, cx: cx) }
@@ -77,7 +82,14 @@ case "video":
     let t0 = Date()
     let frames: [CGImage]
     do {
-        frames = try pipeline.run(picture: picture, prompt: VideoMotion.prompt(description: ProcessInfo.processInfo.environment["MOTION_SCENE"] ?? "still life photo")!, seed: 1234) { _ in }
+        // MOTION_YIELD=1: the video steps aside twice (as for his message or the background) and must
+        // come out the same, reloading what it let go of.
+        let asks = Counter()
+        let gate: VideoPipeline.Gate? = ProcessInfo.processInfo.environment["MOTION_YIELD"] == "1" ? VideoPipeline.Gate(
+            shouldYield: { let n = asks.next(); return n == 3 || n == 6 },
+            yield: { print("YIELD stepped aside, models released"); try await Task.sleep(for: .milliseconds(200)) }) : nil
+        let scene = ProcessInfo.processInfo.environment["MOTION_SCENE"] ?? "still life photo"
+        frames = try await pipeline.run(picture: picture, prompt: VideoMotion.prompt(description: scene)!, seed: 1234, gate: gate) { _ in }
     } catch { fail("video pipeline: \(error.localizedDescription)") }
     let total = Date().timeIntervalSince(t0)
     for note in timings.notes { print("CHECK " + note) }

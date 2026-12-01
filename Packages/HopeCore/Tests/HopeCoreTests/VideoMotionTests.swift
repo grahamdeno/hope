@@ -57,4 +57,14 @@ final class VideoMotionTests: XCTestCase {
         XCTAssertTrue(bad.problems.contains { $0.contains("VideoUnet16") })
         XCTAssertTrue(bad.problems.contains { $0.contains("merges") })
     }
+
+    func testStageTextFollowsThePipelineFractions() {
+        XCTAssertEqual(VideoMotion.stageText(0.01), "Reading the words")
+        XCTAssertEqual(VideoMotion.stageText(0.05), "Reading the picture")
+        XCTAssertEqual(VideoMotion.stageText(0.08), "Drawing the motion, step 1 of 3")
+        XCTAssertEqual(VideoMotion.stageText(0.08 + 0.7 * 2 / 3), "Drawing the motion, step 3 of 3")
+        XCTAssertEqual(VideoMotion.stageText(0.78), "Finishing frame 1 of 16")
+        XCTAssertEqual(VideoMotion.stageText(0.78 + 0.22 * 15 / 16), "Finishing frame 16 of 16")
+        XCTAssertEqual(VideoMotion.stageText(1), "Writing the GIF")
+    }
 }

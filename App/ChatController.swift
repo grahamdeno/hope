@@ -1436,11 +1436,68 @@ final class ChatController {
         Task { [weak self] in await self?.images.unload() }
     }
 
+    /// AI video in the GIF maker steps aside between model calls when his message is waiting, Hope is
+    /// in the background (no GPU there), or his order on the Jobs screen puts another job first:
+    /// it lets go of the chat (and its model), waits, then takes the models back and goes on.
+    func videoGate(job: UUID?) -> VideoPipeline.Gate {
+        VideoPipeline.Gate(
+            shouldYield: { @MainActor [weak self] in
+                guard let self else { return false }
+                return self.replyQueued || UIApplication.shared.applicationState == .background || !JobCenter.shared.mayGo(job)
+            },
+            yield: { @MainActor [weak self] in try await self?.videoStepAside(job: job) })
+    }
+
+    /// The chat's own AI video GIF (it holds the chat anyway): only pauses in the background.
+    func videoBackgroundGate(job: UUID?) -> VideoPipeline.Gate {
+        VideoPipeline.Gate(
+            shouldYield: { @MainActor in UIApplication.shared.applicationState == .background },
+            yield: { @MainActor in
+                if let job { JobCenter.shared.setAside(job, detail: "Paused while Hope is in the background. It goes on when you're back.") }
+                while UIApplication.shared.applicationState == .background {
+                    try Task.checkCancellation()
+                    try await Task.sleep(for: .seconds(1))
+                }
+                if let job { JobCenter.shared.setWaiting(job, false) }
+            })
+    }
+
+    private func videoStepAside(job: UUID?) async throws {
+        let token = studioToken, abort = studioAbort
+        let jobs = JobCenter.shared
+        func reason() -> String {
+            if UIApplication.shared.applicationState == .background { return "Paused while Hope is in the background. It goes on when you're back." }
+            if replyQueued || isGenerating { return "Waiting while she answers you." }
+            return "Waiting for its turn."
+        }
+        if let job { jobs.setWaiting(job, true); jobs.progress(job, nil, detail: reason()) }
+        notePicture(.waiting("her reply"))
+        // Let the chat run (isRendering false drains his queued message).
+        if studioToken == token { studioToken = nil; studioAbort = nil }
+        isRendering = false
+        defer { if let job { jobs.setWaiting(job, false) } }
+        while replyQueued || isBusy || UIApplication.shared.applicationState == .background || !jobs.mayGo(job) {
+            try Task.checkCancellation()
+            if let job { jobs.progress(job, nil, detail: reason()) }
+            try await Task.sleep(for: .seconds(1))
+        }
+        // Take the models back: one model in memory at a time.
+        isRendering = true
+        studioToken = token
+        studioAbort = abort
+        notePicture(.waiting("the other models to unload"))
+        await upkeepTask?.value
+        await engine.unload()
+        await images.unload()
+        try Task.checkCancellation()
+    }
+
     /// The AI video model needs the memory to itself: the chat and picture models are unloaded
     /// first, and the chat counts as busy while it runs (so nothing else loads a model). Stop
     /// (cancelling the caller, or chat.stop()) cancels it and frees the busy state at once.
     func exclusiveVideoWork<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
-        guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
+        // Waits its turn like Studio pictures (his chat first, then his order on the Jobs screen).
+        try await waitForChatTurn(picture: true)
         isRendering = true
         let token = UUID()
         studioToken = token
@@ -2737,6 +2794,12 @@ extension ChatController {
         message.imageNote = nil
         renderSeed = nil
         startBackground(id, isGIF: true, seed: nil)
+        JobCenter.shared.track(id, kind: .chatGIF, title: motion == .aiVideo ? "Her AI video GIF in the chat" : "Her moving GIF in the chat",
+                               cancel: { [weak self] in self?.cancelRender(id: id) },
+                               outcome: { [weak message] in
+                                   guard let message else { return (.cancelled, nil) }
+                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                               })
         renderTask = Task { [weak self] in
             guard let self else { return }
             var produced = false
@@ -2750,6 +2813,7 @@ extension ChatController {
                     guard let self, self.renderGeneration == generation else { return }
                     self.renderProgress[id] = fraction
                     BackgroundRender.shared.progress(job: id, fraction: fraction)
+                    JobCenter.shared.progress(id, fraction, detail: motion == .aiVideo ? VideoMotion.stageText(fraction) : "Moving the picture")
                     guard var info = self.renderInfo else { return }
                     if info.stepsStartedAt == nil { info.stepsStartedAt = Date(); info.firstFraction = fraction }
                     info.fraction = fraction
@@ -2768,7 +2832,8 @@ extension ChatController {
                     await self.engine.unload()
                     await self.images.unload()
                     try Task.checkCancellation()
-                    frames = try await VideoMotionModel.shared.render(source: start, description: source.imageRequest ?? source.imageScene ?? "", progress: report)
+                    frames = try await VideoMotionModel.shared.render(source: start, description: source.imageRequest ?? source.imageScene ?? "",
+                                                                      gate: self.videoBackgroundGate(job: id), progress: report)
                     delay = VideoMotion.frameDelay
                 } else {
                     frames = try await GIFMotionRender.warp(start, preset: preset, strength: 0.6, mask: nil, progress: report)

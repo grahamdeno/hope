@@ -152,6 +152,7 @@ final class VideoMotionModel {
     /// 16 frames of his picture moving. Call through ChatController.exclusiveVideoWork so the chat
     /// and picture models are unloaded first. Cancelling stops between model calls.
     func render(source: CGImage, description: String, seed: UInt64 = UInt64.random(in: 1...UInt64.max),
+                gate: VideoPipeline.Gate? = nil,
                 progress: @escaping @Sendable (Double) -> Void) async throws -> [CGImage] {
         guard isReady else { throw VideoProblem("The AI video model isn't downloaded yet.") }
         guard let prompt = VideoMotion.prompt(description: description) else {
@@ -161,9 +162,10 @@ final class VideoMotionModel {
             throw VideoProblem("The picture couldn't be read.")
         }
         let folder = Self.folder
-        return try await Task.detached(priority: .userInitiated) {
-            try VideoPipeline(folder: folder).run(picture: picture, prompt: prompt, seed: seed, progress: progress)
-        }.value
+        let work = Task.detached(priority: .userInitiated) {
+            try await VideoPipeline(folder: folder).run(picture: picture, prompt: prompt, seed: seed, gate: gate, progress: progress)
+        }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 }
 

@@ -55,6 +55,7 @@ jobs:
         if: matrix.what == 'video'
         env:
           MOTION_UNITS: ${{ matrix.units }}
+          MOTION_YIELD: ${{ matrix.units == 'gpu' && '1' || '0' }}
           MOTION_SCENE: "still life photo, golden honey slowly dripping from a wooden dipper into a glass jar, warm window light"
         run: /usr/bin/time -l Tools/MotionBench/.build/release/MotionBench video "$RUNNER_TEMP/video" "$RUNNER_TEMP/video/bench-picture.png"
       - name: Delete the model

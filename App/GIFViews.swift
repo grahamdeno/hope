@@ -46,6 +46,10 @@ struct GIFMakerView: View {
     @State private var compared: [ComparedGIF] = []
     @State private var showCompare = false
     private var video: VideoMotionModel { VideoMotionModel.shared }
+    /// Whether he's still on this screen; a run he left keeps going on the Jobs screen and its GIFs go
+    /// to the library without pulling him back here.
+    final class Presence { var visible = true }
+    @State private var presence = Presence()
 
     private let columns = [GridItem(.adaptive(minimum: 80), spacing: 4)]
     private var madeHere: [CaptionedPhoto] { photos.filter { !$0.imported && $0.seed != nil && !$0.request.isEmpty } }
@@ -71,7 +75,7 @@ struct GIFMakerView: View {
         switch m {
         case .current, .inBetween: keyframesReady
         case .warp: sourcePhoto != nil
-        case .aiVideo: sourcePhoto != nil && video.isReady && !chat.isBusy
+        case .aiVideo: sourcePhoto != nil && video.isReady
         }
     }
     private var canMake: Bool { working == nil && ready(motion) }
@@ -216,7 +220,9 @@ struct GIFMakerView: View {
         .sheet(isPresented: $showCompare) {
             MotionCompareView(items: compared)
         }
-        .onDisappear { task?.cancel() }
+        .onAppear { presence.visible = true }
+        // Leaving doesn't stop it: it goes on as a job (Jobs screen: progress, Stop) and lands in the library.
+        .onDisappear { presence.visible = false }
     }
 
     /// The Motion picker and its settings.
@@ -243,6 +249,18 @@ struct GIFMakerView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             case .aiVideo:
                 Text(video.statusText).font(.footnote).foregroundStyle(.secondary)
+                if case .working(_, let fraction) = video.state { ProgressView(value: fraction) }
+                switch video.state {
+                case .missing, .failed:
+                    Button("Download the AI video model (about 1.6 GB)") { video.download() }
+                case .working:
+                    Button("Stop the download", role: .destructive) { video.cancel() }
+                case .ready:
+                    Text("Takes a few minutes. You can leave this screen: it keeps going on the Jobs screen (progress and Stop there too), steps aside while she answers you, and waits while Hope is in the background.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                default:
+                    EmptyView()
+                }
             default:
                 EmptyView()
             }
@@ -295,6 +313,7 @@ struct GIFMakerView: View {
         JobCenter.shared.track(jobID, kind: .gif, title: title, cancel: { cancelled.value = true; task?.cancel() })
         BackgroundRender.shared.begin(job: jobID, work: .gif, seed: nil) { task?.cancel() }
         let total = Double(motions.count)
+        let presence = self.presence
         task = Task { await JobCenter.$current.withValue(jobID) {
             var produced = false
             var made: [ComparedGIF] = []
@@ -318,7 +337,9 @@ struct GIFMakerView: View {
                         let overall = (Double(index) + min(max(fraction, 0), 1)) / total
                         progress = overall
                         BackgroundRender.shared.progress(job: jobID, fraction: overall)
-                        JobCenter.shared.progress(jobID, overall, detail: label)
+                        let detail = current == .aiVideo ? "\(label): \(VideoMotion.stageText(fraction))" : label
+                        if current == .aiVideo { working = detail }
+                        JobCenter.shared.progress(jobID, overall, detail: detail)
                     }
                 }
                 do {
@@ -354,7 +375,8 @@ struct GIFMakerView: View {
                         guard let photo = sourcePhoto, let source = sourceImage() else { throw MotionProblem("Pick a picture first.") }
                         let prompt = photo.request
                         frames = try await chat.exclusiveVideoWork {
-                            try await VideoMotionModel.shared.render(source: source, description: prompt, progress: report)
+                            try await VideoMotionModel.shared.render(source: source, description: prompt,
+                                                                     gate: chat.videoGate(job: jobID), progress: report)
                         }
                         frameDelay = VideoMotionModel.frameDelay
                     }
@@ -377,10 +399,11 @@ struct GIFMakerView: View {
             }
             if Task.isCancelled {
                 status = made.isEmpty ? "Stopped." : "Stopped. \(made.filter { $0.photo != nil }.count) made before that are in your GIF library."
-                if made.count > 1 { compared = made; showCompare = true }
+                if made.count > 1, presence.visible { compared = made; showCompare = true }
                 return
             }
             finished.value = produced
+            guard presence.visible else { return }
             if motions.count == 1, let only = made.first?.photo {
                 onMade(only)
             } else if !made.isEmpty {
