@@ -23,6 +23,7 @@ final class BackgroundRender {
         var continued: AnyObject?
         var expire: @MainActor () -> Void
         var ended = false
+        var expired = false
     }
 
     private var jobs: [UUID: Job] = [:]
@@ -98,7 +99,9 @@ final class BackgroundRender {
 
     /// Stops a job whose time ran out, leaving it checkpointed. Safe to call twice.
     private func expire(_ id: UUID) {
-        guard let job = jobs[id], !job.ended else { return }
+        guard var job = jobs[id], !job.ended, !job.expired else { return }
+        job.expired = true
+        jobs[id] = job
         Self.updateQueue { $0.checkpoint(id, fraction: job.fraction) }
         job.expire()
     }

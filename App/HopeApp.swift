@@ -197,7 +197,11 @@ enum UITestHarness {
 
         var body: some View {
             Text("Background picture test")
-                .onChange(of: scenePhase) { UITestHarness.note("BG PHASE \(scenePhase == .background ? "background" : scenePhase == .active ? "active" : "inactive")") }
+                .onChange(of: scenePhase) {
+                    let remaining = UIApplication.shared.backgroundTimeRemaining
+                    UITestHarness.note("BG PHASE \(scenePhase == .background ? "background" : scenePhase == .active ? "active" : "inactive")"
+                        + (scenePhase == .background ? String(format: ", background time left %.0f s", remaining > 1e6 ? -1 : remaining) : ""))
+                }
                 .task { await run() }
         }
 
@@ -242,7 +246,7 @@ enum UITestHarness {
                 try? await Task.sleep(for: .milliseconds(500))
                 if stopped { break }
                 BackgroundRender.shared.progress(job: job, fraction: Double(step) / 24)
-                if step % 4 == 0 { UITestHarness.note("BG STEP \(step)/24 app \(state())") }
+                if step % 4 == 0 || state() == "background" { UITestHarness.note("BG STEP \(step)/24 app \(state())") }
             }
             if stopped {
                 BackgroundRender.shared.end(job: job, produced: false, keepQueued: true)

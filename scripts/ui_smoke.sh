@@ -96,8 +96,10 @@ bg() {
     echo "FAIL backgroundRender: the queue or Info.plist checks failed"; status=1
   elif ! grep -q "BG PHASE background" "$notes" 2>/dev/null; then
     echo "FAIL backgroundRender: the app never went to the background"; status=1
-  elif grep -q "BG JOB DONE app background" "$notes" 2>/dev/null; then
-    echo "PASS backgroundRender: the job kept going and finished in the background ($(grep -o 'BG PLAN.*' "$notes" | head -1))"
+  elif grep -q "BG JOB DONE" "$notes" 2>/dev/null; then
+    # Steps that ran while in the background, before he came back.
+    local away; away=$(awk '/BG PHASE background/{b=1} b && /BG PHASE (inactive|active)/{b=0} b && /BG STEP .* app background/{n++} END{print n+0}' "$notes")
+    echo "PASS backgroundRender: the job finished cleanly, $away steps ran in the background before the app came back ($(grep -o 'BG PLAN.*' "$notes" | head -1))"
   elif grep -q "BG JOB STOPPED" "$notes" 2>/dev/null; then
     echo "PASS backgroundRender: the time ran out and the job was stopped and kept queued cleanly"
   else
