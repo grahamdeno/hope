@@ -39,14 +39,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: sd15 }
           - { kind: sdxl }
           - { kind: wai17 }
           - { kind: private }
           # Diagnosis: the same model with one setting changed.
-          - { kind: sd15, karras: "0" }
-          - { kind: sd15, units: cpuOnly }
-          - { kind: sd15, units: cpuAndGPU }
+          - { kind: sd15, probe: true }
+          - { kind: sd15, units: cpuOnly, probe: true }
+          - { kind: sd15, units: cpuAndGPU, probe: true }
     steps:
       - uses: actions/checkout@v4
       - name: Build ImageSmoke
@@ -62,6 +61,11 @@ jobs:
           SMOKE_KARRAS: ${{ matrix.karras || '' }}
           SMOKE_UNITS: ${{ matrix.units || '' }}
         run: Tools/ImageSmoke/.build/release/ImageSmoke render ${{ matrix.kind }} "$RUNNER_TEMP/model" "${{ inputs.steps }}"
+      - name: Probe each part on its own (diagnosis)
+        if: always() && steps.fetch.outputs.skip != 'true' && matrix.probe
+        env:
+          SMOKE_UNITS: ${{ matrix.units || '' }}
+        run: Tools/ImageSmoke/.build/release/ImageSmoke probe ${{ matrix.kind }} "$RUNNER_TEMP/model"
       - name: Delete the model
         if: always()
         run: rm -rf "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging"

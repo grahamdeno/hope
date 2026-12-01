@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UIKit
+import ImageIO
 import PhotosUI
 import UniformTypeIdentifiers
 import HopeCore
@@ -200,17 +201,58 @@ extension CaptionedPhotosView {
 
 struct StudioThumb: View {
     let fileName: String?
+    @State private var image: UIImage?
+
     var body: some View {
         Color(white: 0.12)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let fileName, let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: fileName).path) {
+                if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     Image(systemName: "photo").foregroundStyle(.secondary)
                 }
             }
             .clipShape(.rect(cornerRadius: 8))
+            .task(id: fileName) {
+                image = nil
+                guard let fileName else { return }
+                image = await StudioThumbCache.thumbnail(fileName)
+            }
+    }
+}
+
+/// Small thumbnails for the Studio grids, read with ImageIO at thumbnail size (never the full
+/// picture) off the main thread, and kept in a small memory cache. A grid inside a Form lays out
+/// every cell at once, so full-size pictures there (up to 2048 px, 16 MB each decoded) ran the app
+/// out of memory as soon as the GIF maker opened.
+enum StudioThumbCache {
+    static let maxPixels = 360
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 48 << 20
+        return cache
+    }()
+
+    static func thumbnail(_ fileName: String) async -> UIImage? {
+        if let hit = cache.object(forKey: fileName as NSString) { return hit }
+        let url = Storage.imagesDirectory.appending(path: fileName)
+        let made: UIImage? = await Task.detached(priority: .userInitiated) {
+            downsample(url)
+        }.value
+        if let made { cache.setObject(made, forKey: fileName as NSString, cost: Int(made.size.width * made.size.height * 4)) }
+        return made
+    }
+
+    static func downsample(_ url: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceShouldCacheImmediately: true,
+                  kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 

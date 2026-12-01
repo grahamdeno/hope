@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreML
 import HopeCore
 
 // ImageSmoke (CI only, never in the app).
@@ -153,6 +154,58 @@ case "render":
     if s.layoutStd < Bar.layoutStd { problems.append("no layout (a texture, no subject)") }
     if !problems.isEmpty { fail("\(kind.rawValue): " + problems.joined(separator: ", ")) }
     print("PASS \(kind.rawValue)")
+case "probe":
+    // Runs each Core ML model of the folder once on its own with simple inputs and reports whether
+    // its outputs are finite, to find which part makes NaNs.
+    guard args.count >= 4 else { fail("probe needs a folder") }
+    let folder = URL(fileURLWithPath: args[3], isDirectory: true)
+    let unitsName = ProcessInfo.processInfo.environment["SMOKE_UNITS"] ?? ""
+    let units: MLComputeUnits = unitsName == "cpuOnly" ? .cpuOnly : unitsName == "cpuAndGPU" ? .cpuAndGPU : .cpuAndNeuralEngine
+    let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".mlmodelc") }.sorted()
+    for name in names where !name.hasPrefix("VAEEncoder") && !name.hasPrefix("Safety") {
+        do {
+            let config = MLModelConfiguration()
+            config.computeUnits = units
+            let model = try MLModel(contentsOf: folder.appending(path: name), configuration: config)
+            var inputs: [String: MLFeatureValue] = [:]
+            for (key, description) in model.modelDescription.inputDescriptionsByName {
+                guard let constraint = description.multiArrayConstraint else { continue }
+                let shape = constraint.shape
+                let array = try MLMultiArray(shape: shape, dataType: constraint.dataType)
+                var rng = SystemRandomNumberGenerator()
+                for i in 0..<array.count {
+                    let value: Double
+                    if key == "input_ids" {
+                        let tokens: [Double] = [49406, 320, 736, 3055, 525, 320, 9057, 2175, 49407]
+                        value = i < tokens.count ? tokens[i] : 49407
+                    } else if key.contains("timestep") {
+                        value = 500
+                    } else if key == "time_ids" {
+                        value = [1024, 1024, 0, 0, 1024, 1024][i % 6]
+                    } else {
+                        // Roughly normal values.
+                        let u1 = Double.random(in: 0.0001...1, using: &rng), u2 = Double.random(in: 0...1, using: &rng)
+                        value = (-2 * log(u1)).squareRoot() * cos(2 * .pi * u2) * (key.contains("hidden") || key.contains("embeds") ? 0.5 : 1)
+                    }
+                    array[i] = NSNumber(value: value)
+                }
+                inputs[key] = MLFeatureValue(multiArray: array)
+            }
+            let out = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: inputs))
+            for key in out.featureNames.sorted() {
+                guard let array = out.featureValue(for: key)?.multiArrayValue else { continue }
+                var bad = 0, sum = 0.0, sq = 0.0
+                for i in 0..<array.count {
+                    let v = array[i].doubleValue
+                    if v.isFinite { sum += v; sq += v * v } else { bad += 1 }
+                }
+                let n = Double(max(1, array.count - bad))
+                print(String(format: "%@ -> %@: %d values, %d not finite, mean %.4f, std %.4f", name, key, array.count, bad, sum / n, (sq / n - (sum / n) * (sum / n)).squareRoot()))
+            }
+        } catch {
+            print("\(name): \(error.localizedDescription)")
+        }
+    }
 default:
     fail("unknown command \(args[1])")
 }
