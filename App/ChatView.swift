@@ -18,6 +18,7 @@ struct ChatView: View {
     @State private var editText = ""
     @State private var showSettings = false
     @State private var showGallery = false
+    @State private var showJobs = false
     /// A message to scroll to (from the gallery's "Show in chat").
     @State private var jumpTo: UUID?
     /// True while the newest text is on screen. Streaming only keeps the view pinned to the
@@ -53,6 +54,40 @@ struct ChatView: View {
         // redraw the whole chat on every token).
         if chat.isGenerating, chat.streamingID == nil { return "She's typing…" }
         return nil
+    }
+
+    /// Retry from the Jobs screen's history (it needs this screen's models and data).
+    private func setUpJobRetry() {
+        let context = context, chat = chat, modelStore = modelStore, settings = settings, herName = herName
+        JobCenter.shared.retry = { entry in
+            switch entry.kind {
+            case .chatPhoto:
+                guard let message = ChatController.message(id: entry.id, context: context) else { return false }
+                chat.retryPhoto(message, context: context, modelStore: modelStore)
+                return true
+            case .comic, .nightly:
+                let id = entry.id
+                var fetch = FetchDescriptor<Comic>(predicate: #Predicate { $0.id == id })
+                fetch.fetchLimit = 1
+                guard let comic = try? context.fetch(fetch).first else { return false }
+                if ComicNext.action(pages: comic.pages, coverDrawn: comic.coverFileName != nil) == .write {
+                    ComicJobs.shared.writeMissing(comic, herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                } else {
+                    ComicJobs.shared.drawAll(comic, chat: chat, context: context, modelStore: modelStore)
+                }
+                return true
+            case .download:
+                if entry.id == ModelStore.characterJobID {
+                    modelStore.installCharacterModel()
+                    return true
+                }
+                guard let model = HostedCatalog.all.first(where: { HostedModelStore.jobID($0) == entry.id }) else { return false }
+                modelStore.hosted.download(model)
+                return true
+            case .chatGIF, .caption, .gif:
+                return false
+            }
+        }
     }
 
     var body: some View {
@@ -270,18 +305,22 @@ struct ChatView: View {
                     LookReferenceOffer()
                 }
                 // Studio work keeps going while he chats (t135u); a small note says so.
-                if let note = chat.backgroundStudioText ?? (ComicJobs.shared.anyRunning ? "Your comic is working in the background" : nil) {
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Label(chat.backgroundStudioText ?? note, systemImage: "paintbrush.pointed")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color(white: 0.12), in: .capsule)
+                if let note = chat.backgroundStudioText ?? (ComicJobs.shared.anyRunning ? "Your comic is working in the background" : nil)
+                    ?? (JobCenter.shared.hasWork ? "\(JobCenter.shared.board.queue.count) job\(JobCenter.shared.board.queue.count == 1 ? "" : "s") waiting" : nil) {
+                    Button { showJobs = true } label: {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            Label(chat.backgroundStudioText ?? note, systemImage: "paintbrush.pointed")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color(white: 0.12), in: .capsule)
+                        }
                     }
+                    .buttonStyle(.plain)
                     .padding(.top, 2)
-                    .accessibilityLabel(note)
+                    .accessibilityLabel(note + ". Opens Jobs.")
                 }
                 Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
                     if let photo = pendingPhoto {
@@ -293,6 +332,13 @@ struct ChatView: View {
                     draft = ""
                 }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true)
             }
+            .sheet(isPresented: $showJobs) {
+                NavigationStack {
+                    JobsView()
+                        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { showJobs = false } } }
+                }
+            }
+            .onAppear(perform: setUpJobRetry)
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -368,7 +414,7 @@ struct ChatView: View {
             .onChange(of: scenePhase) {
                 if scenePhase == .active {
                     ComicJobs.shared.appBack()
-                    modelStore.hosted.resumePending()
+                    modelStore.hosted.resumePending(); modelStore.resumeCharacterIfPending()
                     chat.resumeAfterBackground(context: context, modelStore: modelStore, settings: settings)
                     chat.deliverDue(context: context)
                     InitiativeNotifications.clearBadge()

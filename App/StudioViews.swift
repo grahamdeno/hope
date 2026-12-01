@@ -628,6 +628,9 @@ struct CaptionEditor: View {
             stopped.value = true
             job?.cancel()
         }
+        let cancelFlag = StopFlag()
+        JobCenter.shared.track(id, kind: .caption, title: description.isEmpty ? "Captioned photo" : String(description.prefix(40)),
+                               cancel: { cancelFlag.value = true; job?.cancel() })
         job = Task {
             var produced = false
             defer {
@@ -637,12 +640,19 @@ struct CaptionEditor: View {
                 if stopped.value {
                     status = "Paused when you left. It picks up when you're back."
                     resumeSeed = .some(seed)
+                    JobCenter.shared.setAside(id, detail: "Paused when you left. It picks up when you open it again.")
+                } else if produced {
+                    JobCenter.shared.finish(id, .done)
+                } else if !cancelFlag.value {
+                    JobCenter.shared.finish(id, failedSeed != nil ? .failed : .cancelled, reason: status ?? "Stopped.")
                 }
             }
             do {
-                let (image, used) = try await chat.studioPicture(
-                    scene: description, request: description, seed: seed, context: context, modelStore: modelStore
-                )
+                let (image, used) = try await JobCenter.$current.withValue(id) {
+                    try await chat.studioPicture(
+                        scene: description, request: description, seed: seed, context: context, modelStore: modelStore
+                    )
+                }
                 let target = photo ?? {
                     let made = CaptionedPhoto(request: description, caption: words, position: position)
                     made.placement = placement

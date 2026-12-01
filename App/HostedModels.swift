@@ -84,6 +84,8 @@ final class HostedModelStore {
         set { UserDefaults.standard.set(Array(newValue), forKey: "hostedPendingDownloads") }
     }
     private var stoppedInBackground: Set<String> = []
+    /// Paused by him on the Jobs screen: not picked up again on its own until he resumes it.
+    private var pausedByHim: Set<String> = []
 
     func detail(_ model: HostedModel) -> String? { details[model.id] }
 
@@ -96,7 +98,7 @@ final class HostedModelStore {
 
     /// Picks up unfinished downloads he started (app back in front, or a relaunch).
     func resumePending() {
-        for model in HostedCatalog.all where pending.contains(model.id) && tasks[model.id] == nil {
+        for model in HostedCatalog.all where pending.contains(model.id) && tasks[model.id] == nil && !pausedByHim.contains(model.id) {
             if Self.isReady(model) { pending.remove(model.id); continue }
             download(model)
         }
@@ -119,6 +121,11 @@ final class HostedModelStore {
             self?.stoppedInBackground.insert(model.id)
             self?.tasks[model.id]?.cancel()
         }
+        pausedByHim.remove(model.id)
+        JobCenter.shared.track(job, kind: .download, title: model.displayName,
+                               cancel: { [weak self] in self?.pending.remove(model.id); self?.cancel(model) },
+                               pause: { [weak self] in self?.pausedByHim.insert(model.id); self?.tasks[model.id]?.cancel() },
+                               resume: { [weak self] in self?.download(model) })
         tasks[model.id] = Task { [weak self] in
             var produced = false
             do {
@@ -128,6 +135,7 @@ final class HostedModelStore {
                         self.states[model.id] = .downloading(fraction)
                         self.details[model.id] = detail
                         BackgroundRender.shared.progress(job: job, fraction: fraction)
+                        JobCenter.shared.progress(job, fraction, detail: detail)
                     }
                 }
                 self?.states[model.id] = .ready
@@ -135,7 +143,10 @@ final class HostedModelStore {
                 self?.pending.remove(model.id)
                 produced = true
             } catch is CancellationError {
-                if self?.stoppedInBackground.remove(model.id) != nil {
+                if self?.pausedByHim.contains(model.id) == true {
+                    self?.states[model.id] = .missing
+                    self?.details[model.id] = "Paused. Resume it on the Jobs screen; it carries on from where it stopped."
+                } else if self?.stoppedInBackground.remove(model.id) != nil {
                     self?.states[model.id] = .missing
                     self?.details[model.id] = "Paused when you left. It picks up where it stopped when you're back."
                 } else {
@@ -150,6 +161,15 @@ final class HostedModelStore {
             }
             BackgroundRender.shared.end(job: job, produced: produced, keepQueued: false)
             self?.tasks[model.id] = nil
+            if produced {
+                JobCenter.shared.finish(job, .done)
+            } else if case .failed(let why) = self?.states[model.id] {
+                JobCenter.shared.finish(job, .failed, reason: why)
+            } else if self?.pending.contains(model.id) == true {
+                JobCenter.shared.setAside(job, detail: self?.details[model.id] ?? "Paused")
+            } else {
+                JobCenter.shared.finish(job, .cancelled, reason: "Stopped.")
+            }
         }
     }
 

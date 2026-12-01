@@ -25,6 +25,7 @@ final class ComicJobs {
             for (id, step) in progress where oldValue[id] != step {
                 BackgroundRender.shared.progress(job: id, fraction: step.fraction)
                 gate.touch(id)
+                if tasks[id] != nil { JobCenter.shared.progress(id, step.fraction, detail: step.phase) }
             }
         }
     }
@@ -96,12 +97,24 @@ final class ComicJobs {
             self?.gate.markStopped(id)
             self?.tasks[id]?.cancel()
         }
+        // On the Jobs screen (t138u): cancel, pause and his order apply to its steps.
+        JobCenter.shared.track(id, kind: comic.isNightly ? .nightly : .comic, title: comic.title,
+                               cancel: { [weak self] in self?.tasks[id]?.cancel() })
         tasks[id] = Task { @MainActor [weak self] in
-            await work()
+            await JobCenter.$current.withValue(id) { await work() }
             // A job replaced after it stalled ends quietly: the new one owns the comic now.
             guard let self, self.gate.finish(id, token: token) else { return }
             let stopped = self.backgroundStopped.remove(id) != nil
             let produced = !stopped && !Task.isCancelled
+            if stopped {
+                JobCenter.shared.setAside(id, detail: "Paused when you left. It picks up when you're back.")
+            } else if Task.isCancelled {
+                JobCenter.shared.finish(id, .cancelled, reason: "Stopped.")
+            } else if let problem = self.problems[id] {
+                JobCenter.shared.finish(id, .failed, reason: problem)
+            } else {
+                JobCenter.shared.finish(id, .done)
+            }
             BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
             self.tasks[id] = nil
             self.progress[id] = stopped ? Progress(phase: "Paused when you left. It picks up when you're back.", fraction: 0) : nil

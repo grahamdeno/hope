@@ -10,7 +10,13 @@ public struct ImageModelFile: Sendable, Equatable {
 }
 
 public struct ImageModelSpec: Sendable, Equatable, Identifiable {
-    public enum Kind: String, Sendable, Codable, CaseIterable { case sd15, sdxl, wai17, privateModel = "private" }
+    public enum Kind: String, Sendable, Codable, CaseIterable {
+        case sd15, sdxl, wai17, privateModel = "private"
+        /// Her character model: the illustrated model with her character LoRA merged in (t139).
+        case character
+        /// Installed from one of his private GitHub releases (manifest, compiled on the phone).
+        public var isPrivateRelease: Bool { self == .privateModel || self == .character }
+    }
     public var id: String { kind.rawValue }
     public let kind: Kind
     public let displayName: String
@@ -23,7 +29,7 @@ public struct ImageModelSpec: Sendable, Equatable, Identifiable {
     public var stepCount: Int
     /// True when the model includes the VAE encoder that image-to-image needs ("Her look from a photo").
     public var supportsReference: Bool {
-        kind == .privateModel || files.contains { $0.path.hasPrefix("VAEEncoder.mlmodelc/") }
+        kind.isPrivateRelease || files.contains { $0.path.hasPrefix("VAEEncoder.mlmodelc/") }
     }
 
     /// Classifier-free guidance.
@@ -194,12 +200,27 @@ public enum ImageModelCatalog {
         illustrated: true
     )
 
+    /// Her character model, from the fixed private release `CharacterModel.tag`.
+    public static let character = ImageModelSpec(
+        kind: .character,
+        displayName: "Her character model (illustrated)",
+        repo: "",
+        remoteFolder: "",
+        files: [],
+        imageSize: 1024,
+        stepCount: 20,
+        guidanceScale: 6,
+        karras: true,
+        illustrated: true
+    )
+
     public static func spec(_ kind: ImageModelSpec.Kind) -> ImageModelSpec {
         switch kind {
         case .sd15: sd15
         case .sdxl: sdxl
         case .wai17: wai17
         case .privateModel: privateModel
+        case .character: character
         }
     }
 
@@ -272,5 +293,24 @@ public struct PrivateModelManifest: Codable, Sendable, Equatable {
         guard parts.count == 2 else { return false }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
         return parts.allSatisfy { !$0.isEmpty && $0.unicodeScalars.allSatisfy(allowed.contains) }
+    }
+}
+
+/// Her character model (character A): WAI-Illustrious with the hopechar LoRA merged at 0.85, packed
+/// as the private release `illustrated-v2-char`. She's an original fictional adult. The trigger word
+/// and a short look from the training captions lead her description; nothing else changes (the same
+/// adult rules and checks apply to every prompt).
+public enum CharacterModel {
+    public static let tag = "illustrated-v2-char"
+    public static let trigger = "hopechar"
+    /// About 3.1 GB to download (21 release assets: 20 model files and the manifest).
+    public static let downloadBytes: Int64 = 3_117_637_302
+    /// The short look from her training captions (no tags that name an age group other than adult).
+    public static let look = "hopechar, adult woman, mid 30s, long dark-brown wavy hair, brown eyes"
+
+    /// Her description for this model: the trigger and the short trained look only (her saved look
+    /// words could fight what the model learned).
+    public static func appearance(for kind: ImageModelSpec.Kind, saved: String) -> String {
+        kind == .character ? look : saved
     }
 }

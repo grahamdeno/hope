@@ -289,15 +289,23 @@ struct GIFMakerView: View {
             return
         }
         let jobID = UUID()
+        let cancelled = StopFlag()
+        let finished = StopFlag()
+        let title = motions.count > 1 ? "GIF motion comparison" : "GIF (\(motions.first?.label ?? "Current"))"
+        JobCenter.shared.track(jobID, kind: .gif, title: title, cancel: { cancelled.value = true; task?.cancel() })
         BackgroundRender.shared.begin(job: jobID, work: .gif, seed: nil) { task?.cancel() }
         let total = Double(motions.count)
-        task = Task {
+        task = Task { await JobCenter.$current.withValue(jobID) {
             var produced = false
             var made: [ComparedGIF] = []
             defer {
                 working = nil
                 progress = nil
                 BackgroundRender.shared.end(job: jobID, produced: produced, keepQueued: false)
+                if !cancelled.value {
+                    JobCenter.shared.finish(jobID, finished.value ? .done : (Task.isCancelled ? .cancelled : .failed),
+                                            reason: finished.value ? nil : (status ?? "Stopped."))
+                }
                 chat.releasePictureModel()
             }
             var keys: [CGImage]?
@@ -310,6 +318,7 @@ struct GIFMakerView: View {
                         let overall = (Double(index) + min(max(fraction, 0), 1)) / total
                         progress = overall
                         BackgroundRender.shared.progress(job: jobID, fraction: overall)
+                        JobCenter.shared.progress(jobID, overall, detail: label)
                     }
                 }
                 do {
@@ -371,13 +380,14 @@ struct GIFMakerView: View {
                 if made.count > 1 { compared = made; showCompare = true }
                 return
             }
+            finished.value = produced
             if motions.count == 1, let only = made.first?.photo {
                 onMade(only)
             } else if !made.isEmpty {
                 compared = made
                 showCompare = true
             }
-        }
+        } }
     }
 
     struct MotionProblem: LocalizedError {
