@@ -28,9 +28,11 @@ func fail(_ s: String) -> Never { print("FAIL " + s); exit(1) }
 /// A neutral textured pattern (no people) with a bright disc at `cx`.
 func pattern(_ w: Int, _ h: Int, disc cx: Double) -> RGBAImage {
     RGBAImage(width: w, height: h) { x, y in
-        let d = hypot(Double(x) - cx, Double(y) - Double(h) / 2)
+        let px = Double(x), py = Double(y), half = Double(h) / 2
+        let d: Double = hypot(px - cx, py - half)
         if d < Double(h) / 6 { return (235, 190, 60) }
-        let v = 70 + 30 * sin(Double(x) * 0.21) * cos(Double(y) * 0.17)
+        let wave: Double = sin(px * 0.21) * cos(py * 0.17)
+        let v: Double = 70 + 30 * wave
         return (UInt8(v), UInt8(v + 15), UInt8(v + 40))
     }
 }
@@ -94,13 +96,20 @@ case "video":
     var steps: [Double] = []
     for i in 1..<rgba.count { steps.append(rgba[i].meanDifference(rgba[i - 1])) }
     let fromSource = rgba.map { $0.meanDifference(picture) }
-    let luma = rgba[0].luma(); let mean = luma.reduce(0, +) / Float(luma.count)
-    let std = (luma.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(luma.count)).squareRoot() * 255
+    let luma: [Float] = rgba[0].luma()
+    let count = Float(luma.count)
+    let mean: Float = luma.reduce(0, +) / count
+    var spread: Float = 0
+    for value in luma { spread += (value - mean) * (value - mean) }
+    let std: Float = (spread / count).squareRoot() * 255
+    let meanStep: Double = steps.reduce(0, +) / Double(steps.count)
+    let stepMin: Double = steps.min() ?? 0, stepMax: Double = steps.max() ?? 0
+    let farMin: Double = fromSource.min() ?? 0, farMax: Double = fromSource.max() ?? 0
     print(String(format: "FRAMES first-frame luma std %.1f, frame-to-frame change %.1f..%.1f (mean %.1f), distance from his picture %.1f..%.1f",
-                 std, steps.min()!, steps.max()!, steps.reduce(0, +) / Double(steps.count), fromSource.min()!, fromSource.max()!))
+                 Double(std), stepMin, stepMax, meanStep, farMin, farMax))
     guard std > 8, !std.isNaN else { fail("frames are flat or NaN") }
-    guard steps.reduce(0, +) / Double(steps.count) > 0.3 else { fail("no motion between frames") }
-    guard fromSource.max()! < 60 else { fail("frames wandered away from the picture") }
+    guard meanStep > 0.3 else { fail("no motion between frames") }
+    guard farMax < 60 else { fail("frames wandered away from the picture") }
     print("PASS video: 16 moving frames that stay with the picture")
 default:
     print("usage: motionbench flow | video <packages> <png>")
