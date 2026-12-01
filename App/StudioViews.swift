@@ -243,14 +243,31 @@ enum StudioThumbCache {
     }()
 
     static func thumbnail(_ fileName: String) async -> UIImage? {
-        if let hit = cache.object(forKey: fileName as NSString) { return hit }
         let url = Storage.imagesDirectory.appending(path: fileName)
+        #if DEBUG
+        // UI test: how many cells asked for a picture at once, and what decoding them at full
+        // size (as before) would have taken.
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int {
+            debugRequested += 1
+            debugFullBytes += w * h * 4
+            debugThumbBytes += min(w * h, maxPixels * maxPixels) * 4
+        }
+        #endif
+        if let hit = cache.object(forKey: fileName as NSString) { return hit }
         let made: UIImage? = await Task.detached(priority: .userInitiated) {
             downsample(url)
         }.value
         if let made { cache.setObject(made, forKey: fileName as NSString, cost: Int(made.size.width * made.size.height * 4)) }
         return made
     }
+
+    #if DEBUG
+    static var debugRequested = 0
+    static var debugFullBytes = 0
+    static var debugThumbBytes = 0
+    #endif
 
     static func downsample(_ url: URL) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),

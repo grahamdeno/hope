@@ -19,6 +19,8 @@ run() {
   if kill -0 "$pid" 2>/dev/null; then
     local rss; rss=$(ps -o rss= -p "$pid" | tr -d ' ')
     echo "PASS $screen ($photos pictures, ${side} px): still running after 25 s, memory $((rss / 1024)) MB"
+    local data; data=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data 2>/dev/null)
+    [ -n "$data" ] && cat "$data/tmp/hope-uitest.txt" 2>/dev/null && echo
   else
     echo "FAIL $screen ($photos pictures, ${side} px): the app is gone (crashed) after opening it"
     status=1

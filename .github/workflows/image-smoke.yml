@@ -39,13 +39,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { kind: sd15, probe: true }
           - { kind: sdxl }
           - { kind: wai17 }
           - { kind: private }
-          # Diagnosis: the same model with one setting changed.
-          - { kind: sd15, probe: true }
-          - { kind: sd15, units: cpuOnly, probe: true }
-          - { kind: sd15, units: cpuAndGPU, probe: true }
+          # Diagnosis: Apple's SD 1.5 UNet gives NaNs on the macOS 26 runner; the same on macOS 15?
           - { kind: sd15, os: macos-15, probe: true }
     steps:
       - uses: actions/checkout@v4

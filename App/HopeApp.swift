@@ -119,6 +119,12 @@ enum UITestHarness {
             }
             .environment(chat)
             .onAppear { print("HOPE_UITEST_OPENED \(screen.rawValue)") }
+            .task {
+                try? await Task.sleep(for: .seconds(15))
+                let report = "HOPE_UITEST_THUMBS \(screen.rawValue): \(StudioThumbCache.debugRequested) cells loaded a picture; "
+                    + "full-size decode would be \(StudioThumbCache.debugFullBytes >> 20) MB, thumbnails take \(StudioThumbCache.debugThumbBytes >> 20) MB"
+                try? report.write(to: FileManager.default.temporaryDirectory.appending(path: "hope-uitest.txt"), atomically: true, encoding: .utf8)
+            }
         }
     }
 }
