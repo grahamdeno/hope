@@ -24,15 +24,24 @@ run() {
   if kill -0 "$pid" 2>/dev/null && sample "$pid" 2 -file "$RUNNER_TEMP/sample-$screen-$photos.txt" >/dev/null 2>&1; then
     echo "--- main thread, 20 s in ($screen, $photos pictures), heaviest frames:"
     awk '/^Call graph:/{f=1} f && /Thread_[0-9]+/ {n++} f && n==1' "$RUNNER_TEMP/sample-$screen-$photos.txt" \
-      | grep -E "Thread_|SwiftUI|Hope|AttributeGraph|ImageIO|UIKit|CoreData|SwiftData|mach_msg" | cut -c1-220 | head -60
+      | grep -E "Thread_|SwiftUI|Hope|AttributeGraph|ImageIO|UIKit|CoreData|SwiftData|mach_msg" | cut -c1-200 | head -30
   fi
   sleep 5
   echo "memory over time:$mem"
   if kill -0 "$pid" 2>/dev/null; then
     local rss; rss=$(ps -o rss= -p "$pid" | tr -d ' ')
-    echo "PASS $screen ($photos pictures, ${side} px): still running after 25 s, memory $((rss / 1024)) MB"
+    echo "RUNNING $screen ($photos pictures, ${side} px): still running after 25 s, memory $((rss / 1024)) MB"
     local data; data=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data 2>/dev/null)
     [ -n "$data" ] && cat "$data/tmp/hope-uitest.txt" 2>/dev/null && echo
+    # The harness writes a heartbeat from the main thread every 3 s. If they stop, the main
+    # thread is stuck (on a phone the system kills a stuck app), which counts as a crash.
+    local last; last=$(grep "main thread alive" "$data/tmp/hope-uitest.txt" 2>/dev/null | tail -1 | awk '{print int($1)}')
+    if [ -z "$last" ] || [ "$last" -lt 18 ]; then
+      echo "FAIL $screen ($photos pictures, ${side} px): the main thread is stuck (last heartbeat: ${last:-none} s)"
+      status=1
+    else
+      echo "PASS $screen ($photos pictures, ${side} px): still running and the main thread answering after 25 s"
+    fi
   else
     echo "FAIL $screen ($photos pictures, ${side} px): the app is gone (crashed) after opening it"
     status=1
