@@ -8,13 +8,24 @@ struct MessageBubble: View {
     var isStreaming = false
 
     var body: some View {
+        let shown = isStreaming ? ImagePrompt.visibleWhileStreaming(text) : ImagePrompt.extractMarker(text).text
+        if shown.isEmpty && isStreaming {
+            // Before the first words (model loading, warm-up, a queued reply): only the three
+            // typing dots, never a spinner.
+            HStack {
+                TypingBubble().accessibilityLabel("She's typing")
+                Spacer(minLength: 48)
+            }
+        } else {
+            bubble(shown)
+        }
+    }
+
+    private func bubble(_ shown: String) -> some View {
         HStack {
             if role == .user { Spacer(minLength: 48) }
             Group {
-                let shown = isStreaming ? ImagePrompt.visibleWhileStreaming(text) : ImagePrompt.extractMarker(text).text
-                if shown.isEmpty && isStreaming {
-                    ProgressView().controlSize(.small)
-                } else if isStreaming {
+                if isStreaming {
                     // No selection and no implicit animation while the text grows: each batch
                     // simply appears, so lines don't slide or bounce as they wrap.
                     Text(shown)

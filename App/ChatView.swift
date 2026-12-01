@@ -189,17 +189,11 @@ struct ChatView: View {
                             if let status = statusText {
                                 // Inline at the end of the list, never over it: his last message
                                 // stays visible just above.
-                                VStack(alignment: .leading, spacing: 6) {
-                                    // Her side, like a texting app: a gray bubble with three pulsing dots.
-                                    TypingBubble()
-                                        .accessibilityLabel(status)
-                                    // Waking up and looking at his photo get a small label; typing and
-                                    // photo picking are just the dots (photo progress lives in its card).
-                                    if chat.isLooking || chat.isLoadingModel {
-                                        Text(status).font(.caption).foregroundStyle(.secondary)
-                                            .frame(maxWidth: 260, alignment: .leading)
-                                    }
-                                }
+                                // Her side, like a texting app: only the three pulsing dots, whatever
+                                // she's doing (waking up, warming up, looking, typing, picking, a queued
+                                // reply); never a spinner. Photo progress lives in its card.
+                                TypingBubble()
+                                    .accessibilityLabel(status)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 4)
                                 .id("status")
