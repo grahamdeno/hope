@@ -493,10 +493,15 @@ final class ChatRunner: @unchecked Sendable {
     /// context on the same weights, so the chat's KV cache is left alone.
     func yesProbability(_ messages: [PromptMessage]) -> Double? {
         if sideContext == nil {
+            // A second context costs its own cache and compute buffers next to the 8B model. Only made
+            // when there's clear room; otherwise the keywords decide (build 14 could run the phone out
+            // of memory here, and then she never answered).
+            let available = LLMEngine.availableMemory
+            guard available == 0 || available > 900 << 20 else { return nil }
             var params = llama_context_default_params()
-            params.n_ctx = 1024
-            params.n_batch = 512
-            params.n_ubatch = 512
+            params.n_ctx = 640
+            params.n_batch = 128
+            params.n_ubatch = 128
             params.n_threads = Self.threads
             params.n_threads_batch = Self.threads
             params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED
@@ -506,11 +511,11 @@ final class ChatRunner: @unchecked Sendable {
         }
         guard let side = sideContext else { return nil }
         let tokens = tokens(for: messages)
-        guard !tokens.isEmpty, tokens.count < 1000 else { return nil }
+        guard !tokens.isEmpty, tokens.count < 600 else { return nil }
         llama_memory_clear(llama_get_memory(side), true)
         var start = 0
         while start < tokens.count {
-            let end = min(tokens.count, start + 512)
+            let end = min(tokens.count, start + 128)
             var chunk = Array(tokens[start..<end])
             let ok = chunk.withUnsafeMutableBufferPointer { llama_decode(side, llama_batch_get_one($0.baseAddress, Int32($0.count))) } == 0
             guard ok else { return nil }
@@ -610,7 +615,7 @@ final class DraftRunner: @unchecked Sendable {
         cached = Array(tokens.prefix(common))
         var start = common
         while start < tokens.count {
-            let end = min(tokens.count, start + 512)
+            let end = min(tokens.count, start + 128)
             var chunk = Array(tokens[start..<end])
             let ok = chunk.withUnsafeMutableBufferPointer { llama_decode(context, llama_batch_get_one($0.baseAddress, Int32($0.count))) } == 0
             guard ok else {
