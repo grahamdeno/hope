@@ -334,11 +334,18 @@ func luminance(_ image: CGImage, side: Int) -> [Double] {
         ctx.interpolationQuality = .medium
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
     }
-    return (0..<(side * side)).map { 0.299 * Double(data[$0 * 4]) + 0.587 * Double(data[$0 * 4 + 1]) + 0.114 * Double(data[$0 * 4 + 2]) }
+    var out = [Double](repeating: 0, count: side * side)
+    for i in 0..<(side * side) {
+        let r = Double(data[i * 4]), g = Double(data[i * 4 + 1]), b = Double(data[i * 4 + 2])
+        out[i] = 0.299 * r + 0.587 * g + 0.114 * b
+    }
+    return out
 }
 
 func meanAbs(_ a: [Double], _ b: [Double]) -> Double {
-    zip(a, b).reduce(0) { $0 + abs($1.0 - $1.1) } / Double(max(1, a.count))
+    var sum = 0.0
+    for (x, y) in zip(a, b) { sum += abs(x - y) }
+    return sum / Double(max(1, a.count))
 }
 
 final class NonFinite: @unchecked Sendable {
