@@ -1428,6 +1428,102 @@ final class ChatController {
         }
     }
 
+    /// GIF motion (build 19): lets go of the picture model after a GIF maker run, done or stopped,
+    /// so a finished or stopped GIF never keeps the image pipeline held. Doesn't wait: a load that
+    /// can't be interrupted lets go as soon as it ends.
+    func releasePictureModel() {
+        guard !isBusy else { return }
+        Task { [weak self] in await self?.images.unload() }
+    }
+
+    /// AI video in the GIF maker steps aside between model calls when his message is waiting, Hope is
+    /// in the background (no GPU there), or his order on the Jobs screen puts another job first:
+    /// it lets go of the chat (and its model), waits, then takes the models back and goes on.
+    func videoGate(job: UUID?) -> VideoPipeline.Gate {
+        VideoPipeline.Gate(
+            shouldYield: { @MainActor [weak self] in
+                guard let self else { return false }
+                return self.replyQueued || UIApplication.shared.applicationState == .background || !JobCenter.shared.mayGo(job)
+            },
+            yield: { @MainActor [weak self] in try await self?.videoStepAside(job: job) })
+    }
+
+    /// The chat's own AI video GIF (it holds the chat anyway): only pauses in the background.
+    func videoBackgroundGate(job: UUID?) -> VideoPipeline.Gate {
+        VideoPipeline.Gate(
+            shouldYield: { @MainActor in UIApplication.shared.applicationState == .background },
+            yield: { @MainActor in
+                if let job { JobCenter.shared.setAside(job, detail: "Paused while Hope is in the background. It goes on when you're back.") }
+                while UIApplication.shared.applicationState == .background {
+                    try Task.checkCancellation()
+                    try await Task.sleep(for: .seconds(1))
+                }
+                if let job { JobCenter.shared.setWaiting(job, false) }
+            })
+    }
+
+    private func videoStepAside(job: UUID?) async throws {
+        let token = studioToken, abort = studioAbort
+        let jobs = JobCenter.shared
+        func reason() -> String {
+            if UIApplication.shared.applicationState == .background { return "Paused while Hope is in the background. It goes on when you're back." }
+            if replyQueued || isGenerating { return "Waiting while she answers you." }
+            return "Waiting for its turn."
+        }
+        if let job { jobs.setWaiting(job, true); jobs.progress(job, nil, detail: reason()) }
+        notePicture(.waiting("her reply"))
+        // Let the chat run (isRendering false drains his queued message).
+        if studioToken == token { studioToken = nil; studioAbort = nil }
+        isRendering = false
+        defer { if let job { jobs.setWaiting(job, false) } }
+        while replyQueued || isBusy || UIApplication.shared.applicationState == .background || !jobs.mayGo(job) {
+            try Task.checkCancellation()
+            if let job { jobs.progress(job, nil, detail: reason()) }
+            try await Task.sleep(for: .seconds(1))
+        }
+        // Take the models back: one model in memory at a time.
+        isRendering = true
+        studioToken = token
+        studioAbort = abort
+        notePicture(.waiting("the other models to unload"))
+        await upkeepTask?.value
+        await engine.unload()
+        await images.unload()
+        try Task.checkCancellation()
+    }
+
+    /// The AI video model needs the memory to itself: the chat and picture models are unloaded
+    /// first, and the chat counts as busy while it runs (so nothing else loads a model). Stop
+    /// (cancelling the caller, or chat.stop()) cancels it and frees the busy state at once.
+    func exclusiveVideoWork<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
+        // Waits its turn like Studio pictures (his chat first, then his order on the Jobs screen).
+        try await waitForChatTurn(picture: true)
+        isRendering = true
+        let token = UUID()
+        studioToken = token
+        defer {
+            if studioToken == token {
+                studioToken = nil
+                studioAbort = nil
+                isRendering = false
+                studioProgress = nil
+                picturePhase = nil
+            }
+        }
+        notePicture(.waiting("the other models to unload"))
+        await upkeepTask?.value
+        await engine.unload()
+        await images.unload()
+        try Task.checkCancellation()
+        let work = Task { @MainActor () throws -> T in try await body() }
+        studioAbort = { work.cancel() }
+        return try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
     /// Studio: a short piece of text from her (a caption, a script), with her persona as the system prompt.
     /// Waits for his chat first, and when he writes to her mid-way, stops and writes it again after
     /// her reply (t135u).
@@ -2526,6 +2622,13 @@ extension ChatController {
             return
         }
         guard !isBusy else { return }
+        // GIF motion (Settings > GIF motion, build 19): Warp needs no picture model at all; AI video
+        // uses its own model when it's downloaded. In-between is the frames below plus fill-ins.
+        let chosenMotion = GIFMotion(rawValue: UserDefaults.standard.string(forKey: GIFMotion.defaultsKey) ?? "") ?? .current
+        if chosenMotion == .warp || (chosenMotion == .aiVideo && VideoMotionModel.shared.isReady) {
+            renderMotionGIF(message, source: source, sourceURL: sourceURL, motion: chosenMotion, context: context, modelStore: modelStore)
+            return
+        }
         guard modelStore.imageState == .ready else {
             message.imageNote = "The photo model isn't ready yet (see Settings > Model)."
             try? context.save()
@@ -2630,7 +2733,14 @@ extension ChatController {
                     frames.append(Self.gifFrame(image))
                 }
                 await self.images.unload()
-                let delay = ChatGIF.frameDelay
+                var delay = ChatGIF.frameDelay
+                if chosenMotion == .inBetween {
+                    // Fill in along the motion between the drawn frames (and back to the first).
+                    if let filled = try? await GIFMotionRender.inBetween(frames, loop: true, progress: { _ in }), filled.frames.count > frames.count {
+                        frames = filled.frames
+                        delay = FrameInterpolation.delay(keyDelay: ChatGIF.frameDelay, inBetweens: FrameInterpolation.defaultInBetweens)
+                    }
+                }
                 let finished = frames
                 guard let data = await Task.detached(priority: .userInitiated, operation: {
                     GIFTools.encode(GIFTools.Frames(images: finished, delays: Array(repeating: delay, count: finished.count), loops: 0))
@@ -2664,6 +2774,99 @@ extension ChatController {
                     message.imageNote = "GIF stopped."
                 } else {
                     message.imageNote = "The GIF didn't come out: \(error.localizedDescription)"
+                }
+            }
+            try? context.save()
+        }
+    }
+
+    /// A chat GIF made with Warp (his photo moved smoothly, no picture model) or the AI video model.
+    /// Same busy state, background handling, Stop and library copy as the drawn GIF.
+    private func renderMotionGIF(_ message: ChatMessage, source: ChatMessage, sourceURL: URL, motion: GIFMotion,
+                                 context: ModelContext, modelStore: ModelStore) {
+        let preset = MotionWarp.Preset(rawValue: UserDefaults.standard.string(forKey: GIFMotion.warpPresetKey) ?? "") ?? .drip
+        isRendering = true
+        let id = message.id
+        renderGeneration += 1
+        let generation = renderGeneration
+        renderProgress[id] = 0
+        renderInfo = RenderInfo(messageID: id, firstLoad: false)
+        message.imageNote = nil
+        renderSeed = nil
+        startBackground(id, isGIF: true, seed: nil)
+        JobCenter.shared.track(id, kind: .chatGIF, title: motion == .aiVideo ? "Her AI video GIF in the chat" : "Her moving GIF in the chat",
+                               cancel: { [weak self] in self?.cancelRender(id: id) },
+                               outcome: { [weak message] in
+                                   guard let message else { return (.cancelled, nil) }
+                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                               })
+        renderTask = Task { [weak self] in
+            guard let self else { return }
+            var produced = false
+            defer {
+                if self.renderGeneration == generation { self.finishRender(id: id) }
+                let stopped = self.backgroundStopped.remove(id) != nil
+                BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
+            }
+            let report: @Sendable (Double) -> Void = { fraction in
+                Task { @MainActor [weak self] in
+                    guard let self, self.renderGeneration == generation else { return }
+                    self.renderProgress[id] = fraction
+                    BackgroundRender.shared.progress(job: id, fraction: fraction)
+                    JobCenter.shared.progress(id, fraction, detail: motion == .aiVideo ? VideoMotion.stageText(fraction) : "Moving the picture")
+                    guard var info = self.renderInfo else { return }
+                    if info.stepsStartedAt == nil { info.stepsStartedAt = Date(); info.firstFraction = fraction }
+                    info.fraction = fraction
+                    info.lastChange = Date()
+                    self.renderInfo = info
+                }
+            }
+            do {
+                guard let data = try? Data(contentsOf: sourceURL), let start = GIFTools.frames(data, maxSide: 1024)?.images.first else {
+                    throw ImageEngine.ImageError.noImage
+                }
+                let frames: [CGImage]
+                let delay: Double
+                if motion == .aiVideo {
+                    await self.upkeepTask?.value
+                    await self.engine.unload()
+                    await self.images.unload()
+                    try Task.checkCancellation()
+                    frames = try await VideoMotionModel.shared.render(source: start, description: source.imageRequest ?? source.imageScene ?? "",
+                                                                      gate: self.videoBackgroundGate(job: id), progress: report)
+                    delay = VideoMotion.frameDelay
+                } else {
+                    frames = try await GIFMotionRender.warp(start, preset: preset, strength: 0.6, mask: nil, progress: report)
+                    delay = MotionWarp.frameDelay
+                }
+                try Task.checkCancellation()
+                guard frames.count >= 2, let gif = await Task.detached(priority: .userInitiated, operation: {
+                    GIFTools.encode(GIFTools.Frames(images: frames, delays: Array(repeating: delay, count: frames.count), loops: 0))
+                }).value else { throw ImageEngine.ImageError.noImage }
+                let name = try GIFTools.write(gif)
+                self.removeImageFile(message)
+                message.imageFileName = name
+                message.imageIsAnimated = true
+                message.imageSeed = source.imageSeed
+                message.recipeData = source.recipeData
+                message.text = "Here it is, moving."
+                message.imageNote = nil
+                let photo = CaptionedPhoto(request: source.imageRequest ?? "", caption: "", position: .bottom)
+                photo.isAnimated = true
+                photo.imported = source.imageFileName == nil
+                photo.frameDelay = delay
+                photo.loops = 0
+                photo.recipeData = source.recipeData
+                photo.plainFileName = try? GIFTools.write(gif)
+                if photo.plainFileName != nil { context.insert(photo) }
+                produced = true
+            } catch {
+                if Task.isCancelled, self.backgroundStopped.contains(id) {
+                    message.imageNote = "Paused when you left. The GIF starts over when you're back."
+                } else if Task.isCancelled {
+                    message.imageNote = "GIF stopped."
+                } else {
+                    message.imageNote = "The GIF didn't come out: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
                 }
             }
             try? context.save()

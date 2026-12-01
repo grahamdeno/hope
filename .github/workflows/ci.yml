@@ -22,10 +22,22 @@ jobs:
         run: python3 scripts/privacy_guard.py
 
   app:
-    name: Core tests and iPhone app
-    runs-on: macos-26
+    name: Core tests and iPhone app (${{ matrix.os }})
+    # macos-26 runners were unavailable for hours on Dec 1 (jobs cancelled after 15 min queued, no steps);
+    # the same build also runs on macos-15 with its installed Xcode 26.3 (iOS 26.2 SDK), whichever gets a runner.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, xcode: "" }
+          - { os: macos-15, xcode: /Applications/Xcode_26.3.app }
     steps:
       - uses: actions/checkout@v4
+      - name: Xcode
+        run: |
+          if [ -n "${{ matrix.xcode }}" ]; then sudo xcode-select -s "${{ matrix.xcode }}"; fi
+          xcodebuild -version
       - name: Run the core tests
         run: swift test --package-path Packages/HopeCore
       - name: Build the iPhone app for the Simulator

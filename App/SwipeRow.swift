@@ -49,7 +49,7 @@ struct SwipeRow<Content: View>: View {
         DragGesture(minimumDistance: 18)
             .onChanged { value in
                 if horizontal == nil {
-                    horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.4
+                    horizontal = Swift.abs(value.translation.width) > Swift.abs(value.translation.height) * 1.4
                 }
                 guard horizontal == true else { return }
                 offset = min(0, settled + value.translation.width)
