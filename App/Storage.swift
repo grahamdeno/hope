@@ -360,6 +360,34 @@ enum Storage {
         return base
     }
 
+    /// Writes a new picture with complete protection. While the phone is locked (a picture that
+    /// finished in the background) a file can't be made that way, so it is written so that it can be
+    /// created now and given complete protection as soon as he's back (`finishLockedWrites`).
+    static func writePicture(_ data: Data, to url: URL) throws {
+        do {
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            protect(url)
+        } catch {
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var target = url
+            try? target.setResourceValues(values)
+            var waiting = UserDefaults.standard.stringArray(forKey: lockedWritesKey) ?? []
+            waiting.append(url.lastPathComponent)
+            UserDefaults.standard.set(waiting, forKey: lockedWritesKey)
+        }
+    }
+
+    private static let lockedWritesKey = "lockedPictureWrites"
+
+    /// Gives complete protection to pictures written while the phone was locked.
+    static func finishLockedWrites() {
+        guard let waiting = UserDefaults.standard.stringArray(forKey: lockedWritesKey), !waiting.isEmpty else { return }
+        for name in waiting { protect(imagesDirectory.appending(path: name)) }
+        UserDefaults.standard.removeObject(forKey: lockedWritesKey)
+    }
+
     static func protect(_ url: URL) {
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
         var values = URLResourceValues()

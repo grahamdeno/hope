@@ -89,8 +89,7 @@ enum GIFTools {
     static func write(_ data: Data) throws -> String {
         let name = "studio-\(UUID().uuidString).gif"
         let url = Storage.imagesDirectory.appending(path: name)
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
-        Storage.protect(url)
+        try Storage.writePicture(data, to: url)
         return name
     }
 

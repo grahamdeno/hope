@@ -47,7 +47,7 @@ struct HopeApp: App {
 /// pictures of `-HopeUITestSide` pixels, so the test can check that the screen opens without
 /// crashing and how much memory it takes. Nothing here is in TestFlight builds.
 enum UITestHarness {
-    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager }
+    enum Screen: String { case gifMaker, captions, studioGIF, chatGIF, chatGallery, galleryPager, redditGIF, backgroundRender }
 
     /// The gallery test opens the full-screen pager and swipes through it.
     static var opensPager: Bool { screen == .galleryPager }
@@ -152,6 +152,7 @@ enum UITestHarness {
                 case .chatGIF: ChatGIFHarness()
                 case .chatGallery, .galleryPager: ChatGalleryView { id in UITestHarness.note("jump to \(id)") }
                 case .redditGIF: RedditGIFHarness()
+                case .backgroundRender: BackgroundRenderHarness()
                 }
             }
             .environment(chat)
@@ -185,6 +186,71 @@ enum UITestHarness {
                         UITestHarness.note("VIDEO GIF FAILED: \(error.localizedDescription)")
                     }
                 }
+        }
+    }
+
+    /// The background picture path without the image model: the Info.plist entry, the saved queue
+    /// across an expiry, and a 12 s stand-in job that the UI test sends to the background part way.
+    struct BackgroundRenderHarness: View {
+        @Environment(\.scenePhase) private var scenePhase
+
+        var body: some View {
+            Text("Background picture test")
+                .onChange(of: scenePhase) { UITestHarness.note("BG PHASE \(scenePhase == .background ? "background" : scenePhase == .active ? "active" : "inactive")") }
+                .task { await run() }
+        }
+
+        private func state() -> String {
+            switch UIApplication.shared.applicationState {
+            case .background: "background"
+            case .active: "active"
+            default: "inactive"
+            }
+        }
+
+        @MainActor private func run() async {
+            var problems: [String] = []
+            let ids = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
+            if !ids.contains(BackgroundPolicy.identifierPrefix + "*") { problems.append("Info.plist has no picture identifier") }
+            BackgroundRender.queue = PendingRenders()
+            // An expiry: the stop hook runs once and the job stays queued with how far it got.
+            let expiring = UUID()
+            var stops = 0
+            BackgroundRender.shared.begin(job: expiring, isGIF: false, seed: 42) { stops += 1 }
+            BackgroundRender.shared.progress(job: expiring, fraction: 0.5)
+            BackgroundRender.shared.debugExpire(expiring)
+            BackgroundRender.shared.debugExpire(expiring)
+            BackgroundRender.shared.end(job: expiring, produced: false, keepQueued: true)
+            let kept = BackgroundRender.queue.jobs.first { $0.messageID == expiring }
+            if stops != 1 { problems.append("stop hook ran \(stops) times") }
+            if kept?.fraction != 0.5 || kept?.seed != 42 || kept?.checkpointedAt == nil { problems.append("expired job not kept with its checkpoint") }
+            // A finished job leaves the queue.
+            let done = UUID()
+            BackgroundRender.shared.begin(job: done, isGIF: true, seed: nil) {}
+            BackgroundRender.shared.end(job: done, produced: false)
+            if BackgroundRender.queue.jobs.contains(where: { $0.messageID == done }) { problems.append("finished job still queued") }
+            BackgroundRender.queue = PendingRenders()
+            UITestHarness.note(problems.isEmpty ? "BG CHECKS OK" : "BG CHECKS FAILED: \(problems.joined(separator: "; "))")
+
+            // The stand-in job: 12 s of steps; the test leaves the app 4 s in.
+            let job = UUID()
+            var stopped = false
+            BackgroundRender.shared.begin(job: job, isGIF: false, seed: 1) { stopped = true }
+            UITestHarness.note("BG PLAN \(BackgroundRender.shared.lastPlan)")
+            for step in 1...24 {
+                try? await Task.sleep(for: .milliseconds(500))
+                if stopped { break }
+                BackgroundRender.shared.progress(job: job, fraction: Double(step) / 24)
+                if step % 4 == 0 { UITestHarness.note("BG STEP \(step)/24 app \(state())") }
+            }
+            if stopped {
+                BackgroundRender.shared.end(job: job, produced: false, keepQueued: true)
+                UITestHarness.note("BG JOB STOPPED (time ran out), queued: \(BackgroundRender.queue.jobs.count)")
+            } else {
+                let where_ = state()
+                BackgroundRender.shared.end(job: job, produced: true)
+                UITestHarness.note("BG JOB DONE app \(where_), notice \(where_ == "active" ? "not needed" : "posted"), queued: \(BackgroundRender.queue.jobs.count)")
+            }
         }
     }
 

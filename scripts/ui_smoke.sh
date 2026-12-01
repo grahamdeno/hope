@@ -78,4 +78,32 @@ run chatGIF 2 1024
 run chatGallery 80 2048
 run galleryPager 80 2048
 run redditGIF 2 1024
+
+# Background pictures: a 12 s stand-in job; the app is sent to the background 4 s in (Settings is
+# opened over it) and must finish the job there, then comes back to the front.
+bg() {
+  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
+  xcrun simctl launch "$UDID" "$BUNDLE" -HopeUITest backgroundRender -HopeUITestPhotos 0 -HopeUITestSide 512 >/dev/null
+  sleep 4
+  xcrun simctl launch "$UDID" com.apple.Preferences >/dev/null
+  sleep 16
+  xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+  sleep 4
+  local data; data=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data 2>/dev/null)
+  local notes="$data/tmp/hope-uitest.txt"
+  grep "BG " "$notes" 2>/dev/null
+  if ! grep -q "BG CHECKS OK" "$notes" 2>/dev/null; then
+    echo "FAIL backgroundRender: the queue or Info.plist checks failed"; status=1
+  elif ! grep -q "BG PHASE background" "$notes" 2>/dev/null; then
+    echo "FAIL backgroundRender: the app never went to the background"; status=1
+  elif grep -q "BG JOB DONE app background" "$notes" 2>/dev/null; then
+    echo "PASS backgroundRender: the job kept going and finished in the background ($(grep -o 'BG PLAN.*' "$notes" | head -1))"
+  elif grep -q "BG JOB STOPPED" "$notes" 2>/dev/null; then
+    echo "PASS backgroundRender: the time ran out and the job was stopped and kept queued cleanly"
+  else
+    echo "FAIL backgroundRender: the job neither finished nor stopped cleanly in the background"; status=1
+  fi
+  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
+}
+bg
 exit $status

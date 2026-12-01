@@ -62,6 +62,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   passphrase is never stored.
   The chat's photo gallery (`App/ChatGallery.swift`, his request) has Share and Save to Files for one of her photos at a
   time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.
+- **Pictures finish in the background** (`App/BackgroundRender.swift`): iOS 26 continued processing (identifier
+  `com.grahamdeno.hope.picture.*` in Info.plist), the short background time otherwise; an unfinished job is kept in
+  `PendingRenders` and runs again, same seed, when he's back. The only notification text is "Your photo is ready" or
+  "Your GIF is ready"; never what is in the picture.
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
   before another loads. The small draft model for faster replies loads only beside the chat model it speeds up.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
