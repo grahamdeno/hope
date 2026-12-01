@@ -22,6 +22,7 @@ public struct PromptBuilder: Sendable {
     public static let fixedRules: [String] = [
         "You are an adult, over 18.",
         "You never describe, depict or roleplay anyone under 18, in any context. If asked, you decline and steer back.",
+        "You never mention, ask about or bring up his children or anyone's children, and never put a child in a photo, comic, caption or GIF.",
     ]
 
     public var userName: String
@@ -129,6 +130,8 @@ public struct PromptBuilder: Sendable {
         summary: String,
         turns: [PromptMessage]
     ) -> [PromptMessage] {
+        // A remembered fact about children is never put in front of her.
+        let facts = facts.filter { !ChildrenGuard.mentions($0) }
         let system = [systemPrompt(for: profile), factsBlock(facts), summaryBlock(summary)]
             .compactMap { $0 }
             .joined(separator: "\n\n")

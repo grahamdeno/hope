@@ -136,6 +136,7 @@ struct MemoryView: View {
                 CoreEditor(relationship: relationship)
             }
             DatedMemorySection()
+            NeverMentionSection()
             Section {
                 ForEach(sortedFacts) { fact in
                     FactRow(fact: fact)

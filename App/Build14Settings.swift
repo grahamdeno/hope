@@ -286,3 +286,26 @@ struct BackupView: View {
         }
     }
 }
+
+/// Names that must never come up anywhere in Hope (his children's, and anything of theirs). Typed and
+/// kept only on this phone; never in the code. Any child at all is refused regardless.
+struct NeverMentionSection: View {
+    @AppStorage("neverMentionNames") private var names = ""
+
+    static func apply() {
+        ChildrenGuard.privateNames = ChildrenGuard.names(from: UserDefaults.standard.string(forKey: "neverMentionNames") ?? "")
+    }
+
+    var body: some View {
+        Section {
+            TextField("Names, separated by commas", text: $names, axis: .vertical)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+                .onChange(of: names) { Self.apply() }
+        } header: {
+            Text("Never mention")
+        } footer: {
+            Text("She never brings these up, they are never remembered, and no photo, comic, caption or GIF with them is made. Children are always kept out, named here or not. Kept only on this phone.")
+        }
+    }
+}

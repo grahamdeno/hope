@@ -11,6 +11,7 @@ struct HopeApp: App {
     @State private var settings = AppSettings()
 
     init() {
+        NeverMentionSection.apply()
         #if DEBUG
         if let screen = UITestHarness.screen {
             container = UITestHarness.makeContainer(for: screen)

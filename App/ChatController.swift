@@ -2455,6 +2455,8 @@ extension ChatController {
         let existing = datedMemories(in: context)
         for found in DateMention.find(in: text, now: now) {
             let memoryText = DatedMemories.text(for: text, phrase: found.phrase)
+            // Never kept or raised again: anything about children.
+            if ChildrenGuard.mentions(memoryText) { continue }
             // The same day said again in other words isn't stored twice.
             if existing.contains(where: { Calendar.current.isDate($0.date, inSameDayAs: found.date) && MemoryRanking.similarity($0.text, memoryText) >= 0.5 }) { continue }
             context.insert(DatedMemory(text: memoryText, date: found.date, kind: found.kind))
@@ -2462,7 +2464,8 @@ extension ChatController {
     }
 
     static func datedMemories(in context: ModelContext) -> [DatedMemory] {
-        (try? context.fetch(FetchDescriptor<DatedMemory>(sortBy: [SortDescriptor(\.date)]))) ?? []
+        // Anything about children is never raised or used (kept on the phone, not deleted).
+        ((try? context.fetch(FetchDescriptor<DatedMemory>(sortBy: [SortDescriptor(\.date)]))) ?? []).filter { !ChildrenGuard.mentions($0.text) }
     }
 
     static func markRaised(_ ids: [UUID], in items: [DatedMemory], at now: Date, context: ModelContext) {

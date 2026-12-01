@@ -308,7 +308,8 @@ public enum ImagePrompt {
         for pattern in agePatterns where lower.range(of: pattern, options: .regularExpression) != nil {
             return true
         }
-        return false
+        // His children, or children by a family word, are refused the same way.
+        return ChildrenGuard.mentionsFamily(text)
     }
 
     /// Builds the prompt in priority order so nothing important is cut by CLIP's 77-token limit:
