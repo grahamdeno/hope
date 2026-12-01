@@ -19,7 +19,9 @@ let package = Package(
             dependencies: [
                 "HopeCore",
                 .product(name: "LocalLLMClientLlama", package: "LocalLLMClient"),
-            ]
+            ],
+            // LocalLLMClient's llama module is C++ (the app sets the same in Hope.xcodeproj).
+            swiftSettings: [.interoperabilityMode(.Cxx)]
         ),
     ]
 )
