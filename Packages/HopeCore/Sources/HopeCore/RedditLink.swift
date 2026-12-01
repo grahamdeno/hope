@@ -70,6 +70,14 @@ public enum RedditLink {
         public let height: Int
         public let label: String
         public var id: String { url.absoluteString }
+
+        public init(url: URL, kind: Kind, width: Int, height: Int, label: String) {
+            self.url = url
+            self.kind = kind
+            self.width = width
+            self.height = height
+            self.label = label
+        }
     }
 
     /// The media in a post's JSON (the listing Reddit returns for `<post>/.json`), best first. A
