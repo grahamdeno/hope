@@ -8,7 +8,7 @@ Anything below uploads a build or changes something live. Check this list before
 
 | Trigger | What it does | Go-ahead needed |
 |---|---|---|
-| Running `.github/workflows/testflight.yml` (manual run only, `workflow_dispatch`) | Archives the iPhone app, signs it with the one saved Apple Development certificate ("Apple Development: Created via API (D4LY2W8ZB5)", ID `MUZ538D9PK`, secret `BUILD_CERT_P12`, expires 30 Nov 2027; it does not create a development certificate while that one is valid, and fails if the app was signed with any other), and uploads it to TestFlight for the Hope app record (bundle id `com.grahamdeno.hope`). Internal testing only. Does not add external testers, submit for Beta App Review or App Review, or release | Test build only |
+| Running `.github/workflows/testflight.yml` (manual run only, `workflow_dispatch`) | Archives the iPhone app, signs it with the one saved Apple Development certificate ("Apple Development: Created via API (D4LY2W8ZB5)", ID `MUZ538D9PK`, secret `BUILD_CERT_P12`, expires 30 Nov 2027; it does not create a development certificate while that one is valid, and fails if the app was signed with any other), and uploads it to TestFlight for the Hope app record (bundle id `com.grahamdeno.hope`, with its Share extension `com.grahamdeno.hope.share`; both use the App Group `group.com.grahamdeno.hope`). Internal testing only. Does not add external testers, submit for Beta App Review or App Review, or release | Test build only |
 
 Everything not listed here uploads and deploys nothing. If you find a trigger that isn't listed, stop and add it.
 
@@ -66,6 +66,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Application Support/Hope except the models, in one AES-256-GCM file keyed from his passphrase (PBKDF2-SHA256),
   handed only to the Files sheet when he taps it. It never goes to iCloud or anywhere else on its own, and the
   passphrase is never stored.
+  What he shares to Hope (link-grab, his request) is saved only in Application Support/Hope/Images and posted by her
+  in the chat (`ChatMessage.found*`, `App/FoundMediaViews.swift`): no share, save or export button, no AirPlay, never
+  in her gallery. The App Group container is only the hand-off between the extension and the app.
   The chat's photo gallery (`App/ChatGallery.swift`, his request) has Share and Save to Files for one of her photos at a
   time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.
 - **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
@@ -85,7 +88,12 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `App/PrivateModel.swift` (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he
   taps Download); and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
   post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
-  GIF on the phone in `App/VideoGIF.swift`); after the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+  GIF on the phone in `App/VideoGIF.swift`); and, only when he shares a link to Hope (Share > Hope, or a link he
+  pastes in the chat and confirms 18+), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post, an X
+  post's public embed answer, or a page's shared image or video tags or a direct file; ephemeral session, https only,
+  size-capped). The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
+  App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
+  app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.
@@ -102,3 +110,18 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 
 `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `Hope.xcodeproj`. Current: 1.0 (1). The TestFlight run sets the
 build number to the workflow run number.
+
+## Share extension and App Group (link-grab)
+
+- Targets: `Hope` (`com.grahamdeno.hope`) embeds `HopeShare` (`ShareExtension/`, `com.grahamdeno.hope.share`,
+  product `HopeShare.appex`). Both carry `com.apple.security.application-groups` = `group.com.grahamdeno.hope`.
+- Signing stays automatic. The TestFlight run's `-allowProvisioningUpdates` with the App Store Connect API key is
+  expected to register the extension's App ID, the App Group, and add the App Groups capability to the app's ID
+  on its own (the key needs the Admin role, or App Manager with access to Certificates, Identifiers & Profiles).
+  If the first run fails at signing, do it once by hand in the Developer portal: Identifiers > App Groups > +
+  `group.com.grahamdeno.hope`; Identifiers > `com.grahamdeno.hope` > enable App Groups and tick that group;
+  Identifiers > + App ID `com.grahamdeno.hope.share` with App Groups and the same group. The App Store Connect
+  API has no endpoint for creating App Groups. No new App Store Connect app record is needed (the extension
+  ships inside Hope's build).
+- The run checks that the embedded extension is signed with the same saved certificate and that both bundles
+  carry the App Group before it uploads.

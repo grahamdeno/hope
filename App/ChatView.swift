@@ -31,6 +31,14 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// A chat image just copied into Studio > Captioned photos, open in the caption editor.
     @State private var captioning: CaptionedPhoto?
+    /// Something he shared that she posted, open full screen.
+    @State private var viewingFound: ChatMessage?
+    /// The Share a link sheet, and the link it starts with (a message that was only a link).
+    @State private var showLinkSheet = false
+    @State private var linkPrefill = ""
+    /// He typed a message that's only a link to a post or media file: offer to have her grab it.
+    @State private var offeredLink: URL?
+    private var found: FoundMediaCenter { FoundMediaCenter.shared }
 
     private var herName: String {
         let name = relationships.first?.profile.herName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -98,7 +106,29 @@ struct ChatView: View {
                         LazyVStack(spacing: 10) {
                             ForEach(messages) { message in
                                 Group {
-                                    if message.imageScene != nil {
+                                    if message.foundKindRaw != nil {
+                                        SwipeRow(onRegenerate: nil, onDelete: { chat.delete(message, context: context) }) {
+                                        FoundMediaBubble(message: message) { viewingFound = message }
+                                            .contextMenu {
+                                                Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
+                                                    chat.toggleHeart(message, context: context)
+                                                }
+                                                if message.foundKind != .video, ChatController.foundURL(message) != nil {
+                                                    Button("Send to Captions", systemImage: "text.below.photo") {
+                                                        captioning = ChatController.sendFoundToCaptions(message, context: context)
+                                                    }
+                                                }
+                                                if let source = message.foundSourceURL {
+                                                    Button("Copy link", systemImage: "link") {
+                                                        UIPasteboard.general.string = source
+                                                    }
+                                                }
+                                                Button("Delete", systemImage: "trash", role: .destructive) {
+                                                    chat.delete(message, context: context)
+                                                }
+                                            }
+                                        }
+                                    } else if message.imageScene != nil {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
                                         PhotoBubble(message: message, progress: chat.renderProgress[message.id],
                                                     info: chat.renderInfo?.messageID == message.id ? chat.renderInfo : nil,
@@ -304,6 +334,24 @@ struct ChatView: View {
                 if showLookOffer {
                     LookReferenceOffer()
                 }
+                // What he shared to Hope while she fetches it, or why it didn't work.
+                if let working = found.working {
+                    Label("\(herName): \(working)", systemImage: "link")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(white: 0.12), in: .capsule)
+                        .padding(.top, 2)
+                } else if let failure = found.failure {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(failure).font(.footnote).foregroundStyle(.red)
+                        Spacer()
+                        Button("OK") { found.dismissFailure() }.font(.footnote.bold())
+                    }
+                    .padding(.horizontal)
+                }
                 // Studio work keeps going while he chats (t135u); a small note says so.
                 if let note = chat.backgroundStudioText ?? (ComicJobs.shared.anyRunning ? "Your comic is working in the background" : nil)
                     ?? (JobCenter.shared.hasWork ? "\(JobCenter.shared.board.queue.count) job\(JobCenter.shared.board.queue.count == 1 ? "" : "s") waiting" : nil) {
@@ -323,6 +371,11 @@ struct ChatView: View {
                     .accessibilityLabel(note + ". Opens Jobs.")
                 }
                 Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
+                    if pendingPhoto == nil, let link = FoundMedia.loneMediaLink(draft) {
+                        // Only a link to a post or a media file: offer to have her grab it.
+                        offeredLink = link
+                        return
+                    }
                     if let photo = pendingPhoto {
                         chat.send(draft, photo: photo, context: context, modelStore: modelStore, settings: settings)
                         pendingPhoto = nil
@@ -346,6 +399,8 @@ struct ChatView: View {
                     if modelStore.imageState == .ready { RoomPicker() }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { linkPrefill = ""; showLinkSheet = true } label: { Image(systemName: "link") }
+                        .accessibilityLabel("Share a link")
                     Button { showGallery = true } label: { Image(systemName: "photo.on.rectangle.angled") }
                         .accessibilityLabel("Her photos")
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
@@ -370,6 +425,31 @@ struct ChatView: View {
                 } else {
                     Color.black.ignoresSafeArea().onAppear { viewing = nil }
                 }
+            }
+            .fullScreenCover(item: $viewingFound) { message in
+                FoundMediaViewer(message: message) { viewingFound = nil }
+            }
+            .sheet(isPresented: $showLinkSheet) {
+                LinkGrabSheet(herName: herName, initialLink: linkPrefill) { url in
+                    found.grab(url, chat: chat, context: context)
+                }
+            }
+            .confirmationDialog("Have \(herName) grab what's in this link?", isPresented: Binding(
+                get: { offeredLink != nil }, set: { if !$0 { offeredLink = nil } }
+            ), titleVisibility: .visible) {
+                Button("Grab it (anyone in it is an adult, 18+)") {
+                    if let link = offeredLink { found.grab(link, chat: chat, context: context) }
+                    offeredLink = nil
+                    draft = ""
+                }
+                Button("Send as a message") {
+                    offeredLink = nil
+                    chat.send(draft, context: context, modelStore: modelStore, settings: settings)
+                    draft = ""
+                }
+                Button("Cancel", role: .cancel) { offeredLink = nil }
+            } message: {
+                Text("She fetches it on this phone, keeps it inside Hope only, and posts it in your chat. Only media where everyone is an adult.")
             }
             .sheet(item: $captioning) { photo in
                 NavigationStack {
@@ -401,6 +481,10 @@ struct ChatView: View {
                 _ = await chat.ensureLoaded(modelStore: modelStore, settings: settings)
             }
             .task {
+                // Anything he sent with Share > Hope while the app was closed.
+                found.checkInbox(chat: chat, context: context)
+            }
+            .task {
                 // While Hope is open: what she wrote first shows up on time, the next one gets ready
                 // while he's away from the keyboard, and older messages get their embeddings.
                 NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
@@ -417,6 +501,7 @@ struct ChatView: View {
                     modelStore.hosted.resumePending(); modelStore.resumeCharacterIfPending()
                     chat.resumeAfterBackground(context: context, modelStore: modelStore, settings: settings)
                     chat.deliverDue(context: context)
+                    found.checkInbox(chat: chat, context: context)
                     InitiativeNotifications.clearBadge()
                     NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 } else {
@@ -460,7 +545,7 @@ struct ChatView: View {
     }
 
     private var canRegenerate: Bool {
-        !chat.isBusy && messages.last?.role == .assistant
+        !chat.isBusy && messages.last?.role == .assistant && messages.last?.foundKindRaw == nil
     }
 }
 

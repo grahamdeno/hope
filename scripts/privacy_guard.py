@@ -6,6 +6,11 @@
   release). Web URLs only point at huggingface.co in the model catalog and api.github.com in
   App/PrivateModel.swift. App/LinkImageDownload.swift fetches a GIF or image from a link he types (or a Reddit
   post's public JSON and its media), only when he taps Download, and holds no URL literals.
+  App/FoundMediaFetch.swift fetches the media in a link he shares to Hope (Share > Hope, or a link he pastes in
+  the chat and confirms): a Reddit post, an X post's public embed answer, or a page's shared image or video tags
+  or a direct file; only for that link, saved inside the app only, and it holds no URL literals.
+- The Share extension (ShareExtension/) makes no network calls: it only leaves the shared link or file in the
+  App Group inbox for the app.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift (they say only "Hope", or "Your download is finished", or "Your photo / GIF / comic / captioned photo is
   ready" for one finished in the background; never message text or what is in a picture).
@@ -25,7 +30,7 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},

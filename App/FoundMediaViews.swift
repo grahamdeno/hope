@@ -1,0 +1,288 @@
+import SwiftUI
+import UIKit
+import ImageIO
+import AVKit
+import AVFoundation
+import UniformTypeIdentifiers
+import HopeCore
+
+/// Something he shared that she posted: a picture, a GIF (playing) or a video (playing silently on a
+/// loop), with her line under it. Read from the app's own protected folder; tap to open full screen.
+/// There is no share, save or export here: it never leaves Hope.
+struct FoundMediaBubble: View {
+    let message: ChatMessage
+    let onOpen: () -> Void
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
+                    if let url = ChatController.foundURL(message), FileManager.default.fileExists(atPath: url.path) {
+                        switch message.foundKind {
+                        case .gif:
+                            ChatGIFView(url: url)
+                                .frame(width: 240, height: 240)
+                        case .video:
+                            LoopingVideoView(url: url)
+                                .frame(width: 240, height: 240)
+                                .overlay(alignment: .bottomTrailing) {
+                                    Image(systemName: message.foundHasAudio ? "speaker.slash.fill" : "play.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.white)
+                                        .padding(6)
+                                        .background(.black.opacity(0.5), in: .circle)
+                                        .padding(8)
+                                        .accessibilityHidden(true)
+                                }
+                        default:
+                            FoundStill(url: url)
+                        }
+                    } else {
+                        Text("This is gone.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 240, height: 240)
+                .clipShape(.rect(cornerRadius: 18))
+                .contentShape(.rect(cornerRadius: 18))
+                .onTapGesture(perform: onOpen)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(label)
+                .accessibilityHint("Opens it full screen")
+                if !message.text.isEmpty {
+                    Text(message.text)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color(white: 0.17), in: .rect(cornerRadius: 18))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: 240, alignment: .leading)
+                }
+            }
+            Spacer(minLength: 48)
+        }
+    }
+
+    private var label: String {
+        switch message.foundKind {
+        case .gif: "GIF she found"
+        case .video: "Video she found"
+        default: "Picture she found"
+        }
+    }
+}
+
+/// A still, read at bubble size off the main thread.
+private struct FoundStill: View {
+    let url: URL
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Color(white: 0.12)
+            }
+        }
+        .frame(width: 240, height: 240)
+        .clipped()
+        .task(id: url) {
+            let url = url
+            image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                          kCGImageSourceCreateThumbnailFromImageAlways: true,
+                          kCGImageSourceCreateThumbnailWithTransform: true,
+                          kCGImageSourceThumbnailMaxPixelSize: 720,
+                      ] as CFDictionary) else { return nil }
+                return UIImage(cgImage: thumb)
+            }.value
+        }
+    }
+}
+
+/// A video playing silently on a loop, filling its frame. Mixes with whatever else is playing.
+struct LoopingVideoView: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> PlayerView {
+        let view = PlayerView()
+        view.play(url)
+        return view
+    }
+
+    func updateUIView(_ view: PlayerView, context: Context) {
+        if view.url != url { view.play(url) }
+    }
+
+    static func dismantleUIView(_ view: PlayerView, coordinator: ()) {
+        view.stop()
+    }
+
+    final class PlayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+        private var looper: AVPlayerLooper?
+        private(set) var url: URL?
+
+        func play(_ url: URL) {
+            stop()
+            self.url = url
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+            let player = AVQueuePlayer()
+            player.isMuted = true
+            player.allowsExternalPlayback = false
+            player.preventsDisplaySleepDuringVideoPlayback = false
+            looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+            playerLayer.videoGravity = .resizeAspectFill
+            playerLayer.player = player
+            player.play()
+        }
+
+        func stop() {
+            playerLayer.player?.pause()
+            looper?.disableLooping()
+            looper = nil
+            playerLayer.player = nil
+        }
+    }
+}
+
+/// Full screen: a picture with zoom (the chat's viewer), a GIF playing, or the video with its
+/// controls and sound. No share sheet, no Save, no AirPlay: it stays in Hope.
+struct FoundMediaViewer: View {
+    let message: ChatMessage
+    let onClose: () -> Void
+    @State private var gif: UIImage?
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        Group {
+            if let url = ChatController.foundURL(message), FileManager.default.fileExists(atPath: url.path) {
+                switch message.foundKind {
+                case .video:
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        if let player {
+                            VideoPlayer(player: player).ignoresSafeArea()
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) { closeButton }
+                    .onAppear {
+                        try? AVAudioSession.sharedInstance().setCategory(.playback)
+                        let p = AVPlayer(url: url)
+                        p.allowsExternalPlayback = false
+                        player = p
+                        p.play()
+                    }
+                    .onDisappear {
+                        player?.pause()
+                        player = nil
+                        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+                    }
+                case .gif:
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        if let gif { AnimatedImageView(image: gif) }
+                    }
+                    .overlay(alignment: .topTrailing) { closeButton }
+                    .task {
+                        gif = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                            guard let data = try? Data(contentsOf: url), let frames = GIFTools.frames(data, maxSide: 1024) else { return nil }
+                            let images = frames.images.map { UIImage(cgImage: $0) }
+                            return images.count == 1 ? images[0] : UIImage.animatedImage(with: images, duration: frames.delays.reduce(0, +))
+                        }.value
+                    }
+                default:
+                    if let image = UIImage(contentsOfFile: url.path) {
+                        ImageViewer(image: image, onKeepLook: nil, onClose: onClose)
+                    } else {
+                        Color.black.ignoresSafeArea().onAppear(perform: onClose)
+                    }
+                }
+            } else {
+                Color.black.ignoresSafeArea().onAppear(perform: onClose)
+            }
+        }
+        .statusBarHidden()
+    }
+
+    private var closeButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(12)
+                .background(.white.opacity(0.15), in: .circle)
+        }
+        .accessibilityLabel("Close")
+        .padding()
+    }
+}
+
+/// Chat > link button (or a message that's only a link): he pastes a link to a Reddit or X post, a
+/// page, or a GIF, picture or video file, confirms anyone in it is an adult, and she fetches it on
+/// the phone and posts it in the chat. Nothing is fetched before he taps Send to her.
+struct LinkGrabSheet: View {
+    var herName: String
+    var initialLink: String = ""
+    var onSend: (URL) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var link = ""
+    @State private var confirmAdult = false
+    @State private var status: String?
+
+    private var parsed: URL? { FoundMedia.firstLink(in: link) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("https://…", text: $link, axis: .vertical)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    HStack {
+                        Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+                        Spacer()
+                        Button("Send to \(herName)") { confirmAdult = true }
+                            .bold()
+                            .disabled(parsed == nil)
+                    }
+                    .buttonStyle(.borderless)
+                    if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+                } footer: {
+                    Text("A Reddit or X post, a page, or a direct link to a GIF, picture or video. It's fetched on this phone only when you tap Send, kept inside Hope only (never Photos, iCloud or Files), and \(herName) posts it in your chat. You can also use Share > Hope from Safari, Reddit or X.")
+                }
+            }
+            .navigationTitle("Share a link")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .confirmationDialog("Send this to \(herName)?", isPresented: $confirmAdult, titleVisibility: .visible) {
+                Button("Yes, anyone in it is an adult (18+)") {
+                    guard let url = parsed else { return }
+                    onSend(url)
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Only media where everyone is an adult.")
+            }
+            .onAppear { if link.isEmpty { link = initialLink } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func paste() {
+        let board = UIPasteboard.general
+        if let url = board.url {
+            link = url.absoluteString
+        } else if let text = board.string {
+            link = text
+        } else {
+            status = "There's no link on the clipboard."
+            return
+        }
+        status = parsed == nil ? "That doesn't look like an https link." : nil
+    }
+}

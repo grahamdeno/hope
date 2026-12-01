@@ -371,7 +371,8 @@ final class ChatController {
     /// Writes a new version of her last reply.
     func regenerate(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         guard !isBusy else { return }
-        while let last = Self.chatMessages(in: context).last, last.role == .assistant {
+        // Something he shared that she posted is never thrown away by Regenerate.
+        while let last = Self.chatMessages(in: context).last, last.role == .assistant, last.foundKindRaw == nil {
             if !last.hearted { Self.recordRejected(last, context: context) }
             removeImageFile(last)
             context.delete(last)
@@ -402,6 +403,13 @@ final class ChatController {
         /// The picture files' bytes, kept in memory only until the Undo window closes.
         let imageData: Data?
         let attachmentData: Data?
+        /// Something he shared that she posted (its kind, file, link and sound); a video's bytes are
+        /// kept only when it's small, so Undo never holds a big file in memory.
+        var foundKindRaw: String? = nil
+        var foundFileName: String? = nil
+        var foundSourceURL: String? = nil
+        var foundHasAudio = false
+        var foundData: Data? = nil
     }
 
     /// The message Undo would restore; cleared after about five seconds.
@@ -416,7 +424,12 @@ final class ChatController {
             attachmentFileName: message.attachmentFileName, attachmentDescription: message.attachmentDescription,
             attachmentNote: message.attachmentNote,
             imageData: Self.imageURL(message).flatMap { try? Data(contentsOf: $0) },
-            attachmentData: Self.attachmentURL(message).flatMap { try? Data(contentsOf: $0) }
+            attachmentData: Self.attachmentURL(message).flatMap { try? Data(contentsOf: $0) },
+            foundKindRaw: message.foundKindRaw,
+            foundFileName: message.foundFileName,
+            foundSourceURL: message.foundSourceURL,
+            foundHasAudio: message.foundHasAudio,
+            foundData: Self.foundUndoData(message)
         )
         if message.role == .assistant, !message.hearted { Self.recordRejected(message, context: context) }
         removeImageFile(message)
@@ -453,6 +466,10 @@ final class ChatController {
         }
         message.imageFileName = restore(d.imageFileName, d.imageData)
         message.attachmentFileName = restore(d.attachmentFileName, d.attachmentData)
+        message.foundKindRaw = d.foundKindRaw
+        message.foundFileName = restore(d.foundFileName, d.foundData)
+        message.foundSourceURL = d.foundSourceURL
+        message.foundHasAudio = d.foundHasAudio
         context.insert(message)
         try? context.save()
     }
@@ -1771,6 +1788,7 @@ final class ChatController {
     private func removeImageFile(_ message: ChatMessage) {
         if let url = Self.imageURL(message) { try? FileManager.default.removeItem(at: url) }
         if let url = Self.attachmentURL(message) { try? FileManager.default.removeItem(at: url) }
+        if let url = Self.foundURL(message) { try? FileManager.default.removeItem(at: url) }
     }
 
     // MARK: Memory upkeep
@@ -3027,5 +3045,75 @@ final class OneShot<T>: @unchecked Sendable {
             }
             if let ready { continuation.resume(with: ready) }
         }
+    }
+}
+
+// MARK: - Things he shares to Hope (link-grab)
+
+extension ChatController {
+    /// The file of something he shared that she posted, inside Application Support/Hope/Images.
+    static func foundURL(_ message: ChatMessage) -> URL? {
+        message.foundFileName.map { Storage.imagesDirectory.appending(path: $0) }
+    }
+
+    /// A picture or GIF she posted from what he shared, copied into Studio > Captioned photos (kept
+    /// inside Hope, like his own imported photos). Videos stay in the chat only.
+    static func sendFoundToCaptions(_ message: ChatMessage, context: ModelContext) -> CaptionedPhoto? {
+        guard let url = foundURL(message), message.foundKind != .video else { return nil }
+        guard message.foundKind == .gif else { return sendToCaptions(url, request: "", context: context) }
+        guard let data = try? Data(contentsOf: url), let name = try? GIFTools.write(data) else { return nil }
+        let photo = CaptionedPhoto(request: "", caption: "", position: .bottom)
+        photo.imported = true
+        photo.isAnimated = true
+        photo.plainFileName = name
+        photo.sourceURL = message.foundSourceURL
+        context.insert(photo)
+        try? context.save()
+        return photo
+    }
+
+    // TODO(link-grab): her look reference and the GIF start frame. Both hooks exist
+    // (`LookReferenceViews`, `gifSourceURL`), but each requires the vision model's adult check
+    // (`VisionPrompt.check`) on the picture first, and a look reference must never copy a real
+    // person's likeness. Wire found pictures in only through that check, not directly.
+
+    /// Its bytes for Undo, only when the file is small (a long video is simply gone after Delete).
+    static func foundUndoData(_ message: ChatMessage) -> Data? {
+        guard let url = foundURL(message) else { return nil }
+        let size: Int = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? Int.max
+        guard size <= 40 << 20 else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// Media he shared to Hope (the Share sheet, or a link in the chat), already saved in Hope's
+    /// private storage, posted as her own message with a short excited line. A gallery becomes one
+    /// message per item, with the line on the first. When her chat model is already in memory and
+    /// she's free, she writes the line herself (it is told only what kind of thing it is, never what's
+    /// in it); otherwise it's one of the fixed `FoundMediaLines`.
+    func postFound(_ saved: [FoundMediaFetch.Saved], source: String?, context: ModelContext) async {
+        guard let firstItem = saved.first else { return }
+        let recent = Self.chatMessages(in: context).suffix(60).filter { $0.foundKindRaw != nil }.map(\.text)
+        var line = FoundMediaLines.pick(avoiding: recent, random: Int.random(in: 0..<10_000))
+        if !isBusy, await engine.isWarm, !isBusy {
+            isGenerating = true
+            await yieldToHim()
+            await upkeepTask?.value
+            let tokens = await engine.contextTokens
+            let prompt = basePrompt(context: context, tokens: tokens, instruction: FoundMediaLines.instruction(kind: firstItem.kind))
+            if let written = try? await engine.complete(prompt, maxTokens: 40), let clean = ImagePrompt.cleanCaption(written) {
+                line = clean
+            }
+            isGenerating = false
+        }
+        let now = Date()
+        for (index, item) in saved.enumerated() {
+            let message = ChatMessage(role: .assistant, text: index == 0 ? line : "", createdAt: now.addingTimeInterval(Double(index) * 0.01))
+            message.foundKindRaw = item.kind.rawValue
+            message.foundFileName = item.fileName
+            message.foundSourceURL = source
+            message.foundHasAudio = item.hasAudio
+            context.insert(message)
+        }
+        try? context.save()
     }
 }

@@ -4,7 +4,8 @@ name: TestFlight
 on:
   workflow_dispatch:
 
-# Archives the iPhone app, signs with the App Store Connect API key, and uploads to
+# Archives the iPhone app (with its Share extension, com.grahamdeno.hope.share, and the App Group
+# group.com.grahamdeno.hope that both use), signs with the App Store Connect API key, and uploads to
 # TestFlight for the Hope app record (bundle id com.grahamdeno.hope), for internal testing
 # only. Does not add external testers, submit for Beta App Review or App Review, or release.
 #
@@ -103,13 +104,33 @@ jobs:
       - name: Check the archive used the saved certificate
         run: |
           set -euo pipefail
-          SIGNED=$(codesign -dvv "$RUNNER_TEMP/Hope.xcarchive/Products/Applications/"*.app 2>&1)
+          APP=$(ls -d "$RUNNER_TEMP/Hope.xcarchive/Products/Applications/"*.app)
+          SIGNED=$(codesign -dvv "$APP" 2>&1)
           if ! grep -q "Authority=Apple Development: Created via API (D4LY2W8ZB5)" <<<"$SIGNED"; then
             echo "The archive was not signed with the saved certificate. Stopping before upload."
             grep "Authority=" <<<"$SIGNED" || true
             exit 1
           fi
-          echo "Archive signed with the saved certificate."
+          # The Share extension (Share > Hope, bundle id com.grahamdeno.hope.share) is signed the same way.
+          EXT="$APP/PlugIns/HopeShare.appex"
+          if [ ! -d "$EXT" ]; then
+            echo "The Share extension is missing from the archive. Stopping before upload."
+            exit 1
+          fi
+          EXT_SIGNED=$(codesign -dvv "$EXT" 2>&1)
+          if ! grep -q "Authority=Apple Development: Created via API (D4LY2W8ZB5)" <<<"$EXT_SIGNED"; then
+            echo "The Share extension was not signed with the saved certificate. Stopping before upload."
+            grep "Authority=" <<<"$EXT_SIGNED" || true
+            exit 1
+          fi
+          # Both carry the shared App Group (the hand-off inbox between the extension and the app).
+          for BUNDLE in "$APP" "$EXT"; do
+            if ! codesign -d --entitlements - --xml "$BUNDLE" 2>/dev/null | grep -q "group.com.grahamdeno.hope"; then
+              echo "$(basename "$BUNDLE") is missing the App Group entitlement. Stopping before upload."
+              exit 1
+            fi
+          done
+          echo "Archive and Share extension signed with the saved certificate."
 
       - name: Export and upload to TestFlight
         env:

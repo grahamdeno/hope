@@ -149,6 +149,17 @@ final class ChatMessage {
     var imageChainRoot: UUID?
     /// For a GIF being made: the chat message whose photo it animates.
     var gifSourceID: UUID?
+    /// Something he shared to Hope (a link or the Share sheet) that she posts as her find:
+    /// "image", "gif" or "video" (`FoundMedia.Kind`). Never part of her gallery, never shared out.
+    var foundKindRaw: String?
+    /// Its file inside Application Support/Hope/Images (complete file protection).
+    var foundFileName: String?
+    /// The link it came from, kept as a note for him only; never fetched again.
+    var foundSourceURL: String?
+    /// A video with sound.
+    var foundHasAudio: Bool = false
+
+    var foundKind: FoundMedia.Kind? { foundKindRaw.flatMap(FoundMedia.Kind.init(rawValue:)) }
 
     var sceneState: SceneState? {
         get { sceneStateData.flatMap { try? JSONDecoder().decode(SceneState.self, from: $0) } }
