@@ -57,6 +57,11 @@ actor VisionEngine {
         return try first.get()
     }
 
+    /// Loads the vision model and frees it. Nothing stays loaded. The read can stay in the file cache.
+    func warmUp(model: URL, projector: URL) async {
+        _ = try? await run([], model: model, projector: projector)
+    }
+
     /// Runs several jobs with one model load. A job that fails gives its own error; the rest still run.
     func run(_ jobs: [Job], model: URL, projector: URL) async throws -> [Result<String, Error>] {
         let inputs: [[RGB]] = try jobs.map { job in try job.photos.map(Self.loadRGB) }

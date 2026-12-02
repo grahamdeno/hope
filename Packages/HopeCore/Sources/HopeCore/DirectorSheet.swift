@@ -425,7 +425,8 @@ public enum DirectorSheet {
     // MARK: Rows for comic panels
 
     /// The comic script's direction fields for one panel turned into a row. Missing fields get the
-    /// defaults: her (if she's in it) on the left, others on the right, same scale, eye level.
+    /// defaults: her on the left, others on the right, same scale, eye level. She stars in every comic,
+    /// so every panel has her in it, even when the script's PEOPLE leaves her out.
     public static func panelRow(_ panel: Comics.Panel, others: [Comics.Character], herName: String,
                                 herLook: String = "", previous: DirectorRow? = nil) -> DirectorRow {
         let d = panel.direction?.current(for: panel.scene) ?? Comics.PanelDirection()
@@ -433,15 +434,9 @@ public enum DirectorSheet {
             + others.filter { c in !c.name.isEmpty && d.people.localizedCaseInsensitiveContains(c.name) }
         var cast: [Comics.Character] = []
         for c in present where !cast.contains(where: { $0.id == c.id }) { cast.append(c) }
-        let peopleText = (d.people + " " + panel.scene + " " + panel.speaker).lowercased()
-        let named = !herName.isEmpty && peopleText.localizedCaseInsensitiveContains(herName.lowercased())
-        let herWords = peopleText.range(of: "\\b(you|yourself|she|her|herself)\\b", options: .regularExpression) != nil
-        let onlyOthers = !d.people.isEmpty && !named && d.people.lowercased().range(of: "\\b(you|yourself|she|her)\\b", options: .regularExpression) == nil
-        let herIn = named || (!onlyOthers && (herWords || cast.isEmpty))
-
-        var people: [DirectorRow.Person] = []
-        if herIn { people.append(.her(look: herLook)) }
-        for c in cast.prefix(herIn ? 2 : 3) {
+        // She is the lead: in the cast of every panel.
+        var people: [DirectorRow.Person] = [.her(look: herLook)]
+        for c in cast.prefix(2) {
             people.append(DirectorRow.Person(gender: c.gender ?? Comics.inferGender(c.look), look: c.look))
         }
         placePeople(&people, placement: d.placement, others: cast, herName: herName)

@@ -29,7 +29,7 @@ public enum ImagePrompt {
     /// The default negative prompt (for a full or waist-up shot), already within CLIP's budget.
     public static var negative: String { negative(for: .fullBody) }
 
-    public static func negative(for framing: Framing, illustrated: Bool = false, avoid: [String] = [], director: [String] = []) -> String {
+    public static func negative(for framing: Framing, illustrated: Bool = false, avoid: [String] = [], director: [String] = [], lead: [String] = []) -> String {
         let youth = negativeMinorTerms + (illustrated ? negativeIllustratedYouthTerms : [])
         let framingTerms: [String]
         switch framing {
@@ -37,10 +37,13 @@ public enum ImagePrompt {
         case .detail: framingTerms = ["headshot", "face focus", "portrait"]
         case .waistUp, .fullBody: framingTerms = negativeFramingTerms + ["portrait", "face focus"]
         }
-        // Minor terms always first; then the director row's terms (wrong sizes, wrong count, text);
-        // his soft negatives (from photos he threw away) come after the framing terms and before the
-        // generic quality terms.
-        let terms = youth + director.filter { !youth.contains($0) } + framingTerms.filter { !director.contains($0) } + avoid + negativeQualityTerms
+        // Minor terms always first. `lead` (chat photos, when that switch is on) is next, so a term
+        // such as "duplicate" is not the one CLIP's budget drops. Then the director row's terms
+        // (wrong sizes, wrong count, text). His soft negatives come after the framing terms and
+        // before the generic quality terms. An empty `lead` leaves this list as it was.
+        let leadTerms = lead.filter { !youth.contains($0) }
+        let terms = youth + leadTerms + director.filter { !youth.contains($0) && !leadTerms.contains($0) }
+            + framingTerms.filter { !director.contains($0) && !leadTerms.contains($0) } + avoid + negativeQualityTerms
         return fit(terms, budget: clipBudget)
     }
 
@@ -325,7 +328,7 @@ public enum ImagePrompt {
                              illustrated: Bool = false, extraParts: [String] = [], favored: [String] = [],
                              avoid: [String] = [], style artStyle: Style = .painterly,
                              styleOverride: String? = nil, sceneFirst: Bool = false,
-                             director: DirectorRow? = nil, trigger: String? = nil) -> Outcome {
+                             director: DirectorRow? = nil, trigger: String? = nil, lead: [String] = []) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         // The director row is checked like everything else.
         if let director, director.texts.contains(where: { mentionsMinor(withoutPetNames($0)) }) { return .refused }
@@ -348,7 +351,7 @@ public enum ImagePrompt {
         // gender tags, adult marker) instead of always "adult woman".
         if let director, sceneFirst {
             return directed(director, appearance: look, scene: setScene, illustrated: illustrated, trigger: trigger,
-                            favored: favored, avoid: avoid, artStyle: artStyle, styleOverride: styleOverride)
+                            favored: favored, avoid: avoid, artStyle: artStyle, styleOverride: styleOverride, lead: lead)
         }
         let opening = director.map { DirectorSheet.castTags($0, illustrated: illustrated, trigger: trigger) }
         var parts = opening.map { [$0.joined(separator: ", ")] } ?? (illustrated ? [adultPrefix, illustratedAdultTags] : [adultPrefix])
@@ -375,7 +378,7 @@ public enum ImagePrompt {
             let styleTerms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             let styleFit = fit(styleTerms, budget: clipBudget - used() - 1)
             if !styleFit.isEmpty { parts.append(styleFit) }
-            return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative))
+            return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead))
         }
         parts.append(shot.keywords(part: part, zoom: zoomStep(request)))
         // The row's placement and angle (when it has more than her alone at eye level), right after the framing.
@@ -412,7 +415,7 @@ public enum ImagePrompt {
         }
         if let styleOverride { style = styleOverride }
         if used() + clipCount(style) + 1 <= clipBudget { parts.append(style) }
-        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative))
+        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead))
     }
 
     /// A comic panel (or cover) drawn from its director row: the opening, placement and scale, camera,
@@ -420,7 +423,7 @@ public enum ImagePrompt {
     /// comes from `appearance` (her character model's trained look when it draws her); the panel's
     /// own scene fills in when the row has no action.
     static func directed(_ row: DirectorRow, appearance: String, scene: String, illustrated: Bool, trigger: String?,
-                         favored: [String], avoid: [String], artStyle: Style, styleOverride: String?) -> Outcome {
+                         favored: [String], avoid: [String], artStyle: Style, styleOverride: String?, lead: [String] = []) -> Outcome {
         var row = row
         if row.action.isEmpty { row.action = scene }
         for i in row.people.indices where row.people[i].isHer && row.people[i].look.isEmpty { row.people[i].look = appearance }
@@ -432,7 +435,7 @@ public enum ImagePrompt {
         if !liked.isEmpty { style = liked + ", " + style }
         let prompt = DirectorSheet.prompt(row, illustrated: illustrated, trigger: trigger, style: style)
         let terms = negative(for: row.camera.shot.framing, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) },
-                             director: DirectorSheet.negativeTerms(row, holdOrdinary: true))
+                             director: DirectorSheet.negativeTerms(row, holdOrdinary: true), lead: lead)
         return .ok(prompt: prompt, negative: terms)
     }
 

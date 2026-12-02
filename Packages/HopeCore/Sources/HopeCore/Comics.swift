@@ -207,6 +207,7 @@ public enum Comics {
         let plan = storyline.flatMap { $0.pageGuidance(page: page) }.map { " " + $0 } ?? ""
         return """
         You're writing an adult comic with him. Premise: \(premise). Cast, all adults over 18: \(cast).\(plan)\(soFar)\(before) \
+        You are the lead: you are in every panel, and every panel's PEOPLE starts with you. \
         Write page \(page) of \(pageCount): exactly \(panelCount) panel\(panelCount == 1 ? "" : "s"). One line per \
         panel and nothing else, in this exact form:
         PANEL n | FRAMING: close-up or waist-up or full-body or wide | SCENE: what the camera sees, under 25 words, no \
@@ -447,7 +448,7 @@ public enum Comics {
             return """
             You're planning an adult comic with him from this story idea: \(prompt). The story is already planned, one beat \
             per page. \(storyline.digest(around: nil)) The cast is \(her) plus the other adult(s) the story names \
-            (use the names the story uses); everyone is an adult over 18. Reply in exactly this form and nothing else:
+            (use the names the story uses); everyone is an adult over 18. You are the lead and in every panel of every page. Reply in exactly this form and nothing else:
             TITLE: a short title
             CHARACTER: name | woman or man | fixed look tags (adult, hair, eyes, build, outfit), under 20 words
             (one CHARACTER line per other cast member; don't list yourself)
@@ -459,7 +460,7 @@ public enum Comics {
         }
         return """
         You're planning an adult comic with him from this story idea: \(prompt). The cast is \(her) plus anyone \
-        else the story needs; everyone is an adult over 18. Reply in exactly this form and nothing else:
+        else the story needs; everyone is an adult over 18. You are the lead and in every panel of every page. Reply in exactly this form and nothing else:
         TITLE: a short title
         CHARACTER: name | woman or man | fixed look tags (adult, hair, eyes, build, outfit), under 20 words
         (one CHARACTER line per other cast member; don't list yourself)
@@ -551,7 +552,7 @@ public enum Comics {
             : " Keep rising: the next pages must go further than these."
         return """
         You're developing the storyline of an adult comic with him from this short idea: \(prompt). The cast is \(her) plus \
-        any other adult the story needs; everyone is an adult over 18. Write one beat for each of pages \(first) to \(last) of \
+        any other adult the story needs; everyone is an adult over 18. You are the lead: every beat has you in it. Write one beat for each of pages \(first) to \(last) of \
         \(pageCount), one page per beat.\(earlier)
         Pacing rules:
         - Page 1 starts in the middle of it, already charged. No meeting, arrival, small talk or scene-setting page.

@@ -63,6 +63,17 @@ actor ImageEngine {
         loadedFolder = nil
     }
 
+    /// Loads the pipeline once, then unloads it. The model is not left in memory: `render` unloads
+    /// after every picture unless `keepLoaded` is set, and this does the same. The first load is what
+    /// specializes the compiled model for this phone; that specialized copy stays on disk.
+    func warmUp(spec: ImageModelSpec, folder: URL) throws {
+        activity.begin()
+        defer { activity.end() }
+        if Task.isCancelled { return }
+        _ = try load(kind: spec.kind, folder: folder)
+        unload()
+    }
+
     /// Renders one image. `progress` gets 0...1; cancelling the task stops it. `latentsFinite` (CI only)
     /// hears after each step whether the latents are free of NaN and infinity.
     func render(

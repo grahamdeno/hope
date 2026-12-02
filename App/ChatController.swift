@@ -1055,11 +1055,13 @@ final class ChatController {
             }
             var retryWithFallback = false
             do {
-                let (image, useSeed) = try await self.makePicture(
+                let continues = Self.message(id: message.imageContinuesFrom, context: context)
+                let edit = message.imageContinuityRaw == "edit"
+                let chainStart = edit ? Self.message(id: message.imageChainRoot, context: context) : nil
+                var (image, useSeed) = try await self.makePicture(
                     scene: scene, request: message.imageRequest, seed: seed, roomID: message.imageRoomID,
-                    continueFrom: Self.message(id: message.imageContinuesFrom, context: context),
-                    edit: message.imageContinuityRaw == "edit",
-                    startFrom: message.imageContinuityRaw == "edit" ? Self.message(id: message.imageChainRoot, context: context) : nil,
+                    continueFrom: continues, edit: edit, startFrom: chainStart,
+                    fixedChatPhoto: FeatureFlags.chatPhotoFixOn,
                     context: context, modelStore: modelStore
                 ) { fraction in
                     Task { @MainActor [weak self] in
@@ -1076,6 +1078,27 @@ final class ChatController {
                         info.lastChange = Date()
                         self.renderInfo = info
                     }
+                }
+                if FeatureFlags.chatPhotoFixOn {
+                    guard let kept = try await self.reviewedChatPhoto(
+                        image: image, seed: useSeed, scene: scene, request: message.imageRequest,
+                        roomID: message.imageRoomID, continueFrom: continues, edit: edit, startFrom: chainStart,
+                        context: context, modelStore: modelStore,
+                        progress: { fraction in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.renderSlot.isCurrent(generation) else { return }
+                                self.renderProgress[id] = fraction
+                                JobCenter.shared.progress(id, fraction, detail: self.pictureStatus)
+                            }
+                        }
+                    ) else {
+                        guard self.renderSlot.isCurrent(generation) else { return }
+                        message.imageNote = "She can't send that photo."
+                        try? context.save()
+                        return
+                    }
+                    image = kept.0
+                    useSeed = kept.1
                 }
                 // Replaced or released while it drew (a retry, Stop, the watchdog): its picture is dropped.
                 guard self.renderSlot.isCurrent(generation) else { return }
@@ -1292,16 +1315,21 @@ final class ChatController {
     /// `director` is the picture's director row (comic panels and the cover). Without one, chat photos
     /// and caption pictures get theirs from the words (`DirectorSheet.photoRow`: her alone unless an
     /// original adult man is named). The row is never shown; it sets who is in the frame first.
+    ///
+    /// `fixedChatPhoto` is the Settings switch for chat photos. On, the picture is one framing of her,
+    /// plus an original adult man only when the photo is of her and him, and the scene text cannot add
+    /// another person or a second framing. Off, this function follows the path above exactly.
     func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
                      shape wantedShape: ImageShape? = nil, continueFrom: ChatMessage? = nil, edit: Bool = false,
-                     startFrom: ChatMessage? = nil, director: DirectorRow? = nil,
+                     startFrom: ChatMessage? = nil, director: DirectorRow? = nil, fixedChatPhoto: Bool = false,
                      context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         if backgroundTask != nil, !Self.inBackground { notePicture(.waiting("her to stop what she was preparing on her own")) }
         try await yieldToHimBounded()
         let relationship = Relationship.current(in: context)
         let extraParts = Self.extraDetailWords
-        let shot = ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
+        let photoPlan = fixedChatPhoto ? ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: extraParts) : nil
+        let shot = photoPlan?.framing ?? ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
         let hearted = Self.heartedRecipes(in: context)
         // A request much like one whose photo he hearted reuses that photo's seed, so it comes out alike.
         let similar = request.flatMap { asked in
@@ -1336,9 +1364,10 @@ final class ChatController {
         if comic {
             let wai = ImageModelCatalog.spec(Comics.Look.modelKind)
             // Her character model (the original `illustrated-v2-char` release, the same illustrated base)
-            // draws the panels she is in, so she stays the same from panel to panel.
+            // draws every panel: she stars in every comic, so she stays the same from panel to panel.
+            // The plain illustrated model only when her character model isn't installed.
             let character = ImageModelCatalog.character
-            if director?.hasHer == true, ModelStore.imageFilesPresent(character) {
+            if ModelStore.imageFilesPresent(character) {
                 spec = character
                 folder = ModelStore.imageFolder(.character)
             } else if ModelStore.imageFilesPresent(wai) {
@@ -1395,12 +1424,29 @@ final class ChatController {
         // Her look photos are not used as the starting image any more: image-to-image keeps the
         // reference's composition, so a face photo made every picture a headshot whatever he asked
         // for. Her look reaches the photo as words (the look tags read from her photos) instead.
-        let row = director ?? (comic ? nil : DirectorSheet.photoRow(scene: setScene, request: request, framing: shot))
+        let row = director ?? (comic ? nil : photoPlan?.row ?? DirectorSheet.photoRow(scene: setScene, request: request, framing: shot))
+        let promptScene: String
+        let promptRequest: String?
+        let promptLead: [String]
+        if let photoPlan {
+            if room != nil {
+                promptScene = Rooms.setting(room?.name ?? "") + ", " + photoPlan.scene
+            } else {
+                promptScene = photoPlan.scene
+            }
+            promptRequest = photoPlan.request
+            promptLead = ChatPhotoRecipe.anatomyLead(framing: photoPlan.framing, part: photoPlan.part)
+        } else {
+            promptScene = setScene
+            promptRequest = request
+            promptLead = []
+        }
+        if photoPlan != nil, ChatPhotoRecipe.refuses(scene, request) { throw PictureError.refused }
         guard case .ok(let prompt, let negative) = ImagePrompt.build(
             // Her character model: its trigger word and the short trained look lead (t139).
             appearance: CharacterModel.appearance(for: spec.kind, saved: relationship.profile.appearance),
-            scene: setScene,
-            request: request,
+            scene: promptScene,
+            request: promptRequest,
             hasReference: reference != nil,
             illustrated: spec.illustrated,
             extraParts: extraParts,
@@ -1411,7 +1457,8 @@ final class ChatController {
             styleOverride: comic ? (spec.illustrated ? ImagePrompt.illustratedStyle + ", " : "") + Comics.Look.styleTags : nil,
             sceneFirst: comic,
             director: row,
-            trigger: spec.kind == .character ? CharacterModel.trigger : nil
+            trigger: spec.kind == .character ? CharacterModel.trigger : nil,
+            lead: promptLead
         ) else { throw PictureError.refused }
         let negativeUsed = comic ? negative + ", " + Comics.Look.negative : negative
         lastRecipe = PhotoRecipe(
@@ -1452,6 +1499,80 @@ final class ChatController {
         UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
         let touchUp = !comic && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
         return (touchUp ? PhotoFinish.apply(image) : image, useSeed)
+    }
+
+    /// With the chat-photo switch on, the vision judge looks at the finished picture. More than one
+    /// woman, or a doubled or broken body, is drawn once more and the worse picture is dropped.
+    /// A picture that may show anyone under 18 is not returned. Without the vision model the picture
+    /// is kept, since there is nothing to check it with. Comics do not call this.
+    private func reviewedChatPhoto(
+        image: CGImage, seed: UInt32, scene: String, request: String?, roomID: UUID?,
+        continueFrom: ChatMessage?, edit: Bool, startFrom: ChatMessage?,
+        context: ModelContext, modelStore: ModelStore,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (CGImage, UInt32)? {
+        guard modelStore.visionURLs != nil else { return (image, seed) }
+        let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords)
+        guard let firstName = stash(image) else { return (image, seed) }
+        defer { removeStash(firstName) }
+        let firstAnswer = await lookAtChatPhoto(firstName, modelStore: modelStore)
+        let firstVerdict = firstAnswer.flatMap { ComicJudge.parse($0, row: plan.row) }
+        switch ChatPhotoJudge.decide(firstVerdict, row: plan.row, attempt: 0) {
+        case .keep:
+            return (image, seed)
+        case .discard:
+            return nil
+        case .redraw(let promoted):
+            let again: CGImage
+            let againSeed: UInt32
+            do {
+                (again, againSeed) = try await makePicture(
+                    scene: scene, request: request, seed: UInt32.random(in: 1...UInt32.max),
+                    roomID: roomID, continueFrom: continueFrom, edit: edit, startFrom: startFrom,
+                    director: promoted, fixedChatPhoto: true,
+                    context: context, modelStore: modelStore, progress: progress
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // The redraw did not finish. The first picture is the one to keep.
+                return (image, seed)
+            }
+            guard let secondName = stash(again) else { return (again, againSeed) }
+            let secondAnswer = await lookAtChatPhoto(secondName, modelStore: modelStore)
+            removeStash(secondName)
+            let secondVerdict = secondAnswer.flatMap { ComicJudge.parse($0, row: promoted) }
+            if secondVerdict?.minor == true { return (image, seed) }
+            if ChatPhotoJudge.preferRedraw(first: firstVerdict, redraw: secondVerdict) {
+                return (again, againSeed)
+            }
+            return (image, seed)
+        }
+    }
+
+    /// A picture the judge can open. Removed as soon as the check is done; it is never the photo he sees.
+    private func stash(_ image: CGImage) -> String? {
+        guard let data = UIImage(cgImage: image).pngData() else { return nil }
+        let name = "check-\(UUID().uuidString).png"
+        let url = Storage.imagesDirectory.appending(path: name)
+        do { try Storage.writePicture(data, to: url) } catch { return nil }
+        return name
+    }
+
+    private func removeStash(_ name: String) {
+        try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name))
+    }
+
+    /// The comic judge's question, without waiting on this photo's own busy flag (the render holds it).
+    /// The image model is unloaded first, so only the vision model is loaded.
+    private func lookAtChatPhoto(_ name: String, modelStore: ModelStore) async -> String? {
+        guard let urls = modelStore.visionURLs else { return nil }
+        await engine.unload()
+        await images.unload()
+        let photo = Storage.imagesDirectory.appending(path: name)
+        let job = VisionEngine.Job(photos: [photo], instruction: ComicJudge.instruction(hasPrevious: false))
+        guard let answers = try? await vision.run([job], model: urls.model, projector: urls.projector) else { return nil }
+        return try? answers.first?.get()
     }
 
     /// Studio (captioned photos, comic covers and panels): renders a picture with the chat's busy
@@ -2678,8 +2799,18 @@ extension ChatController {
             .map { ImagePrompt.cleanCaption($0) } ?? nil
         guard !Task.isCancelled else { return }
         do {
-            let (image, seed) = try await makePicture(scene: choice.scene, request: choice.request, seed: choice.seed,
+            var (image, seed) = try await makePicture(scene: choice.scene, request: choice.request, seed: choice.seed,
+                                                      fixedChatPhoto: FeatureFlags.chatPhotoFixOn,
                                                       context: context, modelStore: modelStore) { _ in }
+            if FeatureFlags.chatPhotoFixOn {
+                guard let kept = try await reviewedChatPhoto(
+                    image: image, seed: seed, scene: choice.scene, request: choice.request, roomID: nil,
+                    continueFrom: nil, edit: false, startFrom: nil, context: context, modelStore: modelStore,
+                    progress: { _ in }
+                ) else { return }
+                image = kept.0
+                seed = kept.1
+            }
             guard !Task.isCancelled, let data = UIImage(cgImage: image).pngData() else { return }
             let name = "\(UUID().uuidString).png"
             let url = Storage.imagesDirectory.appending(path: name)

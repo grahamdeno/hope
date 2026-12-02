@@ -120,6 +120,13 @@ actor LLMEngine {
         loadedSettings = nil
     }
 
+    /// Loads the chat model once, then unloads it. The weights are not left in memory. What can
+    /// survive is the system's file cache from that read. A reply still loads the model again.
+    func warmUp(modelURL: URL, sizeBytes: Int64) async {
+        _ = try? await prepare(modelURL: modelURL, sizeBytes: sizeBytes, temperature: 0.7)
+        unload()
+    }
+
     /// The exact token count of the templated prompt.
     func countTokens(_ messages: [PromptMessage]) throws -> Int {
         guard let runner else { throw EngineError.noModel }

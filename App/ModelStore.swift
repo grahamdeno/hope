@@ -39,6 +39,15 @@ final class ModelStore {
     private(set) var visionState: State = .missing
     let visionSpec = VisionCatalog.current
     private var visionTask: Task<Void, Never>?
+    /// One automatic download or warmup at a time. Nil when none is running.
+    private var prepTask: Task<Void, Never>?
+    /// A step failed this launch. The next time Hope comes to the front, it may try again.
+    private var prepPaused = false
+    private var characterPrepSkipped = false
+    private var shapePrepSkipped = false
+    private var visionPrepSkipped = false
+    /// A hosted file that failed this launch. Tried again the next time Hope is opened.
+    private var hostedPrepSkipped: Set<String> = []
 
     struct InstalledModel: Codable, Equatable {
         var fileName: String
@@ -87,7 +96,11 @@ final class ModelStore {
         if Self.imageMarkerKind() == imageKind {
             imageState = .ready
             // Installs from before "Her look from a photo" lack the small VAE encoder; fetch it quietly.
-            if !Self.imageFilesPresent(imageSpec) { topUpImageFiles() } else { fetchDefaultImageModelIfNeeded() }
+            // Missing files of the model he is already using are filled in. The quiet switch to
+            // WAI-Illustrious only runs when automatic model prep is off: that switch changes the
+            // photo model, and the prep switch must not.
+            if !Self.imageFilesPresent(imageSpec) { topUpImageFiles() }
+            else if !FeatureFlags.autoModelPrepOn { fetchDefaultImageModelIfNeeded() }
         } else if UserDefaults.standard.bool(forKey: "imageDownloadStarted") {
             startImageDownload()
         }
@@ -705,7 +718,7 @@ final class ModelStore {
     }
 
     private func runPrivateInstall(_ installer: PrivateModelInstaller, tag: String, assets: [PrivateModelInstaller.Asset],
-                                   kind: ImageModelSpec.Kind,
+                                   kind: ImageModelSpec.Kind, activate: Bool = true,
                                    report: @escaping @MainActor @Sendable (PrivateModelInstall.Status) -> Void) async throws {
         let manifest = try await installer.manifest(from: assets)
         let root = Self.imageRoot
@@ -742,6 +755,16 @@ final class ModelStore {
         try? FileManager.default.removeItem(at: staging)
         try Data().write(to: building.appending(path: PrivateModelInstall.readyMarker))
         protectTree(building)
+        if !activate {
+            // On the phone, beside the photo model he is using. His choice does not change, and the
+            // other models stay.
+            let final = Self.imageFolder(kind)
+            try? FileManager.default.removeItem(at: final)
+            try FileManager.default.moveItem(at: building, to: final)
+            UserDefaults.standard.set(tag, forKey: "\(kind.rawValue)ModelTag")
+            UserDefaults.standard.set(false, forKey: "characterAlongsidePending")
+            return
+        }
         // Swap it in. The model that worked before stays as the fallback until this one makes a photo.
         await ImageEngine.shared.unload()
         let final = Self.imageFolder(kind)
@@ -772,8 +795,10 @@ final class ModelStore {
     private(set) var characterInstall: PrivateModelInstall.Status?
 
     /// Downloads her character model on demand (resumable: verified files are kept and a file cut
-    /// off part-way carries on from where it stopped), compiles it here and makes it the photo model.
-    func installCharacterModel() {
+    /// off part-way carries on from where it stopped), compiles it here and, when `activate` is
+    /// true, makes it the photo model. Automatic prep passes false so photos stay on the model he
+    /// is already using.
+    func installCharacterModel(activate: Bool = true) {
         guard canUseSDXL else {
             characterInstall = .failed("This phone doesn't have the memory for SDXL-family models.")
             return
@@ -789,22 +814,28 @@ final class ModelStore {
             defaultImageProgress = nil
             releaseStuckImageState()
         }
-        UserDefaults.standard.set(true, forKey: "imageKindChosen")
+        if activate {
+            UserDefaults.standard.set(true, forKey: "imageKindChosen")
+            UserDefaults.standard.set(false, forKey: "characterAlongsideStopped")
+        } else if UserDefaults.standard.bool(forKey: "characterAlongsideStopped") {
+            characterPrepSkipped = true
+            return
+        }
         let installer = PrivateModelInstaller(repo: PrivateModelInstall.defaultRepo, token: token)
         characterInstall = .working("Checking the release…", 0)
         let job = Self.characterJobID
-        UserDefaults.standard.set(true, forKey: "characterInstallPending")
+        UserDefaults.standard.set(true, forKey: activate ? "characterInstallPending" : "characterAlongsidePending")
         BackgroundRender.shared.begin(job: job, work: .download, seed: nil) { [weak self] in self?.imageTask?.cancel() }
         JobCenter.shared.track(job, kind: .download, title: "Her character model",
                                cancel: { [weak self] in self?.cancelCharacterInstall() },
                                pause: { [weak self] in self?.imageTask?.cancel() },
-                               resume: { [weak self] in self?.installCharacterModel() })
+                               resume: { [weak self] in self?.installCharacterModel(activate: activate) })
         imageTask = Task { [weak self] in
             guard let self else { return }
             var produced = false
             do {
                 let assets = try await installer.assets(tag: CharacterModel.tag)
-                try await self.runPrivateInstall(installer, tag: CharacterModel.tag, assets: assets, kind: .character) { [weak self] status in
+                try await self.runPrivateInstall(installer, tag: CharacterModel.tag, assets: assets, kind: .character, activate: activate) { [weak self] status in
                     self?.characterInstall = status
                     if case .working(let what, let fraction) = status {
                         BackgroundRender.shared.progress(job: job, fraction: fraction)
@@ -813,6 +844,8 @@ final class ModelStore {
                 }
                 produced = true
                 UserDefaults.standard.set(false, forKey: "characterInstallPending")
+                UserDefaults.standard.set(false, forKey: "characterAlongsidePending")
+                if !activate { self.characterInstall = nil }
             } catch is CancellationError {
                 self.characterInstall = .failed("Stopped. Tap Download to carry on from where it stopped.")
             } catch {
@@ -834,15 +867,23 @@ final class ModelStore {
 
     /// He tapped Stop: kept files stay, so Download carries on; it isn't started again on its own.
     func cancelCharacterInstall() {
+        let alongside = UserDefaults.standard.bool(forKey: "characterAlongsidePending")
         UserDefaults.standard.set(false, forKey: "characterInstallPending")
+        UserDefaults.standard.set(false, forKey: "characterAlongsidePending")
+        if alongside { UserDefaults.standard.set(true, forKey: "characterAlongsideStopped") }
+        characterPrepSkipped = true
         imageTask?.cancel()
     }
 
     /// Back in the app (or a relaunch): a character download the system cut off carries on.
+    /// One he started himself becomes the photo model. One the prep switch started does not.
     func resumeCharacterIfPending() {
-        guard UserDefaults.standard.bool(forKey: "characterInstallPending"), imageTask == nil,
-              !Self.imageFilesPresent(ImageModelCatalog.character) else { return }
-        installCharacterModel()
+        guard imageTask == nil, !Self.imageFilesPresent(ImageModelCatalog.character) else { return }
+        if UserDefaults.standard.bool(forKey: "characterInstallPending") {
+            installCharacterModel()
+        } else if UserDefaults.standard.bool(forKey: "characterAlongsidePending") {
+            installCharacterModel(activate: false)
+        }
     }
 
     func cancelPrivateInstall() {
@@ -854,15 +895,24 @@ final class ModelStore {
     /// With a token in the Keychain (built in or his), the private illustrated model is fetched and
     /// installed on its own once the chat and the current photo model are ready. The current photo
     /// model keeps working (and stays as the fallback) until the new one has made a photo.
+    /// While "Download and prepare new models" is on, this does not run: that release would replace
+    /// the photo model, and her character model is fetched beside it instead. A broken copy is still
+    /// replaced when it is already the photo model.
     func autoInstallPrivateModelIfNeeded() {
         ModelsTokenSeed.seedKeychainIfNeeded()
         guard everythingReady, canUseSDXL, privateInstall == nil, PrivateModelToken.read() != nil else { return }
         // A broken release on the phone (illustrated-v1 made only textures) is replaced on its own,
         // once per launch, even if he stopped a first install before.
         if privateModelNeedsUpdate {
+            // Automatic prep never switches him off the model he is using onto the private release.
+            // A broken copy is replaced only when that release is already the photo model.
+            if FeatureFlags.autoModelPrepOn, imageKind != .privateModel { return }
             installPrivateModel()
             return
         }
+        // The prep switch downloads her character model beside this one. It does not install the
+        // private "latest" release, which would become the photo model.
+        if FeatureFlags.autoModelPrepOn { return }
         guard !Self.imageFilesPresent(ImageModelCatalog.privateModel),
               !UserDefaults.standard.bool(forKey: "privateAutoInstallStopped") else { return }
         installPrivateModel()
@@ -998,6 +1048,214 @@ final class ModelStore {
     func retryVision() {
         visionState = .missing
         startVisionDownload()
+    }
+
+    // MARK: Automatic download and warmup
+
+    /// Build 14 kept every chunk of a multi-GB file in memory while checking it, and also started the
+    /// draft download while the chat model was loaded, until the phone ran out of memory. After that,
+    /// shape packs and the draft stayed as Settings-only downloads. The check now frees each chunk,
+    /// and this runs one model at a time with the chat model unloaded.
+    ///
+    /// Downloads keep their partial file (or a background transfer) if Hope leaves the foreground.
+    /// Warmup runs only while Hope is open: the image pipeline is loaded and then unloaded, so the
+    /// on-device specialization stays on disk and the model does not stay in memory. Background time
+    /// is too short for that, and leaving the app pauses image work, so warmup is not started there.
+    ///
+    /// Off: the private-model auto install and the quiet WAI switch behave as they did before.
+    func kickModelPrep(isBusy: Bool, becameActive: Bool = false) {
+        if becameActive { prepPaused = false }
+        guard FeatureFlags.autoModelPrepOn else {
+            if imageState == .ready, Self.imageFilesPresent(imageSpec) { fetchDefaultImageModelIfNeeded() }
+            autoInstallPrivateModelIfNeeded()
+            return
+        }
+        guard !isBusy, !prepPaused, UIApplication.shared.applicationState == .active, prepTask == nil else { return }
+        prepTask = Task { [weak self] in
+            await self?.runModelPrep()
+            self?.prepTask = nil
+        }
+    }
+
+    private enum PrepResult { case done, later, failed }
+
+    private func runModelPrep() async {
+        var spins = 0
+        while spins < 12 {
+            guard FeatureFlags.autoModelPrepOn, UIApplication.shared.applicationState == .active else { return }
+            guard let step = ModelAutoFetch.next(prepInventory(), enabled: true) else { return }
+            spins += 1
+            switch await performPrep(step) {
+            case .done: continue
+            case .later: return
+            case .failed:
+                prepPaused = true
+                return
+            }
+        }
+    }
+
+    private func prepInventory() -> ModelAutoFetch.Inventory {
+        let hostedModel = hosted.choice.hosted
+        let hostedReady = hostedModel.map { HostedModelStore.isReady($0) } ?? true
+        let packs = [ImageShape.portrait, .landscape].allSatisfy { ShapePackStore.isInstalled(imageKind, $0) }
+        let chatName = modelURL?.lastPathComponent ?? ""
+        let visionName = visionSpec.model.fileName
+        return ModelAutoFetch.Inventory(
+            chatReady: state == .ready,
+            photoReady: imageState == .ready,
+            activePhoto: imageKind.rawValue,
+            hostedID: hostedModel?.id,
+            hostedReady: hostedReady || hostedModel.map { hostedPrepSkipped.contains($0.id) } == true,
+            draftWanted: hosted.fasterReplies,
+            draftReady: !hosted.fasterReplies || HostedModelStore.isReady(HostedCatalog.draft) || hostedPrepSkipped.contains(HostedCatalog.draft.id),
+            characterReady: characterPrepSkipped || Self.imageFilesPresent(ImageModelCatalog.character) || !canUseSDXL
+                || UserDefaults.standard.bool(forKey: "characterAlongsideStopped"),
+            shapePacksReady: shapePrepSkipped || packs || imageState != .ready,
+            visionReady: visionPrepSkipped || visionState == .ready,
+            photoWarmed: UserDefaults.standard.bool(forKey: "modelWarmed.photo.\(imageKind.rawValue)"),
+            chatWarmed: chatName.isEmpty || UserDefaults.standard.bool(forKey: "modelWarmed.chat.\(chatName)"),
+            visionWarmed: UserDefaults.standard.bool(forKey: "modelWarmed.vision.\(visionName)"),
+            repairPrivate: privateModelNeedsUpdate
+        )
+    }
+
+    private func performPrep(_ step: ModelAutoFetch.Step) async -> PrepResult {
+        switch step {
+        case .chatBase:
+            if state == .ready { return .done }
+            if downloadTask == nil { startDownload() }
+            let wait = await waitWhile { self.downloadTask != nil }
+            if wait == .later { return .later }
+            return state == .ready ? .done : .failed
+        case .currentPhoto:
+            if imageState == .ready { return .done }
+            if imageTask == nil { startImageDownload() }
+            let wait = await waitWhile { self.imageTask != nil }
+            if wait == .later { return .later }
+            return imageState == .ready ? .done : .failed
+        case .hostedChat(let id):
+            return await fetchHosted(id)
+        case .draft:
+            await unloadEngines()
+            return await fetchHosted(HostedCatalog.draft.id)
+        case .character:
+            if Self.imageFilesPresent(ImageModelCatalog.character) { return .done }
+            await unloadEngines()
+            if imageTask != nil {
+                let wait = await waitWhile { self.imageTask != nil }
+                if wait == .later { return .later }
+            }
+            if imageTask == nil { installCharacterModel(activate: false) }
+            let wait = await waitWhile { self.imageTask != nil }
+            if wait == .later { return .later }
+            if Self.imageFilesPresent(ImageModelCatalog.character) { return .done }
+            characterPrepSkipped = true
+            return .done
+        case .shapePacks:
+            let kind = imageKind
+            let ready = { [ImageShape.portrait, .landscape].allSatisfy { ShapePackStore.isInstalled(kind, $0) } }
+            if ready() { return .done }
+            await unloadEngines()
+            if !shapes.isWorking { shapes.install(kind) }
+            let wait = await waitWhile { self.shapes.isWorking }
+            if wait == .later { return .later }
+            if ready() { return .done }
+            shapePrepSkipped = true
+            return .done
+        case .vision:
+            if visionState == .ready { return .done }
+            if visionTask == nil { startVisionDownload() }
+            let wait = await waitWhile { self.visionTask != nil }
+            if wait == .later { return .later }
+            if visionState == .ready { return .done }
+            visionPrepSkipped = true
+            return .done
+        case .repairPrivate:
+            guard imageKind == .privateModel, privateModelNeedsUpdate else { return .done }
+            if privateInstall == nil, imageTask == nil { installPrivateModel() }
+            let wait = await waitWhile { self.imageTask != nil }
+            if wait == .later { return .later }
+            return privateModelNeedsUpdate ? .failed : .done
+        case .warmPhoto:
+            return await warmActivePhoto()
+        case .warmChat:
+            return await warmChatModel()
+        case .warmVision:
+            return await warmVisionModel()
+        }
+    }
+
+    private func fetchHosted(_ id: String) async -> PrepResult {
+        guard let model = HostedCatalog.all.first(where: { $0.id == id }) else { return .done }
+        if HostedModelStore.isReady(model) { return .done }
+        if !hostedIsBusy(model) { hosted.download(model) }
+        let wait = await waitWhile { self.hostedIsBusy(model) }
+        if wait == .later { return .later }
+        if HostedModelStore.isReady(model) { return .done }
+        // One failed file does not block the other models. The next open tries it again.
+        hostedPrepSkipped.insert(id)
+        return .done
+    }
+
+    private func hostedIsBusy(_ model: HostedModel) -> Bool {
+        switch hosted.state(model) {
+        case .downloading, .checking: true
+        default: false
+        }
+    }
+
+    private func warmActivePhoto() async -> PrepResult {
+        guard UIApplication.shared.applicationState == .active else { return .later }
+        guard imageState == .ready else { return .done }
+        await unloadEngines()
+        let kind = imageKind
+        let extras = [ImageShape.portrait, .landscape].filter { ShapePackStore.isInstalled(kind, $0) }
+        let folders = [imageFolder] + extras.compactMap { shapes.folder(kind, $0, baseFolder: imageFolder) }
+        for folder in folders {
+            guard UIApplication.shared.applicationState == .active else { return .later }
+            do {
+                try await ImageEngine.shared.warmUp(spec: imageSpec, folder: folder)
+            } catch {
+                return .failed
+            }
+        }
+        UserDefaults.standard.set(true, forKey: "modelWarmed.photo.\(kind.rawValue)")
+        return .done
+    }
+
+    private func warmChatModel() async -> PrepResult {
+        guard UIApplication.shared.applicationState == .active else { return .later }
+        guard let url = modelURL else { return .done }
+        await unloadEngines()
+        guard UIApplication.shared.applicationState == .active else { return .later }
+        await LLMEngine.shared.warmUp(modelURL: url, sizeBytes: modelBytes)
+        UserDefaults.standard.set(true, forKey: "modelWarmed.chat.\(url.lastPathComponent)")
+        return .done
+    }
+
+    private func warmVisionModel() async -> PrepResult {
+        guard UIApplication.shared.applicationState == .active else { return .later }
+        guard let urls = visionURLs else { return .done }
+        await unloadEngines()
+        guard UIApplication.shared.applicationState == .active else { return .later }
+        await VisionEngine.shared.warmUp(model: urls.model, projector: urls.projector)
+        UserDefaults.standard.set(true, forKey: "modelWarmed.vision.\(visionSpec.model.fileName)")
+        return .done
+    }
+
+    private func unloadEngines() async {
+        await LLMEngine.shared.unload()
+        await ImageEngine.shared.unload()
+    }
+
+    /// Waits while `busy` is true. `.later` when Hope is no longer in front (the partial file stays).
+    private func waitWhile(_ busy: () -> Bool) async -> PrepResult {
+        while busy() {
+            if UIApplication.shared.applicationState != .active { return .later }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        return .done
     }
 
     private func protectTree(_ url: URL) {
