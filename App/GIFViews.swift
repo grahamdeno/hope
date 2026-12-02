@@ -556,10 +556,11 @@ private struct CompareStrip: View {
                        let name = item.photo?.plainFileName,
                        let data = try? Data(contentsOf: Storage.imagesDirectory.appending(path: name)),
                        let image = GIFTools.animatedImage(data) {
-                        ZoomableImage(image: image, resetZoom: offset != index, onZoomed: { if offset == index { zoomed = $0 } },
+                        ZoomableImage(image: image, onZoomed: { if offset == index { zoomed = $0 } },
                                       onDismissEnded: { drag, predicted in
                                           if drag > 120 || predicted > 300 { onClose() }
-                                      })
+                                      },
+                                      resetZoom: offset != index)
                     }
                 }
                 .tag(offset)
