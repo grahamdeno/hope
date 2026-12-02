@@ -50,11 +50,12 @@ struct RootView: View {
                 if showDecoy { DecoyWindow.shared.show { decoyPassed = true } }
                 if handleResetRequest() { return }
                 if settings.faceIDLock, !unlocked { authenticate() }
+                modelStore.kickModelPrep(isBusy: chat.isBusy, becameActive: true)
             }
         }
         .onAppear {
             if !handleResetRequest(), settings.faceIDLock { authenticate() }
-            modelStore.autoInstallPrivateModelIfNeeded()
+            modelStore.kickModelPrep(isBusy: chat.isBusy)
         }
         // The decoy lives in its own window above everything (see DecoyWindow), so any sheet or
         // viewer left open in the real app stays hidden under it.
@@ -69,8 +70,11 @@ struct RootView: View {
         .onChange(of: settings.decoyEnabled) { _, on in
             if on { decoyPassed = true }
         }
-        // Shape packs and the draft model download only from Settings, never on their own.
-        .onChange(of: modelStore.everythingReady) { modelStore.autoInstallPrivateModelIfNeeded() }
+        // New models download on their own only while the prep switch is on, and only in the foreground.
+        .onChange(of: modelStore.everythingReady) { modelStore.kickModelPrep(isBusy: chat.isBusy) }
+        .onChange(of: chat.isBusy) { _, busy in
+            if !busy { modelStore.kickModelPrep(isBusy: false) }
+        }
     }
 
     @ViewBuilder

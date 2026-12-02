@@ -278,6 +278,8 @@ private struct SummaryEditor: View {
 struct ModelSettingsView: View {
     @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
     @AppStorage("faceTouchUp") private var faceTouchUp = true
+    @AppStorage(FeatureFlags.chatPhotoFix) private var chatPhotoFix = true
+    @AppStorage(FeatureFlags.autoModelPrep) private var autoModelPrep = true
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("loadedContextTokens") private var loadedContext = 0
     @State private var confirmReplace = false
@@ -285,6 +287,14 @@ struct ModelSettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Download and prepare new models", isOn: $autoModelPrep)
+            } footer: {
+                Text("When a build adds a model that is not on this phone yet, Hope downloads it and prepares it while the app is open. That is the chat model, the photo model you are using, her character model, the portrait and landscape packs, and the vision model. It does not change which photo model is in use. Off leaves downloads as they are now.")
+            }
+            .onChange(of: autoModelPrep) { _, _ in
+                modelStore.kickModelPrep(isBusy: false, becameActive: true)
+            }
             Section("Chat model") {
                 LabeledContent("State", value: stateText)
                 if let installed = modelStore.installed {
@@ -331,6 +341,7 @@ struct ModelSettingsView: View {
                     ForEach(ImagePrompt.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                 }
                 Toggle("Face touch-up and film grain", isOn: $faceTouchUp)
+                Toggle("Chat photos: only her, or her and you", isOn: $chatPhotoFix)
                 NavigationLink("Intimate reference") { PrivateReferenceView() }
                 NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
                 if let note = modelStore.imageFallbackNote {
@@ -343,7 +354,7 @@ struct ModelSettingsView: View {
             } header: {
                 Text("Photos")
             } footer: {
-                Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download.")
+                Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download. Chat photos: only her, or her and you. On, a chat photo is only her, or her and an adult man when the photo is of the two of you. If the picture shows another woman or a broken body, it is drawn once more and the worse one is dropped. Off uses the previous chat photos.")
             }
             PhotoShapeSection()
             GIFMotionSection()
@@ -562,6 +573,8 @@ struct CharacterModelRow: View {
                 Button("Download her character model (\(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))") {
                     modelStore.installCharacterModel()
                 }
+            } else {
+                Text("Her character model is on this phone. Photos stay on the model you picked.").font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
