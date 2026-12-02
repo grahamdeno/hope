@@ -1083,14 +1083,15 @@ final class ChatController {
                     guard let kept = try await self.reviewedChatPhoto(
                         image: image, seed: useSeed, scene: scene, request: message.imageRequest,
                         roomID: message.imageRoomID, continueFrom: continues, edit: edit, startFrom: chainStart,
-                        context: context, modelStore: modelStore
-                    ) { fraction in
-                        Task { @MainActor [weak self] in
-                            guard let self, self.renderSlot.isCurrent(generation) else { return }
-                            self.renderProgress[id] = fraction
-                            JobCenter.shared.progress(id, fraction, detail: self.pictureStatus)
+                        context: context, modelStore: modelStore,
+                        progress: { fraction in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.renderSlot.isCurrent(generation) else { return }
+                                self.renderProgress[id] = fraction
+                                JobCenter.shared.progress(id, fraction, detail: self.pictureStatus)
+                            }
                         }
-                    } else {
+                    ) else {
                         guard self.renderSlot.isCurrent(generation) else { return }
                         message.imageNote = "She can't send that photo."
                         try? context.save()
@@ -2804,8 +2805,9 @@ extension ChatController {
             if FeatureFlags.chatPhotoFixOn {
                 guard let kept = try await reviewedChatPhoto(
                     image: image, seed: seed, scene: choice.scene, request: choice.request, roomID: nil,
-                    continueFrom: nil, edit: false, startFrom: nil, context: context, modelStore: modelStore
-                ) { _ in } else { return }
+                    continueFrom: nil, edit: false, startFrom: nil, context: context, modelStore: modelStore,
+                    progress: { _ in }
+                ) else { return }
                 image = kept.0
                 seed = kept.1
             }
