@@ -33,13 +33,17 @@ final class HostedModelStore {
     init() {
         // Lunaris is the default since the Dec 1 judge baseline (best overall score).
         let stored = UserDefaults.standard.string(forKey: "chatModelChoice").flatMap(ChatModelChoice.init(rawValue:))
+        // Use a local value: reading `choice` here fails to compile, because `fasterReplies`
+        // is not initialized yet (build 25, HostedModels.swift).
+        let resolved: ChatModelChoice
         if !UserDefaults.standard.bool(forKey: "chatDefaultLunarisApplied") {
             UserDefaults.standard.set(true, forKey: "chatDefaultLunarisApplied")
-            choice = (stored == nil || stored == .lexi) ? .lunaris : stored!
-            UserDefaults.standard.set(choice.rawValue, forKey: "chatModelChoice")
+            resolved = (stored == nil || stored == .lexi) ? .lunaris : stored!
+            UserDefaults.standard.set(resolved.rawValue, forKey: "chatModelChoice")
         } else {
-            choice = stored ?? .lunaris
+            resolved = stored ?? .lunaris
         }
+        choice = resolved
         fasterReplies = UserDefaults.standard.object(forKey: "fasterReplies") as? Bool ?? true
         for model in HostedCatalog.all { states[model.id] = Self.isReady(model) ? .ready : .missing }
         // After a relaunch (or the update from build 16, whose downloads could sit at 0%): states
