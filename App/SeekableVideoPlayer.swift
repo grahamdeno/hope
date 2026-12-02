@@ -4,8 +4,10 @@ import AVFoundation
 import HopeCore
 
 /// Full-screen video with press-and-hold seek on the sides (right to go forward, left to go back),
-/// a short tap to show or hide the controls, swipe down to close, and an optional double-tap on a
-/// side to jump 10 seconds. No share, save, AirPlay or sound effects. Used by every full-screen
+/// a short tap to show or hide the controls, and swipe down to close. Pinch zooms from 1x to 4x
+/// under the fingers, a one-finger drag pans while zoomed, and a double-tap toggles 1x and 2x at
+/// the tapped point. At 1x a drag or hold seeks as before. The 10-second jump stays on the
+/// accessibility actions. No share, save, AirPlay or sound effects. Used by every full-screen
 /// video viewer; inline looping videos in the chat are a different view and stay unchanged.
 struct SeekableVideoPlayer: View {
     let player: AVPlayer
@@ -13,17 +15,21 @@ struct SeekableVideoPlayer: View {
     /// How far the video is pulled down for swipe-to-close (0 at rest), so the presenter can fade
     /// its own chrome, like a close button, along with it.
     var onDismissDrag: (CGFloat) -> Void
+    /// True while pinched in, so a gallery pager stops turning pages.
+    var onZoomed: (Bool) -> Void
     @StateObject private var controller: VideoSeekController
 
-    init(player: AVPlayer, onClose: @escaping () -> Void, onDismissDrag: @escaping (CGFloat) -> Void = { _ in }) {
+    init(player: AVPlayer, onClose: @escaping () -> Void, onDismissDrag: @escaping (CGFloat) -> Void = { _ in },
+         onZoomed: @escaping (Bool) -> Void = { _ in }) {
         self.player = player
         self.onClose = onClose
         self.onDismissDrag = onDismissDrag
+        self.onZoomed = onZoomed
         _controller = StateObject(wrappedValue: VideoSeekController(player: player))
     }
 
     var body: some View {
-        SeekableVideoPlayerBody(controller: controller, onClose: onClose)
+        SeekableVideoPlayerBody(controller: controller, onClose: onClose, onZoomed: onZoomed)
             .onChange(of: controller.dismissDrag) { _, drag in onDismissDrag(drag) }
     }
 }
@@ -242,6 +248,8 @@ private final class VideoSeekController: ObservableObject {
 private struct SeekableVideoPlayerBody: View {
     @ObservedObject var controller: VideoSeekController
     var onClose: () -> Void
+    var onZoomed: (Bool) -> Void
+    @State private var zoom = VideoZoom.Transform.identity
 
     var body: some View {
         ZStack {
@@ -251,13 +259,15 @@ private struct SeekableVideoPlayerBody: View {
                 .opacity(VideoSeek.dismissBackdropOpacity(drag: Double(controller.dismissDrag)))
                 .ignoresSafeArea()
             PlayerLayerView(player: controller.player)
-                .offset(y: controller.dismissDrag)
+                .scaleEffect(CGFloat(zoom.scale), anchor: .center)
+                .offset(x: CGFloat(zoom.offset.x), y: CGFloat(zoom.offset.y) + (zoom.isZoomed ? 0 : controller.dismissDrag))
                 .ignoresSafeArea()
             SeekTouchView(
                 onHoldStart: { controller.startHold($0) },
                 onHoldEnd: { controller.endHold() },
                 onTap: { controller.toggleControls() },
-                onDoubleTap: { controller.jump($0) },
+                onZoom: { transform, animated in setZoom(transform, animated: animated) },
+                zoom: { zoom },
                 onDismissChanged: { controller.updateDismiss($0) },
                 onDismissEnded: { drag, predicted in controller.finishDismiss(drag: drag, predicted: predicted) }
             )
@@ -277,6 +287,8 @@ private struct SeekableVideoPlayerBody: View {
         .onDisappear {
             controller.endHoldIfNeeded()
             controller.onCloseIfNeeded = {}
+            zoom = .identity
+            onZoomed(false)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Video")
@@ -338,6 +350,15 @@ private struct SeekableVideoPlayerBody: View {
             .accessibilityHidden(true)
     }
 
+    private func setZoom(_ transform: VideoZoom.Transform, animated: Bool) {
+        if animated {
+            withAnimation(.spring(duration: 0.3)) { zoom = transform }
+        } else {
+            zoom = transform
+        }
+        onZoomed(transform.isZoomed)
+    }
+
     private var badgeAlignment: Alignment {
         switch controller.hold {
         case .forward: .trailing
@@ -382,20 +403,23 @@ private struct PlayerLayerView: UIViewRepresentable {
     }
 }
 
-/// Raw touches so a short tap, a press-and-hold, a double-tap on a side, and a downward swipe
-/// don't fight each other. The middle third never starts a seek.
+/// Raw touches so a short tap, a press-and-hold, a pinch, a pan, a double-tap, and a downward
+/// swipe don't fight each other. The middle third never starts a seek. Two fingers zoom. While
+/// zoomed, one finger pans and does not seek.
 private struct SeekTouchView: UIViewRepresentable {
     var onHoldStart: (VideoSeek.Direction) -> Void
     var onHoldEnd: () -> Void
     var onTap: () -> Void
-    var onDoubleTap: (VideoSeek.Direction) -> Void
+    var onZoom: (VideoZoom.Transform, Bool) -> Void
+    var zoom: () -> VideoZoom.Transform
     var onDismissChanged: (CGFloat) -> Void
     var onDismissEnded: (CGFloat, CGFloat) -> Void
 
     func makeUIView(context: Context) -> TouchView {
         let view = TouchView()
+        view.installGestures()
         view.backgroundColor = .clear
-        view.isMultipleTouchEnabled = false
+        view.isMultipleTouchEnabled = true
         view.semanticContentAttribute = .forceLeftToRight
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -408,7 +432,8 @@ private struct SeekTouchView: UIViewRepresentable {
         view.onHoldStart = onHoldStart
         view.onHoldEnd = onHoldEnd
         view.onTap = onTap
-        view.onDoubleTap = onDoubleTap
+        view.onZoom = onZoom
+        view.zoom = zoom
         view.onDismissChanged = onDismissChanged
         view.onDismissEnded = onDismissEnded
     }
@@ -417,140 +442,148 @@ private struct SeekTouchView: UIViewRepresentable {
         view.cancelAll()
     }
 
-    final class TouchView: UIView {
+    final class TouchView: UIView, UIGestureRecognizerDelegate {
         var onHoldStart: (VideoSeek.Direction) -> Void = { _ in }
         var onHoldEnd: () -> Void = {}
         var onTap: () -> Void = {}
-        var onDoubleTap: (VideoSeek.Direction) -> Void = { _ in }
+        var onZoom: (VideoZoom.Transform, Bool) -> Void = { _, _ in }
+        var zoom: () -> VideoZoom.Transform = { .identity }
         var onDismissChanged: (CGFloat) -> Void = { _ in }
         var onDismissEnded: (CGFloat, CGFloat) -> Void = { _, _ in }
 
-        private enum Mode { case idle, possible, holding, panning }
-        private var mode: Mode = .idle
-        private var start: CGPoint = .zero
-        private var startTime: Date = .distantPast
-        private var holdWork: DispatchWorkItem?
-        private var tapWork: DispatchWorkItem?
-        private var pendingSide: VideoSeek.Direction?
+        private let holdGesture = UILongPressGestureRecognizer()
+        private let panGesture = UIPanGestureRecognizer()
+        private let pinchGesture = UIPinchGestureRecognizer()
+        private let singleTap = UITapGestureRecognizer()
+        private let doubleTap = UITapGestureRecognizer()
+        private var holdDirection: VideoSeek.Direction?
+        private var holdStart: CGPoint = .zero
+        private var dismissingHold = false
+        private var pinchBase = VideoZoom.Transform.identity
+        private var pinchAnchor = VideoZoom.Point.zero
+        private var panOrigin = VideoZoom.Point.zero
 
-        func cancelAll() {
-            holdWork?.cancel()
-            holdWork = nil
-            tapWork?.cancel()
-            tapWork = nil
-            pendingSide = nil
-            if mode == .holding { onHoldEnd() }
-            if mode == .panning { onDismissEnded(0, 0) }
-            mode = .idle
-        }
-
-        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard let touch = touches.first else { return }
-            start = touch.location(in: self)
-            startTime = Date()
-            mode = .possible
-            let zone = VideoSeek.zone(x: Double(start.x), width: Double(bounds.width))
-            if let direction = VideoSeek.direction(for: zone) {
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self, self.mode == .possible else { return }
-                    self.mode = .holding
-                    self.cancelPendingTap()
-                    self.onHoldStart(direction)
-                }
-                holdWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + VideoSeek.holdDelay, execute: work)
+        func installGestures() {
+            holdGesture.addTarget(self, action: #selector(hold(_:)))
+            holdGesture.minimumPressDuration = VideoSeek.holdDelay
+            holdGesture.allowableMovement = CGFloat(VideoSeek.moveSlop)
+            holdGesture.cancelsTouchesInView = false
+            holdGesture.delegate = self
+            panGesture.addTarget(self, action: #selector(pan(_:)))
+            panGesture.cancelsTouchesInView = false
+            panGesture.delegate = self
+            pinchGesture.addTarget(self, action: #selector(pinch(_:)))
+            pinchGesture.delegate = self
+            doubleTap.addTarget(self, action: #selector(doubleTapped(_:)))
+            doubleTap.numberOfTapsRequired = 2
+            singleTap.addTarget(self, action: #selector(singleTapped))
+            singleTap.require(toFail: doubleTap)
+            singleTap.require(toFail: holdGesture)
+            for gesture in [holdGesture, panGesture, pinchGesture, singleTap, doubleTap] as [UIGestureRecognizer] {
+                addGestureRecognizer(gesture)
             }
         }
 
-        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard let touch = touches.first else { return }
-            let loc = touch.location(in: self)
-            let dx = loc.x - start.x
-            let dy = loc.y - start.y
-            switch mode {
-            case .possible:
-                if hypot(dx, dy) > CGFloat(VideoSeek.moveSlop) {
-                    holdWork?.cancel()
-                    holdWork = nil
-                    if VideoSeek.startsDismiss(dx: Double(dx), dy: Double(dy)) {
-                        mode = .panning
-                        cancelPendingTap()
-                        onDismissChanged(max(0, dy))
-                    } else {
-                        mode = .idle
-                    }
-                }
-            case .holding:
-                // A press on a side that then clearly drags down was meant as swipe-to-close: stop
-                // seeking (playback goes back to how it was) and follow the finger down instead.
-                if VideoSeek.holdBecomesDismiss(dx: Double(dx), dy: Double(dy)) {
-                    mode = .panning
+        func cancelAll() {
+            if holdDirection != nil { onHoldEnd() }
+            if dismissingHold { onDismissEnded(0, 0) }
+            holdDirection = nil
+            dismissingHold = false
+        }
+
+        /// A clearly sideways drag is left for the gallery pager. This pan only dismisses, or pans while zoomed.
+        override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            if gesture === holdGesture { return !zoom().isZoomed }
+            guard gesture === panGesture else { return true }
+            let t = panGesture.translation(in: self)
+            if zoom().isZoomed { return true }
+            if MediaStrip.turnsPage(dx: Double(t.x), dy: Double(t.y), zoomed: false, minimum: 8) { return false }
+            return t.y > abs(t.x) && t.y > 8
+        }
+
+        @objc private func hold(_ gesture: UILongPressGestureRecognizer) {
+            let point = gesture.location(in: self)
+            switch gesture.state {
+            case .began:
+                let zone = VideoSeek.zone(x: Double(point.x), width: Double(bounds.width))
+                guard let direction = VideoSeek.direction(for: zone), !zoom().isZoomed else { return }
+                holdDirection = direction
+                holdStart = point
+                dismissingHold = false
+                onHoldStart(direction)
+            case .changed:
+                let dx = point.x - holdStart.x
+                let dy = point.y - holdStart.y
+                if !dismissingHold, VideoSeek.holdBecomesDismiss(dx: Double(dx), dy: Double(dy)) {
+                    dismissingHold = true
                     onHoldEnd()
+                    holdDirection = nil
+                    onDismissChanged(max(0, dy))
+                } else if dismissingHold {
                     onDismissChanged(max(0, dy))
                 }
-            case .panning:
-                onDismissChanged(max(0, dy))
+            case .ended, .cancelled, .failed:
+                if dismissingHold {
+                    let dy = point.y - holdStart.y
+                    onDismissEnded(max(0, dy), max(0, dy))
+                } else if holdDirection != nil {
+                    onHoldEnd()
+                }
+                holdDirection = nil
+                dismissingHold = false
             default:
                 break
             }
         }
 
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-            holdWork?.cancel()
-            holdWork = nil
-            let loc = touches.first?.location(in: self) ?? start
-            let dy = loc.y - start.y
-            let elapsed = Date().timeIntervalSince(startTime)
-            let velocity = elapsed > 0.001 ? Double(dy) / elapsed : 0
-            let predicted = CGFloat(Double(dy) + velocity * 0.25)
-            switch mode {
-            case .holding:
-                mode = .idle
-                onHoldEnd()
-            case .panning:
-                mode = .idle
-                onDismissEnded(max(0, dy), predicted)
-            case .possible:
-                mode = .idle
-                handleTap(at: start)
-            case .idle:
+        @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+            let translation = gesture.translation(in: self)
+            let viewport = VideoZoom.Size(width: Double(bounds.width), height: Double(bounds.height))
+            if zoom().isZoomed {
+                if gesture.state == .began { panOrigin = zoom().offset }
+                let moved = VideoZoom.pan(
+                    startOffset: panOrigin,
+                    translation: VideoZoom.Point(x: Double(translation.x), y: Double(translation.y)),
+                    scale: zoom().scale, viewport: viewport
+                )
+                onZoom(VideoZoom.Transform(scale: zoom().scale, offset: moved), false)
+                return
+            }
+            switch gesture.state {
+            case .changed:
+                onDismissChanged(max(0, translation.y))
+            case .ended, .cancelled, .failed:
+                let velocity = gesture.velocity(in: self)
+                onDismissEnded(max(0, translation.y), translation.y + velocity.y * 0.25)
+            default:
                 break
             }
         }
 
-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-            holdWork?.cancel()
-            holdWork = nil
-            if mode == .holding { onHoldEnd() }
-            if mode == .panning { onDismissEnded(0, 0) }
-            mode = .idle
+        @objc private func pinch(_ gesture: UIPinchGestureRecognizer) {
+            let viewport = VideoZoom.Size(width: Double(bounds.width), height: Double(bounds.height))
+            let finger = gesture.location(in: self)
+            if gesture.state == .began {
+                if holdDirection != nil { onHoldEnd(); holdDirection = nil }
+                pinchBase = zoom()
+                pinchAnchor = VideoZoom.Point(x: Double(finger.x), y: Double(finger.y))
+            }
+            let now = VideoZoom.Point(x: Double(finger.x), y: Double(finger.y))
+            let next = VideoZoom.pinch(start: pinchBase, magnification: Double(gesture.scale),
+                                       startCentroid: pinchAnchor, centroid: now, viewport: viewport)
+            onZoom(next, false)
+            if gesture.state == .ended || gesture.state == .cancelled, !next.isZoomed {
+                onZoom(.identity, true)
+            }
         }
 
-        private func handleTap(at point: CGPoint) {
-            let zone = VideoSeek.zone(x: Double(point.x), width: Double(bounds.width))
-            guard let direction = VideoSeek.direction(for: zone) else {
-                cancelPendingTap()
-                onTap()
-                return
-            }
-            if pendingSide != nil {
-                cancelPendingTap()
-                onDoubleTap(direction)
-                return
-            }
-            pendingSide = direction
-            let work = DispatchWorkItem { [weak self] in
-                self?.pendingSide = nil
-                self?.onTap()
-            }
-            tapWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+        @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
+            let point = gesture.location(in: self)
+            let viewport = VideoZoom.Size(width: Double(bounds.width), height: Double(bounds.height))
+            let next = VideoZoom.toggled(current: zoom(), at: VideoZoom.Point(x: Double(point.x), y: Double(point.y)), viewport: viewport)
+            onZoom(next, true)
         }
 
-        private func cancelPendingTap() {
-            tapWork?.cancel()
-            tapWork = nil
-            pendingSide = nil
-        }
+        @objc private func singleTapped() { onTap() }
     }
 }

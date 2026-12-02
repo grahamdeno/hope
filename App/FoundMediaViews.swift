@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import UIKit
 import ImageIO
 import AVFoundation
@@ -147,117 +148,170 @@ struct LoopingVideoView: UIViewRepresentable {
     }
 }
 
-/// Full screen: a picture with zoom (the chat's viewer), a GIF playing, or the video with its
-/// controls and sound (press and hold a side to go forward or back, swipe down or X to close).
+/// Full screen: a picture with zoom (the chat's viewer), a GIF playing (pinch, pan and double-tap
+/// zoom, the same limits as a video), or the video with its controls and sound (press and hold a
+/// side to go forward or back, swipe down or X to close).
 /// No share sheet, no Save, no AirPlay: it stays in Hope. Opened from her post in the chat or
 /// from the Found gallery.
 struct FoundMediaViewer: View {
-    let url: URL?
-    let kind: FoundMedia.Kind?
+    let startID: UUID?
+    let startURL: URL?
     let onClose: () -> Void
-    @State private var gif: UIImage?
-    @State private var player: AVPlayer?
+    @Query(sort: \FoundItem.savedAt, order: .reverse) private var items: [FoundItem]
+    @State private var index = 0
+    @State private var zoomed = false
     /// Swipe-down-to-close progress (points pulled down); the close button fades with it.
     @State private var dismissDrag: CGFloat = 0
 
     init(message: ChatMessage, onClose: @escaping () -> Void) {
-        self.url = ChatController.foundURL(message)
-        self.kind = message.foundKind
+        self.startID = nil
+        self.startURL = ChatController.foundURL(message)
         self.onClose = onClose
     }
 
     init(item: FoundItem, onClose: @escaping () -> Void) {
-        self.url = item.url
-        self.kind = item.kind
+        self.startID = item.id
+        self.startURL = item.url
         self.onClose = onClose
     }
 
     var body: some View {
-        Group {
-            if let url, FileManager.default.fileExists(atPath: url.path) {
-                switch kind {
-                case .video:
-                    ZStack {
-                        if let player {
-                            // Draws its own black backdrop, which fades on swipe down so the page
-                            // this was opened from shows through (the cover's background is clear).
-                            SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: { dismissDrag = $0 })
-                                .ignoresSafeArea()
-                        } else {
-                            Color.black.ignoresSafeArea()
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) { closeButton.opacity(dismissDrag > 0 ? 0 : 1) }
-                    .onAppear {
-                        try? AVAudioSession.sharedInstance().setCategory(.playback)
-                        let p = AVPlayer(url: url)
-                        p.allowsExternalPlayback = false
-                        player = p
-                        p.play()
-                    }
-                    .onDisappear {
-                        player?.pause()
-                        player = nil
-                        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-                    }
-                case .gif:
-                    ZStack {
-                        Color.black
-                            .opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag)))
-                            .ignoresSafeArea()
-                        if let gif { AnimatedImageView(image: gif).offset(y: dismissDrag) }
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(swipeDownToClose)
-                    .overlay(alignment: .topTrailing) { closeButton.opacity(dismissDrag > 0 ? 0 : 1) }
-                    .task {
-                        gif = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                            guard let data = try? Data(contentsOf: url), let frames = GIFTools.frames(data, maxSide: 1024) else { return nil }
-                            let images = frames.images.map { UIImage(cgImage: $0) }
-                            return images.count == 1 ? images[0] : UIImage.animatedImage(with: images, duration: frames.delays.reduce(0, +))
-                        }.value
-                    }
-                default:
-                    if let image = UIImage(contentsOfFile: url.path) {
-                        ImageViewer(image: image, onKeepLook: nil, onClose: onClose)
-                    } else {
-                        Color.black.ignoresSafeArea().onAppear(perform: onClose)
-                    }
-                }
-            } else {
-                Color.black.ignoresSafeArea().onAppear(perform: onClose)
+        let pages = items.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+        TabView(selection: $index) {
+            ForEach(Array(pages.enumerated()), id: \.element.id) { offset, item in
+                FoundStripPage(item: item, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
+                               playing: offset == index, resetZoom: offset != index, onClose: onClose,
+                               onZoomed: { if offset == index { zoomed = $0 } },
+                               onDismissDrag: { if offset == index { dismissDrag = $0 } })
+                    .tag(offset)
             }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .scrollDisabled(zoomed)
+        .background(Color.black.opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag))).ignoresSafeArea())
+        .ignoresSafeArea()
+        .overlay(alignment: .top) {
+            HStack {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(12)
+                        .background(.white.opacity(0.15), in: .circle)
+                }
+                .accessibilityLabel("Close")
+                Spacer()
+                Text(MediaStrip.label(index: index, count: pages.count))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            .padding(.horizontal)
+            .padding(.top, 12)
+            .opacity(dismissDrag > 0 ? 0 : 1)
+        }
+        .onAppear {
+            if pages.isEmpty { onClose(); return }
+            try? AVAudioSession.sharedInstance().setCategory(.playback)
+            if let startID, let found = pages.firstIndex(where: { $0.id == startID }) {
+                index = found
+            } else if let startURL, let found = pages.firstIndex(where: { $0.url == startURL }) {
+                index = found
+            }
+        }
+        .onDisappear {
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        }
+        .onChange(of: index) { _, _ in
+            zoomed = false
+            dismissDrag = 0
         }
         .statusBarHidden()
     }
 
-    /// Swipe down to close, the same distances as the video and picture viewers.
-    private var swipeDownToClose: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                if value.translation.height > abs(value.translation.width) || dismissDrag > 0 {
-                    dismissDrag = max(0, value.translation.height)
-                }
-            }
-            .onEnded { value in
-                if dismissDrag > 0, value.translation.height > 120 || value.predictedEndTranslation.height > 300 {
-                    onClose()
-                } else {
-                    withAnimation(.spring(duration: 0.25)) { dismissDrag = 0 }
-                }
-            }
-    }
+}
 
-    private var closeButton: some View {
-        Button(action: onClose) {
-            Image(systemName: "xmark")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(12)
-                .background(.white.opacity(0.15), in: .circle)
+/// One file in the Found gallery. Only the page on screen and its neighbors are loaded.
+private struct FoundStripPage: View {
+    let item: FoundItem
+    let loaded: Bool
+    /// Only the page on screen plays. Neighbors stay loaded and paused.
+    var playing: Bool
+    var resetZoom: Bool
+    var onClose: () -> Void
+    var onZoomed: (Bool) -> Void
+    var onDismissDrag: (CGFloat) -> Void
+    @State private var player: AVPlayer?
+    @State private var gif: UIImage?
+    @State private var still: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if loaded {
+                switch item.kind {
+                case .video:
+                    if playing, let player {
+                        SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: onDismissDrag, onZoomed: onZoomed)
+                    }
+                case .gif:
+                    if let gif {
+                        ZoomableImage(image: gif, onZoomed: onZoomed,
+                                      onDismissChanged: onDismissDrag,
+                                      onDismissEnded: { drag, predicted in
+                                          if drag > 120 || predicted > 300 { onClose() } else { onDismissDrag(0) }
+                                      },
+                                      resetZoom: resetZoom)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                case .image:
+                    if let still {
+                        ZoomableImage(image: still, onZoomed: onZoomed,
+                                      onDismissChanged: onDismissDrag,
+                                      onDismissEnded: { drag, predicted in
+                                          if drag > 120 || predicted > 300 { onClose() } else { onDismissDrag(0) }
+                                      },
+                                      resetZoom: resetZoom)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                }
+            }
         }
-        .accessibilityLabel("Close")
-        .padding()
+        .task(id: "\(loaded)-\(playing)") {
+            if !playing {
+                player?.pause()
+                player = nil
+            }
+            guard loaded else {
+                gif = nil
+                still = nil
+                return
+            }
+            switch item.kind {
+            case .video:
+                guard playing else { return }
+                let next = AVPlayer(url: item.url)
+                next.allowsExternalPlayback = false
+                player = next
+                next.play()
+            case .gif:
+                let url = item.url
+                gif = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    guard let data = try? Data(contentsOf: url) else { return nil }
+                    return GIFTools.animatedImage(data)
+                }.value
+            case .image:
+                still = UIImage(contentsOfFile: item.url.path)
+            }
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+            onZoomed(false)
+        }
     }
 }
 

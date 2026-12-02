@@ -281,6 +281,92 @@ enum StudioThumbCache {
     }
 }
 
+/// Full screen across the captioned-photo gallery. A sideways swipe at 1x opens the next file.
+private struct StudioStrip: View {
+    let startID: UUID
+    let onClose: () -> Void
+    @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var photos: [CaptionedPhoto]
+    @State private var index = 0
+    @State private var zoomed = false
+
+    private var pages: [CaptionedPhoto] {
+        photos.filter { ($0.fileName ?? $0.plainFileName) != nil }
+    }
+
+    var body: some View {
+        TabView(selection: $index) {
+            ForEach(Array(pages.enumerated()), id: \.element.id) { offset, photo in
+                StudioStripPage(photo: photo, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
+                                resetZoom: offset != index, onClose: onClose,
+                                onZoomed: { if offset == index { zoomed = $0 } })
+                    .tag(offset)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .scrollDisabled(zoomed)
+        .background(Color.black.ignoresSafeArea())
+        .ignoresSafeArea()
+        .overlay(alignment: .top) {
+            HStack {
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
+                        .padding(12).background(.white.opacity(0.15), in: .circle)
+                }
+                .accessibilityLabel("Close")
+                Spacer()
+                Text(MediaStrip.label(index: index, count: pages.count))
+                    .font(.footnote.monospacedDigit()).foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            .padding()
+        }
+        .onAppear {
+            if let found = pages.firstIndex(where: { $0.id == startID }) { index = found }
+        }
+        .onChange(of: index) { _, _ in zoomed = false }
+        .statusBarHidden()
+    }
+}
+
+private struct StudioStripPage: View {
+    let photo: CaptionedPhoto
+    let loaded: Bool
+    var resetZoom: Bool
+    var onClose: () -> Void
+    var onZoomed: (Bool) -> Void
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if loaded, let image {
+                ZoomableImage(image: image, onZoomed: onZoomed,
+                              onDismissChanged: { _ in },
+                              onDismissEnded: { drag, predicted in
+                                  if drag > 120 || predicted > 300 { onClose() }
+                              },
+                              resetZoom: resetZoom)
+            } else if loaded {
+                ProgressView().tint(.white)
+            }
+        }
+        .task(id: loaded) {
+            guard loaded, let name = photo.fileName ?? photo.plainFileName else { image = nil; return }
+            let url = Storage.imagesDirectory.appending(path: name)
+            if photo.isAnimated {
+                image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    guard let data = try? Data(contentsOf: url) else { return nil }
+                    return GIFTools.animatedImage(data)
+                }.value
+            } else {
+                image = UIImage(contentsOfFile: url.path)
+            }
+        }
+        .onDisappear { image = nil }
+    }
+}
+
 /// Make or edit one captioned photo: his description, the caption (his words verbatim, or hers),
 /// top or bottom, generate and regenerate. Changing the caption redraws it without rendering again.
 struct CaptionEditor: View {
@@ -473,7 +559,9 @@ struct CaptionEditor: View {
             }
         }
         .fullScreenCover(isPresented: $viewing) {
-            if let animated {
+            if let id = photo?.id {
+                StudioStrip(startID: id) { viewing = false }
+            } else if let animated {
                 ZStack(alignment: .topTrailing) {
                     Color.black.ignoresSafeArea()
                     AnimatedImageView(image: animated).ignoresSafeArea()
