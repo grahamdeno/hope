@@ -15,6 +15,12 @@ final class Comic {
     var coverFileName: String?
     /// The one story prompt it was made from, if any.
     var storyPrompt: String?
+    /// Made overnight, not from a tap in Studio.
+    var isNightly: Bool = false
+    /// Shown as New at the top of Comics until he opens it.
+    var isNew: Bool = false
+    /// He hearted this comic. Its premise can inform the next overnight one.
+    var hearted: Bool = false
 
     init(title: String, premise: String) {
         self.title = title
@@ -50,6 +56,10 @@ final class CaptionedPhoto {
     var fileName: String?
     /// "outline", "bar" or "soft" (CaptionOverlay.Style).
     var styleRaw: String = CaptionOverlay.Style.outline.rawValue
+    /// On the photo, or in a band above or below it (CaptionLayout.Placement). Older photos: on it.
+    var placementRaw: String = CaptionLayout.Placement.onPhoto.rawValue
+    /// The band's color when the caption is off the photo (CaptionLayout.Band).
+    var bandRaw: String = CaptionLayout.Band.auto.rawValue
     /// True for one of his own photos (from Photos or Files) rather than one made here.
     var imported: Bool = false
     /// What the vision model saw in an imported photo. Hidden; only used to write her caption.
@@ -79,6 +89,14 @@ final class CaptionedPhoto {
         set { positionRaw = newValue.rawValue }
     }
 
+    var placement: CaptionLayout.Placement {
+        get { CaptionLayout.Placement(rawValue: placementRaw) ?? .onPhoto }
+        set { placementRaw = newValue.rawValue }
+    }
+    var band: CaptionLayout.Band {
+        get { CaptionLayout.Band(rawValue: bandRaw) ?? .auto }
+        set { bandRaw = newValue.rawValue }
+    }
     var style: CaptionOverlay.Style {
         get { CaptionOverlay.Style(rawValue: styleRaw) ?? .outline }
         set { styleRaw = newValue.rawValue }
@@ -121,8 +139,32 @@ final class ChatMessage {
     var initiative: Bool = false
     /// Her photo is an animated GIF (made from one of the chat's photos).
     var imageIsAnimated: Bool = false
+    /// What her photo showed (setting, outfit, hair, light, pose, seed, size, model), for the next
+    /// photo to follow on from (`SceneState`, build 14).
+    var sceneStateData: Data?
+    /// The photo this one follows on from, and how ("edit" keeps more of it); nil for a fresh scene.
+    var imageContinuesFrom: UUID?
+    var imageContinuityRaw: String?
+    /// An edit's starting photo: the first photo of its chain (never an edited output; t136u).
+    var imageChainRoot: UUID?
     /// For a GIF being made: the chat message whose photo it animates.
     var gifSourceID: UUID?
+    /// Something he shared to Hope (a link or the Share sheet) that she posts as her find:
+    /// "image", "gif" or "video" (`FoundMedia.Kind`). Never part of her gallery, never shared out.
+    var foundKindRaw: String?
+    /// Its file inside Application Support/Hope/Images (complete file protection).
+    var foundFileName: String?
+    /// The link it came from, kept as a note for him only; never fetched again.
+    var foundSourceURL: String?
+    /// A video with sound.
+    var foundHasAudio: Bool = false
+
+    var foundKind: FoundMedia.Kind? { foundKindRaw.flatMap(FoundMedia.Kind.init(rawValue:)) }
+
+    var sceneState: SceneState? {
+        get { sceneStateData.flatMap { try? JSONDecoder().decode(SceneState.self, from: $0) } }
+        set { sceneStateData = newValue.flatMap { try? JSONEncoder().encode($0) } }
+    }
 
     init(role: ChatRole, text: String, isSetup: Bool = false, createdAt: Date = Date()) {
         self.roleRaw = role.rawValue
@@ -132,6 +174,57 @@ final class ChatMessage {
     }
 
     var role: ChatRole { ChatRole(rawValue: roleRaw) ?? .user }
+}
+
+/// Something he sent to Hope that she keeps quietly: a link or file he shared, or a photo he sent her in
+/// the chat (`fromHim`, a private copy). One row per picture, GIF or video, in the Found gallery
+/// whether or not she has shown it to him yet. The file is inside
+/// Application Support/Hope/Images. She shows them one at a time as her own message (`FoundLibrary`);
+/// `shownCount` and `shownInCycle` drive the shuffle (`FoundShuffle` in HopeCore). Every property has
+/// a default, so adding this model is a lightweight migration.
+@Model
+final class FoundItem {
+    var id: UUID = UUID()
+    /// `FoundMedia.Kind` raw value.
+    var kindRaw: String = FoundMedia.Kind.image.rawValue
+    /// Its file inside Application Support/Hope/Images (complete file protection).
+    var fileName: String = ""
+    /// The link it came from, kept as a note for him only; never fetched again.
+    var sourceURL: String?
+    /// A video with sound.
+    var hasAudio: Bool = false
+    var savedAt: Date = Date()
+    /// How many times she has shown it in the chat.
+    var shownCount: Int = 0
+    /// The shuffle cycle she last showed it in; 0 when she never has.
+    var shownInCycle: Int = 0
+    var lastShownAt: Date?
+    /// A photo he sent her in the chat (its file is a copy made for this row), not something from a link.
+    var fromHim: Bool = false
+    /// For `fromHim`: the chat message it was copied from, so deleting that message removes the copy.
+    var originMessageID: UUID?
+
+    init(kind: FoundMedia.Kind, fileName: String, sourceURL: String?, hasAudio: Bool, savedAt: Date = Date()) {
+        self.kindRaw = kind.rawValue
+        self.fileName = fileName
+        self.sourceURL = sourceURL
+        self.hasAudio = hasAudio
+        self.savedAt = savedAt
+    }
+
+    var kind: FoundMedia.Kind { FoundMedia.Kind(rawValue: kindRaw) ?? .image }
+    var url: URL { Storage.imagesDirectory.appending(path: fileName) }
+    var wasShown: Bool { shownCount > 0 }
+
+    var record: FoundRecord {
+        FoundRecord(id: id, savedAt: savedAt, shownCount: shownCount, shownInCycle: shownInCycle, lastShownAt: lastShownAt)
+    }
+
+    func apply(_ record: FoundRecord) {
+        shownCount = record.shownCount
+        shownInCycle = record.shownInCycle
+        lastShownAt = record.lastShownAt
+    }
 }
 
 @Model
@@ -163,6 +256,31 @@ final class RememberedFact {
     var item: MemoryItem {
         MemoryItem(id: id, text: text, kind: kind, importance: importance, pinned: pinned, updatedAt: updatedAt)
     }
+}
+
+/// A dated memory: an anniversary, a birthday, a plan or something he mentioned for a day. Found in
+/// his messages on the phone; she brings it up on the day (or the day before) and when it's relevant.
+@Model
+final class DatedMemory {
+    var id: UUID = UUID()
+    var text: String = ""
+    var date: Date = Date()
+    var kindRaw: String = DatedKind.mention.rawValue
+    var createdAt: Date = Date()
+    var lastRaisedAt: Date?
+
+    init(text: String, date: Date, kind: DatedKind) {
+        self.text = text
+        self.date = date
+        self.kindRaw = kind.rawValue
+    }
+
+    var kind: DatedKind {
+        get { DatedKind(rawValue: kindRaw) ?? .mention }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    var item: DatedItem { DatedItem(id: id, text: text, date: date, kind: kind, lastRaisedAt: lastRaisedAt) }
 }
 
 /// A message or photo she has ready to send first, at `deliverAt`. Made while the app is open;
@@ -249,6 +367,13 @@ final class Relationship {
     var coreSheet: String = ""
     /// Lines he wrote showing how she texts, one per line.
     var voiceExamplesText: String = ""
+    /// Her mood (MoodState JSON), carried across days.
+    var moodData: Data?
+
+    var mood: MoodState {
+        get { moodData.flatMap { try? JSONDecoder().decode(MoodState.self, from: $0) } ?? MoodState(updatedAt: Date()) }
+        set { moodData = try? JSONEncoder().encode(newValue) }
+    }
 
     var voiceExamples: [String] {
         voiceExamplesText.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -317,6 +442,34 @@ enum Storage {
         return base
     }
 
+    /// Writes a new picture with complete protection. While the phone is locked (a picture that
+    /// finished in the background) a file can't be made that way, so it is written so that it can be
+    /// created now and given complete protection as soon as he's back (`finishLockedWrites`).
+    static func writePicture(_ data: Data, to url: URL) throws {
+        do {
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            protect(url)
+        } catch {
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var target = url
+            try? target.setResourceValues(values)
+            var waiting = UserDefaults.standard.stringArray(forKey: lockedWritesKey) ?? []
+            waiting.append(url.lastPathComponent)
+            UserDefaults.standard.set(waiting, forKey: lockedWritesKey)
+        }
+    }
+
+    private static let lockedWritesKey = "lockedPictureWrites"
+
+    /// Gives complete protection to pictures written while the phone was locked.
+    static func finishLockedWrites() {
+        guard let waiting = UserDefaults.standard.stringArray(forKey: lockedWritesKey), !waiting.isEmpty else { return }
+        for name in waiting { protect(imagesDirectory.appending(path: name)) }
+        UserDefaults.standard.removeObject(forKey: lockedWritesKey)
+    }
+
     static func protect(_ url: URL) {
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
         var values = URLResourceValues()
@@ -348,7 +501,7 @@ enum Storage {
 
     static func makeContainer() -> ModelContainer {
         let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self,
-                             PendingMessage.self, RejectedPhoto.self])
+                             PendingMessage.self, RejectedPhoto.self, DatedMemory.self, FoundItem.self])
         let storeURL = directory.appending(path: "Hope.store")
         let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
         do {

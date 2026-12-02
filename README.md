@@ -96,8 +96,8 @@ A private iPhone app for one person. It is never released and is installed only 
   seed, model, settings) and nudge later photos; similar requests reuse a hearted seed; "More like this" varies one.
   Deleted or redone photos become soft negatives.
 - She writes first (Settings > She writes first): texts and photos she prepares while Hope is open and delivers at
-  random times inside his hours. Local notifications only, titled "Hope" with no message text. Photo style words for
-  these live only on the phone.
+  random times inside his hours. Optional local notifications only, titled "Hope" with no message text, and only when
+  that setting is on. Photo style words for these live only on the phone.
 - Photo style: Painterly (default, close likeness without the near-photo look) or Realistic; a light on-device face
   touch-up and film grain (Vision + Core Image, not a learned restorer).
 - Captions library: "Send to Captions" on any chat image (hers or his) copies it in and opens the caption editor.
@@ -127,6 +127,8 @@ A private iPhone app for one person. It is never released and is installed only 
 - UI smoke test (CI): a Debug-only harness opens the captions library, the GIF maker (from the + menu, as he does) and
   a chat GIF in the Simulator with a filled library and fails if the app crashes. Studio thumbnails are read at
   thumbnail size with ImageIO, off the main thread.
-- Optional Face ID lock; the app covers its screen in the app switcher; no push notifications (only the local ones below).
+- Optional Face ID lock; the app covers its screen in the app switcher; no push notifications. While a job runs in the
+  background, a discreet system banner may appear ("Working" / "Processing…"); it never names the work. No "ready"
+  notice is sent. The only local notifications are the optional "Hope" pings when She writes first is on.
 
 See CLAUDE.md for the upload table and the rules.

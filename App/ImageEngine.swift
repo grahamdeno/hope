@@ -12,8 +12,14 @@ actor ImageEngine {
     /// Where Core ML runs the model. The CI smoke test can change it to compare; the app never does.
     nonisolated(unsafe) static var computeUnits: MLComputeUnits = .cpuAndNeuralEngine
 
+    /// Whether a render is running, readable without waiting on the engine (a model load can't be
+    /// interrupted, and everything that asks the engine for anything waits behind it).
+    nonisolated let activity = EngineActivity()
+
     private var pipeline: (any StableDiffusionPipelineProtocol)?
     private var loadedKind: ImageModelSpec.Kind?
+    /// Each shape (square, portrait, landscape) is its own folder and its own loaded pipeline.
+    private var loadedFolder: URL?
 
     enum ImageError: LocalizedError {
         case notInstalled, noImage
@@ -26,7 +32,7 @@ actor ImageEngine {
     }
 
     private func load(kind: ImageModelSpec.Kind, folder: URL) throws -> any StableDiffusionPipelineProtocol {
-        if let pipeline, loadedKind == kind { return pipeline }
+        if let pipeline, loadedKind == kind, loadedFolder == folder { return pipeline }
         unload()
         let config = MLModelConfiguration()
         config.computeUnits = Self.computeUnits
@@ -40,12 +46,13 @@ actor ImageEngine {
                 disableSafety: true,
                 reduceMemory: true
             )
-        case .sdxl, .wai17, .privateModel:
+        case .sdxl, .wai17, .privateModel, .character:
             made = try StableDiffusionXLPipeline(resourcesAt: folder, configuration: config, reduceMemory: true)
         }
         try made.loadResources()
         pipeline = made
         loadedKind = kind
+        loadedFolder = folder
         return made
     }
 
@@ -53,6 +60,7 @@ actor ImageEngine {
         pipeline?.unloadResources()
         pipeline = nil
         loadedKind = nil
+        loadedFolder = nil
     }
 
     /// Renders one image. `progress` gets 0...1; cancelling the task stops it. `latentsFinite` (CI only)
@@ -69,7 +77,12 @@ actor ImageEngine {
         latentsFinite: (@Sendable (Bool) -> Void)? = nil,
         keepLoaded: Bool = false
     ) throws -> CGImage {
+        activity.begin()
+        defer { activity.end() }
+        try Task.checkCancellation()
         let pipeline = try load(kind: spec.kind, folder: folder)
+        // Stopped while the model loaded (that part can't be interrupted): let it go at once.
+        if Task.isCancelled { unload(); throw CancellationError() }
         // A run of frames (a GIF) keeps the model loaded between them; the caller unloads it after.
         defer { if !keepLoaded || Task.isCancelled { unload() } }
         var config = PipelineConfiguration(prompt: prompt)
@@ -102,4 +115,18 @@ actor ImageEngine {
         guard let image = images.compactMap({ $0 }).first else { throw ImageError.noImage }
         return image
     }
+}
+
+/// Lock-protected render state of the image engine.
+final class EngineActivity: @unchecked Sendable {
+    private let lock = NSLock()
+    private var since: Date?
+    private var stopped = false
+
+    func begin() { lock.withLock { since = Date(); stopped = false } }
+    func end() { lock.withLock { since = nil; stopped = false } }
+    /// A stopped picture whose model load is still finishing.
+    func abandon() { lock.withLock { if since != nil { stopped = true } } }
+    var busySince: Date? { lock.withLock { since } }
+    var isLettingGo: Bool { lock.withLock { since != nil && stopped } }
 }

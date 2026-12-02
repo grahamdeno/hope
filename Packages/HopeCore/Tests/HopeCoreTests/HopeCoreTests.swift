@@ -317,7 +317,7 @@ final class ImageFramingTests: XCTestCase {
         XCTAssertEqual(wai.remotePath(wai.files[0]), wai.files[0].path)
         XCTAssertEqual(ImageModelCatalog.sdxl.remotePath(ImageModelCatalog.sdxl.files[0]).components(separatedBy: "/").first, ImageModelCatalog.sdxl.remoteFolder)
         XCTAssertEqual(ImageModelCatalog.spec(.wai17), wai)
-        XCTAssertEqual(Set(ImageModelSpec.Kind.allCases), [.sd15, .sdxl, .wai17, .privateModel])
+        XCTAssertEqual(Set(ImageModelSpec.Kind.allCases), [.sd15, .sdxl, .wai17, .privateModel, .character])
     }
 
     func testNegativeKeepsAnatomyTerms() {

@@ -162,10 +162,18 @@ struct ProgressRing: View {
 struct RenderProgressCard: View {
     let progress: Double
     let info: ChatController.RenderInfo?
+    @Environment(ChatController.self) private var chat
+    /// "Drawing 7/24", "Loading picture model… 1:20", or what it's waiting for (this photo's only).
+    private var status: String? { info == nil ? nil : chat.pictureStatus }
 
     private var loading: Bool { info?.loading ?? (progress <= 0) }
 
     private var detail: String {
+        if let status, info?.loading ?? true { return status }
+        if let status, let info, let left = info.secondsLeft {
+            return status + (left < 60 ? " · under a minute" : " · about \(Int((left / 60).rounded(.up))) min")
+        }
+        if let status { return status }
         guard let info else { return "Taking the photo" }
         if info.loading {
             return info.firstLoad ? "Getting her camera ready.\nThe first photo with this model can take several minutes." : "Getting her camera ready"

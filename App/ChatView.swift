@@ -17,6 +17,12 @@ struct ChatView: View {
     @State private var editing: ChatMessage?
     @State private var editText = ""
     @State private var showSettings = false
+    @State private var showGallery = false
+    /// The Found gallery: everything he sent her, shown or not.
+    @State private var showFound = false
+    @State private var showJobs = false
+    /// A message to scroll to (from the gallery's "Show in chat").
+    @State private var jumpTo: UUID?
     /// True while the newest text is on screen. Streaming only keeps the view pinned to the
     /// bottom in that case, so scrolling up to read earlier messages is never yanked back.
     @State private var nearBottom = true
@@ -27,6 +33,14 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// A chat image just copied into Studio > Captioned photos, open in the caption editor.
     @State private var captioning: CaptionedPhoto?
+    /// Something he shared that she posted, open full screen.
+    @State private var viewingFound: ChatMessage?
+    /// The Share a link sheet, and the link it starts with (a message that was only a link).
+    @State private var showLinkSheet = false
+    @State private var linkPrefill = ""
+    /// He typed a message that's only a link to a post or media file: offer to have her grab it.
+    @State private var offeredLink: URL?
+    private var found: FoundMediaCenter { FoundMediaCenter.shared }
 
     private var herName: String {
         let name = relationships.first?.profile.herName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -52,6 +66,40 @@ struct ChatView: View {
         return nil
     }
 
+    /// Retry from the Jobs screen's history (it needs this screen's models and data).
+    private func setUpJobRetry() {
+        let context = context, chat = chat, modelStore = modelStore, settings = settings, herName = herName
+        JobCenter.shared.retry = { entry in
+            switch entry.kind {
+            case .chatPhoto:
+                guard let message = ChatController.message(id: entry.id, context: context) else { return false }
+                chat.retryPhoto(message, context: context, modelStore: modelStore)
+                return true
+            case .comic, .nightly:
+                let id = entry.id
+                var fetch = FetchDescriptor<Comic>(predicate: #Predicate { $0.id == id })
+                fetch.fetchLimit = 1
+                guard let comic = try? context.fetch(fetch).first else { return false }
+                if ComicNext.action(pages: comic.pages, coverDrawn: comic.coverFileName != nil) == .write {
+                    ComicJobs.shared.writeMissing(comic, herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                } else {
+                    ComicJobs.shared.drawAll(comic, chat: chat, context: context, modelStore: modelStore)
+                }
+                return true
+            case .download:
+                if entry.id == ModelStore.characterJobID {
+                    modelStore.installCharacterModel()
+                    return true
+                }
+                guard let model = HostedCatalog.all.first(where: { HostedModelStore.jobID($0) == entry.id }) else { return false }
+                modelStore.hosted.download(model)
+                return true
+            case .chatGIF, .caption, .gif:
+                return false
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -60,7 +108,29 @@ struct ChatView: View {
                         LazyVStack(spacing: 10) {
                             ForEach(messages) { message in
                                 Group {
-                                    if message.imageScene != nil {
+                                    if message.foundKindRaw != nil {
+                                        SwipeRow(onRegenerate: nil, onDelete: { chat.delete(message, context: context) }) {
+                                        FoundMediaBubble(message: message) { viewingFound = message }
+                                            .contextMenu {
+                                                Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
+                                                    chat.toggleHeart(message, context: context)
+                                                }
+                                                if message.foundKind != .video, ChatController.foundURL(message) != nil {
+                                                    Button("Send to Captions", systemImage: "text.below.photo") {
+                                                        captioning = ChatController.sendFoundToCaptions(message, context: context)
+                                                    }
+                                                }
+                                                if let source = message.foundSourceURL {
+                                                    Button("Copy link", systemImage: "link") {
+                                                        UIPasteboard.general.string = source
+                                                    }
+                                                }
+                                                Button("Delete", systemImage: "trash", role: .destructive) {
+                                                    chat.delete(message, context: context)
+                                                }
+                                            }
+                                        }
+                                    } else if message.imageScene != nil {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
                                         PhotoBubble(message: message, progress: chat.renderProgress[message.id],
                                                     info: chat.renderInfo?.messageID == message.id ? chat.renderInfo : nil,
@@ -221,6 +291,16 @@ struct ChatView: View {
                         withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                     .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+                    .onChange(of: jumpTo) {
+                        guard let id = jumpTo else { return }
+                        nearBottom = false
+                        // After the gallery sheet has gone, so the scroll isn't lost under it.
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(450))
+                            withAnimation { proxy.scrollTo(id, anchor: .center) }
+                            jumpTo = nil
+                        }
+                    }
                 }
                 if let error = chat.errorText {
                     HStack(alignment: .firstTextBaseline) {
@@ -256,7 +336,58 @@ struct ChatView: View {
                 if showLookOffer {
                     LookReferenceOffer()
                 }
-                Composer(text: $draft, focused: $focused, isGenerating: chat.isBusy, onSend: {
+                // What he shared to Hope while she fetches it, or why it didn't work.
+                if let working = found.working {
+                    Label("\(herName): \(working)", systemImage: "link")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(white: 0.12), in: .capsule)
+                        .padding(.top, 2)
+                } else if let saved = found.savedNote {
+                    // Quiet: a small mark for a moment, no message in the chat and no notification.
+                    Label(saved, systemImage: "checkmark")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(white: 0.12), in: .capsule)
+                        .padding(.top, 2)
+                        .transition(.opacity)
+                } else if let failure = found.failure {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(failure).font(.footnote).foregroundStyle(.red)
+                        Spacer()
+                        Button("OK") { found.dismissFailure() }.font(.footnote.bold())
+                    }
+                    .padding(.horizontal)
+                }
+                // Studio work keeps going while he chats (t135u); a small note says so.
+                if let note = chat.backgroundStudioText ?? (ComicJobs.shared.anyRunning ? "Your comic is working in the background" : nil)
+                    ?? (JobCenter.shared.hasWork ? "\(JobCenter.shared.board.queue.count) job\(JobCenter.shared.board.queue.count == 1 ? "" : "s") waiting" : nil) {
+                    Button { showJobs = true } label: {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            Label(chat.backgroundStudioText ?? note, systemImage: "paintbrush.pointed")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color(white: 0.12), in: .capsule)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+                    .accessibilityLabel(note + ". Opens Jobs.")
+                }
+                Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
+                    if pendingPhoto == nil, let link = FoundMedia.loneMediaLink(draft) {
+                        // Only a link to a post or a media file: offer to have her grab it.
+                        offeredLink = link
+                        return
+                    }
                     if let photo = pendingPhoto {
                         chat.send(draft, photo: photo, context: context, modelStore: modelStore, settings: settings)
                         pendingPhoto = nil
@@ -264,21 +395,47 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stop() }, attach: attachControls, allowsQueue: true)
+                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true)
             }
+            .sheet(isPresented: $showJobs) {
+                NavigationStack {
+                    JobsView()
+                        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { showJobs = false } } }
+                }
+            }
+            .onAppear(perform: setUpJobRetry)
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if modelStore.imageState == .ready { RoomPicker() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { linkPrefill = ""; showLinkSheet = true } label: { Image(systemName: "link") }
+                        .accessibilityLabel("Share a link")
+                    Button { showFound = true } label: { Image(systemName: "tray.full") }
+                        .accessibilityLabel("Found")
+                    Button { showGallery = true } label: { Image(systemName: "photo.on.rectangle.angled") }
+                        .accessibilityLabel("Her photos")
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+            }
+            .sheet(isPresented: $showFound) {
+                NavigationStack {
+                    FoundGalleryView(herName: herName) { showFound = false }
+                }
+            }
+            .sheet(isPresented: $showGallery) {
+                NavigationStack {
+                    ChatGalleryView { id in
+                        showGallery = false
+                        jumpTo = id
+                    }
+                }
             }
             .environment(\.openImage) { viewing = $0 }
             .fullScreenCover(item: $viewing) { item in
@@ -287,6 +444,31 @@ struct ChatView: View {
                 } else {
                     Color.black.ignoresSafeArea().onAppear { viewing = nil }
                 }
+            }
+            .fullScreenCover(item: $viewingFound) { message in
+                FoundMediaViewer(message: message) { viewingFound = nil }
+            }
+            .sheet(isPresented: $showLinkSheet) {
+                LinkGrabSheet(herName: herName, initialLink: linkPrefill) { url in
+                    found.grab(url, context: context)
+                }
+            }
+            .confirmationDialog("Have \(herName) save what's in this link?", isPresented: Binding(
+                get: { offeredLink != nil }, set: { if !$0 { offeredLink = nil } }
+            ), titleVisibility: .visible) {
+                Button("Grab it (anyone in it is an adult, 18+)") {
+                    if let link = offeredLink { found.grab(link, context: context) }
+                    offeredLink = nil
+                    draft = ""
+                }
+                Button("Send as a message") {
+                    offeredLink = nil
+                    chat.send(draft, context: context, modelStore: modelStore, settings: settings)
+                    draft = ""
+                }
+                Button("Cancel", role: .cancel) { offeredLink = nil }
+            } message: {
+                Text("She fetches it on this phone, keeps it inside Hope only, and posts it in your chat. Only media where everyone is an adult.")
             }
             .sheet(item: $captioning) { photo in
                 NavigationStack {
@@ -318,8 +500,26 @@ struct ChatView: View {
                 _ = await chat.ensureLoaded(modelStore: modelStore, settings: settings)
             }
             .task {
+                // Anything he sent with Share > Hope while the app was closed (kept quietly).
+                FoundLibrary.migrateAll(context: context)
+                found.checkInbox(context: context)
+            }
+            .task {
+                // She shows him one saved item now and then, as her own message: on the Settings
+                // frequency, while Hope is open, never mid-reply or mid-render, and not while he is
+                // typing. The first look is after Hope has settled; back from away, within a minute.
+                try? await Task.sleep(for: .seconds(FoundPacing.settleAfterOpening))
+                while !Task.isCancelled {
+                    if UIApplication.shared.applicationState == .active, draft.isEmpty {
+                        await FoundLibrary.shared.share(chat: chat, context: context, onlyIfDue: true)
+                    }
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
+            .task {
                 // While Hope is open: what she wrote first shows up on time, the next one gets ready
                 // while he's away from the keyboard, and older messages get their embeddings.
+                NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
                 while !Task.isCancelled {
                     chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
@@ -329,9 +529,18 @@ struct ChatView: View {
             }
             .onChange(of: scenePhase) {
                 if scenePhase == .active {
+                    ComicJobs.shared.appBack()
+                    modelStore.hosted.resumePending(); modelStore.resumeCharacterIfPending()
+                    chat.resumeAfterBackground(context: context, modelStore: modelStore, settings: settings)
                     chat.deliverDue(context: context)
+                    found.checkInbox(context: context)
                     InitiativeNotifications.clearBadge()
+                    NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 } else {
+                    if scenePhase == .background {
+                        ComicJobs.shared.appLeft()
+                        NightlyComicScheduler.shared.appGoingToBackground()
+                    }
                     chat.stopBackgroundWork()
                 }
             }
@@ -368,7 +577,7 @@ struct ChatView: View {
     }
 
     private var canRegenerate: Bool {
-        !chat.isBusy && messages.last?.role == .assistant
+        !chat.isBusy && messages.last?.role == .assistant && messages.last?.foundKindRaw == nil
     }
 }
 

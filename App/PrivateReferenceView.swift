@@ -42,7 +42,10 @@ struct PrivateReferenceView: View {
         }
         .navigationTitle("Intimate reference")
         .onAppear { authenticate() }
-        .onChange(of: scenePhase) { if scenePhase != .active { unlocked = false } }
+        // Locks again only when Hope goes to the background. Not when it's merely inactive: the photo
+        // picker's own Face ID for the Hidden album makes Hope inactive for a moment, and locking then
+        // closed the picker before he could choose (build 14: "the double face lock").
+        .onChange(of: scenePhase) { if scenePhase == .background { unlocked = false } }
     }
 
     private var list: some View {

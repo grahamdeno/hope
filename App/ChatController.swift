@@ -26,10 +26,13 @@ final class ChatController {
     private(set) var replyQueued = false
     /// Photos paused so she could answer him; they pick up again (same seed) once she has.
     private var pausedRenders: [(id: UUID, seed: UInt32?)] = []
+    /// Renders stopped because their background time ran out; they run again when he's back.
+    private var backgroundStopped: Set<UUID> = []
     private var queueEnv: (context: ModelContext, modelStore: ModelStore, settings: AppSettings)?
     private var drainScheduled = false
     /// Progress of the Studio picture being made, if any.
     private(set) var studioProgress: Double?
+    private var studioToken: UUID?
     /// True while the vision model is looking at a photo he attached.
     private(set) var isLooking = false
     /// Writing the hidden description and caption for a photo he asked for.
@@ -47,19 +50,34 @@ final class ChatController {
     private let images = ImageEngine.shared
     /// What the photo being made is doing right now, for the status row (stage, steps, time left).
     private(set) var renderInfo: RenderInfo?
-    /// Bumped for every render, so a render the watchdog gave up on can't clear a newer one's state.
-    private var renderGeneration = 0
+    /// Who owns the chat's picture slot (see RenderSlot). A retry of the same photo replaces the attempt
+    /// still running; whatever an old attempt does when it ends late is ignored, so it can't clear,
+    /// fail or finish a newer attempt's state.
+    private var renderSlot = RenderSlot()
+    /// What the running chat photo or GIF belongs to, so a forced release can write why on the photo.
+    private struct RenderRef {
+        var id: UUID
+        weak var message: ChatMessage?
+        var context: ModelContext
+        var isGIF: Bool
+    }
+    private var renderRef: RenderRef?
     /// The recipe of the photo being made (set by makePicture), saved with it.
     private var lastRecipe: PhotoRecipe?
+    /// How the last "is he asking for a photo?" call went (Settings > Model shows it).
+    private(set) var lastPhotoDecision: String?
+    /// The photo the next one follows on from (set per turn in writeReply, used by sendPhoto).
+    private var continuation: (from: UUID, intent: PhotoContinuity.Intent, state: SceneState)?
+    /// What the photo being made shows, saved with it (set by makePicture).
+    private var lastSceneState: SceneState?
     /// The hidden note on his newest message, built once per message so every prompt for that turn
     /// (reply, photo, memory, check) starts the same way.
     private var turnNoteCache: (id: UUID, note: String)?
-    static let memoryBudget = 700
+    static let memoryBudget = ContextTrim.memoryBudget
     /// Her unprompted messages being written or drawn while the app is idle. Stopped the moment he
     /// does anything, so it never holds up the chat.
     private var backgroundTask: Task<Void, Never>?
     private(set) var lastActivity = Date()
-    private var timedOutRenders: Set<Int> = []
     /// The photo and memory prompts use a short form of the chat when the chat model has just been
     /// (re)loaded: reading the whole 8192-token chat from scratch takes minutes on a phone.
     private var promptCompact = false
@@ -77,6 +95,11 @@ final class ChatController {
     static let firstLoadTimeout: Double = 900
     static let loadTimeout: Double = 300
     static let stepTimeout: Double = 180
+    /// A picture told to stop gets this long to return by itself; after that its slot is freed anyway
+    /// (a model load or a wait that ignores cancelling can't hold up the next attempt).
+    static let cancelGrace: Double = 15
+    /// Longest wait for her background work or memory upkeep to let go before a picture starts.
+    static let waitLimit: Double = 170
 
     struct RenderInfo: Equatable {
         var messageID: UUID
@@ -98,6 +121,93 @@ final class ChatController {
 
     var isBusy: Bool { isGenerating || isRendering }
 
+    // MARK: Picture progress (every image job shows what it's doing; see PictureProgress)
+
+    private(set) var picturePhase: PictureProgress.Phase?
+    private(set) var pictureChangedAt = Date()
+    private(set) var pictureFirstLoad = false
+    /// "Drawing 7/24", "Loading picture model… 1:20", or what it's waiting for. Nil when idle.
+    var pictureStatus: String? {
+        picturePhase.map { PictureProgress.text($0, elapsed: Date().timeIntervalSince(pictureChangedAt), firstLoad: pictureFirstLoad) }
+    }
+
+    func notePicture(_ phase: PictureProgress.Phase?) {
+        guard !Self.inBackground, phase != picturePhase else { return }
+        picturePhase = phase
+        pictureChangedAt = Date()
+    }
+
+    /// The Studio picture running now can be stopped at once (see studioPicture).
+    private var studioAbort: (() -> Void)?
+    /// Sets the running Studio step aside so she can answer him first (t135u).
+    private var studioPreempt: (() -> Void)?
+    private(set) var studioTextRunning = false
+    private(set) var studioWaitingForChat = false
+
+    struct PictureStalled: LocalizedError {
+        var reason: String
+        var errorDescription: String? { "The picture stopped (\(reason)). Tap Try again." }
+    }
+
+    struct PictureEngineStuck: LocalizedError {
+        var errorDescription: String? {
+            "The picture model is still stuck loading a stopped picture. Close Hope (swipe it away) and open it again, then try again."
+        }
+    }
+
+    /// Waits (visibly) while the image engine finishes a stopped picture's model load, which can't
+    /// be interrupted. Gives up with a clear error after the loading limit.
+    func waitForPictureEngine() async throws {
+        let started = Date()
+        var noted = false
+        defer { if noted, let phase = picturePhase, case .waiting = phase { picturePhase = nil } }
+        while let since = images.activity.busySince {
+            try Task.checkCancellation()
+            if images.activity.isLettingGo {
+                noted = true
+                notePictureIfWaiting("the picture model to let go of a stopped picture")
+                if Date().timeIntervalSince(max(since, started)) > PictureProgress.limit(.loading, firstLoad: true) { throw PictureEngineStuck() }
+            } else {
+                noted = true
+                notePictureIfWaiting("the picture model to finish an earlier picture")
+                if Date().timeIntervalSince(started) > PictureProgress.limit(.waiting(""), firstLoad: false) { throw PictureEngineStuck() }
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// She stops what she was preparing on her own and waits for it to let go, but never forever: the
+    /// wait ends at the limit, or the moment the picture asking is cancelled (`await task.value` alone
+    /// ignores both, which is how a retried picture could sit waiting for work that never ends).
+    private func yieldToHimBounded() async throws {
+        guard !Self.inBackground, let task = backgroundTask else { return }
+        stopBackgroundWork()
+        if try await BoundedWait.wait(for: task, limit: Self.waitLimit) == .timedOut {
+            throw PictureStalled(reason: "it waited about 3 minutes for her to stop what she was preparing on her own")
+        }
+    }
+
+    /// Waits for memory upkeep to finish before a picture, with the same limit and cancelling as above.
+    private func waitForUpkeepBounded() async throws {
+        guard let task = upkeepTask else { return }
+        if try await BoundedWait.wait(for: task, limit: Self.waitLimit) == .timedOut {
+            throw PictureStalled(reason: "it waited about 3 minutes for her to finish saving what she remembers")
+        }
+    }
+
+    private func notePictureIfWaiting(_ what: String) {
+        if picturePhase == .waiting(what) { return }
+        notePicture(.waiting(what))
+    }
+    /// What she's doing while busy, in words for the Studio screens (nil when free).
+    var busyReason: String? {
+        if images.activity.isLettingGo { return "letting go of a stopped picture" }
+        if isLooking { return "looking at a photo" }
+        if isRendering { return "making a photo in the chat" }
+        if isGenerating { return "writing in the chat" }
+        return nil
+    }
+
     private var generationTask: Task<Void, Never>?
     private var upkeepTask: Task<Void, Never>?
     /// Whether her last chat prompt had the photo rules, so the memory and photo prompts built after
@@ -110,16 +220,23 @@ final class ChatController {
 
     func ensureLoaded(modelStore: ModelStore, settings: AppSettings) async -> Int? {
         await yieldToHim()
-        guard let url = modelStore.modelURL, let installed = modelStore.installed else {
+        guard let url = modelStore.modelURL, modelStore.installed != nil else {
             errorText = "The model is not installed."
             return nil
         }
         isLoadingModel = true
         defer { isLoadingModel = false }
-        // The image model and the chat model are never in memory together.
+        // The image model and the chat model are never in memory together. A stopped picture whose
+        // model load is still finishing is waited for with a time limit, not forever.
+        do { try await waitForPictureEngine() } catch {
+            errorText = error.localizedDescription
+            return nil
+        }
         await images.unload()
         do {
-            let tokens = try await engine.prepare(modelURL: url, sizeBytes: installed.sizeBytes, temperature: Float(settings.temperature))
+            let draft = modelStore.hosted.draftURL
+            let tokens = try await engine.prepare(modelURL: url, sizeBytes: modelStore.modelBytes, temperature: Float(settings.temperature),
+                                                  draftURL: draft, draftBytes: draft == nil ? 0 : HostedCatalog.draft.size)
             UserDefaults.standard.set(tokens, forKey: "loadedContextTokens")
             errorText = nil
             return tokens
@@ -138,6 +255,7 @@ final class ChatController {
         let message = ChatMessage(role: .user, text: clean)
         Self.embed(message)
         context.insert(message)
+        Self.noteMoodAndDates(clean, at: message.createdAt, context: context)
         try? context.save()
         // "Turn this into a gif": her answer is the GIF of the latest photo in the chat.
         if ChatGIF.isAsk(clean), let source = Self.latestGIFSource(in: context, before: message) {
@@ -154,6 +272,20 @@ final class ChatController {
     /// case she answers the moment it is. Returns true when the reply was queued.
     private func queueIfBusy(context: ModelContext, modelStore: ModelStore, settings: AppSettings) -> Bool {
         queueEnv = (context, modelStore, settings)
+        // His chat comes first (t135u). A comic or caption writing with her text model stops that
+        // step and writes it again after her reply. A Studio picture (cover, panel, caption photo)
+        // can't share memory with the text model, so it's set aside and drawn again from the start
+        // once she has answered, unless it's nearly done, in which case she answers right after it.
+        if isGenerating, studioTextRunning {
+            replyQueued = true
+            studioPreempt?()
+            return true
+        }
+        if isRendering, studioToken != nil {
+            replyQueued = true
+            if (studioProgress ?? 0) < 0.7 { studioPreempt?() }
+            return true
+        }
         if isGenerating {
             replyQueued = true
             return true
@@ -166,7 +298,8 @@ final class ChatController {
                 return true
             }
             pausedRenders.append((id, renderSeed ?? message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }))
-            renderTask?.cancel()
+            cancelRenderSoon(id: id, note: "Paused while she answers you; it picks up right after.",
+                             gifNote: "Paused while she answers you; the GIF starts over right after.", keepQueued: false)
             // The reply starts once the paused render has let go of the image model.
             replyQueued = true
             return true
@@ -195,6 +328,8 @@ final class ChatController {
                 }
                 return
             }
+            // A picture stopped in the background waits for him to come back.
+            guard UIApplication.shared.applicationState != .background else { return }
             let paused = self.pausedRenders.removeFirst()
             if let message = Self.chatMessages(in: env.context).first(where: { $0.id == paused.id }), message.imageFileName == nil {
                 if message.gifSourceID != nil {
@@ -203,14 +338,62 @@ final class ChatController {
                     self.render(message, seed: paused.seed, context: env.context, modelStore: env.modelStore)
                 }
             } else {
+                BackgroundRender.updateQueue { $0.remove(paused.id) }
                 self.drainSoon()
             }
         }
     }
 
+    // MARK: Pictures in the background
+
+    private func startBackground(_ id: UUID, isGIF: Bool, seed: UInt32?) {
+        BackgroundRender.shared.begin(job: id, isGIF: isGIF, seed: seed) { [weak self] in self?.backgroundExpired(id) }
+    }
+
+    /// Background time ran out: stop cleanly, keep it queued, run it again when he's back.
+    private func backgroundExpired(_ id: UUID) {
+        guard isRendering, renderInfo?.messageID == id else { return }
+        backgroundStopped.insert(id)
+        if !pausedRenders.contains(where: { $0.id == id }) { pausedRenders.append((id, renderSeed)) }
+        cancelRenderSoon(id: id, note: "Paused when you left. It picks up when you're back.",
+                         gifNote: "Paused when you left. The GIF starts over when you're back.", keepQueued: true)
+    }
+
+    /// He's back: finish anything left from the background (pictures stopped when the time ran out,
+    /// or left over from the app being closed), protect pictures written while locked, and save.
+    func resumeAfterBackground(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        Storage.finishLockedWrites()
+        try? context.save()
+        if queueEnv == nil { queueEnv = (context, modelStore, settings) }
+        var saved = BackgroundRender.queue
+        let jobs = saved.takeResumable()
+        for job in jobs where (job.kind == .photo || job.kind == .gif) && renderInfo?.messageID != job.messageID
+            && !pausedRenders.contains(where: { $0.id == job.messageID }) {
+            pausedRenders.append((job.messageID, job.seed))
+        }
+        // A captioned photo is made again from its screen (still open); one from a closed app is let go.
+        for job in jobs where job.kind == .caption { saved.remove(job.messageID) }
+        BackgroundRender.queue = saved
+        ComicJobs.shared.resumeQueued(jobs, chat: self, context: context, modelStore: modelStore, settings: settings)
+        drainSoon()
+    }
+
+    /// Stop everywhere (the Studio and comic screens): her chat work and any Studio picture.
     func stop() {
+        studioAbort?()
+        stopChat()
+    }
+
+    /// The chat's own Stop: her reply or chat photo only. Studio pictures, comics and captions
+    /// running in the background keep going (t135u).
+    func stopChat() {
         generationTask?.cancel()
         renderTask?.cancel()
+        // A chat photo stuck in a model load that can't be interrupted: free the chat now; the engine
+        // lets go of the load when it ends (a newer render isn't touched by the old one's cleanup).
+        if let id = renderSlot.holder {
+            releaseRender(id: id, note: stoppedNote)
+        }
         replyQueued = false
         if let env = queueEnv {
             for paused in pausedRenders {
@@ -226,7 +409,8 @@ final class ChatController {
     /// Writes a new version of her last reply.
     func regenerate(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         guard !isBusy else { return }
-        while let last = Self.chatMessages(in: context).last, last.role == .assistant {
+        // Something he shared that she posted is never thrown away by Regenerate.
+        while let last = Self.chatMessages(in: context).last, last.role == .assistant, last.foundKindRaw == nil {
             if !last.hearted { Self.recordRejected(last, context: context) }
             removeImageFile(last)
             context.delete(last)
@@ -257,6 +441,12 @@ final class ChatController {
         /// The picture files' bytes, kept in memory only until the Undo window closes.
         let imageData: Data?
         let attachmentData: Data?
+        /// Something he shared that she posted (its kind, file, link and sound). Deleting her post
+        /// leaves the file in the Found gallery, so Undo only needs the name.
+        var foundKindRaw: String? = nil
+        var foundFileName: String? = nil
+        var foundSourceURL: String? = nil
+        var foundHasAudio = false
     }
 
     /// The message Undo would restore; cleared after about five seconds.
@@ -271,10 +461,18 @@ final class ChatController {
             attachmentFileName: message.attachmentFileName, attachmentDescription: message.attachmentDescription,
             attachmentNote: message.attachmentNote,
             imageData: Self.imageURL(message).flatMap { try? Data(contentsOf: $0) },
-            attachmentData: Self.attachmentURL(message).flatMap { try? Data(contentsOf: $0) }
+            attachmentData: Self.attachmentURL(message).flatMap { try? Data(contentsOf: $0) },
+            foundKindRaw: message.foundKindRaw,
+            foundFileName: message.foundFileName,
+            foundSourceURL: message.foundSourceURL,
+            foundHasAudio: message.foundHasAudio
         )
         if message.role == .assistant, !message.hearted { Self.recordRejected(message, context: context) }
         removeImageFile(message)
+        // Deleting his photo from the chat also removes its copy in the Found gallery.
+        if message.role == .user, message.attachmentFileName != nil {
+            FoundLibrary.shared.removeCopies(ofMessage: message.id, context: context)
+        }
         context.delete(message)
         try? context.save()
         undoable = snapshot
@@ -308,8 +506,19 @@ final class ChatController {
         }
         message.imageFileName = restore(d.imageFileName, d.imageData)
         message.attachmentFileName = restore(d.attachmentFileName, d.attachmentData)
+        message.foundKindRaw = d.foundKindRaw
+        // The file stays in the Found gallery when her post is deleted; if it was deleted there
+        // meanwhile, the post comes back showing "This is gone."
+        message.foundFileName = d.foundFileName.flatMap {
+            FileManager.default.fileExists(atPath: Storage.imagesDirectory.appending(path: $0).path) ? $0 : nil
+        }
+        message.foundSourceURL = d.foundSourceURL
+        message.foundHasAudio = d.foundHasAudio
         context.insert(message)
         try? context.save()
+        if message.role == .user, message.attachmentFileName != nil, message.attachmentDescription != nil {
+            FoundLibrary.shared.addHisPhoto(of: message, context: context)
+        }
     }
 
     /// Regenerate any of her messages: a photo is drawn again with a new look; her latest reply is
@@ -403,9 +612,26 @@ final class ChatController {
         self.photosInPrompt = photos
         // He asked for a photo in plain text: nudge her reply to include one, and make sure one is sent.
         let lastFromHim = history.last { $0.role == .user }
-        let wantsPhoto = photos && history.last?.role == .user
-            && lastFromHim?.attachmentFileName == nil
-            && PhotoIntent.isRequest(lastFromHim?.text ?? "")
+        var wantsPhoto = false
+        if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil, let asked = lastFromHim?.text {
+            let herPrevious = history.dropLast().last { $0.role == .assistant && !$0.text.isEmpty }?.text
+            wantsPhoto = await self.isPhotoRequest(asked, herPrevious: herPrevious)
+        }
+        // Photo continuity: "that photo" means her last one, "same but..." edits it, and by default a new
+        // photo follows on from it (same setting, outfit, hair, style, light) unless he asks for something new.
+        self.continuation = nil
+        if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil, let asked = lastFromHim?.text,
+           let last = Self.lastPhoto(in: history) {
+            let state = last.sceneState ?? Self.fallbackState(last)
+            let intent = PhotoContinuity.intent(asked, hasLastPhoto: true)
+            if intent == .edit { wantsPhoto = true }
+            // Talking about the last photo isn't asking for a new one unless the keywords say so.
+            if intent == .aboutLast, PhotoRequestClassifier.fastPath(asked) != .yes { wantsPhoto = false }
+            let since = history.count - 1 - (history.lastIndex { $0.id == last.id } ?? 0)
+            if PhotoContinuity.followsOn(intent: intent, lastAt: last.createdAt, now: Date(), messagesSince: since) {
+                self.continuation = (last.id, intent, state)
+            }
+        }
         // "closer" / "zoom out" right after one of her photos: the same photo again, tighter or wider.
         if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil,
            let text = lastFromHim?.text, ImagePrompt.isZoomFollowUp(text),
@@ -489,9 +715,30 @@ final class ChatController {
                 }
             }
         }
+        // Show, don't describe: her reply describes her own pose right now, so a photo of her in that pose
+        // goes with it (her text stays). Same look, seed, rooms and adult-only rules as any photo of hers.
+        var poseShot = false
+        if scene == nil, photos, !Task.isCancelled, UserDefaults.standard.object(forKey: "showPose") as? Bool ?? true {
+            let hers = Self.chatMessages(in: context).filter { $0.role == .assistant }.dropLast().map { $0.imageScene != nil }
+            if PoseIntent.allowed(herRecentHadPhoto: Array(hers)) {
+                let fast = PoseIntent.fastPath(answer.text)
+                var probability: Double?
+                if fast == .ask { probability = await engine.poseProbability(reply: answer.text) }
+                if PoseIntent.decide(fast, probability: probability), !Task.isCancelled {
+                    let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.sceneFromReplyInstruction(answer.text))
+                    if let written = try? await self.engine.complete(request, maxTokens: 160) {
+                        let parsed = ImagePrompt.parsePhotoReply(written)
+                        if !parsed.scene.isEmpty {
+                            scene = parsed.scene
+                            poseShot = true
+                        }
+                    }
+                }
+            }
+        }
         // The chat shows only the photo and a short caption she writes for it; the description stays hidden.
         var caption = convertedCaption
-        if let scene, caption == nil, !Task.isCancelled {
+        if let scene, caption == nil, !poseShot, !Task.isCancelled {
             caption = await self.writeCaption(scene: scene, context: context, tokens: tokens)
         }
         self.isGenerating = false
@@ -501,8 +748,10 @@ final class ChatController {
         self.scheduleUpkeep(context: context, tokens: tokens, deferred: scene != nil)
         if let scene, !Task.isCancelled {
             // His own words (framing, outfit, setting) go to the image prompt along with her description.
-            let request = (history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
+            let request = (!poseShot && history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
             self.sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
+        } else {
+            self.continuation = nil
         }
     }
 
@@ -521,7 +770,9 @@ final class ChatController {
         // sits on top of the same prompt as the chat, so only the new instruction is read; right after
         // a load it uses a short form of the chat instead of reading all of it from scratch.
         promptCompact = !(await engine.isWarm)
-        let prompt = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction)
+        let instruction = continuation.map { ImagePrompt.requestInstruction + "\n" + PhotoContinuity.instruction(previous: $0.state, intent: $0.intent) }
+            ?? ImagePrompt.requestInstruction
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction)
         let written: String
         do {
             written = try await engine.complete(prompt, maxTokens: 160)
@@ -648,6 +899,8 @@ final class ChatController {
                 switch VisionPrompt.check(description) {
                 case .ok(let seen):
                     message.attachmentDescription = seen
+                    // Passed the adult check: a private copy goes to the Found gallery too.
+                    FoundLibrary.shared.addHisPhoto(of: message, context: context)
                 case .refused:
                     // Hard rule: not passed on, and the photo is not kept.
                     self.removeImageFile(message)
@@ -720,6 +973,7 @@ final class ChatController {
             self.isGenerating = false
             self.generationTask = nil
             guard !clean.isEmpty, !Task.isCancelled else { return }
+            self.continuation = nil
             self.sendPhoto(scene: clean, caption: caption, context: context, modelStore: modelStore)
         }
     }
@@ -734,10 +988,24 @@ final class ChatController {
 
     private func sendPhoto(scene: String, caption: String? = nil, request: String? = nil, context: ModelContext, modelStore: ModelStore) {
         let message = ChatMessage(role: .assistant, text: caption ?? "")
+        var scene = scene
+        if let continuation {
+            // Follows on from her last photo: what it had and he didn't change carries over.
+            scene = PhotoContinuity.merge(previous: continuation.state, scene: scene, request: request ?? "")
+            message.imageContinuesFrom = continuation.from
+            let last = Self.message(id: continuation.from, context: context)
+            message.imageChainRoot = PhotoContinuity.startImage(intent: continuation.intent, lastID: continuation.from,
+                                                                lastRoot: last?.imageChainRoot)
+            message.imageContinuityRaw = message.imageChainRoot != nil ? "edit" : "follow"
+            self.continuation = nil
+        }
         message.imageScene = scene
         message.imageRequest = request
         // The room he picked, or the one his request names; kept so a re-render uses the same room.
         message.imageRoomID = Self.room(for: request, scene: scene, picked: selectedRoomID, context: context)?.id
+        if message.imageRoomID == nil, message.imageContinuesFrom != nil, selectedRoomID == nil {
+            message.imageRoomID = Self.message(id: message.imageContinuesFrom, context: context)?.imageRoomID
+        }
         context.insert(message)
         try? context.save()
         render(message, seed: nil, context: context, modelStore: modelStore)
@@ -748,6 +1016,8 @@ final class ChatController {
     /// fails after a background switch hands over to the one that worked before.
     func render(_ message: ChatMessage, seed: UInt32?, context: ModelContext, modelStore: ModelStore, isFallbackRetry: Bool = false) {
         guard let scene = message.imageScene else { return }
+        // Trying the same photo again replaces the attempt still running; it never waits for it.
+        supersedeRender(of: message.id)
         guard !isBusy else {
             if message.imageFileName == nil { message.imageNote = "She's busy right now. Tap Try again in a moment." }
             try? context.save()
@@ -760,50 +1030,43 @@ final class ChatController {
         }
         isRendering = true
         let id = message.id
-        renderGeneration += 1
-        let generation = renderGeneration
+        let generation = acquireRender(message, context: context, isGIF: false)
         let kind = modelStore.imageKind
         let firstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(kind.rawValue)")
         renderProgress[id] = 0
         renderInfo = RenderInfo(messageID: id, firstLoad: firstLoad)
         renderSeed = seed
         message.imageNote = nil
+        startBackground(id, isGIF: false, seed: seed)
+        JobCenter.shared.track(id, kind: .chatPhoto, title: "Her photo in the chat", cancel: { [weak self] in self?.cancelRender(id: id) },
+                               outcome: { [weak self, weak message] in
+                                   guard let message else { return (.cancelled, nil) }
+                                   if self?.pausedRenders.contains(where: { $0.id == id }) == true { return (.queued, "Paused while she answered you") }
+                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                               })
         renderTask = Task { [weak self] in
             guard let self else { return }
-            // The watchdog: gives up on a model that never starts or a step that never ends.
-            let watchdog = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(5))
-                    guard let self, self.renderGeneration == generation, let info = self.renderInfo else { return }
-                    let waited = Date().timeIntervalSince(info.lastChange)
-                    let limit = info.loading ? (info.firstLoad ? Self.firstLoadTimeout : Self.loadTimeout) : Self.stepTimeout
-                    if waited > limit {
-                        self.timedOutRenders.insert(generation)
-                        let reason = info.loading ? "the photo model didn't start in \(Int(limit / 60)) minutes" : "a step took over \(Int(limit / 60)) minutes"
-                        self.renderTask?.cancel()
-                        self.finishRender(id: id)
-                        let switched = modelStore.imageRenderFailed(reason)
-                        message.imageNote = switched
-                            ? "The photo stalled (\(reason)). Switched back to the photo model that worked; tap Try again."
-                            : "The photo stalled (\(reason)). Tap Try again."
-                        try? context.save()
-                        return
-                    }
-                }
-            }
+            // The watchdog: gives up on a wait, a model that never starts or a step that never ends.
+            let watchdog = self.startRenderWatchdog(id: id, generation: generation, modelStore: modelStore, isGIF: false)
+            var produced = false
             defer {
                 watchdog.cancel()
-                if self.renderGeneration == generation { self.finishRender(id: id) }
+                self.endRender(id: id, generation: generation, produced: produced)
             }
             var retryWithFallback = false
             do {
                 let (image, useSeed) = try await self.makePicture(
                     scene: scene, request: message.imageRequest, seed: seed, roomID: message.imageRoomID,
+                    continueFrom: Self.message(id: message.imageContinuesFrom, context: context),
+                    edit: message.imageContinuityRaw == "edit",
+                    startFrom: message.imageContinuityRaw == "edit" ? Self.message(id: message.imageChainRoot, context: context) : nil,
                     context: context, modelStore: modelStore
                 ) { fraction in
                     Task { @MainActor [weak self] in
-                        guard let self, self.renderGeneration == generation else { return }
+                        guard let self, self.renderSlot.isCurrent(generation) else { return }
                         self.renderProgress[id] = fraction
+                        JobCenter.shared.progress(id, fraction, detail: self.pictureStatus)
+                        BackgroundRender.shared.progress(job: id, fraction: fraction)
                         guard var info = self.renderInfo else { return }
                         if info.stepsStartedAt == nil {
                             info.stepsStartedAt = Date()
@@ -814,30 +1077,39 @@ final class ChatController {
                         self.renderInfo = info
                     }
                 }
-                guard !self.timedOutRenders.contains(generation) else { return }
+                // Replaced or released while it drew (a retry, Stop, the watchdog): its picture is dropped.
+                guard self.renderSlot.isCurrent(generation) else { return }
                 guard let data = UIImage(cgImage: image).pngData() else { throw ImageEngine.ImageError.noImage }
                 let name = "\(UUID().uuidString).png"
                 let url = Storage.imagesDirectory.appending(path: name)
-                try data.write(to: url, options: [.atomic, .completeFileProtection])
-                Storage.protect(url)
+                try Storage.writePicture(data, to: url)
                 self.removeImageFile(message)
                 message.imageFileName = name
                 message.imageSeed = Int(useSeed)
                 message.imageNote = nil
                 message.recipeData = self.lastRecipe.flatMap { try? JSONEncoder().encode($0) }
+                message.sceneState = self.lastSceneState
                 UserDefaults.standard.set(true, forKey: "imageLoaded.\(kind.rawValue)")
                 modelStore.imageRenderSucceeded()
+                produced = true
             } catch PictureError.refused {
+                guard self.renderSlot.isCurrent(generation) else { return }
                 message.imageNote = "She can't send that photo."
             } catch PictureError.modelUpdating {
+                guard self.renderSlot.isCurrent(generation) else { return }
                 message.imageNote = PictureError.modelUpdating.localizedDescription
             } catch {
-                if self.timedOutRenders.contains(generation) {
-                    // The watchdog already said why.
+                // A replaced or released attempt (its slot was freed with the reason already shown) says nothing.
+                guard self.renderSlot.isCurrent(generation) else { return }
+                if Task.isCancelled, self.backgroundStopped.contains(id) {
+                    message.imageNote = "Paused when you left. It picks up when you're back."
                 } else if Task.isCancelled, self.pausedRenders.contains(where: { $0.id == id }) {
                     message.imageNote = "Paused while she answers you; it picks up right after."
                 } else if Task.isCancelled {
                     message.imageNote = message.imageFileName == nil ? "Photo stopped. Tap Try again." : nil
+                } else if error is PictureStalled || error is PictureEngineStuck {
+                    // It waited on something else (not the photo model's doing); the error already says what to do.
+                    message.imageNote = error.localizedDescription
                 } else if !isFallbackRetry, modelStore.imageRenderFailed(error.localizedDescription) {
                     message.imageNote = "Trying the photo model that worked before…"
                     retryWithFallback = true
@@ -861,11 +1133,130 @@ final class ChatController {
         render(message, seed: message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }, context: context, modelStore: modelStore)
     }
 
-    private func finishRender(id: UUID) {
+    /// Jobs screen: cancel one chat photo (her chat replies keep going).
+    func cancelRender(id: UUID) {
+        pausedRenders.removeAll { $0.id == id }
+        guard renderSlot.holder == id else { return }
+        releaseRender(id: id, note: stoppedNote)
+    }
+
+    /// What a photo or GIF that was stopped says (Try again for a photo).
+    private var stoppedNote: String { renderRef?.isGIF == true ? "GIF stopped." : "Photo stopped. Tap Try again." }
+
+    /// The photo or GIF named is already being made and is made again (a retry): the old attempt is
+    /// stopped and replaced at once. The new attempt never waits for the old one's slot.
+    private func supersedeRender(of id: UUID) {
+        guard isRendering, studioToken == nil, renderSlot.holder == id else { return }
+        releaseRender(id: id)
+    }
+
+    /// A new chat photo or GIF attempt takes the slot (replacing any older one).
+    private func acquireRender(_ message: ChatMessage, context: ModelContext, isGIF: Bool) -> Int {
+        pausedRenders.removeAll { $0.id == message.id }
+        picturePhase = nil
+        renderRef = RenderRef(id: message.id, message: message, context: context, isGIF: isGIF)
+        return renderSlot.acquire(message.id)
+    }
+
+    /// An attempt ends the normal way (finished, failed, stopped or cancelled, and returned). Only the
+    /// current attempt clears the shared state; one that was replaced or released has nothing left to clear.
+    private func endRender(id: UUID, generation: Int, produced: Bool) {
+        guard renderSlot.release(generation) else { return }
+        let stopped = backgroundStopped.remove(id) != nil
+        finishRender(id: id)
+        BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
+    }
+
+    /// Frees the picture slot now, whatever the attempt holding it is still doing (stuck in a model
+    /// load, waiting on something that never ends). That attempt is stale from now on: when it does
+    /// return it changes nothing. Used by Stop, Cancel on the Jobs screen, the watchdog, a retry of
+    /// the same photo, the app being left, and a reply being written first.
+    private func releaseRender(id: UUID, note: String? = nil, keepQueued: Bool = false, failure: String? = nil) {
+        guard renderSlot.holder == id else { return }
+        renderSlot.forceRelease()
+        renderTask?.cancel()
+        // A model load can't be interrupted: the engine lets go of it as soon as it ends.
+        images.activity.abandon()
+        backgroundStopped.remove(id)
+        if let note, let ref = renderRef, ref.id == id, let message = ref.message, message.imageFileName == nil {
+            message.imageNote = note
+            try? ref.context.save()
+        }
+        BackgroundRender.shared.end(job: id, produced: false, keepQueued: keepQueued)
+        finishRender(id: id, failure: failure)
+    }
+
+    /// Tells the running photo to stop (it does at its next step) and, if it is stuck in something
+    /// that ignores that, frees its slot anyway after a short grace.
+    private func cancelRenderSoon(id: UUID, note: String, gifNote: String, keepQueued: Bool) {
+        renderTask?.cancel()
+        let generation = renderSlot.generation
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.cancelGrace))
+            guard let self, self.renderSlot.isCurrent(generation), self.renderSlot.holder == id else { return }
+            self.releaseRender(id: id, note: self.renderRef?.isGIF == true ? gifNote : note, keepQueued: keepQueued)
+        }
+    }
+
+    private func finishRender(id: UUID, failure: String? = nil) {
+        if let failure {
+            JobCenter.shared.finish(id, .failed, reason: failure)
+        } else {
+            JobCenter.shared.finishSoon(id)
+        }
+        picturePhase = nil
         renderProgress[id] = nil
         renderInfo = nil
+        renderRef = nil
         isRendering = false
         renderTask = nil
+    }
+
+    /// Why a running chat picture counts as stuck, if it does: no change for longer than its phase's
+    /// limit (about 3 minutes waiting or drawing; longer for a model load, which can't report progress).
+    private func renderStall(info: RenderInfo, now: Date) -> (reason: String, blamesModel: Bool)? {
+        if let phase = picturePhase {
+            let since = max(pictureChangedAt, info.lastChange)
+            guard let reason = PictureProgress.stalled(phase, since: since, firstLoad: info.firstLoad, now: now) else { return nil }
+            return (reason, PictureStall.blamesModel(phase))
+        }
+        let limit = info.loading ? (info.firstLoad ? Self.firstLoadTimeout : Self.loadTimeout) : Self.stepTimeout
+        guard now.timeIntervalSince(info.lastChange) > limit else { return nil }
+        return (info.loading ? "the photo model didn't start in \(Int(limit / 60)) minutes" : "a step took over \(Int(limit / 60)) minutes", true)
+    }
+
+    /// Gives up on a picture that stopped making progress: frees its slot, shows why on the photo
+    /// with Try again and marks its job failed on the Jobs screen.
+    private func failRender(id: UUID, reason: String, blamesModel: Bool, modelStore: ModelStore, isGIF: Bool) {
+        let switched = blamesModel && !isGIF && modelStore.imageRenderFailed(reason)
+        releaseRender(id: id, note: PictureStall.note(reason: reason, switchedModel: switched, isGIF: isGIF),
+                      failure: "It stopped: \(reason).")
+    }
+
+    /// Watches one chat picture (photo or drawn GIF). Ends with it. Time the app was suspended doesn't count.
+    private func startRenderWatchdog(id: UUID, generation: Int, modelStore: ModelStore, isGIF: Bool) -> Task<Void, Never> {
+        Task { [weak self] in
+            var lastTick = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                let now = Date()
+                let slept = now.timeIntervalSince(lastTick)
+                lastTick = now
+                guard !Task.isCancelled, let self, self.renderSlot.isCurrent(generation), var info = self.renderInfo else { return }
+                if slept > 30 {
+                    // The app was suspended (he left and the time ran out): not a stall.
+                    info.lastChange = now
+                    self.renderInfo = info
+                    self.pictureChangedAt = now
+                    continue
+                }
+                // The Jobs screen shows what it is doing right now.
+                JobCenter.shared.progress(id, nil, detail: self.pictureStatus)
+                guard let stall = self.renderStall(info: info, now: now) else { continue }
+                self.failRender(id: id, reason: stall.reason, blamesModel: stall.blamesModel, modelStore: modelStore, isGIF: isGIF)
+                return
+            }
+        }
     }
 
     /// His own extra body-part words for detail shots (Settings > Model > Photo prompts).
@@ -898,9 +1289,12 @@ final class ChatController {
     /// seed unless `seed` is given, and the adult-only prompt rules. The chat model leaves memory first.
     /// Used by her chat photos and by the Studio.
     func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
+                     shape wantedShape: ImageShape? = nil, continueFrom: ChatMessage? = nil, edit: Bool = false,
+                     startFrom: ChatMessage? = nil,
                      context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
-        await yieldToHim()
+        if backgroundTask != nil, !Self.inBackground { notePicture(.waiting("her to stop what she was preparing on her own")) }
+        try await yieldToHimBounded()
         let relationship = Relationship.current(in: context)
         let extraParts = Self.extraDetailWords
         let shot = ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
@@ -909,9 +1303,17 @@ final class ChatController {
         let similar = request.flatMap { asked in
             hearted.filter { $0.seed != 0 }.map { ($0, MemoryRanking.similarity($0.request, asked)) }.filter { $0.1 >= 0.6 }.max { $0.1 < $1.1 }?.0
         }
+        // A follow-on photo keeps the last one's seed (and shape), so it comes out as the same moment.
+        let previousState = comic ? nil : continueFrom.flatMap { $0.sceneState ?? Self.fallbackState($0) }
         let useSeed: UInt32
         if let seed {
             useSeed = seed
+        } else if edit, let root = startFrom.flatMap({ $0.sceneState ?? Self.fallbackState($0) }), root.seed != 0 {
+            // An edit keeps the chain's first photo's seed (it starts from that photo).
+            useSeed = root.seed
+        } else if let previousState, previousState.seed != 0 {
+            // A follow-on is a new picture in the same seed family, not a near copy of the last one.
+            useSeed = PhotoContinuity.followOnSeed(previousState.seed)
         } else if let similar {
             useSeed = similar.seed
         } else if let saved = relationship.lookSeed {
@@ -920,8 +1322,6 @@ final class ChatController {
             useSeed = UInt32.random(in: 1...UInt32.max)
             relationship.lookSeed = Int(useSeed)
         }
-        // The reference whose framing matches this photo; none fits means text-to-image with her seed.
-        let side = modelStore.imageSpec.imageSize
         // A room wins over her look photo: its photo is the starting image, kept mostly as it is, and
         // she is added into it. Without a room photo (or a model that can start from one) the room's
         // name still sets the scene.
@@ -937,6 +1337,15 @@ final class ChatController {
             }
             spec = Comics.Look.spec(from: spec)
         }
+        // Portrait or landscape when that shape's pack is installed: his pick in Settings (or the
+        // automatic one from the framing and his words), or the comic panel's own shape.
+        let available = modelStore.shapes.available(spec.kind, baseFolder: folder)
+        let previousShape = previousState.map { ImageShape.closest(toAspect: Double($0.width) / Double(max(1, $0.height)), xl: spec.isXL, among: available) }
+        let shape = wantedShape.map { available.contains($0) ? $0 : .square }
+            ?? (ImageShape.asked(in: request) == nil ? previousShape : nil)
+            ?? modelStore.shapes.shape(request: request, scene: scene, framing: shot, available: available)
+        if let shaped = modelStore.shapes.folder(spec.kind, shape, baseFolder: folder) { folder = shaped }
+        let pixels = shape.size(xl: spec.isXL)
         // The broken private release made only textures: no pictures with it until the fix is in.
         if spec.kind == .privateModel, modelStore.privateModelNeedsUpdate {
             if modelStore.privateInstall == nil { modelStore.autoInstallPrivateModelIfNeeded() }
@@ -950,16 +1359,25 @@ final class ChatController {
         if let room {
             setScene = Rooms.setting(room.name) + ", " + scene
             if modelStore.canUseReference, let index = Rooms.photoIndex(count: room.photos.count, seed: useSeed) {
-                reference = Self.roomStartImage(room.photos[index], side: side)
+                reference = Self.roomStartImage(room.photos[index], width: pixels.width, height: pixels.height)
                 strength = Rooms.defaultStrength
             }
         }
+        var startNote = reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))"
+        // An edit ("that photo but...") starts from the first photo of its chain at moderate strength.
+        // A follow-on never reuses pixels: its setting, outfit and style come through as words.
+        if !comic, edit, modelStore.canUseReference, let startFrom, !startFrom.imageIsAnimated,
+           let url = Self.imageURL(startFrom), FileManager.default.fileExists(atPath: url.path),
+           let start = Self.gifStartImage(url, width: pixels.width, height: pixels.height) {
+            reference = start
+            strength = PhotoContinuity.strength(.edit)
+            startNote = "the chain's first photo (edit), strength \(String(format: "%.2f", strength))"
+        }
         // The intimate reference set guides likeness only when the request calls for it (a matching
         // body part, a close-up of her face, an explicit full-body ask) and no room photo is in use.
-        var startNote = reference == nil ? "text to image" : "room photo, strength \(String(format: "%.2f", strength))"
         if reference == nil, !comic, modelStore.canUseReference,
            let ref = PrivateRef.pick(relationship.privateRefs, request: request, framing: shot, extraParts: extraParts, seed: useSeed),
-           let start = Self.roomStartImage(ref.fileName, side: side) {
+           let start = Self.roomStartImage(ref.fileName, width: pixels.width, height: pixels.height) {
             reference = start
             strength = PrivateRef.strength
             startNote = "intimate reference (\(ref.tag)), strength \(String(format: "%.2f", strength))"
@@ -968,64 +1386,330 @@ final class ChatController {
         // reference's composition, so a face photo made every picture a headshot whatever he asked
         // for. Her look reaches the photo as words (the look tags read from her photos) instead.
         guard case .ok(let prompt, let negative) = ImagePrompt.build(
-            appearance: relationship.profile.appearance,
+            // Her character model: its trigger word and the short trained look lead (t139).
+            appearance: CharacterModel.appearance(for: spec.kind, saved: relationship.profile.appearance),
             scene: setScene,
             request: request,
             hasReference: reference != nil,
             illustrated: spec.illustrated,
             extraParts: extraParts,
-            favored: comic ? [] : HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
+            favored: HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
             avoid: comic ? [] : HeartBias.disfavored(rejected: Self.rejectedPrompts(in: context), hearted: hearted.map(\.prompt),
                                         current: setScene + ", " + (request ?? "")),
             style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly,
-            styleOverride: comic ? (spec.illustrated ? ImagePrompt.illustratedStyle + ", " : "") + Comics.Look.styleTags : nil
+            styleOverride: comic ? (spec.illustrated ? ImagePrompt.illustratedStyle + ", " : "") + Comics.Look.styleTags : nil,
+            sceneFirst: comic
         ) else { throw PictureError.refused }
         let negativeUsed = comic ? negative + ", " + Comics.Look.negative : negative
         lastRecipe = PhotoRecipe(
             prompt: prompt, negative: negativeUsed, scene: scene, request: request ?? "", framing: shot.label, seed: useSeed,
             model: spec.displayName, steps: spec.stepCount, guidance: spec.guidanceScale, size: spec.imageSize, roomID: room?.id
         )
+        lastSceneState = comic ? nil : SceneState(
+            scene: scene, request: request ?? "", framing: shot.label,
+            style: UserDefaults.standard.string(forKey: "imageStyle") ?? "", seed: useSeed,
+            width: pixels.width, height: pixels.height, model: spec.displayName, roomID: room?.id
+        )
         PhotoDebugLog.add(PhotoDebugEntry(
             model: spec.displayName, framing: shot.label, request: request ?? "", prompt: prompt, negative: negativeUsed,
-            start: startNote,
+            start: startNote + ", \(shape.rawValue) \(pixels.width) x \(pixels.height)",
             steps: spec.stepCount, size: spec.imageSize
         ))
         // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
-        await upkeepTask?.value
+        if upkeepTask != nil { notePicture(.waiting("her to finish saving what she remembers")) }
+        try await waitForUpkeepBounded()
+        try await waitForPictureEngine()
+        try Task.checkCancellation()
         await engine.unload()
+        let steps = spec.stepCount
+        pictureFirstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)")
+        notePicture(.loading)
+        let inBackground = Self.inBackground
         let image = try await images.render(
             spec: spec, folder: folder, prompt: prompt, negative: negativeUsed, seed: useSeed,
-            reference: reference, strength: strength, progress: progress
+            reference: reference, strength: strength, progress: { [weak self] fraction in
+                progress(fraction)
+                guard !inBackground else { return }
+                Task { @MainActor [weak self] in
+                    self?.notePicture(fraction >= 1 ? .finishing : .drawing(step: PictureProgress.step(fraction: fraction, of: steps), of: steps))
+                }
+            }
         )
+        UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
         let touchUp = !comic && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
         return (touchUp ? PhotoFinish.apply(image) : image, useSeed)
     }
 
-    /// Studio: renders a picture with the chat's busy state, so chat and Studio never run models at once.
+    /// Studio (captioned photos, comic covers and panels): renders a picture with the chat's busy
+    /// state, so chat and Studio never run models at once. Shows its phase and step; Stop (cancelling
+    /// the calling task, or chat.stop()) and the stall watchdog return at once and free the busy
+    /// state, even when the model load underneath can't be interrupted (the engine lets go of it
+    /// as soon as the load ends; see ImageEngine.render).
     func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
+                       shape: ImageShape? = nil,
                        context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
-        guard !isBusy else { throw StudioBusy() }
-        isRendering = true
-        studioProgress = 0
-        defer {
-            isRendering = false
-            studioProgress = nil
-        }
-        return try await makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, context: context, modelStore: modelStore) { fraction in
-            Task { @MainActor [weak self] in
-                if self?.studioProgress != nil { self?.studioProgress = fraction }
+        var pauses = 0
+        while true {
+            try await waitForChatTurn(picture: true)
+            do {
+                return try await studioPictureOnce(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic,
+                                                   shape: shape, context: context, modelStore: modelStore)
+            } catch is PausedForChat where pauses < 6 {
+                pauses += 1
             }
         }
     }
 
+    /// Set aside so she can answer him first; the job draws or writes that step again afterwards.
+    struct PausedForChat: LocalizedError {
+        var errorDescription: String? { "Paused while she answered you in the chat." }
+    }
+
+    /// Background Studio work runs now (writing or drawing), for the chat's small indicator.
+    var backgroundStudioText: String? {
+        if studioToken != nil { return "Drawing in the background" + (pictureStatus.map { " · \($0)" } ?? "") }
+        if studioTextRunning { return "Writing your comic or caption in the background" }
+        if studioWaitingForChat { return "Drawing in the background · waits for her reply" }
+        return nil
+    }
+
+    /// The chat's own work only (her reply or a chat photo), for the chat's Send/Stop button.
+    var chatOwnBusy: Bool { (isGenerating && !studioTextRunning) || (isRendering && studioToken == nil) }
+
+    /// Waits while she's answering him (or about to), so Studio work never holds up the chat.
+    private func waitForChatTurn(picture: Bool) async throws {
+        let started = Date()
+        let job = JobCenter.current
+        let jobs = JobCenter.shared
+        defer {
+            studioWaitingForChat = false
+            jobs.setWaiting(job, false)
+        }
+        // His order on the Jobs screen decides which job goes next; a paused job waits here.
+        jobs.setWaiting(job, true)
+        while isBusy || replyQueued || !jobs.mayGo(job) {
+            try Task.checkCancellation()
+            studioWaitingForChat = isBusy || replyQueued
+            // A paused job or one behind others in his order waits without a time limit.
+            if !jobs.mayGo(job) { try await Task.sleep(for: .seconds(1)); continue }
+            if Date().timeIntervalSince(started) > 900 {
+                throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message)
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func studioPictureOnce(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
+                                   shape: ImageShape? = nil,
+                                   context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
+        guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
+        isRendering = true
+        studioProgress = 0
+        // Captions and GIFs show this picture's progress on the Jobs screen (comics show their own).
+        let job = JobCenter.current.flatMap { id -> UUID? in
+            let kind = JobCenter.shared.board.entry(id)?.kind
+            return kind == .caption || kind == .gif ? id : nil
+        }
+        let token = UUID()
+        studioToken = token
+        let release = { [weak self] in
+            guard let self, self.studioToken == token else { return }
+            self.studioToken = nil
+            self.studioAbort = nil
+            self.studioPreempt = nil
+            self.isRendering = false
+            self.studioProgress = nil
+            self.picturePhase = nil
+        }
+        defer { release() }
+        let work = Task { @MainActor [weak self] () throws -> (CGImage, UInt32) in
+            guard let self else { throw CancellationError() }
+            return try await self.makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, shape: shape,
+                                              context: context, modelStore: modelStore) { fraction in
+                Task { @MainActor [weak self] in
+                    if self?.studioToken == token {
+                        self?.studioProgress = fraction
+                        if let job { JobCenter.shared.progress(job, fraction, detail: self?.pictureStatus) }
+                    }
+                }
+            }
+        }
+        let answer = OneShot<(CGImage, UInt32)>()
+        studioAbort = { [weak self] in
+            work.cancel()
+            self?.images.activity.abandon()
+            answer.fail(CancellationError())
+        }
+        studioPreempt = { [weak self] in
+            work.cancel()
+            self?.images.activity.abandon()
+            answer.fail(PausedForChat())
+        }
+        // The watchdog: no change in the phase for longer than its limit (time the app was suspended
+        // doesn't count) stops it with a clear error.
+        let watchdog = Task { @MainActor [weak self] in
+            var lastTick = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, self.studioToken == token else { return }
+                let now = Date()
+                if now.timeIntervalSince(lastTick) > 30 { self.pictureChangedAt = now }
+                lastTick = now
+                if let phase = self.picturePhase,
+                   let reason = PictureProgress.stalled(phase, since: self.pictureChangedAt, firstLoad: self.pictureFirstLoad, now: now) {
+                    work.cancel()
+                    self.images.activity.abandon()
+                    answer.fail(PictureStalled(reason: reason))
+                    return
+                }
+            }
+        }
+        defer { watchdog.cancel() }
+        Task { @MainActor in
+            do { answer.succeed(try await work.value) } catch { answer.fail(error) }
+        }
+        return try await withTaskCancellationHandler {
+            try await answer.value()
+        } onCancel: {
+            work.cancel()
+            answer.fail(CancellationError())
+            Task { @MainActor [weak self] in self?.images.activity.abandon() }
+        }
+    }
+
+    /// GIF motion (build 19): lets go of the picture model after a GIF maker run, done or stopped,
+    /// so a finished or stopped GIF never keeps the image pipeline held. Doesn't wait: a load that
+    /// can't be interrupted lets go as soon as it ends.
+    func releasePictureModel() {
+        guard !isBusy else { return }
+        Task { [weak self] in await self?.images.unload() }
+    }
+
+    /// AI video in the GIF maker steps aside between model calls when his message is waiting, Hope is
+    /// in the background (no GPU there), or his order on the Jobs screen puts another job first:
+    /// it lets go of the chat (and its model), waits, then takes the models back and goes on.
+    func videoGate(job: UUID?) -> VideoPipeline.Gate {
+        VideoPipeline.Gate(
+            shouldYield: { @MainActor [weak self] in
+                guard let self else { return false }
+                return self.replyQueued || UIApplication.shared.applicationState == .background || !JobCenter.shared.mayGo(job)
+            },
+            yield: { @MainActor [weak self] in try await self?.videoStepAside(job: job) })
+    }
+
+    /// The chat's own AI video GIF (it holds the chat anyway): only pauses in the background.
+    func videoBackgroundGate(job: UUID?) -> VideoPipeline.Gate {
+        VideoPipeline.Gate(
+            shouldYield: { @MainActor in UIApplication.shared.applicationState == .background },
+            yield: { @MainActor in
+                if let job { JobCenter.shared.setAside(job, detail: "Paused while Hope is in the background. It goes on when you're back.") }
+                while UIApplication.shared.applicationState == .background {
+                    try Task.checkCancellation()
+                    try await Task.sleep(for: .seconds(1))
+                }
+                if let job { JobCenter.shared.setWaiting(job, false) }
+            })
+    }
+
+    private func videoStepAside(job: UUID?) async throws {
+        let token = studioToken, abort = studioAbort
+        let jobs = JobCenter.shared
+        func reason() -> String {
+            if UIApplication.shared.applicationState == .background { return "Paused while Hope is in the background. It goes on when you're back." }
+            if replyQueued || isGenerating { return "Waiting while she answers you." }
+            return "Waiting for its turn."
+        }
+        if let job { jobs.setWaiting(job, true); jobs.progress(job, nil, detail: reason()) }
+        notePicture(.waiting("her reply"))
+        // Let the chat run (isRendering false drains his queued message).
+        if studioToken == token { studioToken = nil; studioAbort = nil }
+        isRendering = false
+        defer { if let job { jobs.setWaiting(job, false) } }
+        while replyQueued || isBusy || UIApplication.shared.applicationState == .background || !jobs.mayGo(job) {
+            try Task.checkCancellation()
+            if let job { jobs.progress(job, nil, detail: reason()) }
+            try await Task.sleep(for: .seconds(1))
+        }
+        // Take the models back: one model in memory at a time.
+        isRendering = true
+        studioToken = token
+        studioAbort = abort
+        notePicture(.waiting("the other models to unload"))
+        await upkeepTask?.value
+        await engine.unload()
+        await images.unload()
+        try Task.checkCancellation()
+    }
+
+    /// The AI video model needs the memory to itself: the chat and picture models are unloaded
+    /// first, and the chat counts as busy while it runs (so nothing else loads a model). Stop
+    /// (cancelling the caller, or chat.stop()) cancels it and frees the busy state at once.
+    func exclusiveVideoWork<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
+        // Waits its turn like Studio pictures (his chat first, then his order on the Jobs screen).
+        try await waitForChatTurn(picture: true)
+        isRendering = true
+        let token = UUID()
+        studioToken = token
+        defer {
+            if studioToken == token {
+                studioToken = nil
+                studioAbort = nil
+                isRendering = false
+                studioProgress = nil
+                picturePhase = nil
+            }
+        }
+        notePicture(.waiting("the other models to unload"))
+        await upkeepTask?.value
+        await engine.unload()
+        await images.unload()
+        try Task.checkCancellation()
+        let work = Task { @MainActor () throws -> T in try await body() }
+        studioAbort = { work.cancel() }
+        return try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
     /// Studio: a short piece of text from her (a caption, a script), with her persona as the system prompt.
+    /// Waits for his chat first, and when he writes to her mid-way, stops and writes it again after
+    /// her reply (t135u).
     func studioText(instruction: String, maxTokens: Int, context: ModelContext, modelStore: ModelStore, settings: AppSettings) async throws -> String {
+        var pauses = 0
+        while true {
+            try await waitForChatTurn(picture: false)
+            do {
+                return try await studioTextOnce(instruction: instruction, maxTokens: maxTokens, context: context,
+                                                modelStore: modelStore, settings: settings)
+            } catch is PausedForChat where pauses < 8 {
+                pauses += 1
+            }
+        }
+    }
+
+    private func studioTextOnce(instruction: String, maxTokens: Int, context: ModelContext, modelStore: ModelStore,
+                                settings: AppSettings) async throws -> String {
         guard !isBusy else { throw StudioBusy() }
         isGenerating = true
-        defer { isGenerating = false }
+        studioTextRunning = true
+        let flag = StopFlag()
+        defer {
+            studioPreempt = nil
+            studioTextRunning = false
+            isGenerating = false
+        }
         guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings) else { throw StudioBusy(message: errorText ?? "She couldn't wake up.") }
+        if flag.value { throw PausedForChat() }
         let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction)
-        return try await engine.complete(prompt, maxTokens: maxTokens)
+        let llm = self.engine
+        let work = Task { try await llm.complete(prompt, maxTokens: maxTokens) }
+        studioPreempt = { flag.value = true; work.cancel() }
+        let text = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+        if flag.value { throw PausedForChat() }
+        try Task.checkCancellation()
+        return text
     }
 
     struct StudioBusy: LocalizedError {
@@ -1236,6 +1920,8 @@ final class ChatController {
     private func removeImageFile(_ message: ChatMessage) {
         if let url = Self.imageURL(message) { try? FileManager.default.removeItem(at: url) }
         if let url = Self.attachmentURL(message) { try? FileManager.default.removeItem(at: url) }
+        // A found picture, GIF or video is not removed here: her post in the chat is only a showing of
+        // it, and the file belongs to the Found gallery (`FoundLibrary.delete`).
     }
 
     // MARK: Memory upkeep
@@ -1354,6 +2040,7 @@ final class ChatController {
         stop()
         try? FileManager.default.removeItem(at: Storage.imagesDirectory)
         try? context.delete(model: ChatMessage.self)
+        try? context.delete(model: FoundItem.self)
         try? context.delete(model: RememberedFact.self)
         let pending = (try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []
         InitiativeNotifications.cancel(pending.map(\.id))
@@ -1539,16 +2226,21 @@ extension ChatController {
     /// The starting image from a room photo: filled and center-cropped to the model's square size, so
     /// the room keeps its proportions.
     static func roomStartImage(_ name: String, side pixels: Int) -> CGImage? {
+        roomStartImage(name, width: pixels, height: pixels)
+    }
+
+    /// The photo filled and center-cropped to `width` x `height` (the shape being drawn).
+    static func roomStartImage(_ name: String, width: Int, height: Int) -> CGImage? {
         guard let image = UIImage(contentsOfFile: roomPhotoURL(name).path) else { return nil }
-        let side = CGFloat(pixels)
+        let tw = CGFloat(width), th = CGFloat(height)
         let w = image.size.width, h = image.size.height
         guard w > 0, h > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let fill = max(side / w, side / h)
-        let rect = CGRect(x: (side - w * fill) / 2, y: (side - h * fill) / 2, width: w * fill, height: h * fill)
-        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+        let fill = max(tw / w, th / h)
+        let rect = CGRect(x: (tw - w * fill) / 2, y: (th - h * fill) / 2, width: w * fill, height: h * fill)
+        return UIGraphicsImageRenderer(size: CGSize(width: tw, height: th), format: format).image { _ in
             image.draw(in: rect)
         }.cgImage
     }
@@ -1609,6 +2301,7 @@ extension ChatController {
         var builder = PromptBuilder(userName: userName, contextTokens: tokens, photosEnabled: photos)
         builder.coreSheet = relationship.coreSheet
         builder.voiceExamples = relationship.voiceExamples
+        builder.turnTokenCap = ContextTrim.turnTokensWithSummary
         return builder
     }
 
@@ -1643,7 +2336,7 @@ extension ChatController {
             // Older than what the prompt already holds.
             let older = history.dropLast(40).filter { !$0.isSetup && $0.embeddingData != nil && !$0.text.isEmpty }
             let byID = Dictionary(uniqueKeysWithValues: older.map { ($0.id, $0) })
-            let found = Retrieval.top(4, for: query, in: older.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.55)
+            let found = Retrieval.top(ContextTrim.recalledMoments, for: query, in: older.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.55)
             let day = DateFormatter()
             day.dateFormat = "MMM d"
             recalled = found.compactMap { id, _ in
@@ -1651,10 +2344,17 @@ extension ChatController {
             }
             let hearts = history.filter { $0.role == .assistant && $0.hearted && $0.imageScene == nil && $0.embeddingData != nil && !$0.text.isEmpty }
             let heartByID = Dictionary(uniqueKeysWithValues: hearts.map { ($0.id, $0) })
-            loved = Retrieval.top(2, for: query, in: hearts.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.3)
+            loved = Retrieval.top(ContextTrim.lovedReplies, for: query, in: hearts.map { .init(id: $0.id, vector: Retrieval.decode($0.embeddingData!)) }, threshold: 0.3)
                 .compactMap { heartByID[$0.0].map { String($0.text.prefix(220)) } }
         }
-        return TurnNote.build(time: time, plans: Array(plans), recalled: recalled, loved: loved)
+        // Her mood, carried across days, and dated memories that are due or bear on what he said.
+        let relationship = Relationship.current(in: context)
+        let moodLine = Mood.noteLine(relationship.mood, now: message.createdAt)
+        let dated = Self.datedMemories(in: context)
+        let (datedLines, raised) = DatedMemories.noteLines(dated.map(\.item), message: message.text, now: message.createdAt)
+        Self.markRaised(raised, in: dated, at: message.createdAt, context: context)
+        let photoLine = Self.lastPhotoLine(history: history, message: message).map { "\n" + $0 } ?? ""
+        return TurnNote.build(time: time + "\n" + moodLine + photoLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 
     /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.
@@ -1715,7 +2415,7 @@ extension ChatController {
     /// Hearted photos from the chat and from the captions library. Library images without a recipe
     /// (his uploads, pasted or saved from a link) count through their on-device style tags; those
     /// have no seed of their own (seed 0).
-    static func heartedRecipes(in context: ModelContext) -> [PhotoRecipe] {
+    static func heartedRecipes(in context: ModelContext, includePanels: Bool = true) -> [PhotoRecipe] {
         let descriptor = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.hearted && $0.recipeData != nil })
         var recipes = ((try? context.fetch(descriptor)) ?? []).compactMap { $0.recipeData.flatMap { try? JSONDecoder().decode(PhotoRecipe.self, from: $0) } }
         let library = (try? context.fetch(FetchDescriptor<CaptionedPhoto>(predicate: #Predicate { $0.hearted }))) ?? []
@@ -1724,6 +2424,14 @@ extension ChatController {
                 recipes.append(recipe)
             } else if let tags = photo.styleTags, !tags.isEmpty {
                 recipes.append(StyleTags.recipe(tags: tags, seed: 0))
+            }
+        }
+        // Hearted comic panels (his request): their scene words, names of the cast left out.
+        if includePanels {
+            for comic in (try? context.fetch(FetchDescriptor<Comic>())) ?? [] {
+                for panel in comic.pages.flatMap(\.panels) where panel.isHearted {
+                    if let recipe = Comics.heartRecipe(panel, others: comic.others) { recipes.append(recipe) }
+                }
             }
         }
         return recipes
@@ -1897,6 +2605,7 @@ extension ChatController {
         promptCompact = !(await engine.isWarm)
         let instruction = InitiativePlanner.textInstruction(deliverAt: deliverAtText(item.deliverAt),
                                                            gap: gapText(until: item.deliverAt, context: context), userName: userName)
+            + moodAndDatesNote(context: context, at: item.deliverAt)
         guard let written = try? await engine.complete(basePrompt(context: context, tokens: tokens, instruction: instruction), maxTokens: 120),
               !Task.isCancelled else { return }
         let text = ImagePrompt.extractMarker(written).text.trimmingCharacters(in: CharacterSet(charactersIn: " \n\"“”"))
@@ -1915,7 +2624,8 @@ extension ChatController {
         let style = UserDefaults.standard.object(forKey: "surpriseExplicit") as? Bool ?? true
             ? (UserDefaults.standard.string(forKey: "surpriseStyleWords") ?? "") : ""
         var generator = SystemRandomNumberGenerator()
-        let choice = SurprisePhoto.pick(hearted: Self.heartedRecipes(in: context), recent: Array(recent), styleWords: style, random: &generator)
+        // Comic panels aren't photos of her alone, so they don't pick her surprise photos.
+        let choice = SurprisePhoto.pick(hearted: Self.heartedRecipes(in: context, includePanels: false), recent: Array(recent), styleWords: style, random: &generator)
         // Her caption first (chat model), then the photo (image model); never both in memory.
         guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings), !Task.isCancelled else { return }
         promptCompact = !(await engine.isWarm)
@@ -2063,7 +2773,15 @@ extension ChatController {
             try? context.save()
             return
         }
+        supersedeRender(of: message.id)
         guard !isBusy else { return }
+        // GIF motion (Settings > GIF motion, build 19): Warp needs no picture model at all; AI video
+        // uses its own model when it's downloaded. In-between is the frames below plus fill-ins.
+        let chosenMotion = GIFMotion(rawValue: UserDefaults.standard.string(forKey: GIFMotion.defaultsKey) ?? "") ?? .current
+        if chosenMotion == .warp || (chosenMotion == .aiVideo && VideoMotionModel.shared.isReady) {
+            renderMotionGIF(message, source: source, sourceURL: sourceURL, motion: chosenMotion, context: context, modelStore: modelStore)
+            return
+        }
         guard modelStore.imageState == .ready else {
             message.imageNote = "The photo model isn't ready yet (see Settings > Model)."
             try? context.save()
@@ -2104,23 +2822,44 @@ extension ChatController {
         }
         let base = recipe?.seed ?? source.imageSeed.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32.random(in: 1...UInt32.max)
         let seeds = ChatGIF.seeds(base: base)
-        let folder = modelStore.imageFolder
-        let side = spec.imageSize
+        // The GIF keeps the photo's shape when that shape's pack is installed.
+        var shapedFolder = modelStore.imageFolder
+        let sourceAspect: Double = {
+            guard let src = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
+                  let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+                  let w = props[kCGImagePropertyPixelWidth] as? Double, let h = props[kCGImagePropertyPixelHeight] as? Double, h > 0 else { return 1 }
+            return w / h
+        }()
+        let gifShape = ImageShape.closest(toAspect: sourceAspect, xl: spec.isXL, among: modelStore.shapes.available(spec.kind, baseFolder: shapedFolder))
+        if let shaped = modelStore.shapes.folder(spec.kind, gifShape, baseFolder: shapedFolder) { shapedFolder = shaped }
+        let folder = shapedFolder
+        let gifPixels = gifShape.size(xl: spec.isXL)
         isRendering = true
         let id = message.id
-        renderGeneration += 1
-        let generation = renderGeneration
+        let generation = acquireRender(message, context: context, isGIF: true)
         renderProgress[id] = 0
         renderInfo = RenderInfo(messageID: id, firstLoad: !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)"))
         message.imageNote = nil
+        renderSeed = nil
+        startBackground(id, isGIF: true, seed: nil)
+        JobCenter.shared.track(id, kind: .chatGIF, title: "Her GIF in the chat", cancel: { [weak self] in self?.cancelRender(id: id) },
+                               outcome: { [weak message] in
+                                   guard let message else { return (.cancelled, nil) }
+                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                               })
         renderTask = Task { [weak self] in
             guard let self else { return }
-            defer { if self.renderGeneration == generation { self.finishRender(id: id) } }
+            let watchdog = self.startRenderWatchdog(id: id, generation: generation, modelStore: modelStore, isGIF: true)
+            var produced = false
+            defer {
+                watchdog.cancel()
+                self.endRender(id: id, generation: generation, produced: produced)
+            }
             do {
-                guard let start = await Task.detached(priority: .userInitiated, operation: { Self.gifStartImage(sourceURL, side: side) }).value else {
+                guard let start = await Task.detached(priority: .userInitiated, operation: { Self.gifStartImage(sourceURL, width: gifPixels.width, height: gifPixels.height) }).value else {
                     throw ImageEngine.ImageError.noImage
                 }
-                await self.upkeepTask?.value
+                try await self.waitForUpkeepBounded()
                 await self.engine.unload()
                 var frames: [CGImage] = []
                 for (index, seed) in seeds.enumerated() {
@@ -2130,9 +2869,10 @@ extension ChatController {
                         reference: start, strength: ChatGIF.strength,
                         progress: { fraction in
                             Task { @MainActor [weak self] in
-                                guard let self, self.renderGeneration == generation else { return }
+                                guard let self, self.renderSlot.isCurrent(generation) else { return }
                                 let total = (Double(index) + fraction) / Double(seeds.count)
                                 self.renderProgress[id] = total
+                                BackgroundRender.shared.progress(job: id, fraction: total)
                                 guard var info = self.renderInfo else { return }
                                 if info.stepsStartedAt == nil { info.stepsStartedAt = Date(); info.firstFraction = total }
                                 info.fraction = total
@@ -2145,11 +2885,19 @@ extension ChatController {
                     frames.append(Self.gifFrame(image))
                 }
                 await self.images.unload()
-                let delay = ChatGIF.frameDelay
+                var delay = ChatGIF.frameDelay
+                if chosenMotion == .inBetween {
+                    // Fill in along the motion between the drawn frames (and back to the first).
+                    if let filled = try? await GIFMotionRender.inBetween(frames, loop: true, progress: { _ in }), filled.frames.count > frames.count {
+                        frames = filled.frames
+                        delay = FrameInterpolation.delay(keyDelay: ChatGIF.frameDelay, inBetweens: FrameInterpolation.defaultInBetweens)
+                    }
+                }
                 let finished = frames
                 guard let data = await Task.detached(priority: .userInitiated, operation: {
                     GIFTools.encode(GIFTools.Frames(images: finished, delays: Array(repeating: delay, count: finished.count), loops: 0))
                 }).value else { throw ImageEngine.ImageError.noImage }
+                guard self.renderSlot.isCurrent(generation) else { return }
                 let name = try GIFTools.write(data)
                 self.removeImageFile(message)
                 message.imageFileName = name
@@ -2168,9 +2916,14 @@ extension ChatController {
                 photo.plainFileName = try? GIFTools.write(data)
                 if photo.plainFileName != nil { context.insert(photo) }
                 modelStore.imageRenderSucceeded()
+                produced = true
             } catch {
+                // A replaced or released attempt leaves the picture model and the photo's note to the newer one.
+                guard self.renderSlot.isCurrent(generation) else { return }
                 await self.images.unload()
-                if Task.isCancelled, self.pausedRenders.contains(where: { $0.id == id }) {
+                if Task.isCancelled, self.backgroundStopped.contains(id) {
+                    message.imageNote = "Paused when you left. The GIF starts over when you're back."
+                } else if Task.isCancelled, self.pausedRenders.contains(where: { $0.id == id }) {
                     message.imageNote = "Paused while she answers you; the GIF starts over right after."
                 } else if Task.isCancelled {
                     message.imageNote = "GIF stopped."
@@ -2182,23 +2935,117 @@ extension ChatController {
         }
     }
 
+    /// A chat GIF made with Warp (his photo moved smoothly, no picture model) or the AI video model.
+    /// Same busy state, background handling, Stop and library copy as the drawn GIF.
+    private func renderMotionGIF(_ message: ChatMessage, source: ChatMessage, sourceURL: URL, motion: GIFMotion,
+                                 context: ModelContext, modelStore: ModelStore) {
+        let preset = MotionWarp.Preset(rawValue: UserDefaults.standard.string(forKey: GIFMotion.warpPresetKey) ?? "") ?? .drip
+        isRendering = true
+        let id = message.id
+        let generation = acquireRender(message, context: context, isGIF: true)
+        renderProgress[id] = 0
+        renderInfo = RenderInfo(messageID: id, firstLoad: false)
+        message.imageNote = nil
+        renderSeed = nil
+        startBackground(id, isGIF: true, seed: nil)
+        JobCenter.shared.track(id, kind: .chatGIF, title: motion == .aiVideo ? "Her AI video GIF in the chat" : "Her moving GIF in the chat",
+                               cancel: { [weak self] in self?.cancelRender(id: id) },
+                               outcome: { [weak message] in
+                                   guard let message else { return (.cancelled, nil) }
+                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                               })
+        renderTask = Task { [weak self] in
+            guard let self else { return }
+            var produced = false
+            defer { self.endRender(id: id, generation: generation, produced: produced) }
+            let report: @Sendable (Double) -> Void = { fraction in
+                Task { @MainActor [weak self] in
+                    guard let self, self.renderSlot.isCurrent(generation) else { return }
+                    self.renderProgress[id] = fraction
+                    BackgroundRender.shared.progress(job: id, fraction: fraction)
+                    JobCenter.shared.progress(id, fraction, detail: motion == .aiVideo ? VideoMotion.stageText(fraction) : "Moving the picture")
+                    guard var info = self.renderInfo else { return }
+                    if info.stepsStartedAt == nil { info.stepsStartedAt = Date(); info.firstFraction = fraction }
+                    info.fraction = fraction
+                    info.lastChange = Date()
+                    self.renderInfo = info
+                }
+            }
+            do {
+                guard let data = try? Data(contentsOf: sourceURL), let start = GIFTools.frames(data, maxSide: 1024)?.images.first else {
+                    throw ImageEngine.ImageError.noImage
+                }
+                let frames: [CGImage]
+                let delay: Double
+                if motion == .aiVideo {
+                    try await self.waitForUpkeepBounded()
+                    await self.engine.unload()
+                    await self.images.unload()
+                    try Task.checkCancellation()
+                    frames = try await VideoMotionModel.shared.render(source: start, description: source.imageRequest ?? source.imageScene ?? "",
+                                                                      gate: self.videoBackgroundGate(job: id), progress: report)
+                    delay = VideoMotion.frameDelay
+                } else {
+                    frames = try await GIFMotionRender.warp(start, preset: preset, strength: 0.6, mask: nil, progress: report)
+                    delay = MotionWarp.frameDelay
+                }
+                try Task.checkCancellation()
+                guard frames.count >= 2, let gif = await Task.detached(priority: .userInitiated, operation: {
+                    GIFTools.encode(GIFTools.Frames(images: frames, delays: Array(repeating: delay, count: frames.count), loops: 0))
+                }).value else { throw ImageEngine.ImageError.noImage }
+                guard self.renderSlot.isCurrent(generation) else { return }
+                let name = try GIFTools.write(gif)
+                self.removeImageFile(message)
+                message.imageFileName = name
+                message.imageIsAnimated = true
+                message.imageSeed = source.imageSeed
+                message.recipeData = source.recipeData
+                message.text = "Here it is, moving."
+                message.imageNote = nil
+                let photo = CaptionedPhoto(request: source.imageRequest ?? "", caption: "", position: .bottom)
+                photo.isAnimated = true
+                photo.imported = source.imageFileName == nil
+                photo.frameDelay = delay
+                photo.loops = 0
+                photo.recipeData = source.recipeData
+                photo.plainFileName = try? GIFTools.write(gif)
+                if photo.plainFileName != nil { context.insert(photo) }
+                produced = true
+            } catch {
+                guard self.renderSlot.isCurrent(generation) else { return }
+                if Task.isCancelled, self.backgroundStopped.contains(id) {
+                    message.imageNote = "Paused when you left. The GIF starts over when you're back."
+                } else if Task.isCancelled {
+                    message.imageNote = "GIF stopped."
+                } else {
+                    message.imageNote = "The GIF didn't come out: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                }
+            }
+            try? context.save()
+        }
+    }
+
     /// The source photo at the model's size (read at that size with ImageIO, never decoded larger),
     /// center-cropped to a square.
     nonisolated static func gifStartImage(_ url: URL, side: Int) -> CGImage? {
+        gifStartImage(url, width: side, height: side)
+    }
+
+    nonisolated static func gifStartImage(_ url: URL, width: Int, height: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
                   kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: side * 2,
+                  kCGImageSourceThumbnailMaxPixelSize: max(width, height) * 2,
               ] as CFDictionary) else { return nil }
         let w = CGFloat(image.width), h = CGFloat(image.height)
-        let target = CGFloat(side)
-        let fill = max(target / w, target / h)
+        let tw = CGFloat(width), th = CGFloat(height)
+        let fill = max(tw / w, th / h)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: target, height: target), format: format).image { _ in
-            UIImage(cgImage: image).draw(in: CGRect(x: (target - w * fill) / 2, y: (target - h * fill) / 2, width: w * fill, height: h * fill))
+        return UIGraphicsImageRenderer(size: CGSize(width: tw, height: th), format: format).image { _ in
+            UIImage(cgImage: image).draw(in: CGRect(x: (tw - w * fill) / 2, y: (th - h * fill) / 2, width: w * fill, height: h * fill))
         }.cgImage
     }
 
@@ -2214,5 +3061,190 @@ extension ChatController {
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: size))
         }.cgImage ?? image
+    }
+}
+
+
+// MARK: Build 14: photo requests, mood and dated memories
+
+extension ChatController {
+    /// Keywords first; anything they don't settle goes to the chat model as a yes/no question.
+    func isPhotoRequest(_ text: String, herPrevious: String?) async -> Bool {
+        let fast = PhotoRequestClassifier.fastPath(text)
+        var probability: Double?
+        if fast == .ask, !ImagePrompt.isZoomFollowUp(text) {
+            probability = await engine.photoRequestProbability(message: text, herPrevious: herPrevious)
+        }
+        let decided = PhotoRequestClassifier.decide(fast, probability: probability)
+        lastPhotoDecision = "\(fast) \(probability.map { String(format: "p=%.2f", $0) } ?? "") -> \(decided ? "photo" : "no photo")"
+        return decided
+    }
+
+    /// Her most recent finished still photo in the chat.
+    static func lastPhoto(in history: [ChatMessage]) -> ChatMessage? {
+        history.last { $0.role == .assistant && $0.imageFileName != nil && $0.imageScene != nil && !$0.imageIsAnimated }
+    }
+
+    /// A state for photos made before build 14 (no saved state): from the scene and recipe.
+    static func fallbackState(_ message: ChatMessage) -> SceneState {
+        let recipe = message.recipeData.flatMap { try? JSONDecoder().decode(PhotoRecipe.self, from: $0) }
+        return SceneState(scene: message.imageScene ?? "", request: message.imageRequest ?? "", framing: recipe?.framing ?? "",
+                          style: "", seed: UInt32(truncatingIfNeeded: message.imageSeed ?? 0),
+                          width: recipe?.size ?? 0, height: recipe?.size ?? 0, model: recipe?.model ?? "", roomID: message.imageRoomID)
+    }
+
+    static func message(id: UUID?, context: ModelContext) -> ChatMessage? {
+        guard let id else { return nil }
+        var fetch = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.id == id })
+        fetch.fetchLimit = 1
+        return try? context.fetch(fetch).first
+    }
+
+    /// For her context: what her last photo showed, so she can talk about "that photo".
+    static func lastPhotoLine(history: [ChatMessage], message: ChatMessage) -> String? {
+        guard let last = lastPhoto(in: history), last.createdAt <= message.createdAt else { return nil }
+        let state = last.sceneState ?? fallbackState(last)
+        guard !state.scene.isEmpty else { return nil }
+        let minutes = Int(message.createdAt.timeIntervalSince(last.createdAt) / 60)
+        let since = history.count - 1 - (history.lastIndex { $0.id == last.id } ?? 0)
+        guard since <= PhotoContinuity.messageWindow || minutes < 360 else { return nil }
+        let intent = message.role == .user ? PhotoContinuity.intent(message.text, hasLastPhoto: true) : .none
+        return PhotoContinuity.contextLine(state, minutesAgo: max(0, minutes), intent: intent)
+    }
+
+    /// His message moves her mood, and any day he names is remembered.
+    static func noteMoodAndDates(_ text: String, at now: Date, context: ModelContext) {
+        let relationship = Relationship.current(in: context)
+        relationship.mood = Mood.update(relationship.mood, message: text, now: now)
+        let existing = datedMemories(in: context)
+        for found in DateMention.find(in: text, now: now) {
+            let memoryText = DatedMemories.text(for: text, phrase: found.phrase)
+            // Never kept or raised again: anything about children.
+            if ChildrenGuard.mentions(memoryText) { continue }
+            // The same day said again in other words isn't stored twice.
+            if existing.contains(where: { Calendar.current.isDate($0.date, inSameDayAs: found.date) && MemoryRanking.similarity($0.text, memoryText) >= 0.5 }) { continue }
+            context.insert(DatedMemory(text: memoryText, date: found.date, kind: found.kind))
+        }
+    }
+
+    static func datedMemories(in context: ModelContext) -> [DatedMemory] {
+        // Anything about children is never raised or used (kept on the phone, not deleted).
+        ((try? context.fetch(FetchDescriptor<DatedMemory>(sortBy: [SortDescriptor(\.date)]))) ?? []).filter { !ChildrenGuard.mentions($0.text) }
+    }
+
+    static func markRaised(_ ids: [UUID], in items: [DatedMemory], at now: Date, context: ModelContext) {
+        guard !ids.isEmpty else { return }
+        for item in items where ids.contains(item.id) { item.lastRaisedAt = now }
+        try? context.save()
+    }
+
+    /// Mood and due dates for a text she sends first.
+    func moodAndDatesNote(context: ModelContext, at date: Date) -> String {
+        let relationship = Relationship.current(in: context)
+        let dated = Self.datedMemories(in: context)
+        let (lines, raised) = DatedMemories.noteLines(dated.map(\.item), message: nil, now: date)
+        Self.markRaised(raised, in: dated, at: date, context: context)
+        var note = " " + Mood.noteLine(relationship.mood, now: date)
+        if !lines.isEmpty { note += " Worth bringing up, if it fits: " + lines.joined(separator: "; ") + "." }
+        return note
+    }
+}
+
+/// A value delivered once, by whichever comes first: the work, Stop, or the watchdog.
+final class OneShot<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<T, Error>?
+    private var waiter: CheckedContinuation<T, Error>?
+
+    func succeed(_ value: T) { finish(.success(value)) }
+    func fail(_ error: Error) { finish(.failure(error)) }
+
+    private func finish(_ outcome: Result<T, Error>) {
+        let waiting: CheckedContinuation<T, Error>? = lock.withLock {
+            guard result == nil else { return nil }
+            result = outcome
+            let w = waiter
+            waiter = nil
+            return w
+        }
+        waiting?.resume(with: outcome)
+    }
+
+    func value() async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            let ready: Result<T, Error>? = lock.withLock {
+                if let result { return result }
+                waiter = continuation
+                return nil
+            }
+            if let ready { continuation.resume(with: ready) }
+        }
+    }
+}
+
+// MARK: - Things he shares to Hope (link-grab)
+
+extension ChatController {
+    /// The file of something he shared that she posted, inside Application Support/Hope/Images.
+    static func foundURL(_ message: ChatMessage) -> URL? {
+        message.foundFileName.map { Storage.imagesDirectory.appending(path: $0) }
+    }
+
+    /// A picture or GIF she posted from what he shared, copied into Studio > Captioned photos (kept
+    /// inside Hope, like his own imported photos). Videos stay in the chat only.
+    static func sendFoundToCaptions(_ message: ChatMessage, context: ModelContext) -> CaptionedPhoto? {
+        guard let url = foundURL(message), message.foundKind != .video else { return nil }
+        guard message.foundKind == .gif else { return sendToCaptions(url, request: "", context: context) }
+        guard let data = try? Data(contentsOf: url), let name = try? GIFTools.write(data) else { return nil }
+        let photo = CaptionedPhoto(request: "", caption: "", position: .bottom)
+        photo.imported = true
+        photo.isAnimated = true
+        photo.plainFileName = name
+        photo.sourceURL = message.foundSourceURL
+        context.insert(photo)
+        try? context.save()
+        return photo
+    }
+
+    // TODO(link-grab): her look reference and the GIF start frame. Both hooks exist
+    // (`LookReferenceViews`, `gifSourceURL`), but each requires the vision model's adult check
+    // (`VisionPrompt.check`) on the picture first, and a look reference must never copy a real
+    // person's likeness. Wire found pictures in only through that check, not directly.
+
+    /// Whether she can show him something right now: not writing, not drawing, not waking up, and not
+    /// looking at his photo or picking one.
+    var isFreeForFound: Bool { !isBusy && !isLoadingModel && !isLooking && !isPickingPhoto }
+
+    /// Shows one saved item in the chat as her own message with a short excited line. When her chat
+    /// model is already in memory and she's free, she writes the line herself (it is told only what
+    /// kind of thing it is, never what's in it); otherwise it's one of the fixed `FoundMediaLines`.
+    /// Returns false, posting nothing, when she isn't free or the file is gone.
+    func postFound(kind kindRaw: String, fileName: String, source: String?, hasAudio: Bool, fromHim: Bool = false, context: ModelContext) async -> Bool {
+        let file = Storage.imagesDirectory.appending(path: fileName)
+        guard isFreeForFound, FileManager.default.fileExists(atPath: file.path) else { return false }
+        let kind = FoundMedia.Kind(rawValue: kindRaw) ?? .image
+        let recent = Self.chatMessages(in: context).suffix(60).filter { $0.foundKindRaw != nil }.map(\.text)
+        var line = FoundMediaLines.pick(avoiding: recent, random: Int.random(in: 0..<10_000), fromHim: fromHim)
+        if await engine.isWarm, isFreeForFound {
+            isGenerating = true
+            await yieldToHim()
+            await upkeepTask?.value
+            let tokens = await engine.contextTokens
+            let prompt = basePrompt(context: context, tokens: tokens, instruction: FoundMediaLines.instruction(kind: kind, fromHim: fromHim))
+            if let written = try? await engine.complete(prompt, maxTokens: 40), let clean = ImagePrompt.cleanCaption(written) {
+                line = clean
+            }
+            isGenerating = false
+        }
+        // Deleted from the gallery while she was writing her line: post nothing.
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        let message = ChatMessage(role: .assistant, text: line, createdAt: Date())
+        message.foundKindRaw = kindRaw
+        message.foundFileName = fileName
+        message.foundSourceURL = source
+        message.foundHasAudio = hasAudio
+        context.insert(message)
+        try? context.save()
+        return true
     }
 }

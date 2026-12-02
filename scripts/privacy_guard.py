@@ -4,10 +4,20 @@
 - Network APIs appear only in App/ModelStore.swift (the one-time model download) and
   App/PrivateModel.swift (the one-time download of his private model from his own private GitHub
   release). Web URLs only point at huggingface.co in the model catalog and api.github.com in
-  App/PrivateModel.swift. App/LinkImageDownload.swift fetches a GIF or image from a link he types,
-  only when he taps Download, and holds no URL literals.
+  App/PrivateModel.swift. App/LinkImageDownload.swift fetches a GIF or image from a link he types (or a Reddit
+  post's public JSON and its media), only when he taps Download, and holds no URL literals.
+  App/FoundMediaFetch.swift fetches the media in a link he shares to Hope (Share > Hope, or a link he pastes in
+  the chat and confirms): a Reddit post, an X post's public embed answer, or a page's shared image or video tags
+  or a direct file; only for that link, saved inside the app only, and it holds no URL literals.
+- The Share extension (ShareExtension/) makes no network calls: it only leaves the shared link or file in the
+  App Group inbox for the app.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
-  App/Initiative.swift (they say only "Hope", never message text).
+  App/Initiative.swift, and only for the optional "She writes first" setting (they say only "Hope";
+  never message text, and never a ready-notice for a picture, GIF, comic or download).
+- Hosted chat models and photo shape packs come from the same private release repository, through
+  App/PrivateModel.swift.
+- The encrypted backup (App/Backup.swift) is only written to a temporary file handed to the Files
+  sheet; no network.
 - The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
 - No model files, and testflight.yml runs only by hand.
 - No GitHub tokens in the repository: App/ModelsTokenSeed.swift keeps its arrays empty (the
@@ -20,15 +30,21 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},
     # CI-only image smoke test: its one package, the app's pinned ml-stable-diffusion.
     "Tools/ImageSmoke/Package.swift": {"github.com"},
+    # CI-only motion bench: its one package, the app's pinned ml-stable-diffusion.
+    "Tools/MotionBench/Package.swift": {"github.com"},
+    # CI-only chat benchmark: its one package, the app's pinned LocalLLMClient.
+    "Tools/ChatBench/Package.swift": {"github.com"},
 }
 SMOKE_PACKAGE = "Tools/ImageSmoke/Package.swift"
+MOTION_PACKAGE = "Tools/MotionBench/Package.swift"
+BENCH_PACKAGE = "Tools/ChatBench/Package.swift"
 
 NETWORK = re.compile(r"\b(URLSession|URLRequest|NWConnection|NWPathMonitor|CFNetwork|dataTask|uploadTask|WKWebView|SFSafariViewController)\b")
 WEB_URL = re.compile(r"https?://([A-Za-z0-9.-]+)")
@@ -82,16 +98,27 @@ def check(root):
         if sorted(remotes) != sorted(ALLOWED_PACKAGES):
             problems.append(f"project.pbxproj: remote packages must be {ALLOWED_PACKAGES}, found {remotes}")
         pinned = re.findall(r"kind = revision;\s*revision = [0-9a-f]{40};", text)
-        smoke = os.path.join(root, SMOKE_PACKAGE)
-        if os.path.exists(smoke):
-            # The smoke test must render with the very pipeline commit the app ships.
+        for smoke_rel in (SMOKE_PACKAGE, MOTION_PACKAGE):
+          smoke = os.path.join(root, smoke_rel)
+          if os.path.exists(smoke):
+            # The smoke test (and the motion bench) must run the very pipeline commit the app ships.
             app_rev = re.search(r'ml-stable-diffusion";\s*requirement = \{\s*kind = revision;\s*revision = ([0-9a-f]{40});', text)
             smoke_text = open(smoke, encoding="utf-8").read()
             smoke_urls = re.findall(r'url: "([^"]+)"', smoke_text)
             smoke_rev = re.search(r'ml-stable-diffusion", revision: "([0-9a-f]{40})"', smoke_text)
             if smoke_urls != ["https://github.com/apple/ml-stable-diffusion"] or not app_rev or not smoke_rev \
                     or app_rev.group(1) != smoke_rev.group(1):
-                problems.append(f"{SMOKE_PACKAGE}: must use only ml-stable-diffusion, pinned to the app's commit")
+                problems.append(f"{smoke_rel}: must use only ml-stable-diffusion, pinned to the app's commit")
+        bench = os.path.join(root, BENCH_PACKAGE)
+        if os.path.exists(bench):
+            # The benchmark must time the very llama.cpp commit the app ships.
+            app_llm = re.search(r'LocalLLMClient";\s*requirement = \{\s*kind = revision;\s*revision = ([0-9a-f]{40});', text)
+            bench_text = open(bench, encoding="utf-8").read()
+            bench_urls = re.findall(r'url: "([^"]+)"', bench_text)
+            bench_rev = re.search(r'LocalLLMClient", revision: "([0-9a-f]{40})"', bench_text)
+            if bench_urls != ["https://github.com/tattn/LocalLLMClient"] or not app_llm or not bench_rev \
+                    or app_llm.group(1) != bench_rev.group(1):
+                problems.append(f"{BENCH_PACKAGE}: must use only LocalLLMClient, pinned to the app's commit")
         if len(pinned) != len(remotes) or re.search(r"kind = (upToNext|exact|branch|range)", text):
             problems.append("project.pbxproj: every remote package must be pinned to a commit")
     else:

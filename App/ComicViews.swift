@@ -6,10 +6,20 @@ import HopeCore
 /// The comics she and he make together. Kept inside Hope only; there is no export.
 struct ComicsListView: View {
     @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @Environment(ModelStore.self) private var modelStore
+    @Environment(AppSettings.self) private var settings
     @Query(sort: \Comic.createdAt, order: .reverse) private var comics: [Comic]
     @State private var creating = false
     @State private var opened: Comic?
     @State private var reading: Comic?
+
+    private var listed: [Comic] {
+        comics.sorted { a, b in
+            if a.isNew != b.isNew { return a.isNew }
+            return a.createdAt > b.createdAt
+        }
+    }
 
     var body: some View {
         List {
@@ -17,22 +27,47 @@ struct ComicsListView: View {
                 ContentUnavailableView("No comics yet", systemImage: "rectangle.split.2x2",
                                        description: Text("Start one with a premise; she drafts the script, then draws the panels."))
             }
-            ForEach(comics) { comic in
+            ForEach(listed) { comic in
                 let readable = comic.pages.contains { page in page.panels.contains { $0.fileName != nil } }
                 HStack(spacing: 12) {
                     Button {
-                        if readable { reading = comic } else { opened = comic }
+                        open(comic, read: readable)
                     } label: {
                         HStack(spacing: 12) {
                             StudioThumb(fileName: comic.fileNames.first).frame(width: 56)
                             VStack(alignment: .leading) {
-                                Text(comic.title.isEmpty ? "Untitled" : comic.title).font(.headline)
+                                HStack(spacing: 6) {
+                                    if comic.isNew {
+                                        Text("New").font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(Color.pink.opacity(0.25), in: .capsule)
+                                    }
+                                    if comic.hearted {
+                                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                                    }
+                                    Text(comic.title.isEmpty ? "Untitled" : comic.title).font(.headline)
+                                }
                                 if let job = ComicJobs.shared.progress[comic.id] {
                                     Text(job.phase).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                                     ProgressView(value: job.fraction).tint(.pink)
                                 } else {
                                     Text("\(comic.pages.count) page\(comic.pages.count == 1 ? "" : "s")" + (readable ? " · Tap to read" : " · Not drawn yet"))
                                         .font(.footnote).foregroundStyle(.secondary)
+                                    if let problem = ComicJobs.shared.problems[comic.id] {
+                                        Text(problem).font(.footnote).foregroundStyle(.orange).lineLimit(2)
+                                    }
+                                    let unwritten = Comics.unwrittenPages(comic.pages)
+                                    if !unwritten.isEmpty {
+                                        Text("Page\(unwritten.count == 1 ? "" : "s") \(unwritten.map { String($0 + 1) }.joined(separator: ", ")) not written yet")
+                                            .font(.footnote).foregroundStyle(.orange)
+                                    }
+                                    if let reason = nightlyReason(comic) {
+                                        Text(reason).font(.footnote).foregroundStyle(.orange).lineLimit(3)
+                                    }
+                                    if canFinish(comic) {
+                                        Button("Finish now") { finish(comic) }
+                                            .font(.footnote.bold())
+                                            .tint(.pink)
+                                    }
                                 }
                             }
                             Spacer()
@@ -40,26 +75,36 @@ struct ComicsListView: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    Button { opened = comic } label: {
+                    Button { open(comic, read: false) } label: {
                         Image(systemName: "pencil").padding(8)
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Edit")
                 }
                 .contextMenu {
-                    if readable { Button("Read", systemImage: "book") { reading = comic } }
-                    Button("Edit", systemImage: "pencil") { opened = comic }
+                    if readable { Button("Read", systemImage: "book") { open(comic, read: true) } }
+                    Button("Edit", systemImage: "pencil") { open(comic, read: false) }
+                    Button(comic.hearted ? "Remove heart" : "Heart", systemImage: comic.hearted ? "heart.slash" : "heart") {
+                        comic.hearted.toggle()
+                        try? context.save()
+                    }
+                    if canFinish(comic) { Button("Finish now", systemImage: "play.fill") { finish(comic) } }
                 }
             }
             .onDelete { offsets in
-                for index in offsets { delete(comics[index]) }
+                let rows = listed
+                for index in offsets { delete(rows[index]) }
             }
         }
         .navigationTitle("Comics")
         .navigationDestination(for: Comic.self) { ComicEditor(comic: $0) }
         .navigationDestination(item: $opened) { ComicEditor(comic: $0) }
         .fullScreenCover(item: $reading) { comic in
-            ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName) { reading = nil }
+            ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName,
+                        hearted: comic.hearted,
+                        onHeart: { comic.hearted.toggle(); try? context.save() },
+                        onHeartPanel: { ComicJobs.shared.toggleHeart(comic, panelID: $0, context: context) },
+                        onClose: { reading = nil })
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -73,6 +118,39 @@ struct ComicsListView: View {
                 opened = comic
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if NightlyComicStore.settings.enabled {
+                Text("Nightly comic is on. Leave the phone plugged in overnight.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 6)
+            }
+        }
+    }
+
+    private func open(_ comic: Comic, read: Bool) {
+        if comic.isNew {
+            comic.isNew = false
+            try? context.save()
+        }
+        if read { reading = comic } else { opened = comic }
+    }
+
+    private func canFinish(_ comic: Comic) -> Bool {
+        guard comic.isNightly, !ComicJobs.shared.isRunning(comic) else { return false }
+        return comic.pages.isEmpty || ComicNext.action(pages: comic.pages, coverDrawn: comic.coverFileName != nil) != .nothing
+    }
+
+    private func nightlyReason(_ comic: Comic) -> String? {
+        let state = NightlyComicStore.state
+        guard comic.isNightly, state.currentComicID == comic.id, let reason = state.unfinishedReason,
+              !ComicJobs.shared.isRunning(comic) else { return nil }
+        return NightlyComic.unfinishedReasonLabel(reason)
+    }
+
+    private func finish(_ comic: Comic) {
+        NightlyComicScheduler.shared.finishNow(comic: comic, chat: chat, context: context, modelStore: modelStore, settings: settings)
     }
 
     private func delete(_ comic: Comic) {
@@ -237,6 +315,9 @@ struct ComicEditor: View {
     @State private var stopRequested = false
 
     private var job: ComicJobs.Progress? { ComicJobs.shared.progress[comic.id] }
+    /// Re-checked every few seconds so a stalled job frees the buttons without anything else changing.
+    @State private var clock = Date()
+    @State private var viewingPanel: PanelRef?
     private var jobRunning: Bool { ComicJobs.shared.isRunning(comic) }
     private var busy: Bool { working != nil || chat.isBusy || jobRunning }
 
@@ -250,8 +331,33 @@ struct ComicEditor: View {
             Section {
                 Button("Write the script with her") { writeScript() }
                     .disabled(busy || premise.trimmingCharacters(in: .whitespaces).isEmpty)
+                if let problem = ComicJobs.shared.problems[comic.id] {
+                    Text(problem).font(.footnote).foregroundStyle(.orange)
+                    if let need = ComicJobs.shared.needs[comic.id] {
+                        Button(need == .chatModel ? "Download her chat model" : "Download the picture model") {
+                            if need == .chatModel { modelStore.retry() } else { modelStore.retryImage() }
+                        }
+                    }
+                }
+                if clock > .distantPast, ComicJobs.shared.isStalled(comic) {
+                    Text("This comic stopped making progress. Tap Write the missing pages or Draw to start it again.")
+                        .font(.footnote).foregroundStyle(.orange)
+                } else if chat.isBusy, !jobRunning, working == nil {
+                    Text("She's busy in the chat right now; the comic buttons come back when she's done.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if !Comics.unwrittenPages(pages).isEmpty {
+                    Button("Write the missing pages") {
+                        save()
+                        status = nil
+                        ComicJobs.shared.writeMissing(comic, herName: herName, chat: chat, context: context,
+                                                      modelStore: modelStore, settings: settings)
+                    }
+                    .disabled(busy)
+                    .foregroundStyle(.orange)
+                }
                 Button("Draw the cover and all missing panels") { drawAll() }
-                    .disabled(busy || modelStore.imageState != .ready)
+                    .disabled(busy)
                 Button(comic.coverFileName == nil ? "Draw the cover" : "Redraw the cover") {
                     ComicJobs.shared.redrawCover(comic, chat: chat, context: context, modelStore: modelStore)
                 }
@@ -268,7 +374,8 @@ struct ComicEditor: View {
                         ProgressView(value: job.fraction).tint(.pink)
                         if chat.studioProgress != nil, let page = job.page {
                             ProgressView(value: chat.studioProgress ?? 0) {
-                                Text(page == 0 ? "Cover" : "Page \(page)").font(.caption2).foregroundStyle(.secondary)
+                                Text((page == 0 ? "Cover" : "Page \(page)") + (chat.pictureStatus.map { " · " + $0 } ?? ""))
+                                    .font(.caption2).foregroundStyle(.secondary)
                             }
                             .tint(.secondary)
                         }
@@ -298,7 +405,8 @@ struct ComicEditor: View {
                         PanelEditor(panel: $panel,
                                     number: (page.panels.firstIndex(where: { $0.id == panel.id }) ?? 0) + 1,
                                     progress: ComicJobs.shared.drawingPanel == panel.id ? (chat.studioProgress ?? 0) : nil,
-                                    canDraw: !busy && modelStore.imageState == .ready) { regenerate in
+                                    canDraw: !busy && modelStore.imageState == .ready,
+                                    onView: { save(); viewingPanel = PanelRef(id: panel.id) }) { regenerate in
                             draw(panelID: panel.id, newSeed: regenerate)
                         }
                     }
@@ -326,6 +434,13 @@ struct ComicEditor: View {
         .onChange(of: others) { save() }
         .onChange(of: pages) { save() }
         .onChange(of: ComicJobs.shared.revision[comic.id]) { reloadFromComic() }
+        .fullScreenCover(item: $viewingPanel) { ref in PanelViewer(comic: comic, startID: ref.id) }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                clock = Date()
+            }
+        }
         .fullScreenCover(isPresented: $reading) {
             ComicReader(pages: pages, title: title, cover: comic.coverFileName) { reading = false }
         }
@@ -388,13 +503,20 @@ struct ComicEditor: View {
                     premise: premise, herName: herName, others: others, page: index + 1, pageCount: pages.count,
                     panelCount: pages[index].layout.panelCount, story: story
                 )
-                do {
-                    let text = try await chat.studioText(instruction: instruction, maxTokens: 480, context: context,
-                                                         modelStore: modelStore, settings: settings)
-                    var written = Comics.parseScript(text)
-                    if written.isEmpty {
-                        status = "She didn't write page \(index + 1) in panels. Try again."
-                        continue
+                do /* every page is tried; failures are shown on the panels */ {
+                    // Every panel gets its text: placed by number, asked for again if left out.
+                    let panelCount = pages[index].layout.panelCount
+                    let result = await Comics.writePage(panelCount: panelCount, isCancelled: { Task.isCancelled }) { missing in
+                        let ask = missing.map { Comics.missingPanelsInstruction(instruction, missing: $0) } ?? instruction
+                        return try await chat.studioText(instruction: ask, maxTokens: Comics.scriptTokens(panelCount: panelCount),
+                                                         context: context, modelStore: modelStore, settings: settings)
+                    }
+                    var written = result.panels
+                    for i in result.missing where i < written.count { written[i].note = Comics.unwrittenNote(result.error) }
+                    if !result.missing.isEmpty {
+                        let left = result.missing.map { String($0 + 1) }.joined(separator: ", ")
+                        status = "Page \(index + 1): panel\(result.missing.count == 1 ? "" : "s") \(left) couldn't be written"
+                            + (result.error.map { " (\($0))" } ?? "") + ". Tap “Write the missing pages” to try again."
                     }
                     for i in written.indices where Comics.mentionsMinor(written[i]) {
                         written[i] = Comics.Panel()
@@ -414,9 +536,6 @@ struct ComicEditor: View {
                     pages[index] = page
                     story = [story, Comics.storyLine(written)].filter { !$0.isEmpty }.joined(separator: "; ")
                     if story.count > 600 { story = String(story.suffix(600)) }
-                } catch {
-                    status = error.localizedDescription
-                    break
                 }
             }
         }
@@ -441,6 +560,7 @@ struct PanelEditor: View {
     let number: Int
     let progress: Double?
     let canDraw: Bool
+    var onView: (() -> Void)? = nil
     let onDraw: (_ regenerate: Bool) -> Void
 
     var body: some View {
@@ -454,12 +574,22 @@ struct PanelEditor: View {
             TextField("Caption (narration)", text: $panel.caption, axis: .vertical).lineLimit(1...3)
             Button(panel.fileName == nil ? "Draw this panel" : "Regenerate this panel") { onDraw(panel.fileName != nil) }
                 .disabled(!canDraw || panel.scene.trimmingCharacters(in: .whitespaces).isEmpty)
+            if panel.fileName != nil, let onView {
+                Button("View full screen (heart, retry, change)") { onView() }
+            }
         } label: {
             HStack(spacing: 10) {
                 ZStack {
                     StudioThumb(fileName: panel.fileName).frame(width: 48)
                     if let progress { ProgressRing(fraction: progress).frame(width: 28, height: 28) }
+                    if panel.isHearted {
+                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    }
                 }
+                .frame(width: 48)
+                .contentShape(.rect)
+                .highPriorityGesture(TapGesture().onEnded { if panel.fileName != nil { onView?() } })
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Panel \(number)").font(.subheadline.bold())
                     Text(panel.note ?? (panel.scene.isEmpty ? "No scene yet" : panel.scene))
@@ -472,7 +602,7 @@ struct PanelEditor: View {
     }
 }
 
-/// A page as drawn: panels in their grid with black borders, narration boxes and speech bubbles on top.
+/// A page as drawn: panels in their grid with black borders; each panel's words sit in bands outside its art.
 struct ComicPageView: View {
     let page: Comics.Page
 
@@ -497,36 +627,78 @@ struct ComicPageView: View {
     }
 }
 
+/// One panel. His rule (t133u): words never cover the art. Narration sits in a band above the
+/// picture and dialogue in a band below it, each sized to its words; the art takes what's left
+/// (CaptionLayout.panel, tested so the bands never overlap the art).
 struct PanelView: View {
     let panel: Comics.Panel
     let scale: CGFloat
 
     var body: some View {
-        ZStack {
-            Color(white: 0.9)
-            if let name = panel.fileName,
-               let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: name).path) {
-                Image(uiImage: image).resizable().scaledToFill()
+        GeometryReader { geo in
+            let slots = Self.slots(panel, size: geo.size, scale: scale)
+            let textScale = CGFloat(slots.textScale)
+            VStack(spacing: 0) {
+                if let band = slots.caption {
+                    Text(panel.caption)
+                        .font(.system(size: Self.captionFont(scale) * textScale, weight: .semibold, design: .serif))
+                        .foregroundStyle(.black)
+                        .minimumScaleFactor(0.5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Self.captionPad(scale))
+                        .frame(width: band.width, height: band.height)
+                        .background(Color(red: 1, green: 0.93, blue: 0.6))
+                        .overlay(alignment: .bottom) { Rectangle().fill(.black).frame(height: max(1, scale)) }
+                }
+                ZStack {
+                    Color(white: 0.9)
+                    if let name = panel.fileName,
+                       let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: name).path) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    }
+                }
+                .frame(width: slots.art.width, height: slots.art.height)
+                .clipped()
+                if let band = slots.dialogue {
+                    SpeechBubble(text: panel.dialogue, scale: scale * textScale)
+                        .minimumScaleFactor(0.5)
+                        .padding(.horizontal, Self.bubbleInset(scale))
+                        .frame(width: band.width, height: band.height)
+                        .background(Color.white)
+                        .overlay(alignment: .top) { Rectangle().fill(.black).frame(height: max(1, scale)) }
+                }
             }
         }
-        .overlay(alignment: .topLeading) {
-            if !panel.caption.isEmpty {
-                Text(panel.caption)
-                    .font(.system(size: 11 * scale, weight: .semibold, design: .serif))
-                    .foregroundStyle(.black)
-                    .padding(5 * scale)
-                    .background(Color(red: 1, green: 0.93, blue: 0.6))
-                    .border(Color.black, width: max(1, scale))
-                    .padding(4 * scale)
-            }
+    }
+
+    static func captionFont(_ scale: CGFloat) -> CGFloat { 11 * scale }
+    static func captionPad(_ scale: CGFloat) -> CGFloat { 5 * scale }
+    static func bubbleInset(_ scale: CGFloat) -> CGFloat { 8 * scale }
+
+    /// The bands' heights come from the words wrapped at the panel's width.
+    static func slots(_ panel: Comics.Panel, size: CGSize, scale: CGFloat) -> CaptionLayout.PanelSlots {
+        let caption = panel.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dialogue = panel.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var captionHeight = 0.0, dialogueHeight = 0.0
+        if !caption.isEmpty {
+            let font = UIFont.systemFont(ofSize: captionFont(scale), weight: .semibold)
+            let serif = font.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: captionFont(scale)) } ?? font
+            captionHeight = Double(textHeight(caption, font: serif, width: size.width - captionPad(scale) * 2) + captionPad(scale) * 2)
         }
-        .overlay(alignment: .bottom) {
-            if !panel.dialogue.isEmpty {
-                SpeechBubble(text: panel.dialogue, scale: scale)
-                    .padding(.horizontal, 8 * scale)
-                    .padding(.bottom, 8 * scale)
-            }
+        if !dialogue.isEmpty {
+            let font = UIFont.systemFont(ofSize: 12 * scale, weight: .bold)
+            let rounded = font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 12 * scale) } ?? font
+            let width = size.width - bubbleInset(scale) * 2 - 20 * scale
+            // Text, the bubble's padding, its tail and the space above and below it.
+            dialogueHeight = Double(textHeight(dialogue, font: rounded, width: width) + 12 * scale + 8 * scale + 8 * scale)
         }
+        return CaptionLayout.panel(in: CGRect(origin: .zero, size: size), captionHeight: captionHeight, dialogueHeight: dialogueHeight)
+    }
+
+    private static func textHeight(_ text: String, font: UIFont, width: CGFloat) -> CGFloat {
+        ceil(NSAttributedString(string: text, attributes: [.font: font])
+            .boundingRect(with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude),
+                          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height)
     }
 }
 
@@ -568,8 +740,14 @@ struct ComicReader: View {
     var title: String = ""
     /// The cover picture; with one, the cover (title lettering over it) is the first page.
     var cover: String? = nil
+    var hearted: Bool = false
+    var onHeart: (() -> Void)? = nil
+    /// Long-press a page to heart one of its panels.
+    var onHeartPanel: ((UUID) -> Void)? = nil
     let onClose: () -> Void
+    @State private var heartedPanels: Set<UUID> = []
     @State private var selection = 0
+    @State private var isHearted = false
     @State private var rendered: [UUID: UIImage] = [:]
     @State private var showChrome = true
     private static let coverID = UUID()
@@ -590,6 +768,17 @@ struct ComicReader: View {
                     }
                     .tag(index)
                     .onAppear { renderAround(index) }
+                    .contextMenu {
+                        if let onHeartPanel, let page = pages.first(where: { $0.id == id }) {
+                            ForEach(Array(page.panels.enumerated()).filter { $0.element.fileName != nil }, id: \.element.id) { n, panel in
+                                let on = heartedPanels.contains(panel.id)
+                                Button(on ? "Remove heart from panel \(n + 1)" : "Heart panel \(n + 1)", systemImage: on ? "heart.slash" : "heart") {
+                                    if on { heartedPanels.remove(panel.id) } else { heartedPanels.insert(panel.id) }
+                                    onHeartPanel(panel.id)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -600,6 +789,14 @@ struct ComicReader: View {
                 HStack {
                     Text(title.isEmpty ? "Comic" : title).font(.headline).foregroundStyle(.white).lineLimit(1)
                     Spacer()
+                    if onHeart != nil {
+                        Button(action: { isHearted.toggle(); onHeart?() }) {
+                            Image(systemName: isHearted ? "heart.fill" : "heart").font(.body.weight(.semibold))
+                                .foregroundStyle(isHearted ? .pink : .white)
+                                .padding(12).background(.white.opacity(0.15), in: .circle)
+                        }
+                        .accessibilityLabel(isHearted ? "Remove heart" : "Heart")
+                    }
                     Button(action: onClose) {
                         Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
                             .padding(12).background(.white.opacity(0.15), in: .circle)
@@ -622,7 +819,11 @@ struct ComicReader: View {
             }
         }
         .statusBarHidden(!showChrome)
-        .onAppear { renderAround(0) }
+        .onAppear {
+            isHearted = hearted
+            heartedPanels = Set(pages.flatMap(\.panels).filter(\.isHearted).map(\.id))
+            renderAround(0)
+        }
     }
 
     /// Draws this page and its neighbors, and lets go of pages far away.
@@ -752,35 +953,169 @@ struct ComicPageBorder: View {
     }
 }
 
-/// The cover: the cover picture full bleed, bold stylized title lettering at the top, page border.
+/// The cover: bold stylized title lettering in a band at the top, the cover picture below it, page border.
 struct ComicCoverView: View {
     let title: String
     let fileName: String
 
+    /// The title sits in its own band above the cover art, never over it (t133u).
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .top) {
-                Color.black
-                if let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: fileName).path) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height).clipped()
-                }
-                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .center)
+            let band = min(geo.size.height * 0.3, Self.titleHeight(title, width: geo.size.width))
+            VStack(spacing: 0) {
                 Text(title.isEmpty ? "Untitled" : title.uppercased())
                     .font(.system(size: geo.size.width / 9, weight: .black, design: .rounded))
                     .italic()
                     .foregroundStyle(LinearGradient(colors: [Color(red: 1, green: 0.85, blue: 0.3), Color(red: 1, green: 0.45, blue: 0.5)],
                                                     startPoint: .top, endPoint: .bottom))
                     .shadow(color: .black, radius: 0, x: geo.size.width / 160, y: geo.size.width / 160)
-                    .shadow(color: .black.opacity(0.6), radius: geo.size.width / 80)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.4)
                     .lineLimit(3)
                     .padding(.horizontal, geo.size.width * 0.06)
-                    .padding(.top, geo.size.height * 0.05)
-                ComicPageBorder(width: geo.size.width)
+                    .frame(width: geo.size.width, height: band)
+                    .background(Color.black)
+                ZStack {
+                    Color.black
+                    if let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: fileName).path) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height - band)
+                .clipped()
             }
+            .overlay(alignment: .topLeading) { ComicPageBorder(width: geo.size.width) }
         }
         .aspectRatio(Comics.pageAspect, contentMode: .fit)
+    }
+
+    static func titleHeight(_ title: String, width: CGFloat) -> CGFloat {
+        let size = width / 9
+        let font = UIFont.systemFont(ofSize: size, weight: .black)
+        let text = (title.isEmpty ? "Untitled" : title.uppercased()) as NSString
+        let h = text.boundingRect(with: CGSize(width: width * 0.88, height: .greatestFiniteMagnitude),
+                                  options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil).height
+        return ceil(h + width * 0.08)
+    }
+}
+
+struct PanelRef: Identifiable { let id: UUID }
+
+/// One comic panel full screen (his request): zoom, swipe between the drawn panels, Heart, Retry
+/// (new seed, same prompt) and Change (his words lead the prompt). The new picture is shown with
+/// Keep new / Keep old; the panel keeps its old picture until he picks.
+struct PanelViewer: View {
+    let comic: Comic
+    let startID: UUID
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @Environment(ModelStore.self) private var modelStore
+    @State private var selection: UUID?
+    @State private var changing = false
+    @State private var editText = ""
+
+    private struct Item: Identifiable { let page: Int; let index: Int; let panel: Comics.Panel; var id: UUID { panel.id } }
+
+    private var items: [Item] {
+        comic.pages.enumerated().flatMap { p, page in
+            page.panels.enumerated().compactMap { i, panel in panel.fileName == nil ? nil : Item(page: p, index: i, panel: panel) }
+        }
+    }
+    private var current: Item? { items.first { $0.id == (selection ?? startID) } ?? items.first }
+    private var jobs: ComicJobs { ComicJobs.shared }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            TabView(selection: $selection) {
+                ForEach(items) { item in
+                    let name = jobs.candidates[item.id]?.fileName ?? item.panel.fileName
+                    Group {
+                        if let name, let image = UIImage(contentsOfFile: Storage.imagesDirectory.appending(path: name).path) {
+                            ZoomableImage(image: image)
+                        } else {
+                            ProgressView().tint(.white)
+                        }
+                    }
+                    .tag(Optional(item.id))
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
+        }
+        .overlay(alignment: .top) { topBar }
+        .overlay(alignment: .bottom) { bottomBar }
+        .onAppear { selection = startID }
+        .alert("Change this panel", isPresented: $changing) {
+            TextField("For example: make it night", text: $editText)
+            Button("Draw it") { if let current { preview(current, edit: editText) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your words lead the picture. The panel keeps its picture until you keep the new one.")
+        }
+    }
+
+    private var topBar: some View {
+        HStack {
+            if let current {
+                Text("Page \(current.page + 1) · Panel \(current.index + 1)").font(.headline).foregroundStyle(.white)
+            }
+            Spacer()
+            if let current {
+                Button { jobs.toggleHeart(comic, panelID: current.id, context: context) } label: {
+                    Image(systemName: current.panel.isHearted ? "heart.fill" : "heart").font(.body.weight(.semibold))
+                        .foregroundStyle(current.panel.isHearted ? .pink : .white)
+                        .padding(12).background(.white.opacity(0.15), in: .circle)
+                }
+                .accessibilityLabel(current.panel.isHearted ? "Remove heart" : "Heart")
+            }
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
+                    .padding(12).background(.white.opacity(0.15), in: .circle)
+            }
+            .accessibilityLabel("Close")
+        }
+        .padding()
+        .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom))
+    }
+
+    @ViewBuilder private var bottomBar: some View {
+        if let current {
+            VStack(spacing: 10) {
+                if jobs.drawingPanel == current.id {
+                    ProgressView(value: chat.studioProgress ?? 0).tint(.pink)
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(chat.pictureStatus ?? jobs.progress[comic.id]?.phase ?? "Starting…").font(.footnote).foregroundStyle(.white)
+                    }
+                    Button("Stop") { jobs.stop(comic) }.buttonStyle(.bordered).tint(.white)
+                } else if let candidate = jobs.candidates[current.id] {
+                    Text(candidate.edit.isEmpty ? "New picture" : "New picture: \(candidate.edit)").font(.footnote).foregroundStyle(.white)
+                    HStack(spacing: 12) {
+                        Button("Keep new") { jobs.keepCandidate(comic, panelID: current.id, context: context) }.buttonStyle(.borderedProminent).tint(.pink)
+                        Button("Keep old") { jobs.discardCandidate(panelID: current.id) }.buttonStyle(.bordered).tint(.white)
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        Button("Retry", systemImage: "arrow.clockwise") { preview(current, edit: "") }.buttonStyle(.bordered).tint(.white)
+                        Button("Change", systemImage: "pencil") { editText = ""; changing = true }.buttonStyle(.bordered).tint(.white)
+                    }
+                    .disabled(jobs.isRunning(comic) || chat.isBusy)
+                    if chat.isBusy, !jobs.isRunning(comic), let why = chat.busyReason {
+                        Text("She's \(why). Retry and Change work when she's done.").font(.caption).foregroundStyle(.white.opacity(0.8))
+                    }
+                }
+                if let problem = jobs.panelProblems[current.id] ?? jobs.problems[comic.id] {
+                    Text(problem).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center)
+                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity)
+            .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+        }
+    }
+
+    private func preview(_ item: Item, edit: String) {
+        jobs.previewPanel(comic, panelID: item.id, edit: edit, chat: chat, context: context, modelStore: modelStore)
     }
 }

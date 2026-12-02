@@ -1,0 +1,63 @@
+name: Motion bench
+
+# GIF motion (build 19): runs the app's own motion code on Mac runners through Tools/MotionBench
+# (symlinks to App/GIFMotionRender.swift and App/VideoPipeline.swift). "flow" checks Vision optical
+# flow and the in-betweens on a synthetic moving pattern and times the warp; "video" downloads the
+# optional AI video model from the private video-v1 release (HOPE_MODELS_TOKEN secret), runs it on the
+# neutral bench picture and logs time per stage and peak memory. Only numbers are logged. No
+# artifacts and no caches; the model is deleted with the runner. Uploads and deploys nothing.
+on:
+  pull_request:
+    paths:
+      - App/GIFMotionRender.swift
+      - App/VideoPipeline.swift
+      - Packages/HopeCore/Sources/HopeCore/GIFMotion.swift
+      - Packages/HopeCore/Sources/HopeCore/VideoMotion.swift
+      - Tools/MotionBench/**
+      - scripts/motion_fetch.py
+      - .github/workflows/motion-bench.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: motion-bench-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: ${{ matrix.what }}${{ matrix.units && format(' ({0})', matrix.units) || '' }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: flow, os: macos-15 }
+          - { what: video, os: macos-15, units: gpu }
+          - { what: video, os: macos-15, units: cpu }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build MotionBench
+        run: swift build -c release --package-path Tools/MotionBench
+      - name: Runner
+        run: sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu; sw_vers -productVersion
+      - name: Flow and in-betweens
+        if: matrix.what == 'flow'
+        run: Tools/MotionBench/.build/release/MotionBench flow
+      - name: Get the video model
+        if: matrix.what == 'video'
+        env:
+          HOPE_MODELS_TOKEN: ${{ secrets.HOPE_MODELS_TOKEN }}
+        run: python3 scripts/motion_fetch.py "$RUNNER_TEMP/video"
+      - name: Run the AI video model
+        if: matrix.what == 'video'
+        env:
+          MOTION_UNITS: ${{ matrix.units }}
+          MOTION_YIELD: ${{ matrix.units == 'gpu' && '1' || '0' }}
+          MOTION_SCENE: "still life photo, golden honey slowly dripping from a wooden dipper into a glass jar, warm window light"
+        run: /usr/bin/time -l Tools/MotionBench/.build/release/MotionBench video "$RUNNER_TEMP/video" "$RUNNER_TEMP/video/bench-picture.png"
+      - name: Delete the model
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/video"

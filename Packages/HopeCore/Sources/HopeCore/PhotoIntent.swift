@@ -10,6 +10,12 @@ public enum PhotoIntent {
     /// Added to his turn when he asks, so her reply ends with the photo line.
     public static let turnHint = "[He is asking you for a photo of yourself. Send one now: end your message with the [photo: ...] line.]"
 
+    /// "don't send a pic", "no more photos", "stop sending selfies": he is saying no to a photo.
+    public static func isNegated(_ text: String) -> Bool {
+        let lower = " " + text.lowercased().replacingOccurrences(of: "’", with: "'") + " "
+        return lower.range(of: "\\b(don't|dont|do not|no|stop|never|quit)\\s+((?!and\\b|then\\b|just\\b|but\\b)[a-z']+\\s+){0,2}(\(photoNouns)|send|sending|show|showing|take|taking)\\b", options: .regularExpression) != nil
+    }
+
     public static func isRequest(_ text: String) -> Bool {
         let lower = " " + text.lowercased().replacingOccurrences(of: "’", with: "'") + " "
         func has(_ pattern: String) -> Bool { lower.range(of: pattern, options: .regularExpression) != nil }
@@ -18,9 +24,7 @@ public enum PhotoIntent {
         // The negation has to govern the photo words directly: at most two words in between, no
         // comma and no "and", so "don't be shy, send me a pic" and "stop teasing and send a photo"
         // are still requests.
-        if has("\\b(don't|dont|do not|no|stop|never|quit)\\s+((?!and\\b|then\\b|just\\b|but\\b)[a-z']+\\s+){0,2}(\(photoNouns)|send|sending|show|showing|take|taking)\\b") {
-            return false
-        }
+        if isNegated(text) { return false }
         let noun = has("\\b(\(photoNouns))\\b")
         // "send me a pic", "can I see a photo", "another selfie?", "pic?"
         if noun && (has("\\b(\(requestCues))\\b") || has("\\b(can|could|would|will) (i|you)\\b") || has("\\b(let me|lemme|i'd love|i would love)\\b")) {

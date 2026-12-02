@@ -1,0 +1,56 @@
+name: Chat benchmark
+
+# CI only: times her replies on a Mac runner with the app's own LLMEngine.swift (Tools/ChatBench):
+# time to first token and tokens per second before and after the build 14 speed work, and the yes/no
+# classifier on a neutral labeled set. Placeholder text only. Reads the private chat models with the
+# HOPE_MODELS_TOKEN secret; uploads only the timing log as an artifact. Never archives, signs or
+# touches App Store Connect.
+on:
+  pull_request:
+    paths:
+      - App/LLMEngine.swift
+      - Tools/ChatBench/**
+      - scripts/bench_fetch.py
+      - .github/workflows/chat-bench.yml
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Chat model (lexi, stheno-3.2, lunaris-1)"
+        required: false
+        default: "lexi"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-bench-${{ github.sha }}-${{ inputs.model || 'lexi' }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: Chat speed and classifier (${{ inputs.model || 'lexi' }})
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the benchmark
+        run: swift build -c release --package-path Tools/ChatBench
+      - name: Get the models
+        env:
+          HOPE_MODELS_TOKEN: ${{ secrets.HOPE_MODELS_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "MODEL=$(python3 scripts/bench_fetch.py '${{ inputs.model || 'lexi' }}' "$RUNNER_TEMP/models" | tail -1)" >> "$GITHUB_ENV"
+          echo "DRAFT=$(python3 scripts/bench_fetch.py draft-llama-3.2-1b "$RUNNER_TEMP/models" | tail -1)" >> "$GITHUB_ENV"
+      - name: Time replies and score the classifier
+        run: |
+          set -euo pipefail
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu || true
+          Tools/ChatBench/.build/release/ChatBench "$MODEL" "$DRAFT" 3 2>&1 | grep -v -E "^(llama_|load|print_info|init_tokenizer|ggml_|graph_|sched_|common_)" | tee "$RUNNER_TEMP/bench.txt"
+          grep -q "BENCH JSON" "$RUNNER_TEMP/bench.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chat-bench-${{ inputs.model || 'lexi' }}
+          path: ${{ runner.temp }}/bench.txt
+          if-no-files-found: ignore
