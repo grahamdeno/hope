@@ -124,6 +124,15 @@ final class ChatController {
     // MARK: Picture progress (every image job shows what it's doing; see PictureProgress)
 
     private(set) var picturePhase: PictureProgress.Phase?
+    /// The model kind and shape of the picture being drawn now (build 30): a stall after its last step
+    /// sets that shape pack aside instead of blaming the photo model.
+    @ObservationIgnored private var drawingShape: (kind: ImageModelSpec.Kind, shape: ImageShape)?
+
+    /// A stall after the last step of a portrait or landscape picture: that pack falls back to square.
+    private func noteFinishingStall(modelStore: ModelStore) {
+        guard PictureProgress.isAfterLastStep(picturePhase), let drawn = drawingShape, drawn.shape != .square else { return }
+        modelStore.shapes.pictureStalledFinishing(drawn.kind, drawn.shape)
+    }
     private(set) var pictureChangedAt = Date()
     private(set) var pictureFirstLoad = false
     /// "Drawing 7/24", "Loading picture model… 1:20", or what it's waiting for. Nil when idle.
@@ -359,6 +368,9 @@ final class ChatController {
                          gifNote: "Paused when you left. The GIF starts over when you're back.", keepQueued: true)
     }
 
+    /// The first resume after launch (build 30): chat pictures from before are not restarted.
+    private static var firstResume = true
+
     /// He's back: finish anything left from the background (pictures stopped when the time ran out,
     /// or left over from the app being closed), protect pictures written while locked, and save.
     func resumeAfterBackground(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
@@ -366,6 +378,21 @@ final class ChatController {
         try? context.save()
         if queueEnv == nil { queueEnv = (context, modelStore, settings) }
         var saved = BackgroundRender.queue
+        // Fresh launch (build 30): chat photos and GIFs left from before Hope closed are not started
+        // again on their own, so one that hung can't come back every launch. Each shows Try again,
+        // the same way comics left in the queue do (ComicJobs.resumeQueued).
+        if Self.firstResume {
+            Self.firstResume = false
+            let dropped = saved.dropChatPictures()
+            if !dropped.isEmpty {
+                for message in Self.chatMessages(in: context) where dropped.contains(message.id) && message.imageFileName == nil {
+                    message.imageNote = message.gifSourceID != nil
+                        ? "The GIF stopped when Hope closed. Ask for it again."
+                        : "The photo stopped when Hope closed. Tap Try again."
+                }
+                try? context.save()
+            }
+        }
         let jobs = saved.takeResumable()
         for job in jobs where (job.kind == .photo || job.kind == .gif) && renderInfo?.messageID != job.messageID
             && !pausedRenders.contains(where: { $0.id == job.messageID }) {
@@ -1133,6 +1160,10 @@ final class ChatController {
                 } else if error is PictureStalled || error is PictureEngineStuck {
                     // It waited on something else (not the photo model's doing); the error already says what to do.
                     message.imageNote = error.localizedDescription
+                } else if PictureProgress.isAfterLastStep(self.picturePhase) {
+                    // Failed while finishing (the decoder): never a reason to switch the photo model (build 30).
+                    self.noteFinishingStall(modelStore: modelStore)
+                    message.imageNote = "The photo didn't finish: \(error.localizedDescription) Tap Try again."
                 } else if !isFallbackRetry, modelStore.imageRenderFailed(error.localizedDescription) {
                     message.imageNote = "Trying the photo model that worked before…"
                     retryWithFallback = true
@@ -1159,6 +1190,8 @@ final class ChatController {
     /// Jobs screen: cancel one chat photo (her chat replies keep going).
     func cancelRender(id: UUID) {
         pausedRenders.removeAll { $0.id == id }
+        // Cancelled is cancelled: never picked up again after a relaunch, running or only waiting (build 30).
+        BackgroundRender.updateQueue { $0.remove(id) }
         guard renderSlot.holder == id else { return }
         releaseRender(id: id, note: stoppedNote)
     }
@@ -1251,7 +1284,10 @@ final class ChatController {
     /// Gives up on a picture that stopped making progress: frees its slot, shows why on the photo
     /// with Try again and marks its job failed on the Jobs screen.
     private func failRender(id: UUID, reason: String, blamesModel: Bool, modelStore: ModelStore, isGIF: Bool) {
-        let switched = blamesModel && !isGIF && modelStore.imageRenderFailed(reason)
+        // After the last step (finishing or decoding) the photo model is never blamed or switched and
+        // nothing is deleted; a portrait or landscape pack is set aside for square instead (build 30).
+        noteFinishingStall(modelStore: modelStore)
+        let switched = blamesModel && !isGIF && !PictureProgress.isAfterLastStep(picturePhase) && modelStore.imageRenderFailed(reason)
         releaseRender(id: id, note: PictureStall.note(reason: reason, switchedModel: switched, isGIF: isGIF),
                       failure: "It stopped: \(reason).")
     }
@@ -1378,12 +1414,13 @@ final class ChatController {
         }
         // Portrait or landscape when that shape's pack is installed: his pick in Settings (or the
         // automatic one from the framing and his words), or the comic panel's own shape.
-        let available = modelStore.shapes.available(spec.kind, baseFolder: folder)
+        let available = modelStore.shapes.usable(spec.kind, baseFolder: folder)
         let previousShape = previousState.map { ImageShape.closest(toAspect: Double($0.width) / Double(max(1, $0.height)), xl: spec.isXL, among: available) }
         let shape = wantedShape.map { available.contains($0) ? $0 : .square }
             ?? (ImageShape.asked(in: request) == nil ? previousShape : nil)
-            ?? modelStore.shapes.shape(request: request, scene: scene, framing: shot, available: available)
+            ?? modelStore.shapes.shape(kind: spec.kind, request: request, scene: scene, framing: shot, available: available)
         if let shaped = modelStore.shapes.folder(spec.kind, shape, baseFolder: folder) { folder = shaped }
+        drawingShape = (spec.kind, shape)
         let pixels = shape.size(xl: spec.isXL)
         // The broken private release made only textures: no pictures with it until the fix is in.
         if spec.kind == .privateModel, modelStore.privateModelNeedsUpdate {
@@ -1492,11 +1529,13 @@ final class ChatController {
                 progress(fraction)
                 guard !inBackground else { return }
                 Task { @MainActor [weak self] in
-                    self?.notePicture(fraction >= 1 ? .finishing : .drawing(step: PictureProgress.step(fraction: fraction, of: steps), of: steps))
+                    self?.notePicture(PictureProgress.phase(fraction: fraction, of: steps))
                 }
             }
         )
         UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
+        // The decoder finished: this shape's pack has made a picture on this phone (build 30).
+        modelStore.shapes.pictureFinished(spec.kind, shape)
         let touchUp = !comic && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
         return (touchUp ? PhotoFinish.apply(image) : image, useSeed)
     }
@@ -1571,8 +1610,19 @@ final class ChatController {
         await images.unload()
         let photo = Storage.imagesDirectory.appending(path: name)
         let job = VisionEngine.Job(photos: [photo], instruction: ComicJudge.instruction(hasPrevious: false))
-        guard let answers = try? await vision.run([job], model: urls.model, projector: urls.projector) else { return nil }
-        return try? answers.first?.get()
+        notePicture(.checking)
+        return await Self.judgeWithLimit(job, urls: urls)
+    }
+
+    /// The judge's look, with a time limit (build 30): past it the look is stopped (the vision engine
+    /// checks for that between tokens) and nil is returned, so the picture is kept as drawn.
+    static let judgeLimit: TimeInterval = 90
+    static func judgeWithLimit(_ job: VisionEngine.Job, urls: (model: URL, projector: URL)) async -> String? {
+        let model = urls.model, projector = urls.projector
+        return await TimeLimit.value(limit: judgeLimit, grace: 15) { () async -> String? in
+            guard let answers = try? await VisionEngine.shared.run([job], model: model, projector: projector) else { return nil }
+            return try? answers.first?.get()
+        }
     }
 
     /// Studio (captioned photos, comic covers and panels): renders a picture with the chat's busy
@@ -1692,6 +1742,7 @@ final class ChatController {
                 lastTick = now
                 if let phase = self.picturePhase,
                    let reason = PictureProgress.stalled(phase, since: self.pictureChangedAt, firstLoad: self.pictureFirstLoad, now: now) {
+                    self.noteFinishingStall(modelStore: modelStore)
                     work.cancel()
                     self.images.activity.abandon()
                     answer.fail(PictureStalled(reason: reason))
@@ -2453,8 +2504,9 @@ extension ChatController {
             .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         let job = VisionEngine.Job(photos: (before.map { [$0] } ?? []) + [photo],
                                    instruction: ComicJudge.instruction(hasPrevious: before != nil))
-        guard let answers = try? await vision.run([job], model: urls.model, projector: urls.projector) else { return nil }
-        return try? answers.first?.get()
+        notePicture(.checking)
+        defer { if picturePhase == .checking { picturePhase = nil } }
+        return await Self.judgeWithLimit(job, urls: urls)
     }
 }
 
@@ -3005,7 +3057,7 @@ extension ChatController {
                   let w = props[kCGImagePropertyPixelWidth] as? Double, let h = props[kCGImagePropertyPixelHeight] as? Double, h > 0 else { return 1 }
             return w / h
         }()
-        let gifShape = ImageShape.closest(toAspect: sourceAspect, xl: spec.isXL, among: modelStore.shapes.available(spec.kind, baseFolder: shapedFolder))
+        let gifShape = ImageShape.closest(toAspect: sourceAspect, xl: spec.isXL, among: modelStore.shapes.usable(spec.kind, baseFolder: shapedFolder))
         if let shaped = modelStore.shapes.folder(spec.kind, gifShape, baseFolder: shapedFolder) { shapedFolder = shaped }
         let folder = shapedFolder
         let gifPixels = gifShape.size(xl: spec.isXL)

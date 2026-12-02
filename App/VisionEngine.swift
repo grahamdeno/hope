@@ -62,13 +62,34 @@ actor VisionEngine {
         _ = try? await run([], model: model, projector: projector)
     }
 
+    /// One run at a time (build 30): two callers never load the vision model at once.
+    private let gate = SerialGate()
+
+    /// Set when the caller is cancelled; the run checks it before each step and between tokens.
+    final class StopFlag: @unchecked Sendable {
+        private let lock = OSAllocatedUnfairLock(initialState: false)
+        func stop() { lock.withLock { $0 = true } }
+        var isStopped: Bool { lock.withLock { $0 } }
+        func check() throws { if isStopped { throw CancellationError() } }
+    }
+
     /// Runs several jobs with one model load. A job that fails gives its own error; the rest still run.
+    /// Cancelling the caller stops the run at its next step or token (build 30; it used to run on).
     func run(_ jobs: [Job], model: URL, projector: URL) async throws -> [Result<String, Error>] {
         let inputs: [[RGB]] = try jobs.map { job in try job.photos.map(Self.loadRGB) }
         let instructions = jobs.map(\.instruction)
-        return try await Task.detached(priority: .userInitiated) {
-            try Self.run(inputs: inputs, instructions: instructions, model: model, projector: projector)
-        }.value
+        return try await gate.run {
+            let flag = StopFlag()
+            let work = Task.detached(priority: .userInitiated) {
+                try Self.run(inputs: inputs, instructions: instructions, model: model, projector: projector, stop: flag)
+            }
+            // The gate is held until the run has really ended, so the next load never overlaps it.
+            return try await withTaskCancellationHandler {
+                try await work.value
+            } onCancel: {
+                flag.stop()
+            }
+        }
     }
 
     /// Reads the file with ImageIO (respecting orientation, at most Gemma's size), then redraws it as plain RGB.
@@ -100,7 +121,8 @@ actor VisionEngine {
         return .step(step, detail: detail)
     }
 
-    private static func run(inputs: [[RGB]], instructions: [String], model modelURL: URL, projector: URL) throws -> [Result<String, Error>] {
+    private static func run(inputs: [[RGB]], instructions: [String], model modelURL: URL, projector: URL, stop: StopFlag) throws -> [Result<String, Error>] {
+        try stop.check()
         initializeLlama()
         visionLog.withLock { $0.removeAll() }
         let callback: ggml_log_callback = { _, text, _ in
@@ -117,6 +139,7 @@ actor VisionEngine {
             throw fail("load the model")
         }
         defer { llama_model_free(model) }
+        try stop.check()
 
         var contextParams = llama_context_default_params()
         contextParams.n_ctx = UInt32(VisionCatalog.contextTokens)
@@ -140,18 +163,21 @@ actor VisionEngine {
         }
         defer { mtmd_free(mtmd) }
         guard mtmd_support_vision(mtmd) else { throw fail("find vision support in the projector") }
+        try stop.check()
 
         let vocab = llama_model_get_vocab(model)
         let batch = Int32(contextParams.n_batch)
         return zip(inputs, instructions).map { images, instruction in
             Result {
+                try stop.check()
                 llama_memory_clear(llama_get_memory(context), true)
-                return try answer(images: images, instruction: instruction, mtmd: mtmd, context: context, vocab: vocab, batch: batch)
+                return try answer(images: images, instruction: instruction, mtmd: mtmd, context: context, vocab: vocab, batch: batch, stop: stop)
             }
         }
     }
 
-    private static func answer(images: [RGB], instruction: String, mtmd: OpaquePointer, context: OpaquePointer, vocab: OpaquePointer?, batch: Int32) throws -> String {
+    private static func answer(images: [RGB], instruction: String, mtmd: OpaquePointer, context: OpaquePointer, vocab: OpaquePointer?, batch: Int32,
+                               stop: StopFlag) throws -> String {
         visionLog.withLock { $0.removeAll() }
         // Bitmaps: mtmd copies the bytes, but keep the arrays alive across the call anyway.
         var bitmaps: [OpaquePointer?] = []
@@ -181,6 +207,7 @@ actor VisionEngine {
             throw fail(tokenized == 1 ? "match the photo to its prompt" : "preprocess the photo", code: tokenized)
         }
 
+        try stop.check()
         var past: llama_pos = 0
         let evaluated = mtmd_helper_eval_chunks(mtmd, context, chunks, 0, 0, batch, true, &past)
         guard evaluated == 0 else { throw fail("read the photo", code: evaluated) }
@@ -195,6 +222,8 @@ actor VisionEngine {
         var output = [CChar]()
         var piece = [CChar](repeating: 0, count: 256)
         for _ in 0..<maxOutputTokens {
+            // Stopped by the caller (a time limit, Stop or Cancel): end now (build 30).
+            try stop.check()
             if Int(past) >= VisionCatalog.contextTokens - 1 { break }
             var token = llama_sampler_sample(sampler, context, -1)
             if llama_vocab_is_eog(vocab, token) { break }
