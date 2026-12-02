@@ -127,8 +127,8 @@ A private iPhone app for one person. It is never released and is installed only 
 - UI smoke test (CI): a Debug-only harness opens the captions library, the GIF maker (from the + menu, as he does) and
   a chat GIF in the Simulator with a filled library and fails if the app crashes. Studio thumbnails are read at
   thumbnail size with ImageIO, off the main thread.
-- Optional Face ID lock; the app covers its screen in the app switcher; no push notifications. Making a photo, GIF,
-  comic or download does not show a Live Activity, Dynamic Island banner, or "ready" notice. The only local
-  notifications are the optional "Hope" pings when She writes first is on.
+- Optional Face ID lock; the app covers its screen in the app switcher; no push notifications. While a job runs in the
+  background, a discreet system banner may appear ("Working" / "Processing…"); it never names the work. No "ready"
+  notice is sent. The only local notifications are the optional "Hope" pings when She writes first is on.
 
 See CLAUDE.md for the upload table and the rules.

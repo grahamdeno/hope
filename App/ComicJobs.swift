@@ -90,8 +90,8 @@ final class ComicJobs {
         report(comic, nil)
         let token = gate.start(id)
         progress[id] = Progress(phase: "Starting…", fraction: 0.01)
-        // Keeps going when he leaves the app for the short background time; stopped cleanly if
-        // that time runs out, then picked up again when he's back. No system banner or ready notice.
+        // Keeps going when he leaves the app (iOS 26 continued processing with a discreet system
+        // banner, or the short time); stopped cleanly if the time runs out. No ready notice.
         BackgroundRender.shared.begin(job: id, work: .comic, seed: nil) { [weak self] in
             self?.backgroundStopped.insert(id)
             self?.gate.markStopped(id)

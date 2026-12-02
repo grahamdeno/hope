@@ -131,8 +131,8 @@ final class NightlyComicScheduler {
         considerRunning(finishNow: false)
     }
 
-    /// If he leaves Hope during the night window while the phone is charging, start or resume.
-    /// The scheduled BGProcessingTask is the path when Hope is not open. No system progress banner.
+    /// If he leaves Hope during the night window while the phone is charging, start or resume so
+    /// iOS 26 continued processing can keep going (the scheduled task is the path when Hope is not open).
     func appGoingToBackground() {
         schedule()
         considerRunning(finishNow: false)

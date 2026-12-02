@@ -49,14 +49,26 @@ final class BackgroundJobsTests: XCTestCase {
     }
 
     func testPlanAndWording() {
-        // Continued processing is never chosen: its system UI would show a banner.
-        XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: true, gpuSupported: true), .shortTime)
-        XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: true, gpuSupported: false), .shortTime)
+        XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: true, gpuSupported: true), .continuedProcessing(gpu: true))
+        XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: true, gpuSupported: false), .continuedProcessing(gpu: false))
         XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: false, gpuSupported: true), .shortTime)
         XCTAssertEqual(BackgroundPolicy.readyNotice(isGIF: false), "Your photo is ready")
         XCTAssertEqual(BackgroundPolicy.readyNotice(isGIF: true), "Your GIF is ready")
-        XCTAssertEqual(BackgroundPolicy.subtitle(fraction: 0.456), "46% done")
-        XCTAssertEqual(BackgroundPolicy.subtitle(fraction: 0), "Starting…")
+        XCTAssertEqual(BackgroundPolicy.subtitle(fraction: 0), "Processing…")
+        XCTAssertEqual(BackgroundPolicy.subtitle(fraction: 0.456), "Processing…")
+        XCTAssertEqual(BackgroundPolicy.subtitle(fraction: 0.899), "Processing…")
+        XCTAssertEqual(BackgroundPolicy.subtitle(fraction: 0.9), "Almost done…")
+        XCTAssertEqual(BackgroundPolicy.subtitle(fraction: 1), "Almost done…")
+        XCTAssertEqual(BackgroundPolicy.title(.photo), "Working")
+        XCTAssertEqual(BackgroundPolicy.title(.gif), "Working")
+        XCTAssertEqual(BackgroundPolicy.title(.comic), "Working")
+        XCTAssertEqual(BackgroundPolicy.title(.caption), "Working")
+        XCTAssertEqual(BackgroundPolicy.title(.download), "Working")
+        XCTAssertEqual(BackgroundPolicy.title(isGIF: true), "Working")
+        let id = UUID()
+        XCTAssertEqual(BackgroundPolicy.identifierPrefix, "com.grahamdeno.hope.task.")
+        XCTAssertTrue(BackgroundPolicy.identifier(job: id).hasPrefix(BackgroundPolicy.identifierPrefix))
+        XCTAssertTrue(BackgroundPolicy.identifier(job: id).hasSuffix(id.uuidString))
     }
 
     func testComicAndCaptionJobs() throws {
@@ -70,7 +82,7 @@ final class BackgroundJobsTests: XCTestCase {
         XCTAssertEqual(PendingRenders.decode(old).jobs.first?.kind, .gif)
         XCTAssertEqual(BackgroundPolicy.readyNotice(.comic), "Your comic is ready")
         XCTAssertEqual(BackgroundPolicy.readyNotice(.caption), "Your captioned photo is ready")
-        XCTAssertEqual(BackgroundPolicy.title(.comic), "Making your comic")
+        XCTAssertEqual(BackgroundPolicy.title(.comic), "Working")
     }
 
     func testTouchAndCheckpointRefreshAge() {

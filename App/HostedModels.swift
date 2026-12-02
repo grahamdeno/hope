@@ -115,8 +115,8 @@ final class HostedModelStore {
         states[model.id] = .downloading(0)
         details[model.id] = "Starting…"
         let job = Self.jobID(model)
-        // Keeps going when he leaves the app or locks the phone for the short background time;
-        // if that time runs out it stops cleanly and picks up when he's back. No system banner.
+        // Keeps going when he leaves the app or locks the phone (iOS 26 continued processing, with
+        // a discreet system banner); if that time runs out it stops cleanly and picks up when he's back.
         BackgroundRender.shared.begin(job: job, work: .download, seed: nil) { [weak self] in
             self?.stoppedInBackground.insert(model.id)
             self?.tasks[model.id]?.cancel()

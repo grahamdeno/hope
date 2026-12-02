@@ -86,9 +86,9 @@ public struct PendingRenders: Codable, Equatable, Sendable {
 
 /// How a picture keeps going when he leaves the app.
 public enum BackgroundPlan: Equatable, Sendable {
+    /// iOS 26 continued processing: runs on with the system's progress UI until done or stopped.
+    case continuedProcessing(gpu: Bool)
     /// The short extra time every app gets; enough to finish work that is nearly done.
-    /// Continued processing is not used: its system progress UI (Dynamic Island / Lock Screen,
-    /// with a stop button) appears even when notifications are off, and Hope stays silent.
     case shortTime
 }
 
@@ -96,13 +96,10 @@ public enum BackgroundPolicy {
     /// What keeps going in the background.
     public enum Work: String, Codable, Sendable { case photo, gif, comic, caption, download }
 
+    /// The system banner title. The same generic wording for every kind of job; never names the work.
     public static func title(_ work: Work) -> String {
         switch work {
-        case .photo: "Making your photo"
-        case .gif: "Making your GIF"
-        case .comic: "Making your comic"
-        case .caption: "Making your captioned photo"
-        case .download: "Downloading a chat model"
+        case .photo, .gif, .comic, .caption, .download: "Working"
         }
     }
 
@@ -117,18 +114,23 @@ public enum BackgroundPolicy {
         }
     }
 
-    /// Always the short background time. `continuedAvailable` and `gpuSupported` are ignored;
-    /// requesting continued processing would show a system banner.
+    /// Continued processing when the system offers it; the GPU is asked for only when the system
+    /// lists it as supported (the image model runs on the CPU and Neural Engine either way).
     public static func plan(continuedAvailable: Bool, gpuSupported: Bool) -> BackgroundPlan {
-        let _ = (continuedAvailable, gpuSupported)
-        return .shortTime
+        continuedAvailable ? .continuedProcessing(gpu: gpuSupported) : .shortTime
     }
 
-    /// Wording kept for tests and in-app copy. It is not shown on a Live Activity or notification.
+    /// System banner wording. Generic for every job; never names the kind of work.
     public static func title(isGIF: Bool) -> String { title(isGIF ? .gif : .photo) }
+    /// Shown under the title. "Processing…" until the job is nearly finished, then "Almost done…".
+    public static let almostDoneThreshold = 0.9
     public static func subtitle(fraction: Double) -> String {
-        let percent = Int((min(max(fraction.isFinite ? fraction : 0, 0), 1) * 100).rounded())
-        return percent == 0 ? "Starting…" : "\(percent)% done"
+        let value = min(max(fraction.isFinite ? fraction : 0, 0), 1)
+        return value >= almostDoneThreshold ? "Almost done…" : "Processing…"
     }
     public static func readyNotice(isGIF: Bool) -> String { readyNotice(isGIF ? .gif : .photo) }
+
+    /// The task identifier for one job, under the wildcard in Info.plist. Neutral wording only.
+    public static let identifierPrefix = "com.grahamdeno.hope.task."
+    public static func identifier(job: UUID) -> String { identifierPrefix + job.uuidString }
 }

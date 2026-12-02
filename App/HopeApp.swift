@@ -253,6 +253,8 @@ enum UITestHarness {
 
         @MainActor private func run() async {
             var problems: [String] = []
+            let ids = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
+            if !ids.contains(BackgroundPolicy.identifierPrefix + "*") { problems.append("Info.plist has no task identifier") }
             BackgroundRender.queue = PendingRenders()
             // An expiry: the stop hook runs once and the job stays queued with how far it got.
             let expiring = UUID()
