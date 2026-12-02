@@ -1288,9 +1288,13 @@ final class ChatController {
     /// One picture of her: framing from the request, the matching look reference (if any), her saved
     /// seed unless `seed` is given, and the adult-only prompt rules. The chat model leaves memory first.
     /// Used by her chat photos and by the Studio.
+    ///
+    /// `director` is the picture's director row (comic panels and the cover). Without one, chat photos
+    /// and caption pictures get theirs from the words (`DirectorSheet.photoRow`: her alone unless an
+    /// original adult man is named). The row is never shown; it sets who is in the frame first.
     func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
                      shape wantedShape: ImageShape? = nil, continueFrom: ChatMessage? = nil, edit: Bool = false,
-                     startFrom: ChatMessage? = nil,
+                     startFrom: ChatMessage? = nil, director: DirectorRow? = nil,
                      context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         if backgroundTask != nil, !Self.inBackground { notePicture(.waiting("her to stop what she was preparing on her own")) }
@@ -1331,7 +1335,13 @@ final class ChatController {
         var folder = modelStore.imageFolder
         if comic {
             let wai = ImageModelCatalog.spec(Comics.Look.modelKind)
-            if ModelStore.imageFilesPresent(wai) {
+            // Her character model (the original `illustrated-v2-char` release, the same illustrated base)
+            // draws the panels she is in, so she stays the same from panel to panel.
+            let character = ImageModelCatalog.character
+            if director?.hasHer == true, ModelStore.imageFilesPresent(character) {
+                spec = character
+                folder = ModelStore.imageFolder(.character)
+            } else if ModelStore.imageFilesPresent(wai) {
                 spec = wai
                 folder = ModelStore.imageFolder(Comics.Look.modelKind)
             }
@@ -1385,6 +1395,7 @@ final class ChatController {
         // Her look photos are not used as the starting image any more: image-to-image keeps the
         // reference's composition, so a face photo made every picture a headshot whatever he asked
         // for. Her look reaches the photo as words (the look tags read from her photos) instead.
+        let row = director ?? (comic ? nil : DirectorSheet.photoRow(scene: setScene, request: request, framing: shot))
         guard case .ok(let prompt, let negative) = ImagePrompt.build(
             // Her character model: its trigger word and the short trained look lead (t139).
             appearance: CharacterModel.appearance(for: spec.kind, saved: relationship.profile.appearance),
@@ -1398,7 +1409,9 @@ final class ChatController {
                                         current: setScene + ", " + (request ?? "")),
             style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly,
             styleOverride: comic ? (spec.illustrated ? ImagePrompt.illustratedStyle + ", " : "") + Comics.Look.styleTags : nil,
-            sceneFirst: comic
+            sceneFirst: comic,
+            director: row,
+            trigger: spec.kind == .character ? CharacterModel.trigger : nil
         ) else { throw PictureError.refused }
         let negativeUsed = comic ? negative + ", " + Comics.Look.negative : negative
         lastRecipe = PhotoRecipe(
@@ -1412,7 +1425,8 @@ final class ChatController {
         )
         PhotoDebugLog.add(PhotoDebugEntry(
             model: spec.displayName, framing: shot.label, request: request ?? "", prompt: prompt, negative: negativeUsed,
-            start: startNote + ", \(shape.rawValue) \(pixels.width) x \(pixels.height)",
+            start: startNote + ", \(shape.rawValue) \(pixels.width) x \(pixels.height)"
+                + (row.map { "; director: " + DirectorSheet.summary($0) } ?? ""),
             steps: spec.stepCount, size: spec.imageSize
         ))
         // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
@@ -1446,14 +1460,14 @@ final class ChatController {
     /// state, even when the model load underneath can't be interrupted (the engine lets go of it
     /// as soon as the load ends; see ImageEngine.render).
     func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
-                       shape: ImageShape? = nil,
+                       shape: ImageShape? = nil, director: DirectorRow? = nil,
                        context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         var pauses = 0
         while true {
             try await waitForChatTurn(picture: true)
             do {
                 return try await studioPictureOnce(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic,
-                                                   shape: shape, context: context, modelStore: modelStore)
+                                                   shape: shape, director: director, context: context, modelStore: modelStore)
             } catch is PausedForChat where pauses < 6 {
                 pauses += 1
             }
@@ -1500,7 +1514,7 @@ final class ChatController {
     }
 
     private func studioPictureOnce(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
-                                   shape: ImageShape? = nil,
+                                   shape: ImageShape? = nil, director: DirectorRow? = nil,
                                    context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
         isRendering = true
@@ -1525,7 +1539,7 @@ final class ChatController {
         let work = Task { @MainActor [weak self] () throws -> (CGImage, UInt32) in
             guard let self else { throw CancellationError() }
             return try await self.makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, shape: shape,
-                                              context: context, modelStore: modelStore) { fraction in
+                                              director: director, context: context, modelStore: modelStore) { fraction in
                 Task { @MainActor [weak self] in
                     if self?.studioToken == token {
                         self?.studioProgress = fraction
@@ -2290,6 +2304,36 @@ extension ChatController {
         case .ok(let seen): return seen
         case .refused: throw PictureError.refused
         }
+    }
+
+    /// The comic judge (`ComicJudge`): the vision model looks at a finished panel, and at the panel
+    /// before it for repeats, and answers the judge's fixed lines. Nil when the vision model isn't on
+    /// the phone, the chat stays busy, or the look fails (the picture is then kept as drawn). The chat
+    /// and image models leave memory first, so only one model is ever loaded.
+    func studioJudge(_ fileName: String, previous: String?, modelStore: ModelStore) async -> String? {
+        guard let urls = modelStore.visionURLs else { return nil }
+        var waited = 0
+        while isBusy {
+            if Task.isCancelled || waited > 60 { return nil }
+            waited += 1
+            try? await Task.sleep(for: .seconds(1))
+        }
+        isGenerating = true
+        isLooking = true
+        defer {
+            isLooking = false
+            isGenerating = false
+        }
+        await upkeepTask?.value
+        await engine.unload()
+        await images.unload()
+        let photo = Storage.imagesDirectory.appending(path: fileName)
+        let before = previous.map { Storage.imagesDirectory.appending(path: $0) }
+            .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let job = VisionEngine.Job(photos: (before.map { [$0] } ?? []) + [photo],
+                                   instruction: ComicJudge.instruction(hasPrevious: before != nil))
+        guard let answers = try? await vision.run([job], model: urls.model, projector: urls.projector) else { return nil }
+        return try? answers.first?.get()
     }
 }
 

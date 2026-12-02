@@ -6,7 +6,9 @@ import Foundation
 /// - Any description or appearance that mentions a minor, or an age under 18, is refused.
 /// - Terms for minors are always in the negative prompt.
 public enum ImagePrompt {
-    /// Always first. Short on purpose: CLIP reads only 77 tokens, and his request has to fit after it.
+    /// Always first when she is alone in the picture (photo models). Short on purpose: CLIP reads only
+    /// 77 tokens, and his request has to fit after it. With a director row the opening names who is
+    /// actually in the frame instead (`DirectorSheet.castTags`), always with an adult marker.
     public static let adultPrefix = "adult woman, grown adult"
 
     /// Minor terms come first so they always survive CLIP's 77-token cut.
@@ -27,7 +29,7 @@ public enum ImagePrompt {
     /// The default negative prompt (for a full or waist-up shot), already within CLIP's budget.
     public static var negative: String { negative(for: .fullBody) }
 
-    public static func negative(for framing: Framing, illustrated: Bool = false, avoid: [String] = []) -> String {
+    public static func negative(for framing: Framing, illustrated: Bool = false, avoid: [String] = [], director: [String] = []) -> String {
         let youth = negativeMinorTerms + (illustrated ? negativeIllustratedYouthTerms : [])
         let framingTerms: [String]
         switch framing {
@@ -35,9 +37,10 @@ public enum ImagePrompt {
         case .detail: framingTerms = ["headshot", "face focus", "portrait"]
         case .waistUp, .fullBody: framingTerms = negativeFramingTerms + ["portrait", "face focus"]
         }
-        // Minor terms always first; his soft negatives (from photos he threw away) come after the
-        // framing terms and before the generic quality terms.
-        let terms = youth + framingTerms + avoid + negativeQualityTerms
+        // Minor terms always first; then the director row's terms (wrong sizes, wrong count, text);
+        // his soft negatives (from photos he threw away) come after the framing terms and before the
+        // generic quality terms.
+        let terms = youth + director.filter { !youth.contains($0) } + framingTerms.filter { !director.contains($0) } + avoid + negativeQualityTerms
         return fit(terms, budget: clipBudget)
     }
 
@@ -321,8 +324,11 @@ public enum ImagePrompt {
     public static func build(appearance: String, scene: String, request: String? = nil, hasReference: Bool = false,
                              illustrated: Bool = false, extraParts: [String] = [], favored: [String] = [],
                              avoid: [String] = [], style artStyle: Style = .painterly,
-                             styleOverride: String? = nil, sceneFirst: Bool = false) -> Outcome {
+                             styleOverride: String? = nil, sceneFirst: Bool = false,
+                             director: DirectorRow? = nil, trigger: String? = nil) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The director row is checked like everything else.
+        if let director, director.texts.contains(where: { mentionsMinor(withoutPetNames($0)) }) { return .refused }
         let fullScene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullRequest = (request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // The check sees everything, including any caption text.
@@ -338,7 +344,15 @@ public enum ImagePrompt {
 
         // Order: adult descriptors, then the framing he asked for (first, so it carries the most weight),
         // then her look, his own words, her scene, and style. CLIP's cut always falls on the scene.
-        var parts = illustrated ? [adultPrefix, illustratedAdultTags] : [adultPrefix]
+        // With a director row, the opening names who is in the frame (her trigger word, count and
+        // gender tags, adult marker) instead of always "adult woman".
+        if let director, sceneFirst {
+            return directed(director, appearance: look, scene: setScene, illustrated: illustrated, trigger: trigger,
+                            favored: favored, avoid: avoid, artStyle: artStyle, styleOverride: styleOverride)
+        }
+        let opening = director.map { DirectorSheet.castTags($0, illustrated: illustrated, trigger: trigger) }
+        var parts = opening.map { [$0.joined(separator: ", ")] } ?? (illustrated ? [adultPrefix, illustratedAdultTags] : [adultPrefix])
+        let directorNegative = director.map { DirectorSheet.negativeTerms($0) } ?? []
         func used() -> Int { clipCount(parts.joined(separator: ", ")) }
         func add(_ text: String, cap: Int) {
             guard !text.isEmpty else { return }
@@ -361,21 +375,34 @@ public enum ImagePrompt {
             let styleTerms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             let styleFit = fit(styleTerms, budget: clipBudget - used() - 1)
             if !styleFit.isEmpty { parts.append(styleFit) }
-            return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }))
+            return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative))
         }
         parts.append(shot.keywords(part: part, zoom: zoomStep(request)))
+        // The row's placement and angle (when it has more than her alone at eye level), right after the framing.
+        if let director {
+            let extra = DirectorSheet.placementTags(director)
+                + (director.camera.angle == .eyeLevel ? [] : [DirectorSheet.cameraTags(director).last ?? ""])
+            let piece = fit(extra.filter { !$0.isEmpty }, budget: 14)
+            if !piece.isEmpty { parts.append(piece) }
+        }
         // His own words (outfit, setting, pose) keep their room too, since he asked for them.
         let asked = requestTerms(request)
         let askedRoom = asked.isEmpty ? 0 : min(20, clipCount(asked)) + 1
         // Her look is never cut to 18 tokens, but it can't crowd out what he asked for either. A detail
         // shot keeps only a little of it (skin and build matter there; her face doesn't).
         let lookCap = shot == .detail ? 12 : appearanceCap
-        add(look, cap: min(lookCap, clipBudget - used() - askedRoom - 3))
+        // Her trigger word and "adult woman" aren't repeated when the opening already has them.
+        let taken = Set(parts.joined(separator: ", ").lowercased().components(separatedBy: ", "))
+        let ownLook = opening == nil ? look : look.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !taken.contains($0.lowercased()) }.joined(separator: ", ")
+        add(ownLook, cap: min(lookCap, clipBudget - used() - askedRoom - 3))
         add(asked, cap: 20)
         // What he hearted before, lightly: a few words, after his own request.
         let liked = favored.filter { !mentionsMinor($0) }.joined(separator: ", ")
         add(liked, cap: 8)
         add(setScene, cap: 22)
+        // The tone cues, lightly, when the words carried a charge.
+        if let director, director.tone.charge != .ordinary { add(DirectorSheet.toneTags(director).joined(separator: ", "), cap: 8) }
         var style: String
         switch (illustrated, artStyle) {
         case (true, .painterly): style = illustratedStyle + ", semi-realistic, painterly"
@@ -385,7 +412,28 @@ public enum ImagePrompt {
         }
         if let styleOverride { style = styleOverride }
         if used() + clipCount(style) + 1 <= clipBudget { parts.append(style) }
-        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }))
+        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative))
+    }
+
+    /// A comic panel (or cover) drawn from its director row: the opening, placement and scale, camera,
+    /// action, setting, tone cues, looks, then the locked style (`DirectorSheet.prompt`). Her look
+    /// comes from `appearance` (her character model's trained look when it draws her); the panel's
+    /// own scene fills in when the row has no action.
+    static func directed(_ row: DirectorRow, appearance: String, scene: String, illustrated: Bool, trigger: String?,
+                         favored: [String], avoid: [String], artStyle: Style, styleOverride: String?) -> Outcome {
+        var row = row
+        if row.action.isEmpty { row.action = scene }
+        for i in row.people.indices where row.people[i].isHer && row.people[i].look.isEmpty { row.people[i].look = appearance }
+        var style = styleOverride ?? (illustrated ? illustratedStyle : painterlyStyle)
+        if styleOverride == nil, !illustrated { style = artStyle == .realistic ? photoStyle : painterlyStyle }
+        // What he hearted, lightly, ahead of the style (the style is what CLIP's cut falls on).
+        let liked = clipWords(favored.filter { !mentionsMinor($0) }.joined(separator: ", "), budget: 6)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
+        if !liked.isEmpty { style = liked + ", " + style }
+        let prompt = DirectorSheet.prompt(row, illustrated: illustrated, trigger: trigger, style: style)
+        let terms = negative(for: row.camera.shot.framing, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) },
+                             director: DirectorSheet.negativeTerms(row, holdOrdinary: true))
+        return .ok(prompt: prompt, negative: terms)
     }
 
     // MARK: Photo markers in her replies

@@ -703,8 +703,11 @@ final class ComicsTests: XCTestCase {
     func testPanelSceneDescribesOthersAsAdults() {
         let other = Comics.Character(name: "NAME_B", look: "LOOK_B")
         let scene = Comics.panelScene(Comics.Panel(scene: "NAME_B at a bar"), others: [other])
-        XCTAssertTrue(scene.contains("an adult (LOOK_B)"))
+        // Their gender stays with them (no gender words in the look: a man by default).
+        XCTAssertTrue(scene.contains("an adult man (LOOK_B)"), scene)
         XCTAssertFalse(scene.contains("NAME_B"))
+        let woman = Comics.Character(name: "NAME_C", look: "LOOK_C", gender: .woman)
+        XCTAssertTrue(Comics.panelScene(Comics.Panel(scene: "NAME_C at a bar"), others: [woman]).contains("an adult woman (LOOK_C)"))
     }
 }
 

@@ -82,20 +82,65 @@ public enum Comics {
         }
     }
 
-    /// Someone in the comic besides her. Always an adult.
+    /// Someone in the comic besides her. Always an adult, an original fictional character described
+    /// only in words.
     public struct Character: Codable, Equatable, Sendable, Identifiable {
         public var id: UUID
         public var name: String
         public var look: String
         /// Fixed per character, so they look the same in every panel.
         public var seed: Int?
+        /// Stated in the outline (nil in comics made before the director sheet: read from the look).
+        public var gender: DirectorRow.Gender?
 
-        public init(id: UUID = UUID(), name: String, look: String, seed: Int? = nil) {
+        public init(id: UUID = UUID(), name: String, look: String, seed: Int? = nil, gender: DirectorRow.Gender? = nil) {
             self.id = id
             self.name = name
             self.look = look
             self.seed = seed
+            self.gender = gender
         }
+    }
+
+    /// A cast member's gender from their look words when the outline didn't state it. Defaults to a
+    /// man (the other lead is usually him, and a man drawn as a woman was the common failure).
+    public static func inferGender(_ look: String) -> DirectorRow.Gender {
+        let lower = " " + look.lowercased() + " "
+        let woman = lower.range(of: "\\b(woman|women|female|lady|she|her|girlfriend|wife)\\b", options: .regularExpression)
+        let man = lower.range(of: "\\b(man|men|male|gentleman|guy|he|his|him|beard|bearded|stubble|boyfriend|husband)\\b", options: .regularExpression)
+        switch (woman, man) {
+        case (let w?, let m?): return w.lowerBound < m.lowerBound ? .woman : .man
+        case (.some, nil): return .woman
+        default: return .man
+        }
+    }
+
+    /// Reads "woman", "man", "female", "male" (nil for anything else).
+    public static func gender(_ text: String) -> DirectorRow.Gender? {
+        let lower = text.lowercased().trimmingCharacters(in: .whitespaces)
+        if ["woman", "female", "f", "adult woman"].contains(lower) { return .woman }
+        if ["man", "male", "m", "adult man"].contains(lower) { return .man }
+        return nil
+    }
+
+    /// The director fields the script writes for a panel (raw text; `DirectorSheet.panelRow` reads them).
+    public struct PanelDirection: Codable, Equatable, Sendable {
+        public var people = ""
+        public var placement = ""
+        public var camera = ""
+        public var setting = ""
+        public var action = ""
+        public var change = ""
+        public var tone = ""
+        public var not = ""
+        /// The scene these fields were written for: when he rewrites the scene by hand, the old
+        /// direction no longer applies and the row is worked out from the new scene instead.
+        public var writtenFor = ""
+        public init() {}
+        public var texts: [String] { [people, placement, camera, setting, action, change, tone, not] }
+        /// The direction for this panel's current scene, or nil when the scene was changed since.
+        public func current(for scene: String) -> PanelDirection? { writtenFor == scene ? self : nil }
+        public var isEmpty: Bool { texts.allSatisfy(\.isEmpty) }
     }
 
     /// One panel of the script, editable by hand.
@@ -113,6 +158,8 @@ public enum Comics {
         public var note: String?
         /// He hearted this panel's picture (nil in comics saved before build 18).
         public var hearted: Bool?
+        /// Its director fields from the script (nil in comics written before the director sheet).
+        public var direction: PanelDirection?
         public var isHearted: Bool { hearted == true }
 
         public init(id: UUID = UUID(), scene: String = "", framing: ImagePrompt.Framing = .waistUp,
@@ -148,18 +195,27 @@ public enum Comics {
     // MARK: Script
 
     /// Asks the chat model for one page of the script.
+    /// `lastShot` is the camera of the panel just before this page (so the first panel doesn't repeat it).
     public static func scriptInstruction(premise: String, herName: String, others: [Character], page: Int,
-                                         pageCount: Int, panelCount: Int, story: String) -> String {
-        let cast = ([herName.isEmpty ? "you" : "you (\(herName))"] + others.map { "\($0.name) (\($0.look))" })
+                                         pageCount: Int, panelCount: Int, story: String, lastShot: String = "") -> String {
+        let cast = ([herName.isEmpty ? "you (a woman)" : "you (\(herName), a woman)"]
+                    + others.map { "\($0.name) (\(($0.gender ?? inferGender($0.look)).rawValue), \($0.look))" })
             .joined(separator: "; ")
         let soFar = story.isEmpty ? "" : " What happened on earlier pages: \(story)."
+        let before = lastShot.isEmpty ? "" : " The panel before this page was \(lastShot)."
         return """
-        You're writing an adult comic with him. Premise: \(premise). Cast, all adults over 18: \(cast).\(soFar) \
+        You're writing an adult comic with him. Premise: \(premise). Cast, all adults over 18: \(cast).\(soFar)\(before) \
         Write page \(page) of \(pageCount): exactly \(panelCount) panel\(panelCount == 1 ? "" : "s"). One line per \
         panel and nothing else, in this exact form:
-        PANEL n | FRAMING: close-up or waist-up or full-body | SCENE: what the camera sees, under 25 words, no \
-        text or signs | SPEAKER: a name from the cast, or none | DIALOGUE: what they say, under 15 words, or none \
+        PANEL n | FRAMING: close-up or waist-up or full-body or wide | SCENE: what the camera sees, under 25 words, no \
+        text or signs | PEOPLE: who is in the frame (you and/or cast names) | PLACEMENT: who is on the left and right, \
+        or in the foreground or background; same scale unless one is farther away | CAMERA: eye level, low or high \
+        angle | SETTING: place, time of day, lighting | ACTION: what each person does and their expression | CHANGE: \
+        how this shot differs from the panel before | TONE: ordinary, romantic, sensual or erotic, then the visible \
+        cues that carry it (how close they are, gaze, touch, lighting, clothing) | NOT: what must not be in the \
+        picture, or none | SPEAKER: a name from the cast, or none | DIALOGUE: what they say, under 15 words, or none \
         | CAPTION: narration, under 12 words, or none
+        Never use the same framing and angle in two panels in a row.
         Everyone is an adult. Never include anyone under 18, and never mention or show his children or anyone's children.
         """
     }
@@ -172,9 +228,16 @@ public enum Comics {
     }
 
     /// The panels in the order written, with the number each was given (nil when unnumbered).
+    static func with(_ direction: PanelDirection?, _ change: (inout PanelDirection) -> Void) -> PanelDirection {
+        var d = direction ?? PanelDirection()
+        change(&d)
+        return d
+    }
+
     public static func parseNumberedScript(_ text: String) -> [(number: Int?, panel: Panel)] {
         var result: [(number: Int?, panel: Panel)] = []
-        let keys: Set<String> = ["FRAMING", "SCENE", "SPEAKER", "DIALOGUE", "CAPTION"]
+        let keys: Set<String> = ["FRAMING", "SCENE", "SPEAKER", "DIALOGUE", "CAPTION",
+                                 "PEOPLE", "PLACEMENT", "CAMERA", "SETTING", "ACTION", "CHANGE", "TONE", "NOT"]
         func apply(_ field: Substring, to panel: inout Panel) {
             let parts = field.split(separator: ":", maxSplits: 1)
             guard parts.count == 2 else { return }
@@ -183,11 +246,22 @@ public enum Comics {
             var value = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " *\"“”"))
             if value.lowercased() == "none" || value.lowercased() == "n/a" { value = "" }
             switch key {
-            case "FRAMING": panel.framing = ImagePrompt.explicitFraming(value.replacingOccurrences(of: "-", with: " ")) ?? .waistUp
+            case "FRAMING":
+                panel.framing = ImagePrompt.explicitFraming(value.replacingOccurrences(of: "-", with: " "))
+                    ?? (value.lowercased().contains("wide") ? .fullBody : .waistUp)
+                if value.lowercased().contains("wide") { panel.direction = with(panel.direction) { $0.camera = ($0.camera + " wide").trimmingCharacters(in: .whitespaces) } }
             case "SCENE": panel.scene = value
             case "SPEAKER": panel.speaker = value
             case "DIALOGUE": panel.dialogue = value
             case "CAPTION": panel.caption = value
+            case "PEOPLE": panel.direction = with(panel.direction) { $0.people = value }
+            case "PLACEMENT": panel.direction = with(panel.direction) { $0.placement = value }
+            case "CAMERA": panel.direction = with(panel.direction) { $0.camera = ($0.camera + " " + value).trimmingCharacters(in: .whitespaces) }
+            case "SETTING": panel.direction = with(panel.direction) { $0.setting = value }
+            case "ACTION": panel.direction = with(panel.direction) { $0.action = value }
+            case "CHANGE": panel.direction = with(panel.direction) { $0.change = value }
+            case "TONE": panel.direction = with(panel.direction) { $0.tone = value }
+            case "NOT": panel.direction = with(panel.direction) { $0.not = value }
             default: break
             }
         }
@@ -212,13 +286,18 @@ public enum Comics {
                 result[result.count - 1].panel = panel
             }
         }
+        for i in result.indices where result[i].panel.direction != nil {
+            let scene = result[i].panel.scene
+            result[i].panel.direction?.writtenFor = scene
+        }
         return result
     }
 
     // MARK: Every page gets its text
 
-    /// Enough room for every panel line (about 80 tokens each) so a long page isn't cut off.
-    public static func scriptTokens(panelCount: Int) -> Int { 80 + 120 * min(max(panelCount, 1), 6) }
+    /// Enough room for every panel line (about 170 tokens each with the director fields) so a long
+    /// page isn't cut off.
+    public static func scriptTokens(panelCount: Int) -> Int { 80 + 200 * min(max(panelCount, 1), 6) }
 
     /// A panel counts as written when it has a scene (a refused panel carries a note instead).
     public static func isWritten(_ panel: Panel) -> Bool {
@@ -291,7 +370,7 @@ public enum Comics {
     }
 
     public static func mentionsMinor(_ panel: Panel) -> Bool {
-        mentionsMinor([panel.scene, panel.speaker, panel.dialogue, panel.caption])
+        mentionsMinor([panel.scene, panel.speaker, panel.dialogue, panel.caption] + (panel.direction?.texts ?? []))
     }
 
     /// What the image model is asked to draw for a panel: the scene, the framing and the other cast
@@ -304,11 +383,13 @@ public enum Comics {
         for c in present {
             // A short version of their fixed look, so the panel's action still fits in the prompt.
             let look = ImagePrompt.clipWords(c.look, budget: 8)
+            // Their gender stays with them ("an adult man"), so a man is never drawn as a woman.
+            let who = "an adult \((c.gender ?? inferGender(c.look)).rawValue)"
             if scene.localizedCaseInsensitiveContains(c.name) {
-                scene = scene.replacingOccurrences(of: c.name, with: "an adult (\(look))", options: .caseInsensitive)
+                scene = scene.replacingOccurrences(of: c.name, with: "\(who) (\(look))", options: .caseInsensitive)
             } else {
                 // Only named as the speaker: they're in the panel too, with their fixed look.
-                scene += ", with an adult (\(look))"
+                scene += ", with \(who) (\(look))"
             }
         }
         return scene
@@ -357,7 +438,7 @@ public enum Comics {
         You're planning an adult comic with him from this story idea: \(prompt). The cast is \(her) plus anyone \
         else the story needs; everyone is an adult over 18. Reply in exactly this form and nothing else:
         TITLE: a short title
-        CHARACTER: name | fixed look tags (adult, hair, eyes, build, outfit), under 20 words
+        CHARACTER: name | woman or man | fixed look tags (adult, hair, eyes, build, outfit), under 20 words
         (one CHARACTER line per other cast member; don't list yourself)
         PAGE n | PANELS: 1 to 6 | SUMMARY: what happens on the page, under 25 words
         Write exactly \(pageCount) PAGE lines. Never include anyone under 18, and never mention or show his children or anyone's children.
@@ -376,9 +457,15 @@ public enum Comics {
             if upper.hasPrefix("TITLE:") {
                 title = line.dropFirst(6).trimmingCharacters(in: CharacterSet(charactersIn: " *\"“”"))
             } else if upper.hasPrefix("CHARACTER:") {
-                let parts = line.dropFirst(10).split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                let parts = line.dropFirst(10).split(separator: "|", maxSplits: 2).map { $0.trimmingCharacters(in: .whitespaces) }
                 guard let name = parts.first, !name.isEmpty, cast.count < 6 else { continue }
-                cast.append(Character(name: name, look: parts.count > 1 ? parts[1] : ""))
+                // "name | man | look" (the director sheet's form) or the older "name | look".
+                if parts.count > 2, let stated = gender(parts[1]) {
+                    cast.append(Character(name: name, look: parts[2], gender: stated))
+                } else {
+                    let look = parts.dropFirst().joined(separator: ", ")
+                    cast.append(Character(name: name, look: look, gender: inferGender(look)))
+                }
             } else if upper.hasPrefix("PAGE") {
                 var panels = 4
                 var summary = ""

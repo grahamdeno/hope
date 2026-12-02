@@ -254,9 +254,11 @@ final class ComicJobs {
             let summary = index < summaries.count ? summaries[index] : ""
             let pagePremise = summary.isEmpty ? prompt : prompt + ". This page: " + summary
             let panelCount = comic.pages[index].layout.panelCount
+            // The camera of the panel just before this page, so the page doesn't open on the same shot.
+            let lastShot = Self.lastShot(before: index, in: comic.pages, others: comic.others, herName: herName)
             let base = Comics.scriptInstruction(premise: pagePremise, herName: herName, others: comic.others,
                                                 page: index + 1, pageCount: comic.pages.count,
-                                                panelCount: panelCount, story: story)
+                                                panelCount: panelCount, story: story, lastShot: lastShot)
             var attempt = 0
             let result = await Comics.writePage(panelCount: panelCount, isCancelled: { Task.isCancelled }) { missing in
                 attempt += 1
@@ -357,9 +359,14 @@ final class ComicJobs {
             self.drawingPanel = panelID
             defer { self.drawingPanel = nil }
             do {
+                // His change leads the row's action too (he keeps or drops the result himself; no judge here).
+                var row = Self.direction(for: panelID, in: comic.pages, others: comic.others,
+                                         herName: Relationship.current(in: context).profile.herName).row
+                if !edit.isEmpty { row.action = Comics.editedScene(row.action, edit: DirectorSheet.gendered(edit, others: comic.others, herName: "")) }
                 let (image, used) = try await self.picture(chat, scene: Comics.panelScene(panel, others: comic.others),
                                                            request: panel.framing.keywords, seed: seed,
-                                                           shape: Self.panelShape(comic.pages[p], index: i), context: context, modelStore: modelStore)
+                                                           shape: Self.panelShape(comic.pages[p], index: i), director: row,
+                                                           context: context, modelStore: modelStore)
                 guard let name = Self.write(image) else { throw ImageEngine.ImageError.noImage }
                 if let old = self.candidates[panelID] { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: old.fileName)) }
                 self.candidates[panelID] = Candidate(fileName: name, seed: Int(used), edit: edit)
@@ -382,7 +389,14 @@ final class ComicJobs {
         pages[p].panels[i].fileName = candidate.fileName
         pages[p].panels[i].seed = candidate.seed
         pages[p].panels[i].note = nil
-        pages[p].panels[i].scene = Comics.editedScene(pages[p].panels[i].scene, edit: candidate.edit)
+        let oldScene = pages[p].panels[i].scene
+        pages[p].panels[i].scene = Comics.editedScene(oldScene, edit: candidate.edit)
+        // His change carries into the panel's director fields too, so they still apply to the new scene.
+        if var direction = pages[p].panels[i].direction?.current(for: oldScene), !candidate.edit.isEmpty {
+            direction.action = Comics.editedScene(direction.action, edit: candidate.edit)
+            direction.writtenFor = pages[p].panels[i].scene
+            pages[p].panels[i].direction = direction
+        }
         comic.pages = pages
         try? context.save()
         bump(comic)
@@ -454,14 +468,94 @@ final class ComicJobs {
         }
     }
 
-    private func picture(_ chat: ChatController, scene: String, request: String, seed: UInt32?, shape: ImageShape, context: ModelContext,
+    private func picture(_ chat: ChatController, scene: String, request: String, seed: UInt32?, shape: ImageShape,
+                         director: DirectorRow? = nil, context: ModelContext,
                          modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         while chat.isBusy {
             try Task.checkCancellation()
             try await Task.sleep(for: .seconds(2))
         }
         // Drawn at the shape closest to its frame (portrait or landscape when the comic model's packs are in).
-        return try await chat.studioPicture(scene: scene, request: request, seed: seed, comic: true, shape: shape, context: context, modelStore: modelStore)
+        return try await chat.studioPicture(scene: scene, request: request, seed: seed, comic: true, shape: shape, director: director,
+                                            context: context, modelStore: modelStore)
+    }
+
+    // MARK: The director sheet and the comic judge
+
+    struct PanelDiscarded: LocalizedError {
+        var errorDescription: String? { "That panel was thrown away: everyone in it has to be an adult. Tap Draw to try again." }
+    }
+
+    /// The director row for a panel, worked out over the panels before it in reading order (so it
+    /// never repeats the previous panel's shot), and the previous panel's picture, if drawn.
+    static func direction(for panelID: UUID, in pages: [Comics.Page], others: [Comics.Character],
+                          herName: String) -> (row: DirectorRow, previousFile: String?) {
+        let all = pages.flatMap(\.panels)
+        guard let index = all.firstIndex(where: { $0.id == panelID }) else {
+            return (DirectorRow(), nil)
+        }
+        let rows = DirectorSheet.panelRows(Array(all[...index]), others: others, herName: herName)
+        let previous = index > 0 ? all[index - 1].fileName : nil
+        return (rows.last ?? DirectorRow(), previous)
+    }
+
+    /// "full body, eye level" for the last written panel before page `index`, or "".
+    static func lastShot(before index: Int, in pages: [Comics.Page], others: [Comics.Character], herName: String) -> String {
+        let earlier = pages.prefix(index).flatMap(\.panels).filter { !$0.scene.isEmpty }
+        guard let last = DirectorSheet.panelRows(earlier, others: others, herName: herName).last else { return "" }
+        return "\(last.camera.shot.label), \(last.camera.angle.label)"
+    }
+
+    /// Draws a panel from its row, then the comic judge looks at it. A miss is drawn once more (new
+    /// seed, the failing part earlier in its tags) and the better of the two is kept; a picture that
+    /// may show anyone under 18 is thrown away. Without the vision model the picture is kept as drawn.
+    private func drawJudged(_ chat: ChatController, comic: Comic, scene: String, request: String, row: DirectorRow,
+                            previous: String?, seed: UInt32?, shape: ImageShape, context: ModelContext,
+                            modelStore: ModelStore) async throws -> (fileName: String, seed: UInt32)? {
+        func remove(_ name: String) { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name)) }
+        func note(_ text: String) {
+            if var step = progress[comic.id] {
+                step.phase = text
+                progress[comic.id] = step
+            }
+        }
+        let phase = progress[comic.id]?.phase ?? ""
+        let (image, used) = try await picture(chat, scene: scene, request: request, seed: seed, shape: shape, director: row,
+                                              context: context, modelStore: modelStore)
+        guard let first = Self.write(image) else { return nil }
+        guard modelStore.visionURLs != nil else { return (first, used) }
+        note(phase + " · checking it")
+        let verdict = await chat.studioJudge(first, previous: previous, modelStore: modelStore).flatMap { ComicJudge.parse($0, row: row) }
+        switch ComicJudge.decide(verdict, row: row, attempt: 0) {
+        case .keep:
+            return (first, used)
+        case .discard:
+            remove(first)
+            throw PanelDiscarded()
+        case .redraw(let better):
+            note(phase + " · drawing it again")
+            do {
+                let (again, againSeed) = try await picture(chat, scene: scene, request: request, seed: UInt32.random(in: 1...UInt32.max),
+                                                           shape: shape, director: better, context: context, modelStore: modelStore)
+                guard let second = Self.write(again) else { return (first, used) }
+                note(phase + " · checking it again")
+                let secondVerdict = await chat.studioJudge(second, previous: previous, modelStore: modelStore)
+                    .flatMap { ComicJudge.parse($0, row: better) }
+                if ComicJudge.decide(secondVerdict, row: better, attempt: 1) == .discard {
+                    remove(second)
+                    return (first, used)
+                }
+                if ComicJudge.keepRedraw(first: verdict, redraw: secondVerdict) {
+                    remove(first)
+                    return (second, againSeed)
+                }
+                remove(second)
+                return (first, used)
+            } catch is CancellationError {
+                // Stopped during the redraw: the first picture stays.
+                return (first, used)
+            }
+        }
     }
 
     private func drawCover(_ comic: Comic, summary: String, newSeed: Bool, chat: ChatController, context: ModelContext, modelStore: ModelStore) async {
@@ -470,7 +564,9 @@ final class ComicJobs {
         do {
             let (image, _) = try await picture(chat, scene: scene, request: ImagePrompt.Framing.fullBody.keywords,
                                                seed: newSeed ? UInt32.random(in: 1...UInt32.max) : nil,
-                                               shape: Comics.coverShape(available: ImageShape.allCases), context: context, modelStore: modelStore)
+                                               shape: Comics.coverShape(available: ImageShape.allCases),
+                                               director: DirectorSheet.coverRow(scene: scene, others: comic.others),
+                                               context: context, modelStore: modelStore)
             guard let name = Self.write(image) else { return }
             if let old = comic.coverFileName { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: old)) }
             comic.coverFileName = name
@@ -506,9 +602,11 @@ final class ComicJobs {
         let seed: UInt32? = newSeed ? UInt32.random(in: 1...UInt32.max)
             : (panel.seed.map { UInt32(truncatingIfNeeded: $0) } ?? Comics.panelSeed(panel, others: others, herName: herName))
         do {
-            let (image, used) = try await picture(chat, scene: Comics.panelScene(panel, others: others), request: panel.framing.keywords,
-                                                  seed: seed, shape: Self.panelShape(comic.pages[p], index: i), context: context, modelStore: modelStore)
-            guard let name = Self.write(image) else { return }
+            let (row, previousFile) = Self.direction(for: panelID, in: comic.pages, others: others, herName: herName)
+            guard let (name, used) = try await drawJudged(chat, comic: comic, scene: Comics.panelScene(panel, others: others),
+                                                          request: panel.framing.keywords, row: row, previous: previousFile, seed: seed,
+                                                          shape: Self.panelShape(comic.pages[p], index: i),
+                                                          context: context, modelStore: modelStore) else { return }
             pages = comic.pages
             guard let (p2, i2) = Self.locate(panelID, in: pages) else {
                 try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name))

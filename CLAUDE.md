@@ -51,6 +51,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - **Every image is of an adult.** `ImagePrompt` always puts adult descriptors first, refuses any appearance or
   scene that mentions a minor or an age under 18, and keeps minor terms in the negative prompt. Never remove or
   weaken it. No sample images or image descriptions in the repo; the guard allows only the app icon as an image.
+  With a director row (`DirectorSheet`, every comic panel, cover, caption picture and chat photo) the opening says
+  who is in the frame: her trigger word when her character model draws her, the count and gender tags, and always
+  an adult marker (plus the mature tags on illustrated models), all before anything else that describes the
+  picture. The row's text goes through the same minor check, and the minor terms stay first in the negative.
+  The comic judge (`ComicJudge`) throws a panel away when its AGES line indicates anyone under 18.
 - **Her vision check is hard-coded.** `VisionPrompt.check` refuses any description of his photo that gives an age
   under 18 or mentions a minor; a refused photo is deleted and nothing is passed to the chat model. Never remove or
   weaken it.
@@ -107,7 +112,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 
 - `App/`: the SwiftUI app (file-system synchronized group in `Hope.xcodeproj`).
 - `Packages/HopeCore/`: pure logic with tests: prompt builder, memory cadence and fact parsing, model choice and
-  load settings, setup interview steps, image prompt rules and the image model file lists.
+  load settings, setup interview steps, image prompt rules and the image model file lists, the director sheet
+  (`DirectorSheet.swift`) and the comic judge (`ComicJudge.swift`).
 - `scripts/privacy_guard.py`: the CI guard.
 
 ## Version

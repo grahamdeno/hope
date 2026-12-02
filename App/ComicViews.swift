@@ -281,6 +281,13 @@ struct CastSection: View {
                     TextField("Name", text: $person.name)
                     TextField("Look: hair, build, clothes (an adult)", text: $person.look, axis: .vertical)
                         .font(.footnote)
+                    // Stated, so the pictures never draw a man as a woman (or the other way round).
+                    Picker("Drawn as", selection: Binding(get: { person.gender ?? Comics.inferGender(person.look) },
+                                                          set: { $person.wrappedValue.gender = $0 })) {
+                        Text("Man").tag(DirectorRow.Gender.man)
+                        Text("Woman").tag(DirectorRow.Gender.woman)
+                    }
+                    .pickerStyle(.segmented)
                 }
             }
             .onDelete { others.remove(atOffsets: $0) }

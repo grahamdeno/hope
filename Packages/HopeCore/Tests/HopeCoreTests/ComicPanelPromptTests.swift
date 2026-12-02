@@ -34,7 +34,7 @@ final class ComicPanelPromptTests: XCTestCase {
         let other = Comics.Character(name: "NAME_B", look: longLook.replacingOccurrences(of: "LOOK_A", with: "LOOK_B"))
         let panel = Comics.Panel(scene: "NAME_B hands her ACTION_D a glowing map in a crowded market", framing: .waistUp)
         let text = prompt(panel, others: [other])
-        for word in ["ACTION_D", "map", "market", "an adult (LOOK_B1"] { XCTAssertTrue(text.contains(word), "\(word) cut: \(text)") }
+        for word in ["ACTION_D", "map", "market", "an adult man (LOOK_B1"] { XCTAssertTrue(text.contains(word), "\(word) cut: \(text)") }
         XCTAssertFalse(text.contains("NAME_B"))
     }
 
