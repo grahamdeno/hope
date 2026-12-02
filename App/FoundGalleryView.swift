@@ -63,6 +63,8 @@ struct FoundGalleryView: View {
         .safeAreaInset(edge: .bottom) { bottomBar }
         .fullScreenCover(item: $opened) { item in
             FoundMediaViewer(item: item) { opened = nil }
+                // Clear, so swiping a video or GIF down shows this page coming back underneath.
+                .presentationBackground(.clear)
         }
         .confirmationDialog("Delete this?", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }

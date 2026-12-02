@@ -58,6 +58,11 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle("Face ID lock", isOn: $settings.faceIDLock)
+                    NavigationLink {
+                        DecoySettingsView()
+                    } label: {
+                        LabeledContent("Decoy chat", value: settings.decoyActive ? "On" : "Off")
+                    }
                 } footer: {
                     Text("Hope makes no network calls once the model is checked. It never sends notifications.")
                 }

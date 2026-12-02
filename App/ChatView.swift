@@ -447,6 +447,8 @@ struct ChatView: View {
             }
             .fullScreenCover(item: $viewingFound) { message in
                 FoundMediaViewer(message: message) { viewingFound = nil }
+                    // Clear, so swiping a video or GIF down shows this page coming back underneath.
+                    .presentationBackground(.clear)
             }
             .sheet(isPresented: $showLinkSheet) {
                 LinkGrabSheet(herName: herName, initialLink: linkPrefill) { url in

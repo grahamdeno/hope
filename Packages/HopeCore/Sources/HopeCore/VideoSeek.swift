@@ -30,6 +30,29 @@ public enum VideoSeek {
     public static let rewindMaxStep: TimeInterval = 1.0
     /// Double-tap on a side jumps by this many seconds.
     public static let jump: TimeInterval = 10
+    /// Downward travel, in points, that turns a press-and-hold seek into swipe-down-to-close.
+    public static let holdToDismissDistance: Double = 60
+
+    /// During a hold, a clear downward drag (far enough, and mostly vertical) ends the seek and
+    /// starts swipe-down-to-close. Small wobbles while holding keep seeking.
+    public static func holdBecomesDismiss(dx: Double, dy: Double) -> Bool {
+        guard dx.isFinite, dy.isFinite else { return false }
+        return dy > holdToDismissDistance && dy > 2 * abs(dx)
+    }
+
+    /// Black behind a full-screen video while it's pulled down: solid at rest, fading out as it
+    /// follows the finger (gone by about 300 points), so the page underneath shows through.
+    public static func dismissBackdropOpacity(drag: Double) -> Double {
+        guard drag.isFinite, drag > 0 else { return 1 }
+        return max(0, 1 - drag / 300)
+    }
+
+    /// Before a hold or a tap is decided, a move past `moveSlop` that is mostly downward starts
+    /// swipe-down-to-close.
+    public static func startsDismiss(dx: Double, dy: Double) -> Bool {
+        guard dx.isFinite, dy.isFinite else { return false }
+        return hypot(dx, dy) > moveSlop && dy > 8 && dy > abs(dx)
+    }
 
     /// Left third rewinds, right third fast-forwards, middle does neither. `x` and `width` are in
     /// the same space (points). A zero or invalid width is treated as the middle.

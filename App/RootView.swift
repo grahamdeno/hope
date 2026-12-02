@@ -10,8 +10,17 @@ struct RootView: View {
     @Query private var relationships: [Relationship]
     @State private var chat = ChatController()
     @State private var unlocked = false
+    /// The secret pattern was drawn on the decoy this time in front. Reset when Hope goes to the
+    /// background, like `unlocked`.
+    @State private var decoyPassed = false
 
     private var setupComplete: Bool { relationships.first?.setupComplete ?? false }
+
+    /// Face ID first (when it's on), then the decoy (when it's on and a pattern is saved), and the
+    /// real app only after the pattern. With the decoy off this is always false and nothing changes.
+    private var showDecoy: Bool {
+        settings.decoyActive && !decoyPassed && (!settings.faceIDLock || unlocked)
+    }
 
     var body: some View {
         ZStack {
@@ -20,6 +29,11 @@ struct RootView: View {
             if settings.faceIDLock && !unlocked {
                 LockView(unlock: authenticate)
             }
+            // Backstop under the decoy window: if that window ever fails to appear, the real app
+            // still isn't on screen.
+            if showDecoy {
+                Color(.systemBackground).ignoresSafeArea()
+            }
             // The app covers its own screen whenever it is not in front, so the app switcher
             // never shows the conversation.
             if scenePhase != .active {
@@ -27,12 +41,32 @@ struct RootView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { unlocked = false }
-            if phase == .active, settings.faceIDLock, !unlocked { authenticate() }
+            if phase == .background {
+                unlocked = false
+                decoyPassed = false
+            }
+            if phase == .active {
+                if showDecoy { DecoyWindow.shared.show { decoyPassed = true } }
+                if handleResetRequest() { return }
+                if settings.faceIDLock, !unlocked { authenticate() }
+            }
         }
         .onAppear {
-            if settings.faceIDLock { authenticate() }
+            if !handleResetRequest(), settings.faceIDLock { authenticate() }
             modelStore.autoInstallPrivateModelIfNeeded()
+        }
+        // The decoy lives in its own window above everything (see DecoyWindow), so any sheet or
+        // viewer left open in the real app stays hidden under it.
+        .onChange(of: showDecoy, initial: true) { _, show in
+            if show {
+                DecoyWindow.shared.show { decoyPassed = true }
+            } else {
+                DecoyWindow.shared.hide()
+            }
+        }
+        // Turning the decoy on in Settings takes effect the next time Hope is left, not right away.
+        .onChange(of: settings.decoyEnabled) { _, on in
+            if on { decoyPassed = true }
         }
         // Shape packs and the draft model download only from Settings, never on their own.
         .onChange(of: modelStore.everythingReady) { modelStore.autoInstallPrivateModelIfNeeded() }
@@ -50,6 +84,33 @@ struct RootView: View {
                 Tab("Studio", systemImage: "paintpalette") { StudioView() }
             }
         }
+    }
+
+    /// The forgotten-pattern fallback (iPhone Settings > Hope > Reset start screen). Asks for Face ID
+    /// or the passcode even when the Face ID lock is off; on success the decoy is turned off and the
+    /// pattern removed. Returns true when it took over this unlock.
+    private func handleResetRequest() -> Bool {
+        guard DecoyReset.takeRequest() else { return false }
+        guard settings.decoyEnabled || settings.decoyPatternSet else { return false }
+        let laContext = LAContext()
+        var error: NSError?
+        let finish: (Bool) -> Void = { success in
+            if success {
+                settings.decoyEnabled = false
+                DecoyPatternStore.remove()
+                settings.refreshDecoyPattern()
+                unlocked = true
+            }
+            // If it failed, the normal Face ID lock (when on) is still waiting behind it.
+        }
+        guard laContext.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            finish(true)
+            return true
+        }
+        laContext.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Reset start screen") { success, _ in
+            Task { @MainActor in finish(success) }
+        }
+        return true
     }
 
     private func authenticate() {

@@ -10,16 +10,21 @@ import HopeCore
 struct SeekableVideoPlayer: View {
     let player: AVPlayer
     var onClose: () -> Void
+    /// How far the video is pulled down for swipe-to-close (0 at rest), so the presenter can fade
+    /// its own chrome, like a close button, along with it.
+    var onDismissDrag: (CGFloat) -> Void
     @StateObject private var controller: VideoSeekController
 
-    init(player: AVPlayer, onClose: @escaping () -> Void) {
+    init(player: AVPlayer, onClose: @escaping () -> Void, onDismissDrag: @escaping (CGFloat) -> Void = { _ in }) {
         self.player = player
         self.onClose = onClose
+        self.onDismissDrag = onDismissDrag
         _controller = StateObject(wrappedValue: VideoSeekController(player: player))
     }
 
     var body: some View {
         SeekableVideoPlayerBody(controller: controller, onClose: onClose)
+            .onChange(of: controller.dismissDrag) { _, drag in onDismissDrag(drag) }
     }
 }
 
@@ -240,8 +245,10 @@ private struct SeekableVideoPlayerBody: View {
 
     var body: some View {
         ZStack {
+            // Fades as the video is pulled down, so the page it was opened from shows through
+            // (its full-screen cover has a clear background).
             Color.black
-                .opacity(1 - min(0.6, controller.dismissDrag.magnitude / 400))
+                .opacity(VideoSeek.dismissBackdropOpacity(drag: Double(controller.dismissDrag)))
                 .ignoresSafeArea()
             PlayerLayerView(player: controller.player)
                 .offset(y: controller.dismissDrag)
@@ -262,7 +269,9 @@ private struct SeekableVideoPlayerBody: View {
             }
         }
         .ignoresSafeArea()
-        .overlay(alignment: .bottom) { bottomChrome }
+        .overlay(alignment: .bottom) {
+            bottomChrome.opacity(controller.dismissDrag > 0 ? 0 : 1)
+        }
         .statusBarHidden()
         .onAppear { controller.onCloseIfNeeded = onClose }
         .onDisappear {
@@ -463,13 +472,21 @@ private struct SeekTouchView: UIViewRepresentable {
                 if hypot(dx, dy) > CGFloat(VideoSeek.moveSlop) {
                     holdWork?.cancel()
                     holdWork = nil
-                    if dy > 8, dy > abs(dx) {
+                    if VideoSeek.startsDismiss(dx: Double(dx), dy: Double(dy)) {
                         mode = .panning
                         cancelPendingTap()
                         onDismissChanged(max(0, dy))
                     } else {
                         mode = .idle
                     }
+                }
+            case .holding:
+                // A press on a side that then clearly drags down was meant as swipe-to-close: stop
+                // seeking (playback goes back to how it was) and follow the finger down instead.
+                if VideoSeek.holdBecomesDismiss(dx: Double(dx), dy: Double(dy)) {
+                    mode = .panning
+                    onHoldEnd()
+                    onDismissChanged(max(0, dy))
                 }
             case .panning:
                 onDismissChanged(max(0, dy))

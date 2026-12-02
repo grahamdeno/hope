@@ -99,3 +99,30 @@ final class VideoSeekTests: XCTestCase {
         XCTAssertEqual(VideoSeek.rampDuration, 1.5, accuracy: 0.0001)
     }
 }
+
+/// Swipe down to close a full-screen video, from a still press or in the middle of a hold.
+final class VideoSwipeDownTests: XCTestCase {
+    func testDownwardMoveStartsDismiss() {
+        XCTAssertTrue(VideoSeek.startsDismiss(dx: 2, dy: 20))
+        XCTAssertFalse(VideoSeek.startsDismiss(dx: 2, dy: 10))      // inside the slop
+        XCTAssertFalse(VideoSeek.startsDismiss(dx: 25, dy: 20))     // mostly sideways
+        XCTAssertFalse(VideoSeek.startsDismiss(dx: 0, dy: -30))     // upward
+        XCTAssertFalse(VideoSeek.startsDismiss(dx: .nan, dy: 30))
+    }
+
+    func testHoldTurnsIntoDismissOnlyOnAClearDownwardDrag() {
+        XCTAssertTrue(VideoSeek.holdBecomesDismiss(dx: 10, dy: 80))
+        XCTAssertFalse(VideoSeek.holdBecomesDismiss(dx: 5, dy: 40))   // small wobble keeps seeking
+        XCTAssertFalse(VideoSeek.holdBecomesDismiss(dx: 50, dy: 80))  // too diagonal
+        XCTAssertFalse(VideoSeek.holdBecomesDismiss(dx: 0, dy: -100))
+        XCTAssertFalse(VideoSeek.holdBecomesDismiss(dx: 0, dy: .infinity))
+    }
+
+    func testBackdropFadesWithTheDrag() {
+        XCTAssertEqual(VideoSeek.dismissBackdropOpacity(drag: 0), 1)
+        XCTAssertEqual(VideoSeek.dismissBackdropOpacity(drag: -20), 1)
+        XCTAssertEqual(VideoSeek.dismissBackdropOpacity(drag: 150), 0.5, accuracy: 0.001)
+        XCTAssertEqual(VideoSeek.dismissBackdropOpacity(drag: 600), 0)
+        XCTAssertEqual(VideoSeek.dismissBackdropOpacity(drag: .nan), 1)
+    }
+}

@@ -157,6 +157,8 @@ struct FoundMediaViewer: View {
     let onClose: () -> Void
     @State private var gif: UIImage?
     @State private var player: AVPlayer?
+    /// Swipe-down-to-close progress (points pulled down); the close button fades with it.
+    @State private var dismissDrag: CGFloat = 0
 
     init(message: ChatMessage, onClose: @escaping () -> Void) {
         self.url = ChatController.foundURL(message)
@@ -176,13 +178,16 @@ struct FoundMediaViewer: View {
                 switch kind {
                 case .video:
                     ZStack {
-                        Color.black.ignoresSafeArea()
                         if let player {
-                            SeekableVideoPlayer(player: player, onClose: onClose)
+                            // Draws its own black backdrop, which fades on swipe down so the page
+                            // this was opened from shows through (the cover's background is clear).
+                            SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: { dismissDrag = $0 })
                                 .ignoresSafeArea()
+                        } else {
+                            Color.black.ignoresSafeArea()
                         }
                     }
-                    .overlay(alignment: .topTrailing) { closeButton }
+                    .overlay(alignment: .topTrailing) { closeButton.opacity(dismissDrag > 0 ? 0 : 1) }
                     .onAppear {
                         try? AVAudioSession.sharedInstance().setCategory(.playback)
                         let p = AVPlayer(url: url)
@@ -197,10 +202,14 @@ struct FoundMediaViewer: View {
                     }
                 case .gif:
                     ZStack {
-                        Color.black.ignoresSafeArea()
-                        if let gif { AnimatedImageView(image: gif) }
+                        Color.black
+                            .opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag)))
+                            .ignoresSafeArea()
+                        if let gif { AnimatedImageView(image: gif).offset(y: dismissDrag) }
                     }
-                    .overlay(alignment: .topTrailing) { closeButton }
+                    .contentShape(Rectangle())
+                    .gesture(swipeDownToClose)
+                    .overlay(alignment: .topTrailing) { closeButton.opacity(dismissDrag > 0 ? 0 : 1) }
                     .task {
                         gif = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                             guard let data = try? Data(contentsOf: url), let frames = GIFTools.frames(data, maxSide: 1024) else { return nil }
@@ -220,6 +229,23 @@ struct FoundMediaViewer: View {
             }
         }
         .statusBarHidden()
+    }
+
+    /// Swipe down to close, the same distances as the video and picture viewers.
+    private var swipeDownToClose: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                if value.translation.height > abs(value.translation.width) || dismissDrag > 0 {
+                    dismissDrag = max(0, value.translation.height)
+                }
+            }
+            .onEnded { value in
+                if dismissDrag > 0, value.translation.height > 120 || value.predictedEndTranslation.height > 300 {
+                    onClose()
+                } else {
+                    withAnimation(.spring(duration: 0.25)) { dismissDrag = 0 }
+                }
+            }
     }
 
     private var closeButton: some View {
