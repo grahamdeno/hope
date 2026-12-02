@@ -197,14 +197,16 @@ public enum Comics {
     /// Asks the chat model for one page of the script.
     /// `lastShot` is the camera of the panel just before this page (so the first panel doesn't repeat it).
     public static func scriptInstruction(premise: String, herName: String, others: [Character], page: Int,
-                                         pageCount: Int, panelCount: Int, story: String, lastShot: String = "") -> String {
+                                         pageCount: Int, panelCount: Int, story: String, lastShot: String = "",
+                                         storyline: Storyline? = nil) -> String {
         let cast = ([herName.isEmpty ? "you (a woman)" : "you (\(herName), a woman)"]
                     + others.map { "\($0.name) (\(($0.gender ?? inferGender($0.look)).rawValue), \($0.look))" })
             .joined(separator: "; ")
         let soFar = story.isEmpty ? "" : " What happened on earlier pages: \(story)."
         let before = lastShot.isEmpty ? "" : " The panel before this page was \(lastShot)."
+        let plan = storyline.flatMap { $0.pageGuidance(page: page) }.map { " " + $0 } ?? ""
         return """
-        You're writing an adult comic with him. Premise: \(premise). Cast, all adults over 18: \(cast).\(soFar)\(before) \
+        You're writing an adult comic with him. Premise: \(premise). Cast, all adults over 18: \(cast).\(plan)\(soFar)\(before) \
         Write page \(page) of \(pageCount): exactly \(panelCount) panel\(panelCount == 1 ? "" : "s"). One line per \
         panel and nothing else, in this exact form:
         PANEL n | FRAMING: close-up or waist-up or full-body or wide | SCENE: what the camera sees, under 25 words, no \
@@ -432,8 +434,29 @@ public enum Comics {
         }
     }
 
-    public static func outlineInstruction(prompt: String, pageCount: Int, herName: String) -> String {
+    /// Room for the outline reply: title, cast, and a panel line per page (about 20 tokens each).
+    /// With a storyline the page lines carry no summary (the beat is the summary).
+    public static func outlineTokens(pageCount: Int, withStoryline: Bool) -> Int {
+        let pages = min(max(pageCount, 1), maxPages)
+        return withStoryline ? 300 + 30 * pages : 700
+    }
+
+    public static func outlineInstruction(prompt: String, pageCount: Int, herName: String, storyline: Storyline? = nil) -> String {
         let her = herName.isEmpty ? "you" : "you (\(herName))"
+        if let storyline, !storyline.beats.isEmpty {
+            return """
+            You're planning an adult comic with him from this story idea: \(prompt). The story is already planned, one beat \
+            per page. \(storyline.digest(around: nil)) The cast is \(her) plus the other adult(s) the story names \
+            (use the names the story uses); everyone is an adult over 18. Reply in exactly this form and nothing else:
+            TITLE: a short title
+            CHARACTER: name | woman or man | fixed look tags (adult, hair, eyes, build, outfit), under 20 words
+            (one CHARACTER line per other cast member; don't list yourself)
+            PAGE n | PANELS: 1 to 6
+            Pick the panel count that suits each page's beat (more panels for a beat with several movements, fewer for \
+            one strong image). Write exactly \(pageCount) PAGE lines. Never include anyone under 18, and never mention or show \
+            his children or anyone's children.
+            """
+        }
         return """
         You're planning an adult comic with him from this story idea: \(prompt). The cast is \(her) plus anyone \
         else the story needs; everyone is an adult over 18. Reply in exactly this form and nothing else:
@@ -443,6 +466,145 @@ public enum Comics {
         PAGE n | PANELS: 1 to 6 | SUMMARY: what happens on the page, under 25 words
         Write exactly \(pageCount) PAGE lines. Never include anyone under 18, and never mention or show his children or anyone's children.
         """
+    }
+
+    // MARK: Storyline
+
+    /// The story developed from his short idea, before the outline and the director rows: a short
+    /// through-line (who they are to each other, where) and one beat per page.
+    public struct Storyline: Equatable, Sendable {
+        public var line: String
+        public var beats: [String]
+        public init(line: String = "", beats: [String] = []) {
+            self.line = line
+            self.beats = beats
+        }
+
+        public var isEmpty: Bool { beats.allSatisfy(\.isEmpty) }
+
+        /// The beat for a page (0-based), or "" when there isn't one.
+        public func beat(at index: Int) -> String { beats.indices.contains(index) ? beats[index] : "" }
+
+        /// Saved with the comic so a resumed or rewritten page stays on its beat.
+        public var text: String {
+            var rows: [String] = line.isEmpty ? [] : ["LINE: \(line)"]
+            rows += beats.enumerated().map { "BEAT \($0.offset + 1): \($0.element)" }
+            return rows.joined(separator: "\n")
+        }
+
+        func clipped(_ beat: String, words: Int) -> String {
+            let parts = beat.split(separator: " ")
+            return parts.count <= words ? beat : parts.prefix(words).joined(separator: " ") + "…"
+        }
+
+        /// The whole plan in a few lines. With a page (1-based) its neighbours are in full and the rest
+        /// are clipped to a few words, so a 20-page plan stays small in the prompt.
+        func digest(around page: Int?) -> String {
+            var items: [String] = []
+            for (i, beat) in beats.enumerated() where !beat.isEmpty {
+                let near = page.map { abs($0 - 1 - i) <= 1 } ?? true
+                items.append("\(i + 1): " + (near ? beat : clipped(beat, words: 9)))
+            }
+            let head = line.isEmpty ? "" : "Through-line: \(line) "
+            return head + "Beats by page: " + items.joined(separator: " | ") + "."
+        }
+
+        /// What a page's script is told about the plan (nil when there is no beat for it).
+        func pageGuidance(page: Int) -> String? {
+            let mine = beat(at: page - 1)
+            guard !mine.isEmpty else { return nil }
+            return """
+            STORYLINE. \(digest(around: page)) This page's beat: \(mine). Show this beat and only this beat. Every \
+            panel is charged from the first one (no scene-setting, talking-only, walking or waiting panels); each panel \
+            changes at least one thing from the one before (action, pose, who leads, camera or setting); this page goes \
+            further than the page before it and holds back nothing for later pages' beats.
+            """
+        }
+    }
+
+    /// Beats asked for per reply. A 20-page plan is asked for in two replies so each fits.
+    public static let storylineChunk = 10
+
+    /// The 0-based page ranges asked for, in order.
+    public static func storylineRanges(pageCount: Int) -> [Range<Int>] {
+        let count = min(max(pageCount, 1), maxPages)
+        return stride(from: 0, to: count, by: storylineChunk).map { $0..<min($0 + storylineChunk, count) }
+    }
+
+    /// Room for one storyline reply of `beats` beats (about 45 tokens each, plus the through-line).
+    public static func storylineTokens(beats: Int) -> Int { 120 + 60 * min(max(beats, 1), storylineChunk) }
+
+    /// Asks the chat model for the beats of `range` (0-based pages). The first reply also gives the
+    /// through-line; later replies get it and the beats so far, so the story keeps rising.
+    public static func storylineInstruction(prompt: String, pageCount: Int, herName: String,
+                                            range: Range<Int>, soFar: Storyline = Storyline()) -> String {
+        let her = herName.isEmpty ? "you" : "you (\(herName))"
+        let first = range.lowerBound + 1, last = range.upperBound
+        let form = soFar.line.isEmpty ? """
+        LINE: one sentence: who the adults are to each other and where it happens (name each other adult; give a woman or \
+        man for each)
+        BEAT n: ...
+        """ : "BEAT n: ..."
+        let earlier = soFar.isEmpty ? "" : " Already planned: \(soFar.digest(around: nil))"
+        let ending = last == min(max(pageCount, 1), maxPages)
+            ? " The last page is the most intense beat of all: no wind-down, no aftermath, no epilogue."
+            : " Keep rising: the next pages must go further than these."
+        return """
+        You're developing the storyline of an adult comic with him from this short idea: \(prompt). The cast is \(her) plus \
+        any other adult the story needs; everyone is an adult over 18. Write one beat for each of pages \(first) to \(last) of \
+        \(pageCount), one page per beat.\(earlier)
+        Pacing rules:
+        - Page 1 starts in the middle of it, already charged. No meeting, arrival, small talk or scene-setting page.
+        - Every beat is a charged beat for its page's picture, never a plot-only beat (talking, walking, waiting).
+        - Progress by escalation, not delay: each beat goes further than the one before (closer bodies, more touch, less \
+        clothing, a bolder pose, a new position or setting).
+        - Each beat changes at least one thing from the previous beat (the action, the pose, who leads, the camera, the setting).
+        - The through-line stays in the background, never on a page of its own.
+        - Tone is sensual or erotic from page 1 and stays there, unless the idea plainly asks for something gentler; then \
+        follow the idea with the same pacing, one strong image-worthy beat per page.
+        - Describe each beat structurally in under 22 words: what happens, who leads, how the charge rises. Name the \
+        people and the setting; keep it tasteful and free of crude wording.\(ending)
+        Reply in exactly this form and nothing else:
+        \(form)
+        Write exactly \(range.count) BEAT lines, numbered \(first) to \(last). Never include anyone under 18, and never \
+        mention or show his children or anyone's children.
+        """
+    }
+
+    /// Reads "LINE:" and "BEAT n:" lines. Beats land at their number (1-based) within `range`; ones left out stay empty.
+    public static func parseStoryline(_ text: String, range: Range<Int>) -> Storyline {
+        var line = ""
+        var beats = Array(repeating: "", count: range.count)
+        var next = 0
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let item = raw.trimmingCharacters(in: CharacterSet(charactersIn: " *-#"))
+            let upper = item.uppercased()
+            if upper.hasPrefix("LINE:") {
+                line = item.dropFirst(5).trimmingCharacters(in: CharacterSet(charactersIn: " *\"“”"))
+            } else if upper.hasPrefix("BEAT") {
+                let parts = item.split(separator: ":", maxSplits: 1)
+                guard parts.count == 2 else { continue }
+                let value = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " *\"“”"))
+                let digits = parts[0].filter(\.isNumber)
+                var slot = next
+                if let n = Int(digits), range.contains(n - 1) { slot = n - 1 - range.lowerBound }
+                guard beats.indices.contains(slot), !value.isEmpty else { continue }
+                beats[slot] = value
+                next = slot + 1
+            }
+        }
+        return Storyline(line: line, beats: beats)
+    }
+
+    /// The chunks put together: the first chunk's through-line and every chunk's beats in page order.
+    public static func joinStoryline(_ parts: [Storyline]) -> Storyline {
+        Storyline(line: parts.first { !$0.line.isEmpty }?.line ?? "", beats: parts.flatMap(\.beats))
+    }
+
+    /// Reads a saved storyline (see `Storyline.text`) for every page.
+    public static func parseSavedStoryline(_ text: String, pageCount: Int) -> Storyline {
+        let count = min(max(pageCount, 1), maxPages)
+        return parseStoryline(text, range: 0..<count)
     }
 
     public static func parseOutline(_ text: String, pageCount: Int, maxPanelsPerPage: Int = 6) -> Outline {

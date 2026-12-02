@@ -15,6 +15,9 @@ final class Comic {
     var coverFileName: String?
     /// The one story prompt it was made from, if any.
     var storyPrompt: String?
+    /// The storyline developed from the prompt (through-line and one beat per page, see
+    /// `Comics.Storyline.text`), so a resumed or rewritten page stays on its beat.
+    var storyline: String?
     /// Made overnight, not from a tap in Studio.
     var isNightly: Bool = false
     /// Shown as New at the top of Comics until he opens it.

@@ -171,9 +171,35 @@ final class ComicJobs {
         run(comic) { [weak self] in
             guard let self else { return }
             let id = comic.id
+            // Step 1: the storyline, one beat per page, written from his short idea (two replies when
+            // the comic is long, so each fits the model's reply).
+            self.progress[id] = Progress(phase: "Developing the storyline…", fraction: 0.005)
+            var parts: [Comics.Storyline] = []
+            for range in Comics.storylineRanges(pageCount: pageCount) {
+                guard let reply = await self.studioText(
+                    chat, Comics.storylineInstruction(prompt: prompt, pageCount: pageCount, herName: herName, range: range,
+                                                      soFar: Comics.joinStoryline(parts)),
+                    maxTokens: Comics.storylineTokens(beats: range.count), context: context, modelStore: modelStore,
+                    settings: settings, comic: comic) else { return }
+                parts.append(Comics.parseStoryline(reply, range: range))
+            }
+            var storyline: Comics.Storyline? = Comics.joinStoryline(parts)
+            if storyline?.isEmpty == true { storyline = nil } // the reply wasn't in the form: plan from the idea alone, as before
+            if let plan = storyline, Comics.mentionsMinor([plan.line] + plan.beats) {
+                self.progress[id] = nil
+                comic.premise = prompt
+                try? context.save()
+                return
+            }
+            if let plan = storyline {
+                comic.storyline = plan.text
+                try? context.save()
+            }
+            // Step 2: the outline (title, cast, panels per page) follows the storyline.
             self.progress[id] = Progress(phase: "Planning the story…", fraction: 0.01)
-            guard let outlineText = await self.studioText(chat, Comics.outlineInstruction(prompt: prompt, pageCount: pageCount, herName: herName),
-                                                          maxTokens: 700, context: context, modelStore: modelStore, settings: settings, comic: comic) else { return }
+            guard let outlineText = await self.studioText(chat, Comics.outlineInstruction(prompt: prompt, pageCount: pageCount, herName: herName, storyline: storyline),
+                                                          maxTokens: Comics.outlineTokens(pageCount: pageCount, withStoryline: storyline != nil),
+                                                          context: context, modelStore: modelStore, settings: settings, comic: comic) else { return }
             var outline = Comics.parseOutline(outlineText, pageCount: pageCount, maxPanelsPerPage: maxPanelsPerPage)
             outline.cast = outline.cast.filter { !Comics.mentionsMinor([$0.name, $0.look]) }
             for i in outline.cast.indices { outline.cast[i].seed = Int(UInt32.random(in: 1...UInt32.max)) }
@@ -192,10 +218,15 @@ final class ComicJobs {
             self.bump(comic)
 
             // The script, one page at a time; each page knows the outline line and what came before.
-            await self.writePages(comic, Array(outline.pages.indices), prompt: prompt, summaries: outline.pages.map(\.summary),
+            // Each page is written against its storyline beat (the outline's own summary only when there is none).
+            let summaries: [String] = outline.pages.enumerated().map { i, page in
+                let beat = storyline?.beat(at: i) ?? ""
+                return beat.isEmpty ? page.summary : beat
+            }
+            await self.writePages(comic, Array(outline.pages.indices), prompt: prompt, summaries: summaries, storyline: storyline,
                                   herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
             if Task.isCancelled || self.backgroundStopped.contains(comic.id) { return }
-            await self.drawEverything(comic, summary: outline.pages.first?.summary ?? prompt, chat: chat, context: context, modelStore: modelStore)
+            await self.drawEverything(comic, summary: (summaries.first ?? "").isEmpty ? prompt : summaries[0], chat: chat, context: context, modelStore: modelStore)
         }
     }
 
@@ -221,7 +252,9 @@ final class ComicJobs {
         run(comic) { [weak self] in
             guard let self else { return }
             let prompt = comic.storyPrompt.flatMap { $0.isEmpty ? nil : $0 } ?? comic.premise
-            await self.writePages(comic, Comics.unwrittenPages(comic.pages), prompt: prompt, summaries: [],
+            // The saved storyline keeps a page that is written again on its beat.
+            let storyline = comic.storyline.map { Comics.parseSavedStoryline($0, pageCount: comic.pages.count) }
+            await self.writePages(comic, Comics.unwrittenPages(comic.pages), prompt: prompt, summaries: [], storyline: storyline,
                                   herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
             if Task.isCancelled || self.backgroundStopped.contains(comic.id) { return }
             let left = Comics.unwrittenPages(comic.pages)
@@ -242,7 +275,7 @@ final class ComicJobs {
     /// Every page listed gets its text: each panel is asked for, placed by its number, and asked
     /// for again if left out. A panel that still can't be written says so (never a silent blank),
     /// and the next page is still written.
-    private func writePages(_ comic: Comic, _ indices: [Int], prompt: String, summaries: [String], herName: String,
+    private func writePages(_ comic: Comic, _ indices: [Int], prompt: String, summaries: [String], storyline: Comics.Storyline? = nil, herName: String,
                             chat: ChatController, context: ModelContext, modelStore: ModelStore, settings: AppSettings) async {
         let id = comic.id
         var story = ""
@@ -251,14 +284,15 @@ final class ComicJobs {
             if await self.shouldStopForPhone(comic) { self.backgroundStopped.insert(comic.id); return }
             progress[id] = Progress(phase: "Writing page \(index + 1) of \(comic.pages.count)…",
                                     fraction: 0.02 + 0.13 * Double(n) / Double(max(1, indices.count)))
-            let summary = index < summaries.count ? summaries[index] : ""
+            let beat = storyline?.beat(at: index) ?? ""
+            let summary = !beat.isEmpty ? beat : (index < summaries.count ? summaries[index] : "")
             let pagePremise = summary.isEmpty ? prompt : prompt + ". This page: " + summary
             let panelCount = comic.pages[index].layout.panelCount
             // The camera of the panel just before this page, so the page doesn't open on the same shot.
             let lastShot = Self.lastShot(before: index, in: comic.pages, others: comic.others, herName: herName)
             let base = Comics.scriptInstruction(premise: pagePremise, herName: herName, others: comic.others,
                                                 page: index + 1, pageCount: comic.pages.count,
-                                                panelCount: panelCount, story: story, lastShot: lastShot)
+                                                panelCount: panelCount, story: story, lastShot: lastShot, storyline: storyline)
             var attempt = 0
             let result = await Comics.writePage(panelCount: panelCount, isCancelled: { Task.isCancelled }) { missing in
                 attempt += 1

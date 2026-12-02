@@ -508,7 +508,8 @@ struct ComicEditor: View {
                 working = "Writing page \(index + 1) of \(pages.count)…"
                 let instruction = Comics.scriptInstruction(
                     premise: premise, herName: herName, others: others, page: index + 1, pageCount: pages.count,
-                    panelCount: pages[index].layout.panelCount, story: story
+                    panelCount: pages[index].layout.panelCount, story: story,
+                    storyline: comic.storyline.map { Comics.parseSavedStoryline($0, pageCount: pages.count) }
                 )
                 do /* every page is tried; failures are shown on the panels */ {
                     // Every panel gets its text: placed by number, asked for again if left out.
