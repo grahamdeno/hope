@@ -4,10 +4,12 @@ import SwiftData
 import HopeCore
 
 /// Links and files he sends to Hope (the Share sheet, or a link in the chat), one at a time: each is
-/// fetched on the phone (`FoundMediaFetch`), kept in Hope's private storage, and posted by her in the
-/// chat (`ChatController.postFound`). The Share extension only leaves a small record (and the file,
-/// when he shared a file) in the App Group inbox; it is moved into the app and deleted from there as
-/// soon as the app opens. Nothing is written to Photos, iCloud or Files, and nothing is uploaded.
+/// fetched on the phone (`FoundMediaFetch`) and kept quietly in Hope's private storage as a `FoundItem`
+/// (`FoundLibrary`). Nothing is posted in the chat when it is saved: only a small "Saved" note shows
+/// while Hope is open (no notification). She shows them later, one at a time, on her own timing. The
+/// Share extension only leaves a small record (and the file, when he shared a file) in the App Group
+/// inbox; it is moved into the app and deleted from there as soon as the app opens. Nothing is written
+/// to Photos, iCloud or Files, and nothing is uploaded.
 @MainActor
 @Observable
 final class FoundMediaCenter {
@@ -23,40 +25,53 @@ final class FoundMediaCenter {
     private(set) var working: String?
     /// Why the last one didn't work, until he dismisses it.
     private(set) var failure: String?
+    /// A small, quiet confirmation ("Saved") for a couple of seconds after something is kept.
+    private(set) var savedNote: String?
+    private var noteTask: Task<Void, Never>?
     private var queue: [Job] = []
     private var running = false
 
     func dismissFailure() { failure = nil }
 
     /// A link he pasted in the chat (he confirmed anyone in it is an adult).
-    func grab(_ link: URL, chat: ChatController, context: ModelContext) {
+    func grab(_ link: URL, context: ModelContext) {
         queue.append(.link(link))
-        run(chat: chat, context: context)
+        run(context: context)
     }
 
     /// What the Share extension left in the inbox, oldest first.
-    func checkInbox(chat: ChatController, context: ModelContext) {
+    func checkInbox(context: ModelContext) {
         let jobs = Self.takeInbox()
         guard !jobs.isEmpty else { return }
         queue.append(contentsOf: jobs)
-        run(chat: chat, context: context)
+        run(context: context)
     }
 
-    private func run(chat: ChatController, context: ModelContext) {
+    private func noteSaved(_ count: Int) {
+        savedNote = count > 1 ? "Saved \(count)" : "Saved"
+        noteTask?.cancel()
+        noteTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            self?.savedNote = nil
+        }
+    }
+
+    private func run(context: ModelContext) {
         guard !running else { return }
         running = true
         failure = nil
         Task { @MainActor in
             while !self.queue.isEmpty {
                 let job = self.queue.removeFirst()
-                await self.process(job, chat: chat, context: context)
+                await self.process(job, context: context)
             }
             self.working = nil
             self.running = false
         }
     }
 
-    private func process(_ job: Job, chat: ChatController, context: ModelContext) async {
+    private func process(_ job: Job, context: ModelContext) async {
         do {
             var saved: [FoundMediaFetch.Saved] = []
             var source: String?
@@ -95,7 +110,8 @@ final class FoundMediaCenter {
                 try? FileManager.default.removeItem(at: file)
             }
             working = nil
-            await chat.postFound(saved, source: source, context: context)
+            FoundLibrary.shared.add(saved, source: source, context: context)
+            noteSaved(saved.count)
         } catch {
             working = nil
             failure = "Couldn't get that one. " + error.localizedDescription

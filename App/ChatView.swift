@@ -18,6 +18,8 @@ struct ChatView: View {
     @State private var editText = ""
     @State private var showSettings = false
     @State private var showGallery = false
+    /// The Found gallery: everything he sent her, shown or not.
+    @State private var showFound = false
     @State private var showJobs = false
     /// A message to scroll to (from the gallery's "Show in chat").
     @State private var jumpTo: UUID?
@@ -344,6 +346,16 @@ struct ChatView: View {
                         .padding(.vertical, 4)
                         .background(Color(white: 0.12), in: .capsule)
                         .padding(.top, 2)
+                } else if let saved = found.savedNote {
+                    // Quiet: a small mark for a moment, no message in the chat and no notification.
+                    Label(saved, systemImage: "checkmark")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(white: 0.12), in: .capsule)
+                        .padding(.top, 2)
+                        .transition(.opacity)
                 } else if let failure = found.failure {
                     HStack(alignment: .firstTextBaseline) {
                         Text(failure).font(.footnote).foregroundStyle(.red)
@@ -401,6 +413,8 @@ struct ChatView: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { linkPrefill = ""; showLinkSheet = true } label: { Image(systemName: "link") }
                         .accessibilityLabel("Share a link")
+                    Button { showFound = true } label: { Image(systemName: "tray.full") }
+                        .accessibilityLabel("Found")
                     Button { showGallery = true } label: { Image(systemName: "photo.on.rectangle.angled") }
                         .accessibilityLabel("Her photos")
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
@@ -409,6 +423,11 @@ struct ChatView: View {
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+            }
+            .sheet(isPresented: $showFound) {
+                NavigationStack {
+                    FoundGalleryView(herName: herName) { showFound = false }
+                }
             }
             .sheet(isPresented: $showGallery) {
                 NavigationStack {
@@ -431,14 +450,14 @@ struct ChatView: View {
             }
             .sheet(isPresented: $showLinkSheet) {
                 LinkGrabSheet(herName: herName, initialLink: linkPrefill) { url in
-                    found.grab(url, chat: chat, context: context)
+                    found.grab(url, context: context)
                 }
             }
-            .confirmationDialog("Have \(herName) grab what's in this link?", isPresented: Binding(
+            .confirmationDialog("Have \(herName) save what's in this link?", isPresented: Binding(
                 get: { offeredLink != nil }, set: { if !$0 { offeredLink = nil } }
             ), titleVisibility: .visible) {
                 Button("Grab it (anyone in it is an adult, 18+)") {
-                    if let link = offeredLink { found.grab(link, chat: chat, context: context) }
+                    if let link = offeredLink { found.grab(link, context: context) }
                     offeredLink = nil
                     draft = ""
                 }
@@ -481,8 +500,21 @@ struct ChatView: View {
                 _ = await chat.ensureLoaded(modelStore: modelStore, settings: settings)
             }
             .task {
-                // Anything he sent with Share > Hope while the app was closed.
-                found.checkInbox(chat: chat, context: context)
+                // Anything he sent with Share > Hope while the app was closed (kept quietly).
+                FoundLibrary.migrateAll(context: context)
+                found.checkInbox(context: context)
+            }
+            .task {
+                // She shows him one saved item now and then, as her own message: on the Settings
+                // frequency, while Hope is open, never mid-reply or mid-render, and not while he is
+                // typing. The first look is after Hope has settled; back from away, within a minute.
+                try? await Task.sleep(for: .seconds(FoundPacing.settleAfterOpening))
+                while !Task.isCancelled {
+                    if UIApplication.shared.applicationState == .active, draft.isEmpty {
+                        await FoundLibrary.shared.share(chat: chat, context: context, onlyIfDue: true)
+                    }
+                    try? await Task.sleep(for: .seconds(60))
+                }
             }
             .task {
                 // While Hope is open: what she wrote first shows up on time, the next one gets ready
@@ -501,7 +533,7 @@ struct ChatView: View {
                     modelStore.hosted.resumePending(); modelStore.resumeCharacterIfPending()
                     chat.resumeAfterBackground(context: context, modelStore: modelStore, settings: settings)
                     chat.deliverDue(context: context)
-                    found.checkInbox(chat: chat, context: context)
+                    found.checkInbox(context: context)
                     InitiativeNotifications.clearBadge()
                     NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 } else {

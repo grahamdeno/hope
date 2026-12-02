@@ -2,7 +2,7 @@ import Foundation
 
 /// A link he sends to Hope (the Share sheet, or pasted in the chat): which site it is, what to fetch,
 /// and the media in the answer. Parsing only; the app fetches on the phone (`App/FoundMediaFetch.swift`).
-/// Whatever is saved stays in Hope's private storage and comes back as her message in the chat.
+/// Whatever is saved stays in Hope's private storage; she shows it later as her own message (`FoundShuffle`).
 public enum FoundMedia {
     public enum Kind: String, Codable, Sendable, CaseIterable { case image, gif, video }
 
@@ -328,10 +328,23 @@ public enum FoundMediaLines {
         "Had to share this with you.",
     ]
 
+    /// For a picture he sent her himself in the chat, which she shows him again.
+    public static let fromHimLines: [String] = [
+        "Came across this one again.",
+        "I keep coming back to this one.",
+        "Look what I found in our chat.",
+        "I love this one.",
+        "Remember this?",
+        "Found this one again.",
+        "This one's a favorite.",
+        "Look what I came across!",
+    ]
+
     /// A line that isn't one of the `recent` ones she just used.
-    public static func pick(avoiding recent: [String], random: Int) -> String {
-        let fresh = lines.filter { !recent.contains($0) }
-        let pool = fresh.isEmpty ? lines : fresh
+    public static func pick(avoiding recent: [String], random: Int, fromHim: Bool = false) -> String {
+        let all = fromHim ? fromHimLines : lines
+        let fresh = all.filter { !recent.contains($0) }
+        let pool = fresh.isEmpty ? all : fresh
         return pool[((random % pool.count) + pool.count) % pool.count]
     }
 
@@ -344,8 +357,16 @@ public enum FoundMediaLines {
     }
 
     /// For the chat model: one short excited line to go with it. Says only what kind of thing it is.
-    public static func instruction(kind: FoundMedia.Kind) -> String {
-        """
+    public static func instruction(kind: FoundMedia.Kind, fromHim: Bool = false) -> String {
+        if fromHim {
+            return """
+            You came across \(noun(kind)) he sent you earlier in the chat and you're showing it to him again \
+            because you like it. He can see it, so do not describe it. Write only the short message you send \
+            with it, in your own voice: one line, under 12 words, warm, like "Remember this one?". No \
+            brackets, no quotes.
+            """
+        }
+        return """
         You found \(noun(kind)) online and you're sending it to him in the chat because you think he'll \
         like it. He can see it, so do not describe it. Write only the short message you send with it, in \
         your own voice: one line, under 12 words, excited and warm, like "Look what I found!". No \

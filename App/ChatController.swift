@@ -441,13 +441,12 @@ final class ChatController {
         /// The picture files' bytes, kept in memory only until the Undo window closes.
         let imageData: Data?
         let attachmentData: Data?
-        /// Something he shared that she posted (its kind, file, link and sound); a video's bytes are
-        /// kept only when it's small, so Undo never holds a big file in memory.
+        /// Something he shared that she posted (its kind, file, link and sound). Deleting her post
+        /// leaves the file in the Found gallery, so Undo only needs the name.
         var foundKindRaw: String? = nil
         var foundFileName: String? = nil
         var foundSourceURL: String? = nil
         var foundHasAudio = false
-        var foundData: Data? = nil
     }
 
     /// The message Undo would restore; cleared after about five seconds.
@@ -466,11 +465,14 @@ final class ChatController {
             foundKindRaw: message.foundKindRaw,
             foundFileName: message.foundFileName,
             foundSourceURL: message.foundSourceURL,
-            foundHasAudio: message.foundHasAudio,
-            foundData: Self.foundUndoData(message)
+            foundHasAudio: message.foundHasAudio
         )
         if message.role == .assistant, !message.hearted { Self.recordRejected(message, context: context) }
         removeImageFile(message)
+        // Deleting his photo from the chat also removes its copy in the Found gallery.
+        if message.role == .user, message.attachmentFileName != nil {
+            FoundLibrary.shared.removeCopies(ofMessage: message.id, context: context)
+        }
         context.delete(message)
         try? context.save()
         undoable = snapshot
@@ -505,11 +507,18 @@ final class ChatController {
         message.imageFileName = restore(d.imageFileName, d.imageData)
         message.attachmentFileName = restore(d.attachmentFileName, d.attachmentData)
         message.foundKindRaw = d.foundKindRaw
-        message.foundFileName = restore(d.foundFileName, d.foundData)
+        // The file stays in the Found gallery when her post is deleted; if it was deleted there
+        // meanwhile, the post comes back showing "This is gone."
+        message.foundFileName = d.foundFileName.flatMap {
+            FileManager.default.fileExists(atPath: Storage.imagesDirectory.appending(path: $0).path) ? $0 : nil
+        }
         message.foundSourceURL = d.foundSourceURL
         message.foundHasAudio = d.foundHasAudio
         context.insert(message)
         try? context.save()
+        if message.role == .user, message.attachmentFileName != nil, message.attachmentDescription != nil {
+            FoundLibrary.shared.addHisPhoto(of: message, context: context)
+        }
     }
 
     /// Regenerate any of her messages: a photo is drawn again with a new look; her latest reply is
@@ -890,6 +899,8 @@ final class ChatController {
                 switch VisionPrompt.check(description) {
                 case .ok(let seen):
                     message.attachmentDescription = seen
+                    // Passed the adult check: a private copy goes to the Found gallery too.
+                    FoundLibrary.shared.addHisPhoto(of: message, context: context)
                 case .refused:
                     // Hard rule: not passed on, and the photo is not kept.
                     self.removeImageFile(message)
@@ -1909,7 +1920,8 @@ final class ChatController {
     private func removeImageFile(_ message: ChatMessage) {
         if let url = Self.imageURL(message) { try? FileManager.default.removeItem(at: url) }
         if let url = Self.attachmentURL(message) { try? FileManager.default.removeItem(at: url) }
-        if let url = Self.foundURL(message) { try? FileManager.default.removeItem(at: url) }
+        // A found picture, GIF or video is not removed here: her post in the chat is only a showing of
+        // it, and the file belongs to the Found gallery (`FoundLibrary.delete`).
     }
 
     // MARK: Memory upkeep
@@ -2028,6 +2040,7 @@ final class ChatController {
         stop()
         try? FileManager.default.removeItem(at: Storage.imagesDirectory)
         try? context.delete(model: ChatMessage.self)
+        try? context.delete(model: FoundItem.self)
         try? context.delete(model: RememberedFact.self)
         let pending = (try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []
         InitiativeNotifications.cancel(pending.map(\.id))
@@ -3198,43 +3211,40 @@ extension ChatController {
     // (`VisionPrompt.check`) on the picture first, and a look reference must never copy a real
     // person's likeness. Wire found pictures in only through that check, not directly.
 
-    /// Its bytes for Undo, only when the file is small (a long video is simply gone after Delete).
-    static func foundUndoData(_ message: ChatMessage) -> Data? {
-        guard let url = foundURL(message) else { return nil }
-        let size: Int = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? Int.max
-        guard size <= 40 << 20 else { return nil }
-        return try? Data(contentsOf: url)
-    }
+    /// Whether she can show him something right now: not writing, not drawing, not waking up, and not
+    /// looking at his photo or picking one.
+    var isFreeForFound: Bool { !isBusy && !isLoadingModel && !isLooking && !isPickingPhoto }
 
-    /// Media he shared to Hope (the Share sheet, or a link in the chat), already saved in Hope's
-    /// private storage, posted as her own message with a short excited line. A gallery becomes one
-    /// message per item, with the line on the first. When her chat model is already in memory and
-    /// she's free, she writes the line herself (it is told only what kind of thing it is, never what's
-    /// in it); otherwise it's one of the fixed `FoundMediaLines`.
-    func postFound(_ saved: [FoundMediaFetch.Saved], source: String?, context: ModelContext) async {
-        guard let firstItem = saved.first else { return }
+    /// Shows one saved item in the chat as her own message with a short excited line. When her chat
+    /// model is already in memory and she's free, she writes the line herself (it is told only what
+    /// kind of thing it is, never what's in it); otherwise it's one of the fixed `FoundMediaLines`.
+    /// Returns false, posting nothing, when she isn't free or the file is gone.
+    func postFound(kind kindRaw: String, fileName: String, source: String?, hasAudio: Bool, fromHim: Bool = false, context: ModelContext) async -> Bool {
+        let file = Storage.imagesDirectory.appending(path: fileName)
+        guard isFreeForFound, FileManager.default.fileExists(atPath: file.path) else { return false }
+        let kind = FoundMedia.Kind(rawValue: kindRaw) ?? .image
         let recent = Self.chatMessages(in: context).suffix(60).filter { $0.foundKindRaw != nil }.map(\.text)
-        var line = FoundMediaLines.pick(avoiding: recent, random: Int.random(in: 0..<10_000))
-        if !isBusy, await engine.isWarm, !isBusy {
+        var line = FoundMediaLines.pick(avoiding: recent, random: Int.random(in: 0..<10_000), fromHim: fromHim)
+        if await engine.isWarm, isFreeForFound {
             isGenerating = true
             await yieldToHim()
             await upkeepTask?.value
             let tokens = await engine.contextTokens
-            let prompt = basePrompt(context: context, tokens: tokens, instruction: FoundMediaLines.instruction(kind: firstItem.kind))
+            let prompt = basePrompt(context: context, tokens: tokens, instruction: FoundMediaLines.instruction(kind: kind, fromHim: fromHim))
             if let written = try? await engine.complete(prompt, maxTokens: 40), let clean = ImagePrompt.cleanCaption(written) {
                 line = clean
             }
             isGenerating = false
         }
-        let now = Date()
-        for (index, item) in saved.enumerated() {
-            let message = ChatMessage(role: .assistant, text: index == 0 ? line : "", createdAt: now.addingTimeInterval(Double(index) * 0.01))
-            message.foundKindRaw = item.kind.rawValue
-            message.foundFileName = item.fileName
-            message.foundSourceURL = source
-            message.foundHasAudio = item.hasAudio
-            context.insert(message)
-        }
+        // Deleted from the gallery while she was writing her line: post nothing.
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        let message = ChatMessage(role: .assistant, text: line, createdAt: Date())
+        message.foundKindRaw = kindRaw
+        message.foundFileName = fileName
+        message.foundSourceURL = source
+        message.foundHasAudio = hasAudio
+        context.insert(message)
         try? context.save()
+        return true
     }
 }

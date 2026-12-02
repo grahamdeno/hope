@@ -149,17 +149,31 @@ struct LoopingVideoView: UIViewRepresentable {
 }
 
 /// Full screen: a picture with zoom (the chat's viewer), a GIF playing, or the video with its
-/// controls and sound. No share sheet, no Save, no AirPlay: it stays in Hope.
+/// controls and sound. No share sheet, no Save, no AirPlay: it stays in Hope. Opened from her post in
+/// the chat or from the Found gallery.
 struct FoundMediaViewer: View {
-    let message: ChatMessage
+    let url: URL?
+    let kind: FoundMedia.Kind?
     let onClose: () -> Void
     @State private var gif: UIImage?
     @State private var player: AVPlayer?
 
+    init(message: ChatMessage, onClose: @escaping () -> Void) {
+        self.url = ChatController.foundURL(message)
+        self.kind = message.foundKind
+        self.onClose = onClose
+    }
+
+    init(item: FoundItem, onClose: @escaping () -> Void) {
+        self.url = item.url
+        self.kind = item.kind
+        self.onClose = onClose
+    }
+
     var body: some View {
         Group {
-            if let url = ChatController.foundURL(message), FileManager.default.fileExists(atPath: url.path) {
-                switch message.foundKind {
+            if let url, FileManager.default.fileExists(atPath: url.path) {
+                switch kind {
                 case .video:
                     ZStack {
                         Color.black.ignoresSafeArea()
@@ -222,7 +236,8 @@ struct FoundMediaViewer: View {
 
 /// Chat > link button (or a message that's only a link): he pastes a link to a Reddit or X post, a
 /// page, or a GIF, picture or video file, confirms anyone in it is an adult, and she fetches it on
-/// the phone and posts it in the chat. Nothing is fetched before he taps Send to her.
+/// the phone and keeps it quietly (the Found gallery); she shows it to him later, on her own timing.
+/// Nothing is fetched before he taps Send to her.
 struct LinkGrabSheet: View {
     var herName: String
     var initialLink: String = ""
@@ -252,7 +267,7 @@ struct LinkGrabSheet: View {
                     .buttonStyle(.borderless)
                     if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
                 } footer: {
-                    Text("A Reddit or X post, a page, or a direct link to a GIF, picture or video. It's fetched on this phone only when you tap Send, kept inside Hope only (never Photos, iCloud or Files), and \(herName) posts it in your chat. You can also use Share > Hope from Safari, Reddit or X.")
+                    Text("A Reddit or X post, a page, or a direct link to a GIF, picture or video. It's fetched on this phone only when you tap Send, kept inside Hope only (never Photos, iCloud or Files). \(herName) saves it quietly: you'll see it in the Found gallery, and she shares it with you later. You can also use Share > Hope from Safari, Reddit or X.")
                 }
             }
             .navigationTitle("Share a link")

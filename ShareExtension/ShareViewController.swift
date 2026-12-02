@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 /// asks him to confirm anyone in it is an adult, and leaves it in the App Group inbox
 /// (`ShareInbox/<id>.json`, plus the file beside it) for Hope to pick up the next time it opens.
 /// Hope then moves it into its own private storage, deletes it from the inbox, fetches the media on
-/// the phone and posts it in the chat. Nothing is fetched or sent anywhere from here, and nothing is
-/// written to Photos, iCloud or Files.
+/// the phone and keeps it quietly (the Found gallery); she shows it to him later, on her own timing. Nothing is
+/// fetched or sent anywhere from here, and nothing is written to Photos, iCloud or Files.
 ///
 /// The record's fields match `ShareInbox.Item` in HopeCore (id, link, file, adultConfirmed, createdAt);
 /// `FoundMediaTests.testShareInboxRecordFromTheExtension` decodes exactly this shape.
@@ -237,7 +237,7 @@ struct ShareCard: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
                         .truncationMode(.middle)
-                    Text("She'll fetch it on this phone and post it in your chat next time you open Hope. It stays inside Hope only. Only media where everyone is an adult.")
+                    Text("She'll fetch it on this phone and save it quietly next time you open Hope. It stays inside Hope only. Only media where everyone is an adult.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button(action: onSend) {
@@ -248,7 +248,7 @@ struct ShareCard: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.pink)
                 case .sent:
-                    Label("Sent. Open Hope to see it.", systemImage: "checkmark.circle.fill")
+                    Label("Sent. Hope will save it quietly.", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                 case .unsupported(let why), .failed(let why):
                     Text(why).font(.footnote).foregroundStyle(.red)

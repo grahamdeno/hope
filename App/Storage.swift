@@ -176,6 +176,57 @@ final class ChatMessage {
     var role: ChatRole { ChatRole(rawValue: roleRaw) ?? .user }
 }
 
+/// Something he sent to Hope that she keeps quietly: a link or file he shared, or a photo he sent her in
+/// the chat (`fromHim`, a private copy). One row per picture, GIF or video, in the Found gallery
+/// whether or not she has shown it to him yet. The file is inside
+/// Application Support/Hope/Images. She shows them one at a time as her own message (`FoundLibrary`);
+/// `shownCount` and `shownInCycle` drive the shuffle (`FoundShuffle` in HopeCore). Every property has
+/// a default, so adding this model is a lightweight migration.
+@Model
+final class FoundItem {
+    var id: UUID = UUID()
+    /// `FoundMedia.Kind` raw value.
+    var kindRaw: String = FoundMedia.Kind.image.rawValue
+    /// Its file inside Application Support/Hope/Images (complete file protection).
+    var fileName: String = ""
+    /// The link it came from, kept as a note for him only; never fetched again.
+    var sourceURL: String?
+    /// A video with sound.
+    var hasAudio: Bool = false
+    var savedAt: Date = Date()
+    /// How many times she has shown it in the chat.
+    var shownCount: Int = 0
+    /// The shuffle cycle she last showed it in; 0 when she never has.
+    var shownInCycle: Int = 0
+    var lastShownAt: Date?
+    /// A photo he sent her in the chat (its file is a copy made for this row), not something from a link.
+    var fromHim: Bool = false
+    /// For `fromHim`: the chat message it was copied from, so deleting that message removes the copy.
+    var originMessageID: UUID?
+
+    init(kind: FoundMedia.Kind, fileName: String, sourceURL: String?, hasAudio: Bool, savedAt: Date = Date()) {
+        self.kindRaw = kind.rawValue
+        self.fileName = fileName
+        self.sourceURL = sourceURL
+        self.hasAudio = hasAudio
+        self.savedAt = savedAt
+    }
+
+    var kind: FoundMedia.Kind { FoundMedia.Kind(rawValue: kindRaw) ?? .image }
+    var url: URL { Storage.imagesDirectory.appending(path: fileName) }
+    var wasShown: Bool { shownCount > 0 }
+
+    var record: FoundRecord {
+        FoundRecord(id: id, savedAt: savedAt, shownCount: shownCount, shownInCycle: shownInCycle, lastShownAt: lastShownAt)
+    }
+
+    func apply(_ record: FoundRecord) {
+        shownCount = record.shownCount
+        shownInCycle = record.shownInCycle
+        lastShownAt = record.lastShownAt
+    }
+}
+
 @Model
 final class RememberedFact {
     var id: UUID = UUID()
@@ -450,7 +501,7 @@ enum Storage {
 
     static func makeContainer() -> ModelContainer {
         let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self,
-                             PendingMessage.self, RejectedPhoto.self, DatedMemory.self])
+                             PendingMessage.self, RejectedPhoto.self, DatedMemory.self, FoundItem.self])
         let storeURL = directory.appending(path: "Hope.store")
         let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
         do {

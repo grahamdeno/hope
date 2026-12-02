@@ -5,6 +5,7 @@ import HopeCore
 
 struct SettingsView: View {
     @AppStorage("showPose") private var showPose = true
+    @AppStorage(FoundLibrary.frequencyKey) private var foundFrequency = FoundFrequency.default.rawValue
     @Environment(\.dismiss) private var dismiss
     @Environment(AppSettings.self) private var settings
     @Environment(ModelStore.self) private var modelStore
@@ -39,6 +40,13 @@ struct SettingsView: View {
                     Toggle("Show her pose as a photo", isOn: $showPose)
                 } footer: {
                     Text("When she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos).")
+                }
+                Section {
+                    Picker("Show me what I've sent her", selection: $foundFrequency) {
+                        ForEach(FoundFrequency.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
+                } footer: {
+                    Text("Links, files and photos you send her are kept quietly in the Found gallery. She shows you one now and then as her own message, never the same one twice until she has shown you all of them, and only while Hope is open. Sometimes is about once every three hours at most; Often is hourly; Rarely about twice a day. Off keeps them in the gallery only. \"Show me one now\" in the gallery works whatever this says.")
                 }
                 Section("Temperature") {
                     VStack(alignment: .leading) {
