@@ -4,7 +4,6 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.grahamdeno.hope.picture.*</string>
 		<string>com.grahamdeno.hope.nightly-comic</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>

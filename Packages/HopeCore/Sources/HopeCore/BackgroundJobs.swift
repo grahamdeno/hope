@@ -86,9 +86,9 @@ public struct PendingRenders: Codable, Equatable, Sendable {
 
 /// How a picture keeps going when he leaves the app.
 public enum BackgroundPlan: Equatable, Sendable {
-    /// iOS 26 continued processing: runs on with the system's progress UI until done or stopped.
-    case continuedProcessing(gpu: Bool)
     /// The short extra time every app gets; enough to finish work that is nearly done.
+    /// Continued processing is not used: its system progress UI (Dynamic Island / Lock Screen,
+    /// with a stop button) appears even when notifications are off, and Hope stays silent.
     case shortTime
 }
 
@@ -106,7 +106,7 @@ public enum BackgroundPolicy {
         }
     }
 
-    /// The only notification text. Never says what is in it.
+    /// Ready-notice wording (tests and in-app copy only; it is never posted as a notification).
     public static func readyNotice(_ work: Work) -> String {
         switch work {
         case .photo: "Your photo is ready"
@@ -117,21 +117,18 @@ public enum BackgroundPolicy {
         }
     }
 
-    /// Continued processing when the system offers it; the GPU is asked for only when the system
-    /// lists it as supported (the image model runs on the CPU and Neural Engine either way).
+    /// Always the short background time. `continuedAvailable` and `gpuSupported` are ignored;
+    /// requesting continued processing would show a system banner.
     public static func plan(continuedAvailable: Bool, gpuSupported: Bool) -> BackgroundPlan {
-        continuedAvailable ? .continuedProcessing(gpu: gpuSupported) : .shortTime
+        let _ = (continuedAvailable, gpuSupported)
+        return .shortTime
     }
 
-    /// The Live Activity and notification wording. Never says what is in the picture.
+    /// Wording kept for tests and in-app copy. It is not shown on a Live Activity or notification.
     public static func title(isGIF: Bool) -> String { title(isGIF ? .gif : .photo) }
     public static func subtitle(fraction: Double) -> String {
         let percent = Int((min(max(fraction.isFinite ? fraction : 0, 0), 1) * 100).rounded())
         return percent == 0 ? "Starting…" : "\(percent)% done"
     }
     public static func readyNotice(isGIF: Bool) -> String { readyNotice(isGIF ? .gif : .photo) }
-
-    /// The task identifier for one job, under the wildcard in Info.plist.
-    public static let identifierPrefix = "com.grahamdeno.hope.picture."
-    public static func identifier(job: UUID) -> String { identifierPrefix + job.uuidString }
 }

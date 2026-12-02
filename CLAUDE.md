@@ -72,11 +72,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   The chat's photo gallery (`App/ChatGallery.swift`, his request) has Share and Save to Files for one of her photos at a
   time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.
 - **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
-  `ComicJobs.run` and the Studio caption editor): iOS 26 continued processing (identifier
-  `com.grahamdeno.hope.picture.*` in Info.plist), the short background time otherwise; an unfinished job is kept in
-  `PendingRenders` and runs again, same seed, when he's back (comics draw only their missing cover and panels). The only
-  notification text is "Your photo / GIF / comic / captioned photo is ready" (or "Your download is finished" for a
-  chat model he started downloading); never what is in it. Model files come down resumably (`RangedFetch` in
+  `ComicJobs.run` and the Studio caption editor): the short background time every app gets; an unfinished job is kept in
+  `PendingRenders` and runs again, same seed, when he's back (comics draw only their missing cover and panels). There is
+  no iOS 26 continued-processing task, no Live Activity, and no "ready" notification: those would show a banner even
+  when notifications are off. Model files come down resumably (`RangedFetch` in
   `App/PrivateModel.swift`: a kept `.partial` file, Range requests, a stall watchdog, real byte progress).
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
   before another loads. The small draft model for faster replies loads only beside the chat model it speeds up.

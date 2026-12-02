@@ -504,16 +504,13 @@ struct NightlyComicSettingsView: View {
                 Stepper("Pages: \(settings.pageCount)", value: $settings.pageCount, in: 1...Comics.maxPages)
                 Stepper("Ready by \(hour(settings.readyByHour))", value: $settings.readyByHour, in: 0...23)
             } footer: {
-                Text("Each night she writes a new \(settings.pageCount)-page comic from the last comic's premise, the pictures you've hearted, and your recent conversation. \(NightlyComic.durationLabel(pageCount: settings.pageCount)) of drawing, so leave the phone plugged in overnight; it pauses if the phone gets too warm and picks up when it cools or when you open Hope. You'll get a notice that says only “Your comic is ready”, or “Your comic isn't finished yet” with a Finish now button in Comics. Off by default. Adults only, always.")
+                Text("Each night she writes a new \(settings.pageCount)-page comic from the last comic's premise, the pictures you've hearted, and your recent conversation. \(NightlyComic.durationLabel(pageCount: settings.pageCount)) of drawing, so leave the phone plugged in overnight; it pauses if the phone gets too warm and picks up when it cools or when you open Hope. If it isn't finished by morning, Comics offers a Finish now button. No banner or notice is sent. Off by default. Adults only, always.")
             }
         }
         .navigationTitle("Nightly comic")
         .onChange(of: settings) {
             NightlyComicStore.settings = settings
             NightlyComicScheduler.shared.schedule()
-            if settings.enabled {
-                Task { _ = await InitiativeNotifications.requestPermission() }
-            }
         }
         .onAppear { settings = NightlyComicStore.settings }
     }

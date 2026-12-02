@@ -253,8 +253,6 @@ enum UITestHarness {
 
         @MainActor private func run() async {
             var problems: [String] = []
-            let ids = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
-            if !ids.contains(BackgroundPolicy.identifierPrefix + "*") { problems.append("Info.plist has no picture identifier") }
             BackgroundRender.queue = PendingRenders()
             // An expiry: the stop hook runs once and the job stays queued with how far it got.
             let expiring = UUID()
@@ -292,7 +290,7 @@ enum UITestHarness {
             } else {
                 let where_ = state()
                 BackgroundRender.shared.end(job: job, produced: true)
-                UITestHarness.note("BG JOB DONE app \(where_), notice \(where_ == "active" ? "not needed" : "posted"), queued: \(BackgroundRender.queue.jobs.count)")
+                UITestHarness.note("BG JOB DONE app \(where_), queued: \(BackgroundRender.queue.jobs.count)")
             }
         }
     }

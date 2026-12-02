@@ -12,8 +12,8 @@
 - The Share extension (ShareExtension/) makes no network calls: it only leaves the shared link or file in the
   App Group inbox for the app.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
-  App/Initiative.swift (they say only "Hope", or "Your download is finished", or "Your photo / GIF / comic / captioned photo is
-  ready" for one finished in the background; never message text or what is in a picture).
+  App/Initiative.swift, and only for the optional "She writes first" setting (they say only "Hope";
+  never message text, and never a ready-notice for a picture, GIF, comic or download).
 - Hosted chat models and photo shape packs come from the same private release repository, through
   App/PrivateModel.swift.
 - The encrypted backup (App/Backup.swift) is only written to a temporary file handed to the Files

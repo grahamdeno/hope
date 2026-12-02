@@ -49,16 +49,14 @@ final class BackgroundJobsTests: XCTestCase {
     }
 
     func testPlanAndWording() {
-        XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: true, gpuSupported: true), .continuedProcessing(gpu: true))
-        XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: true, gpuSupported: false), .continuedProcessing(gpu: false))
+        // Continued processing is never chosen: its system UI would show a banner.
+        XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: true, gpuSupported: true), .shortTime)
+        XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: true, gpuSupported: false), .shortTime)
         XCTAssertEqual(BackgroundPolicy.plan(continuedAvailable: false, gpuSupported: true), .shortTime)
         XCTAssertEqual(BackgroundPolicy.readyNotice(isGIF: false), "Your photo is ready")
         XCTAssertEqual(BackgroundPolicy.readyNotice(isGIF: true), "Your GIF is ready")
         XCTAssertEqual(BackgroundPolicy.subtitle(fraction: 0.456), "46% done")
         XCTAssertEqual(BackgroundPolicy.subtitle(fraction: 0), "Starting…")
-        let id = UUID()
-        XCTAssertTrue(BackgroundPolicy.identifier(job: id).hasPrefix(BackgroundPolicy.identifierPrefix))
-        XCTAssertTrue(BackgroundPolicy.identifier(job: id).hasSuffix(id.uuidString))
     }
 
     func testComicAndCaptionJobs() throws {

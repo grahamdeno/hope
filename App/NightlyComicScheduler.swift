@@ -131,8 +131,8 @@ final class NightlyComicScheduler {
         considerRunning(finishNow: false)
     }
 
-    /// If he leaves Hope during the night window while the phone is charging, start or resume so
-    /// iOS 26 continued processing can keep going (the scheduled task is the path when Hope is not open).
+    /// If he leaves Hope during the night window while the phone is charging, start or resume.
+    /// The scheduled BGProcessingTask is the path when Hope is not open. No system progress banner.
     func appGoingToBackground() {
         schedule()
         considerRunning(finishNow: false)
@@ -327,7 +327,6 @@ final class NightlyComicScheduler {
             state.unfinishedReason = nil
             NightlyComicStore.state = state
             if !state.readyNoticePosted {
-                InitiativeNotifications.nightlyComicReady(id: id)
                 var posted = NightlyComicStore.state
                 posted.readyNoticePosted = true
                 NightlyComicStore.state = posted
@@ -350,9 +349,7 @@ final class NightlyComicScheduler {
         var state = NightlyComicStore.state
         guard NightlyComic.shouldPostUnfinished(settings: NightlyComicStore.settings, state: state,
                                                 now: Date(), calendar: .current) else { return }
-        if let id = state.currentComicID {
-            InitiativeNotifications.nightlyComicUnfinished(id: id)
-        }
+        // No banner: Comics already offers Finish now once this flag is set.
         state.unfinishedNoticePosted = true
         if state.unfinishedReason == nil { state.unfinishedReason = pauseReason() ?? .outOfTime }
         NightlyComicStore.state = state
