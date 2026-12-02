@@ -50,8 +50,18 @@ final class ChatController {
     private let images = ImageEngine.shared
     /// What the photo being made is doing right now, for the status row (stage, steps, time left).
     private(set) var renderInfo: RenderInfo?
-    /// Bumped for every render, so a render the watchdog gave up on can't clear a newer one's state.
-    private var renderGeneration = 0
+    /// Who owns the chat's picture slot (see RenderSlot). A retry of the same photo replaces the attempt
+    /// still running; whatever an old attempt does when it ends late is ignored, so it can't clear,
+    /// fail or finish a newer attempt's state.
+    private var renderSlot = RenderSlot()
+    /// What the running chat photo or GIF belongs to, so a forced release can write why on the photo.
+    private struct RenderRef {
+        var id: UUID
+        weak var message: ChatMessage?
+        var context: ModelContext
+        var isGIF: Bool
+    }
+    private var renderRef: RenderRef?
     /// The recipe of the photo being made (set by makePicture), saved with it.
     private var lastRecipe: PhotoRecipe?
     /// How the last "is he asking for a photo?" call went (Settings > Model shows it).
@@ -68,7 +78,6 @@ final class ChatController {
     /// does anything, so it never holds up the chat.
     private var backgroundTask: Task<Void, Never>?
     private(set) var lastActivity = Date()
-    private var timedOutRenders: Set<Int> = []
     /// The photo and memory prompts use a short form of the chat when the chat model has just been
     /// (re)loaded: reading the whole 8192-token chat from scratch takes minutes on a phone.
     private var promptCompact = false
@@ -86,6 +95,11 @@ final class ChatController {
     static let firstLoadTimeout: Double = 900
     static let loadTimeout: Double = 300
     static let stepTimeout: Double = 180
+    /// A picture told to stop gets this long to return by itself; after that its slot is freed anyway
+    /// (a model load or a wait that ignores cancelling can't hold up the next attempt).
+    static let cancelGrace: Double = 15
+    /// Longest wait for her background work or memory upkeep to let go before a picture starts.
+    static let waitLimit: Double = 170
 
     struct RenderInfo: Equatable {
         var messageID: UUID
@@ -145,15 +159,39 @@ final class ChatController {
     /// be interrupted. Gives up with a clear error after the loading limit.
     func waitForPictureEngine() async throws {
         let started = Date()
+        var noted = false
+        defer { if noted, let phase = picturePhase, case .waiting = phase { picturePhase = nil } }
         while let since = images.activity.busySince {
             try Task.checkCancellation()
             if images.activity.isLettingGo {
+                noted = true
                 notePictureIfWaiting("the picture model to let go of a stopped picture")
                 if Date().timeIntervalSince(max(since, started)) > PictureProgress.limit(.loading, firstLoad: true) { throw PictureEngineStuck() }
-            } else if Date().timeIntervalSince(started) > PictureProgress.limit(.waiting(""), firstLoad: false) {
-                throw PictureEngineStuck()
+            } else {
+                noted = true
+                notePictureIfWaiting("the picture model to finish an earlier picture")
+                if Date().timeIntervalSince(started) > PictureProgress.limit(.waiting(""), firstLoad: false) { throw PictureEngineStuck() }
             }
             try await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// She stops what she was preparing on her own and waits for it to let go, but never forever: the
+    /// wait ends at the limit, or the moment the picture asking is cancelled (`await task.value` alone
+    /// ignores both, which is how a retried picture could sit waiting for work that never ends).
+    private func yieldToHimBounded() async throws {
+        guard !Self.inBackground, let task = backgroundTask else { return }
+        stopBackgroundWork()
+        if try await BoundedWait.wait(for: task, limit: Self.waitLimit) == .timedOut {
+            throw PictureStalled(reason: "it waited about 3 minutes for her to stop what she was preparing on her own")
+        }
+    }
+
+    /// Waits for memory upkeep to finish before a picture, with the same limit and cancelling as above.
+    private func waitForUpkeepBounded() async throws {
+        guard let task = upkeepTask else { return }
+        if try await BoundedWait.wait(for: task, limit: Self.waitLimit) == .timedOut {
+            throw PictureStalled(reason: "it waited about 3 minutes for her to finish saving what she remembers")
         }
     }
 
@@ -260,7 +298,8 @@ final class ChatController {
                 return true
             }
             pausedRenders.append((id, renderSeed ?? message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }))
-            renderTask?.cancel()
+            cancelRenderSoon(id: id, note: "Paused while she answers you; it picks up right after.",
+                             gifNote: "Paused while she answers you; the GIF starts over right after.", keepQueued: false)
             // The reply starts once the paused render has let go of the image model.
             replyQueued = true
             return true
@@ -316,7 +355,8 @@ final class ChatController {
         guard isRendering, renderInfo?.messageID == id else { return }
         backgroundStopped.insert(id)
         if !pausedRenders.contains(where: { $0.id == id }) { pausedRenders.append((id, renderSeed)) }
-        renderTask?.cancel()
+        cancelRenderSoon(id: id, note: "Paused when you left. It picks up when you're back.",
+                         gifNote: "Paused when you left. The GIF starts over when you're back.", keepQueued: true)
     }
 
     /// He's back: finish anything left from the background (pictures stopped when the time ran out,
@@ -351,10 +391,8 @@ final class ChatController {
         renderTask?.cancel()
         // A chat photo stuck in a model load that can't be interrupted: free the chat now; the engine
         // lets go of the load when it ends (a newer render isn't touched by the old one's cleanup).
-        if isRendering, let id = renderInfo?.messageID {
-            images.activity.abandon()
-            renderGeneration += 1
-            finishRender(id: id)
+        if let id = renderSlot.holder {
+            releaseRender(id: id, note: stoppedNote)
         }
         replyQueued = false
         if let env = queueEnv {
@@ -967,6 +1005,8 @@ final class ChatController {
     /// fails after a background switch hands over to the one that worked before.
     func render(_ message: ChatMessage, seed: UInt32?, context: ModelContext, modelStore: ModelStore, isFallbackRetry: Bool = false) {
         guard let scene = message.imageScene else { return }
+        // Trying the same photo again replaces the attempt still running; it never waits for it.
+        supersedeRender(of: message.id)
         guard !isBusy else {
             if message.imageFileName == nil { message.imageNote = "She's busy right now. Tap Try again in a moment." }
             try? context.save()
@@ -979,8 +1019,7 @@ final class ChatController {
         }
         isRendering = true
         let id = message.id
-        renderGeneration += 1
-        let generation = renderGeneration
+        let generation = acquireRender(message, context: context, isGIF: false)
         let kind = modelStore.imageKind
         let firstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(kind.rawValue)")
         renderProgress[id] = 0
@@ -996,43 +1035,12 @@ final class ChatController {
                                })
         renderTask = Task { [weak self] in
             guard let self else { return }
-            // The watchdog: gives up on a model that never starts or a step that never ends.
-            let watchdog = Task { [weak self] in
-                var lastTick = Date()
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(5))
-                    let now = Date()
-                    let slept = now.timeIntervalSince(lastTick)
-                    lastTick = now
-                    guard let self, self.renderGeneration == generation, var info = self.renderInfo else { return }
-                    if slept > 30 {
-                        // The app was suspended (he left and the time ran out): not a stall.
-                        info.lastChange = now
-                        self.renderInfo = info
-                        continue
-                    }
-                    let waited = Date().timeIntervalSince(info.lastChange)
-                    let limit = info.loading ? (info.firstLoad ? Self.firstLoadTimeout : Self.loadTimeout) : Self.stepTimeout
-                    if waited > limit {
-                        self.timedOutRenders.insert(generation)
-                        let reason = info.loading ? "the photo model didn't start in \(Int(limit / 60)) minutes" : "a step took over \(Int(limit / 60)) minutes"
-                        self.renderTask?.cancel()
-                        self.finishRender(id: id)
-                        let switched = modelStore.imageRenderFailed(reason)
-                        message.imageNote = switched
-                            ? "The photo stalled (\(reason)). Switched back to the photo model that worked; tap Try again."
-                            : "The photo stalled (\(reason)). Tap Try again."
-                        try? context.save()
-                        return
-                    }
-                }
-            }
+            // The watchdog: gives up on a wait, a model that never starts or a step that never ends.
+            let watchdog = self.startRenderWatchdog(id: id, generation: generation, modelStore: modelStore, isGIF: false)
             var produced = false
             defer {
                 watchdog.cancel()
-                if self.renderGeneration == generation { self.finishRender(id: id) }
-                let stopped = self.backgroundStopped.remove(id) != nil
-                BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
+                self.endRender(id: id, generation: generation, produced: produced)
             }
             var retryWithFallback = false
             do {
@@ -1044,7 +1052,7 @@ final class ChatController {
                     context: context, modelStore: modelStore
                 ) { fraction in
                     Task { @MainActor [weak self] in
-                        guard let self, self.renderGeneration == generation else { return }
+                        guard let self, self.renderSlot.isCurrent(generation) else { return }
                         self.renderProgress[id] = fraction
                         JobCenter.shared.progress(id, fraction, detail: self.pictureStatus)
                         BackgroundRender.shared.progress(job: id, fraction: fraction)
@@ -1058,7 +1066,8 @@ final class ChatController {
                         self.renderInfo = info
                     }
                 }
-                guard !self.timedOutRenders.contains(generation) else { return }
+                // Replaced or released while it drew (a retry, Stop, the watchdog): its picture is dropped.
+                guard self.renderSlot.isCurrent(generation) else { return }
                 guard let data = UIImage(cgImage: image).pngData() else { throw ImageEngine.ImageError.noImage }
                 let name = "\(UUID().uuidString).png"
                 let url = Storage.imagesDirectory.appending(path: name)
@@ -1073,18 +1082,23 @@ final class ChatController {
                 modelStore.imageRenderSucceeded()
                 produced = true
             } catch PictureError.refused {
+                guard self.renderSlot.isCurrent(generation) else { return }
                 message.imageNote = "She can't send that photo."
             } catch PictureError.modelUpdating {
+                guard self.renderSlot.isCurrent(generation) else { return }
                 message.imageNote = PictureError.modelUpdating.localizedDescription
             } catch {
-                if self.timedOutRenders.contains(generation) {
-                    // The watchdog already said why.
-                } else if Task.isCancelled, self.backgroundStopped.contains(id) {
+                // A replaced or released attempt (its slot was freed with the reason already shown) says nothing.
+                guard self.renderSlot.isCurrent(generation) else { return }
+                if Task.isCancelled, self.backgroundStopped.contains(id) {
                     message.imageNote = "Paused when you left. It picks up when you're back."
                 } else if Task.isCancelled, self.pausedRenders.contains(where: { $0.id == id }) {
                     message.imageNote = "Paused while she answers you; it picks up right after."
                 } else if Task.isCancelled {
                     message.imageNote = message.imageFileName == nil ? "Photo stopped. Tap Try again." : nil
+                } else if error is PictureStalled || error is PictureEngineStuck {
+                    // It waited on something else (not the photo model's doing); the error already says what to do.
+                    message.imageNote = error.localizedDescription
                 } else if !isFallbackRetry, modelStore.imageRenderFailed(error.localizedDescription) {
                     message.imageNote = "Trying the photo model that worked before…"
                     retryWithFallback = true
@@ -1111,20 +1125,127 @@ final class ChatController {
     /// Jobs screen: cancel one chat photo (her chat replies keep going).
     func cancelRender(id: UUID) {
         pausedRenders.removeAll { $0.id == id }
-        guard isRendering, renderInfo?.messageID == id else { return }
-        renderTask?.cancel()
-        images.activity.abandon()
-        renderGeneration += 1
-        finishRender(id: id)
+        guard renderSlot.holder == id else { return }
+        releaseRender(id: id, note: stoppedNote)
     }
 
-    private func finishRender(id: UUID) {
-        JobCenter.shared.finishSoon(id)
+    /// What a photo or GIF that was stopped says (Try again for a photo).
+    private var stoppedNote: String { renderRef?.isGIF == true ? "GIF stopped." : "Photo stopped. Tap Try again." }
+
+    /// The photo or GIF named is already being made and is made again (a retry): the old attempt is
+    /// stopped and replaced at once. The new attempt never waits for the old one's slot.
+    private func supersedeRender(of id: UUID) {
+        guard isRendering, studioToken == nil, renderSlot.holder == id else { return }
+        releaseRender(id: id)
+    }
+
+    /// A new chat photo or GIF attempt takes the slot (replacing any older one).
+    private func acquireRender(_ message: ChatMessage, context: ModelContext, isGIF: Bool) -> Int {
+        pausedRenders.removeAll { $0.id == message.id }
+        picturePhase = nil
+        renderRef = RenderRef(id: message.id, message: message, context: context, isGIF: isGIF)
+        return renderSlot.acquire(message.id)
+    }
+
+    /// An attempt ends the normal way (finished, failed, stopped or cancelled, and returned). Only the
+    /// current attempt clears the shared state; one that was replaced or released has nothing left to clear.
+    private func endRender(id: UUID, generation: Int, produced: Bool) {
+        guard renderSlot.release(generation) else { return }
+        let stopped = backgroundStopped.remove(id) != nil
+        finishRender(id: id)
+        BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
+    }
+
+    /// Frees the picture slot now, whatever the attempt holding it is still doing (stuck in a model
+    /// load, waiting on something that never ends). That attempt is stale from now on: when it does
+    /// return it changes nothing. Used by Stop, Cancel on the Jobs screen, the watchdog, a retry of
+    /// the same photo, the app being left, and a reply being written first.
+    private func releaseRender(id: UUID, note: String? = nil, keepQueued: Bool = false, failure: String? = nil) {
+        guard renderSlot.holder == id else { return }
+        renderSlot.forceRelease()
+        renderTask?.cancel()
+        // A model load can't be interrupted: the engine lets go of it as soon as it ends.
+        images.activity.abandon()
+        backgroundStopped.remove(id)
+        if let note, let ref = renderRef, ref.id == id, let message = ref.message, message.imageFileName == nil {
+            message.imageNote = note
+            try? ref.context.save()
+        }
+        BackgroundRender.shared.end(job: id, produced: false, keepQueued: keepQueued)
+        finishRender(id: id, failure: failure)
+    }
+
+    /// Tells the running photo to stop (it does at its next step) and, if it is stuck in something
+    /// that ignores that, frees its slot anyway after a short grace.
+    private func cancelRenderSoon(id: UUID, note: String, gifNote: String, keepQueued: Bool) {
+        renderTask?.cancel()
+        let generation = renderSlot.generation
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.cancelGrace))
+            guard let self, self.renderSlot.isCurrent(generation), self.renderSlot.holder == id else { return }
+            self.releaseRender(id: id, note: self.renderRef?.isGIF == true ? gifNote : note, keepQueued: keepQueued)
+        }
+    }
+
+    private func finishRender(id: UUID, failure: String? = nil) {
+        if let failure {
+            JobCenter.shared.finish(id, .failed, reason: failure)
+        } else {
+            JobCenter.shared.finishSoon(id)
+        }
         picturePhase = nil
         renderProgress[id] = nil
         renderInfo = nil
+        renderRef = nil
         isRendering = false
         renderTask = nil
+    }
+
+    /// Why a running chat picture counts as stuck, if it does: no change for longer than its phase's
+    /// limit (about 3 minutes waiting or drawing; longer for a model load, which can't report progress).
+    private func renderStall(info: RenderInfo, now: Date) -> (reason: String, blamesModel: Bool)? {
+        if let phase = picturePhase {
+            let since = max(pictureChangedAt, info.lastChange)
+            guard let reason = PictureProgress.stalled(phase, since: since, firstLoad: info.firstLoad, now: now) else { return nil }
+            return (reason, PictureStall.blamesModel(phase))
+        }
+        let limit = info.loading ? (info.firstLoad ? Self.firstLoadTimeout : Self.loadTimeout) : Self.stepTimeout
+        guard now.timeIntervalSince(info.lastChange) > limit else { return nil }
+        return (info.loading ? "the photo model didn't start in \(Int(limit / 60)) minutes" : "a step took over \(Int(limit / 60)) minutes", true)
+    }
+
+    /// Gives up on a picture that stopped making progress: frees its slot, shows why on the photo
+    /// with Try again and marks its job failed on the Jobs screen.
+    private func failRender(id: UUID, reason: String, blamesModel: Bool, modelStore: ModelStore, isGIF: Bool) {
+        let switched = blamesModel && !isGIF && modelStore.imageRenderFailed(reason)
+        releaseRender(id: id, note: PictureStall.note(reason: reason, switchedModel: switched, isGIF: isGIF),
+                      failure: "It stopped: \(reason).")
+    }
+
+    /// Watches one chat picture (photo or drawn GIF). Ends with it. Time the app was suspended doesn't count.
+    private func startRenderWatchdog(id: UUID, generation: Int, modelStore: ModelStore, isGIF: Bool) -> Task<Void, Never> {
+        Task { [weak self] in
+            var lastTick = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                let now = Date()
+                let slept = now.timeIntervalSince(lastTick)
+                lastTick = now
+                guard !Task.isCancelled, let self, self.renderSlot.isCurrent(generation), var info = self.renderInfo else { return }
+                if slept > 30 {
+                    // The app was suspended (he left and the time ran out): not a stall.
+                    info.lastChange = now
+                    self.renderInfo = info
+                    self.pictureChangedAt = now
+                    continue
+                }
+                // The Jobs screen shows what it is doing right now.
+                JobCenter.shared.progress(id, nil, detail: self.pictureStatus)
+                guard let stall = self.renderStall(info: info, now: now) else { continue }
+                self.failRender(id: id, reason: stall.reason, blamesModel: stall.blamesModel, modelStore: modelStore, isGIF: isGIF)
+                return
+            }
+        }
     }
 
     /// His own extra body-part words for detail shots (Settings > Model > Photo prompts).
@@ -1162,7 +1283,7 @@ final class ChatController {
                      context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         if backgroundTask != nil, !Self.inBackground { notePicture(.waiting("her to stop what she was preparing on her own")) }
-        await yieldToHim()
+        try await yieldToHimBounded()
         let relationship = Relationship.current(in: context)
         let extraParts = Self.extraDetailWords
         let shot = ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
@@ -1285,7 +1406,7 @@ final class ChatController {
         ))
         // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
         if upkeepTask != nil { notePicture(.waiting("her to finish saving what she remembers")) }
-        await upkeepTask?.value
+        try await waitForUpkeepBounded()
         try await waitForPictureEngine()
         try Task.checkCancellation()
         await engine.unload()
@@ -2639,6 +2760,7 @@ extension ChatController {
             try? context.save()
             return
         }
+        supersedeRender(of: message.id)
         guard !isBusy else { return }
         // GIF motion (Settings > GIF motion, build 19): Warp needs no picture model at all; AI video
         // uses its own model when it's downloaded. In-between is the frames below plus fill-ins.
@@ -2701,8 +2823,7 @@ extension ChatController {
         let gifPixels = gifShape.size(xl: spec.isXL)
         isRendering = true
         let id = message.id
-        renderGeneration += 1
-        let generation = renderGeneration
+        let generation = acquireRender(message, context: context, isGIF: true)
         renderProgress[id] = 0
         renderInfo = RenderInfo(messageID: id, firstLoad: !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)"))
         message.imageNote = nil
@@ -2715,17 +2836,17 @@ extension ChatController {
                                })
         renderTask = Task { [weak self] in
             guard let self else { return }
+            let watchdog = self.startRenderWatchdog(id: id, generation: generation, modelStore: modelStore, isGIF: true)
             var produced = false
             defer {
-                if self.renderGeneration == generation { self.finishRender(id: id) }
-                let stopped = self.backgroundStopped.remove(id) != nil
-                BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
+                watchdog.cancel()
+                self.endRender(id: id, generation: generation, produced: produced)
             }
             do {
                 guard let start = await Task.detached(priority: .userInitiated, operation: { Self.gifStartImage(sourceURL, width: gifPixels.width, height: gifPixels.height) }).value else {
                     throw ImageEngine.ImageError.noImage
                 }
-                await self.upkeepTask?.value
+                try await self.waitForUpkeepBounded()
                 await self.engine.unload()
                 var frames: [CGImage] = []
                 for (index, seed) in seeds.enumerated() {
@@ -2735,7 +2856,7 @@ extension ChatController {
                         reference: start, strength: ChatGIF.strength,
                         progress: { fraction in
                             Task { @MainActor [weak self] in
-                                guard let self, self.renderGeneration == generation else { return }
+                                guard let self, self.renderSlot.isCurrent(generation) else { return }
                                 let total = (Double(index) + fraction) / Double(seeds.count)
                                 self.renderProgress[id] = total
                                 BackgroundRender.shared.progress(job: id, fraction: total)
@@ -2763,6 +2884,7 @@ extension ChatController {
                 guard let data = await Task.detached(priority: .userInitiated, operation: {
                     GIFTools.encode(GIFTools.Frames(images: finished, delays: Array(repeating: delay, count: finished.count), loops: 0))
                 }).value else { throw ImageEngine.ImageError.noImage }
+                guard self.renderSlot.isCurrent(generation) else { return }
                 let name = try GIFTools.write(data)
                 self.removeImageFile(message)
                 message.imageFileName = name
@@ -2783,6 +2905,8 @@ extension ChatController {
                 modelStore.imageRenderSucceeded()
                 produced = true
             } catch {
+                // A replaced or released attempt leaves the picture model and the photo's note to the newer one.
+                guard self.renderSlot.isCurrent(generation) else { return }
                 await self.images.unload()
                 if Task.isCancelled, self.backgroundStopped.contains(id) {
                     message.imageNote = "Paused when you left. The GIF starts over when you're back."
@@ -2805,8 +2929,7 @@ extension ChatController {
         let preset = MotionWarp.Preset(rawValue: UserDefaults.standard.string(forKey: GIFMotion.warpPresetKey) ?? "") ?? .drip
         isRendering = true
         let id = message.id
-        renderGeneration += 1
-        let generation = renderGeneration
+        let generation = acquireRender(message, context: context, isGIF: true)
         renderProgress[id] = 0
         renderInfo = RenderInfo(messageID: id, firstLoad: false)
         message.imageNote = nil
@@ -2821,14 +2944,10 @@ extension ChatController {
         renderTask = Task { [weak self] in
             guard let self else { return }
             var produced = false
-            defer {
-                if self.renderGeneration == generation { self.finishRender(id: id) }
-                let stopped = self.backgroundStopped.remove(id) != nil
-                BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
-            }
+            defer { self.endRender(id: id, generation: generation, produced: produced) }
             let report: @Sendable (Double) -> Void = { fraction in
                 Task { @MainActor [weak self] in
-                    guard let self, self.renderGeneration == generation else { return }
+                    guard let self, self.renderSlot.isCurrent(generation) else { return }
                     self.renderProgress[id] = fraction
                     BackgroundRender.shared.progress(job: id, fraction: fraction)
                     JobCenter.shared.progress(id, fraction, detail: motion == .aiVideo ? VideoMotion.stageText(fraction) : "Moving the picture")
@@ -2846,7 +2965,7 @@ extension ChatController {
                 let frames: [CGImage]
                 let delay: Double
                 if motion == .aiVideo {
-                    await self.upkeepTask?.value
+                    try await self.waitForUpkeepBounded()
                     await self.engine.unload()
                     await self.images.unload()
                     try Task.checkCancellation()
@@ -2861,6 +2980,7 @@ extension ChatController {
                 guard frames.count >= 2, let gif = await Task.detached(priority: .userInitiated, operation: {
                     GIFTools.encode(GIFTools.Frames(images: frames, delays: Array(repeating: delay, count: frames.count), loops: 0))
                 }).value else { throw ImageEngine.ImageError.noImage }
+                guard self.renderSlot.isCurrent(generation) else { return }
                 let name = try GIFTools.write(gif)
                 self.removeImageFile(message)
                 message.imageFileName = name
@@ -2879,6 +2999,7 @@ extension ChatController {
                 if photo.plainFileName != nil { context.insert(photo) }
                 produced = true
             } catch {
+                guard self.renderSlot.isCurrent(generation) else { return }
                 if Task.isCancelled, self.backgroundStopped.contains(id) {
                     message.imageNote = "Paused when you left. The GIF starts over when you're back."
                 } else if Task.isCancelled {

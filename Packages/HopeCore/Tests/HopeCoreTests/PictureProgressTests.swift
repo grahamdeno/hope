@@ -21,5 +21,9 @@ final class PictureProgressTests: XCTestCase {
         let reason = PictureProgress.stalled(.drawing(step: 3, of: 24), since: now.addingTimeInterval(-200), firstLoad: false, now: now)
         XCTAssertEqual(reason, "step 3 of 24 took over 3 minutes")
         XCTAssertNotNil(PictureProgress.stalled(.waiting("WHAT_A"), since: now.addingTimeInterval(-301), firstLoad: false, now: now))
+        // Waiting on something else is called stuck after about three minutes (build 22).
+        XCTAssertNil(PictureProgress.stalled(.waiting("WHAT_A"), since: now.addingTimeInterval(-170), firstLoad: false, now: now))
+        XCTAssertEqual(PictureProgress.stalled(.waiting("WHAT_A"), since: now.addingTimeInterval(-181), firstLoad: false, now: now),
+                       "it waited over 3 minutes for WHAT_A")
     }
 }

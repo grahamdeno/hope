@@ -15,7 +15,7 @@ public enum PictureProgress {
     /// Longest time with no change before it's called stuck.
     public static func limit(_ phase: Phase, firstLoad: Bool) -> TimeInterval {
         switch phase {
-        case .waiting: 300
+        case .waiting: 180
         case .loading: firstLoad ? 900 : 300
         case .drawing: 180
         case .finishing: 120

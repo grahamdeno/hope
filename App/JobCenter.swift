@@ -19,6 +19,9 @@ final class JobCenter {
     }
     private static let key = "jobBoard"
     private var cancelers: [UUID: @MainActor () -> Void] = [:]
+    /// Which attempt of each job is the current one. A photo tried again keeps its id, so a delayed
+    /// "finish this job" from the old attempt (finishSoon) must not end the new attempt's entry.
+    private var attempts = AttemptCounter()
     private var outcomes: [UUID: @MainActor () -> (JobBoard.Status, String?)] = [:]
     /// Retry for a finished job, set by the chat screen (it has what the jobs need).
     var retry: (@MainActor (JobBoard.Entry) -> Bool)?
@@ -43,6 +46,7 @@ final class JobCenter {
                outcome: (@MainActor () -> (JobBoard.Status, String?))? = nil,
                pause: (@MainActor () -> Void)? = nil, resume: (@MainActor () -> Void)? = nil) {
         board.add(JobBoard.Entry(id: id, kind: kind, title: title.isEmpty ? kind.label : title))
+        attempts.next(id)
         cancelers[id] = cancel
         outcomes[id] = outcome
         if let pause { pausers[id] = pause }
@@ -68,9 +72,11 @@ final class JobCenter {
 
     /// Ends a job from what it left behind (a chat photo: its picture, or its note), a moment later.
     func finishSoon(_ id: UUID) {
+        let attempt = attempts.current(id)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            guard let self, self.board.entry(id) != nil else { return }
+            // The same photo tried again in that second is a new attempt: this one's end is not its end.
+            guard let self, self.board.entry(id) != nil, self.attempts.isCurrent(id, attempt) else { return }
             let (status, reason) = self.outcomes[id]?() ?? (.done, nil)
             if status.isFinished { self.finish(id, status, reason: reason) } else { self.setAside(id, detail: reason ?? "Waiting") }
         }
