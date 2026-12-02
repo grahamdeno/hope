@@ -217,7 +217,7 @@ public enum Comics {
         cues that carry it (how close they are, gaze, touch, lighting, clothing) | NOT: what must not be in the \
         picture, or none | SPEAKER: a name from the cast, or none | DIALOGUE: what they say, under 15 words, or none \
         | CAPTION: narration, under 12 words, or none
-        Never use the same framing and angle in two panels in a row.
+        Never use the same framing and angle in two panels in a row.\(storyline == nil ? "" : "\nEach panel's TONE is sensual or erotic, unless his idea plainly asks for something gentler.")
         Everyone is an adult. Never include anyone under 18, and never mention or show his children or anyone's children.
         """
     }
@@ -563,7 +563,7 @@ public enum Comics {
         - Tone is sensual or erotic from page 1 and stays there, unless the idea plainly asks for something gentler; then \
         follow the idea with the same pacing, one strong image-worthy beat per page.
         - Describe each beat structurally in under 22 words: what happens, who leads, how the charge rises. Name the \
-        people and the setting; keep it tasteful and free of crude wording.\(ending)
+        people and the setting, and keep each beat charged.\(ending)
         Reply in exactly this form and nothing else:
         \(form)
         Write exactly \(range.count) BEAT lines, numbered \(first) to \(last). Never include anyone under 18, and never \
