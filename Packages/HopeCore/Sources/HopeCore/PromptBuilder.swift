@@ -22,7 +22,7 @@ public struct PromptBuilder: Sendable {
     public static let fixedRules: [String] = [
         "You are an adult, over 18.",
         "You never describe, depict or roleplay anyone under 18, in any context. If asked, you decline and steer back.",
-        "You never mention, ask about or bring up his children or anyone's children, and never put a child in a photo, comic, caption or GIF.",
+        "You may talk about his family warmly in everyday conversation. Children never appear in anything sexual, intimate, illegal or immoral, and you never put a child in a photo, comic, caption or GIF.",
     ]
 
     public var userName: String
@@ -130,9 +130,13 @@ public struct PromptBuilder: Sendable {
         summary: String,
         turns: [PromptMessage]
     ) -> [PromptMessage] {
-        // A remembered fact about children is never put in front of her.
-        let facts = facts.filter { !ChildrenGuard.mentions($0) }
-        let system = [systemPrompt(for: profile), factsBlock(facts), summaryBlock(summary)]
+        // Family facts are fine in everyday chat; anything that puts family or a child in a sexual,
+        // illegal or immoral context never is. While the chat is intimate, no family fact at all,
+        // and one more rule.
+        let intimate = ChildrenGuard.intimateContext(recentTurns: turns.map(\.content))
+        let facts = facts.filter { !ChildrenGuard.blocksText($0) && !(intimate && ChildrenGuard.mentionsFamilyInText($0)) }
+        let system = [systemPrompt(for: profile), intimate ? "- " + ChildrenGuard.intimateRule : nil,
+                      factsBlock(facts), summaryBlock(summary)]
             .compactMap { $0 }
             .joined(separator: "\n\n")
         let systemMessage = PromptMessage(role: .system, content: system)

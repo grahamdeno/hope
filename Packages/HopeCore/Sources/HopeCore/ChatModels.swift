@@ -34,6 +34,8 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
     case lexi
     case stheno
     case lunaris
+    /// Lunaris with the Wren LoRA (pass 3, Dec 2 2026) merged in: the default since build 27.
+    case wren
 
     public var id: String { rawValue }
 
@@ -42,6 +44,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
         case .lexi: "Lexi (current)"
         case .stheno: "Stheno 3.2"
         case .lunaris: "Lunaris"
+        case .wren: "Wren (Lunaris)"
         }
     }
 
@@ -50,6 +53,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
         case .lexi: "Llama 3.1 8B Lexi Uncensored V2, the model she has used so far."
         case .stheno: "Sao10K's Llama 3 8B roleplay fine-tune, known for staying in character."
         case .lunaris: "Sao10K's Llama 3 8B merge, known for creative, varied replies."
+        case .wren: "Lunaris trained on her own voice, family and history (Wren LoRA, pass 3), merged."
         }
     }
 
@@ -58,6 +62,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
         case .lexi: nil
         case .stheno: HostedCatalog.stheno
         case .lunaris: HostedCatalog.lunaris
+        case .wren: HostedCatalog.wren
         }
     }
 
@@ -101,6 +106,22 @@ public enum HostedCatalog {
         ]
     )
 
+    /// Sao10K L3 8B Lunaris v1 with the Wren LoRA (pass 3, epoch 2, Dec 2 2026) merged in, then quantized
+    /// to IQ4_XS with bartowski's imatrix. About 4.45 GB, three parts. Same Llama 3 template and tokenizer.
+    public static let wren = HostedModel(
+        id: "wren-lunaris-1",
+        displayName: "Wren 1 (Lunaris L3 8B + Wren LoRA, IQ4_XS)",
+        fileName: "L3-8B-Lunaris-v1-Wren-IQ4_XS.gguf",
+        size: 4447662912,
+        sha256: "e0cd0a19fbb7e799fad695bec1be25c1f6eac6506fe162ef55f67b893202a169",
+        source: "Sao10K/L3-8B-Lunaris-v1 + Wren LoRA (pass 3), merged, IQ4_XS",
+        parts: [
+                .init(asset: "L3-8B-Lunaris-v1-Wren-IQ4_XS.gguf.part00", size: 1992294400, sha256: "6166133137fda1dc20d71ed3c98479266f9bfe4ffa1169a99333af3e299d0a9e"),
+                .init(asset: "L3-8B-Lunaris-v1-Wren-IQ4_XS.gguf.part01", size: 1992294400, sha256: "922d6fe0afc4c2ddae25ba7d84cb4c96219a33b24ad3116201f18cd926b28553"),
+                .init(asset: "L3-8B-Lunaris-v1-Wren-IQ4_XS.gguf.part02", size: 463074112, sha256: "b0de4e6f43598b3c9199ff948dd9f30d02c41f1842e8d908395d48f7fadcf3a9"),
+        ]
+    )
+
     /// Llama 3.2 1B Instruct, Q4_0 (bartowski), about 0.77 GB: the draft model for speculative decoding.
     /// Same tokenizer as every Llama 3 / 3.1 8B above (128,256 tokens), so its guesses can be checked directly.
     public static let draft = HostedModel(
@@ -115,7 +136,7 @@ public enum HostedCatalog {
         ]
     )
 
-    public static let all = [stheno, lunaris, draft]
+    public static let all = [wren, lunaris, stheno, draft]
 }
 
 /// Speculative decoding: the small draft model guesses a few tokens, the chat model checks them all in

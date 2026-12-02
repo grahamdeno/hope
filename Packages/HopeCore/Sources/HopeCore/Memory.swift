@@ -176,7 +176,7 @@ public enum MemoryRanking {
             var line = String(raw).trimmingCharacters(in: .whitespaces)
             guard line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") else { continue }
             line = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty, line.uppercased() != "NONE", !ChildrenGuard.mentions(line) else { continue }
+            guard !line.isEmpty, line.uppercased() != "NONE", !ChildrenGuard.blocksText(line) else { continue }
             let parts = line.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
             var kind = MemoryKind.aboutHim, importance = 3, replaces: Int?
             var text = line

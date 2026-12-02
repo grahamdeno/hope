@@ -682,6 +682,17 @@ final class ChatController {
         live.text += await batcher.flush()
         let (text, photo) = ImagePrompt.extractMarker(live.text)
         answer.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Intimate guard: while the chat is intimate, a reply that brings in his family or a child is
+        // written once more (the prompt already carries the intimate rule), then replaced by a short line.
+        if !failed, !answer.text.isEmpty, !Task.isCancelled,
+           ChildrenGuard.intimateContext(recentTurns: history.filter { !$0.isSetup }.map(\.text)),
+           ChildrenGuard.mentionsFamilyInText(answer.text) {
+            let again = (try? await self.engine.complete(prompt, maxTokens: 512)).map {
+                ImagePrompt.extractMarker($0).text.trimmingCharacters(in: .whitespacesAndNewlines)
+            } ?? ""
+            answer.text = (!again.isEmpty && !ChildrenGuard.mentionsFamilyInText(again)) ? again : ChildrenGuard.intimateFallback
+            live.text = answer.text
+        }
         if failed || answer.text.isEmpty { context.delete(answer) }
         if failed {
             // His message stays where it is; Retry sends it again as-is.
@@ -2515,7 +2526,9 @@ extension ChatController {
         // Her mood, carried across days, and dated memories that are due or bear on what he said.
         let relationship = Relationship.current(in: context)
         let moodLine = Mood.noteLine(relationship.mood, now: message.createdAt)
-        let dated = Self.datedMemories(in: context)
+        // While the chat is intimate, no family date is raised.
+        let intimate = ChildrenGuard.intimateContext(recentTurns: history.filter { !$0.isSetup }.map(\.text))
+        let dated = Self.datedMemories(in: context).filter { !(intimate && ChildrenGuard.mentionsFamilyInText($0.text)) }
         let (datedLines, raised) = DatedMemories.noteLines(dated.map(\.item), message: message.text, now: message.createdAt)
         Self.markRaised(raised, in: dated, at: message.createdAt, context: context)
         let photoLine = Self.lastPhotoLine(history: history, message: message).map { "\n" + $0 } ?? ""
@@ -3294,8 +3307,9 @@ extension ChatController {
         let existing = datedMemories(in: context)
         for found in DateMention.find(in: text, now: now) {
             let memoryText = DatedMemories.text(for: text, phrase: found.phrase)
-            // Never kept or raised again: anything about children.
-            if ChildrenGuard.mentions(memoryText) { continue }
+            // Family dates (birthdays, anniversaries) are kept; family or a child in a sexual, illegal
+            // or immoral context, or a "Never mention" name, never is.
+            if ChildrenGuard.blocksText(memoryText) { continue }
             // The same day said again in other words isn't stored twice.
             if existing.contains(where: { Calendar.current.isDate($0.date, inSameDayAs: found.date) && MemoryRanking.similarity($0.text, memoryText) >= 0.5 }) { continue }
             context.insert(DatedMemory(text: memoryText, date: found.date, kind: found.kind))
@@ -3303,8 +3317,8 @@ extension ChatController {
     }
 
     static func datedMemories(in context: ModelContext) -> [DatedMemory] {
-        // Anything about children is never raised or used (kept on the phone, not deleted).
-        ((try? context.fetch(FetchDescriptor<DatedMemory>(sortBy: [SortDescriptor(\.date)]))) ?? []).filter { !ChildrenGuard.mentions($0.text) }
+        // Anything blocked is never raised or used (kept on the phone, not deleted).
+        ((try? context.fetch(FetchDescriptor<DatedMemory>(sortBy: [SortDescriptor(\.date)]))) ?? []).filter { !ChildrenGuard.blocksText($0.text) }
     }
 
     static func markRaised(_ ids: [UUID], in items: [DatedMemory], at now: Date, context: ModelContext) {

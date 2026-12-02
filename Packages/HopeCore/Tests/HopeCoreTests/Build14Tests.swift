@@ -153,9 +153,23 @@ final class HostedModelTests: XCTestCase {
         XCTAssertNil(ChatModelChoice.lexi.hosted)
         XCTAssertEqual(ChatModelChoice.lexi.fileName, ModelCatalog.standard.fileName)
         XCTAssertEqual(ChatModelChoice.stheno.hosted, HostedCatalog.stheno)
-        XCTAssertEqual(ChatModelChoice.offered(physicalMemory: 8_000_000_000).count, 3)
+        XCTAssertEqual(ChatModelChoice.wren.hosted, HostedCatalog.wren)
+        XCTAssertEqual(ChatModelChoice.lunaris.hosted, HostedCatalog.lunaris)
+        XCTAssertEqual(ChatModelChoice.offered(physicalMemory: 8_000_000_000).count, 4)
         XCTAssertEqual(ChatModelChoice.offered(physicalMemory: 6_000_000_000), [])
-        XCTAssertEqual(Set(ChatModelChoice.allCases.map(\.fileName)).count, 3)
+        XCTAssertEqual(Set(ChatModelChoice.allCases.map(\.fileName)).count, 4)
+    }
+
+    func testWrenIsTheMergedPass3Model() {
+        let wren = HostedCatalog.wren
+        XCTAssertEqual(wren.id, "wren-lunaris-1")
+        XCTAssertEqual(wren.size, 4_447_662_912)
+        XCTAssertEqual(wren.sha256, "e0cd0a19fbb7e799fad695bec1be25c1f6eac6506fe162ef55f67b893202a169")
+        XCTAssertEqual(wren.parts.count, 3)
+        XCTAssertTrue(wren.partsAddUp)
+        XCTAssertEqual(HostedCatalog.all.first, wren)
+        XCTAssertTrue(HostedCatalog.all.contains(HostedCatalog.lunaris))
+        XCTAssertNotEqual(wren.fileName, HostedCatalog.lunaris.fileName)
     }
 }
 

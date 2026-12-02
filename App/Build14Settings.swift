@@ -18,7 +18,7 @@ struct ChatModelChoiceSection: View {
                     Text(option.label).tag(option)
                 }
             }
-            ForEach([HostedCatalog.stheno, HostedCatalog.lunaris]) { model in
+            ForEach([HostedCatalog.wren, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
                 row(model)
             }
             Toggle("Faster replies", isOn: Binding(get: { hosted.fasterReplies }, set: { value in
@@ -289,13 +289,15 @@ struct BackupView: View {
     }
 }
 
-/// Names that must never come up anywhere in Hope (his children's, and anything of theirs). Typed and
-/// kept only on this phone; never in the code. Any child at all is refused regardless.
+/// Names that must never come up anywhere in Hope. Typed and kept only on this phone; never in the
+/// code. Any child at all is kept out of photos, comics, captions and GIFs regardless.
 struct NeverMentionSection: View {
     @AppStorage("neverMentionNames") private var names = ""
+    @AppStorage("familyNames") private var family = ""
 
     static func apply() {
         ChildrenGuard.privateNames = ChildrenGuard.names(from: UserDefaults.standard.string(forKey: "neverMentionNames") ?? "")
+        ChildrenGuard.familyNames = ChildrenGuard.names(from: UserDefaults.standard.string(forKey: "familyNames") ?? "")
     }
 
     var body: some View {
@@ -307,7 +309,17 @@ struct NeverMentionSection: View {
         } header: {
             Text("Never mention")
         } footer: {
-            Text("She never brings these up, they are never remembered, and no photo, comic, caption or GIF with them is made. Children are always kept out, named here or not. Kept only on this phone.")
+            Text("Names here are blocked everywhere: she never brings them up, they are never remembered, and no photo, comic, caption or GIF with them is made. Don't list family she should talk about; put them under Family instead. Kept only on this phone.")
+        }
+        Section {
+            TextField("Names, separated by commas", text: $family, axis: .vertical)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+                .onChange(of: family) { Self.apply() }
+        } header: {
+            Text("Family")
+        } footer: {
+            Text("She may talk about your family warmly in everyday chat and remember their birthdays. They never come up in intimate chat, and children are always kept out of photos, comics, captions and GIFs. Kept only on this phone.")
         }
     }
 }
