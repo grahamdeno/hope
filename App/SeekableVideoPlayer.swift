@@ -492,7 +492,7 @@ private struct SeekTouchView: UIViewRepresentable {
         }
 
         /// A clearly sideways drag is left for the gallery pager. This pan only dismisses, or pans while zoomed.
-        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             if gesture === holdGesture { return !zoom().isZoomed }
             guard gesture === panGesture else { return true }
             let t = panGesture.translation(in: self)
