@@ -52,7 +52,7 @@ public enum VideoZoom {
     /// How far the picture may move at this scale. Zero when it isn't zoomed or the screen size is unusable.
     public static func panLimit(scale: Double, viewport: Size) -> Point {
         let scale = clampedScale(scale)
-        guard scale > minimum, viewport.width.isFinite, viewport.height.isFinite,
+        guard Transform.isZoomed(scale), viewport.width.isFinite, viewport.height.isFinite,
               viewport.width > 0, viewport.height > 0 else { return .zero }
         return Point(x: viewport.width * (scale - 1) / 2, y: viewport.height * (scale - 1) / 2)
     }
