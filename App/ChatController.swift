@@ -1363,9 +1363,10 @@ final class ChatController {
         if comic {
             let wai = ImageModelCatalog.spec(Comics.Look.modelKind)
             // Her character model (the original `illustrated-v2-char` release, the same illustrated base)
-            // draws the panels she is in, so she stays the same from panel to panel.
+            // draws every panel: she stars in every comic, so she stays the same from panel to panel.
+            // The plain illustrated model only when her character model isn't installed.
             let character = ImageModelCatalog.character
-            if director?.hasHer == true, ModelStore.imageFilesPresent(character) {
+            if ModelStore.imageFilesPresent(character) {
                 spec = character
                 folder = ModelStore.imageFolder(.character)
             } else if ModelStore.imageFilesPresent(wai) {

@@ -128,12 +128,37 @@ final class DirectorSheetTests: XCTestCase {
 
     func testOldPanelsWithoutDirectionStillGetARow() {
         let other = Comics.Character(name: "NAME_B", look: "LOOK_B1")
+        // She stars in every comic: a panel that only names someone else still has her in it.
         let row = DirectorSheet.panelRow(Comics.Panel(scene: "NAME_B waits at PLACE_A", framing: .waistUp), others: [other], herName: "NAME_A")
-        XCTAssertEqual(row.people.map(\.gender), [.man])
+        XCTAssertEqual(row.people.map(\.isHer), [true, false])
+        XCTAssertTrue(row.hasHer)
         let both = DirectorSheet.panelRow(Comics.Panel(scene: "NAME_A and NAME_B at PLACE_A"), others: [other], herName: "NAME_A")
         XCTAssertEqual(both.people.count, 2)
         let her = DirectorSheet.panelRow(Comics.Panel(scene: "she reads at PLACE_A"), others: [other], herName: "NAME_A")
         XCTAssertEqual(her.people.map(\.isHer), [true])
+    }
+
+    func testEveryPanelHasHerEvenWhenThePeopleFieldLeavesHerOut() {
+        let other = Comics.Character(name: "NAME_B", look: "LOOK_B1", gender: .man)
+        let text = "PANEL 1 | FRAMING: wide | SCENE: NAME_B stands at PLACE_A | PEOPLE: NAME_B | ACTION: NAME_B waits | TONE: ordinary"
+        let row = DirectorSheet.panelRow(Comics.parseScript(text)[0], others: [other], herName: "NAME_A")
+        XCTAssertEqual(row.people.first?.isHer, true)
+        XCTAssertEqual(row.people.filter(\.isHer).count, 1)
+        XCTAssertEqual(row.women, 1)
+        XCTAssertEqual(row.men, 1)
+        let empty = DirectorSheet.panelRow(Comics.Panel(scene: "SCENE_A"), others: [], herName: "")
+        XCTAssertEqual(empty.people.map(\.isHer), [true])
+        let rows = DirectorSheet.panelRows([Comics.Panel(scene: "NAME_B waits"), Comics.Panel(scene: "SCENE_B")], others: [other], herName: "NAME_A")
+        XCTAssertTrue(rows.allSatisfy(\.hasHer))
+        XCTAssertTrue(DirectorSheet.castTags(row, illustrated: true, trigger: CharacterModel.trigger).first == CharacterModel.trigger)
+    }
+
+    func testComicWritersMakeHerTheLeadOfEveryPanel() {
+        XCTAssertTrue(Comics.outlineInstruction(prompt: "PREMISE_A", pageCount: 1, herName: "NAME_A").contains("You are the lead"))
+        XCTAssertTrue(Comics.storylineInstruction(prompt: "PREMISE_A", pageCount: 2, herName: "NAME_A", range: 0..<2).contains("You are the lead"))
+        let script = Comics.scriptInstruction(premise: "PREMISE_A", herName: "NAME_A", others: [], page: 1, pageCount: 1, panelCount: 2, story: "")
+        XCTAssertTrue(script.contains("you are in every panel"))
+        XCTAssertTrue(script.contains("never mention or show his children"))
     }
 
     func testConsecutivePanelsNeverRepeatTheSameShot() {
