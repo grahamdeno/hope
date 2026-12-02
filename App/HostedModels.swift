@@ -21,7 +21,7 @@ final class HostedModelStore {
     private(set) var states: [String: State] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
 
-    /// The chat model she runs on. Lexi unless he picks another one that's downloaded.
+    /// The chat model she runs on. Lunaris unless he picks another one that's downloaded.
     var choice: ChatModelChoice {
         didSet { UserDefaults.standard.set(choice.rawValue, forKey: "chatModelChoice") }
     }
@@ -31,7 +31,15 @@ final class HostedModelStore {
     }
 
     init() {
-        choice = UserDefaults.standard.string(forKey: "chatModelChoice").flatMap(ChatModelChoice.init(rawValue:)) ?? .lexi
+        // Lunaris is the default since the Dec 1 judge baseline (best overall score).
+        let stored = UserDefaults.standard.string(forKey: "chatModelChoice").flatMap(ChatModelChoice.init(rawValue:))
+        if !UserDefaults.standard.bool(forKey: "chatDefaultLunarisApplied") {
+            UserDefaults.standard.set(true, forKey: "chatDefaultLunarisApplied")
+            choice = (stored == nil || stored == .lexi) ? .lunaris : stored!
+            UserDefaults.standard.set(choice.rawValue, forKey: "chatModelChoice")
+        } else {
+            choice = stored ?? .lunaris
+        }
         fasterReplies = UserDefaults.standard.object(forKey: "fasterReplies") as? Bool ?? true
         for model in HostedCatalog.all { states[model.id] = Self.isReady(model) ? .ready : .missing }
         // After a relaunch (or the update from build 16, whose downloads could sit at 0%): states
