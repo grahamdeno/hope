@@ -265,6 +265,11 @@ struct FoundMediaViewer: View {
 /// page, or a GIF, picture or video file, confirms anyone in it is an adult, and she fetches it on
 /// the phone and keeps it quietly (the Found gallery); she shows it to him later, on her own timing.
 /// Nothing is fetched before he taps Send to her.
+///
+/// Pasting is one tap: a tap on the empty field pastes the link on the clipboard (iOS may ask
+/// "Allow Paste" for that, unless Hope's Paste from Other Apps is set to Allow), and the system
+/// Paste button beside Send pastes without asking. A tap on the field once it has text edits it as
+/// usual, and a tap on the empty field with no link on the clipboard opens the keyboard to type one.
 struct LinkGrabSheet: View {
     var herName: String
     var initialLink: String = ""
@@ -273,6 +278,7 @@ struct LinkGrabSheet: View {
     @State private var link = ""
     @State private var confirmAdult = false
     @State private var status: String?
+    @FocusState private var fieldFocused: Bool
 
     private var parsed: URL? { FoundMedia.firstLink(in: link) }
 
@@ -280,12 +286,31 @@ struct LinkGrabSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("https://…", text: $link, axis: .vertical)
+                    TextField(fieldFocused ? "https://…" : "Tap to paste a link", text: $link, axis: .vertical)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($fieldFocused)
+                        .overlay {
+                            // Empty and not being typed in: a tap pastes instead of opening the keyboard.
+                            if link.isEmpty && !fieldFocused {
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .onTapGesture(perform: tapEmptyField)
+                                    .accessibilityElement()
+                                    .accessibilityLabel("Link")
+                                    .accessibilityValue("Empty")
+                                    .accessibilityHint("Pastes the link on the clipboard, or opens the keyboard when there isn't one")
+                                    .accessibilityAddTraits(.isButton)
+                            }
+                        }
                     HStack {
-                        Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+                        // The system Paste button: pastes in one tap without iOS asking first.
+                        PasteButton(payloadType: String.self) { strings in
+                            guard let text = strings.first else { return }
+                            Task { @MainActor in apply(pasted: text, replacing: true) }
+                        }
+                        .labelStyle(.titleAndIcon)
                         Spacer()
                         Button("Send to \(herName)") { confirmAdult = true }
                             .bold()
@@ -315,16 +340,35 @@ struct LinkGrabSheet: View {
         .presentationDetents([.medium, .large])
     }
 
-    private func paste() {
+    /// A tap on the empty field: the link on the clipboard if there is one, otherwise the keyboard.
+    /// `hasURLs` and `hasStrings` don't read the clipboard, so iOS only asks (when it asks at all)
+    /// once there is something to paste.
+    private func tapEmptyField() {
         let board = UIPasteboard.general
-        if let url = board.url {
-            link = url.absoluteString
-        } else if let text = board.string {
-            link = text
-        } else {
-            status = "There's no link on the clipboard."
+        guard board.hasURLs || board.hasStrings else {
+            fieldFocused = true
             return
         }
-        status = parsed == nil ? "That doesn't look like an https link." : nil
+        let text = board.url?.absoluteString ?? board.string
+        if let text, FoundMedia.firstLink(in: text) != nil {
+            apply(pasted: text, replacing: false)
+        } else {
+            status = text == nil ? nil : "There's no link on the clipboard. Type or paste one."
+            fieldFocused = true
+        }
+    }
+
+    /// Puts what he pasted in the field: the link alone when the text has one. With `replacing` off
+    /// (a tap on the field), text already in the field is never replaced.
+    private func apply(pasted text: String, replacing: Bool) {
+        guard replacing || link.isEmpty else { return }
+        if let url = FoundMedia.firstLink(in: text) {
+            link = url.absoluteString
+            status = nil
+            fieldFocused = false
+        } else {
+            link = text
+            status = "That doesn't look like an https link."
+        }
     }
 }

@@ -16,10 +16,11 @@ enum GIFTools {
     static let maxFrames = 300
     static let maxSide = 720
 
-    /// Frames of a GIF (or one frame of a still image), scaled down to `maxSide`.
-    static func frames(_ data: Data, maxSide: Int = GIFTools.maxSide) -> Frames? {
+    /// Frames of a GIF, animated WebP, animated PNG or HEIF sequence (or one frame of a still
+    /// image), scaled down to `maxSide`, at most `frameLimit` frames.
+    static func frames(_ data: Data, maxSide: Int = GIFTools.maxSide, frameLimit: Int = GIFTools.maxFrames) -> Frames? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let count = min(CGImageSourceGetCount(source), maxFrames)
+        let count = min(CGImageSourceGetCount(source), frameLimit)
         guard count > 0 else { return nil }
         var images: [CGImage] = []
         var delays: [Double] = []
@@ -32,13 +33,46 @@ enum GIFTools {
             guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options) else { continue }
             images.append(image)
             let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-            let gif = props?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
-            let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
-            delays.append(delay < 0.02 ? 0.1 : delay)
+            delays.append(frameDelay(props))
         }
         let top = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
-        let loops = ((top?[kCGImagePropertyGIFDictionary] as? [CFString: Any])?[kCGImagePropertyGIFLoopCount] as? Int) ?? 0
+        let loops = ((top?[kCGImagePropertyGIFDictionary] as? [CFString: Any])?[kCGImagePropertyGIFLoopCount] as? Int)
+            ?? ((top?[kCGImagePropertyWebPDictionary] as? [CFString: Any])?[kCGImagePropertyWebPLoopCount] as? Int)
+            ?? ((top?[kCGImagePropertyPNGDictionary] as? [CFString: Any])?[kCGImagePropertyAPNGLoopCount] as? Int)
+            ?? ((top?[kCGImagePropertyHEICSDictionary] as? [CFString: Any])?[kCGImagePropertyHEICSLoopCount] as? Int) ?? 0
         return images.isEmpty ? nil : Frames(images: images, delays: delays, loops: loops)
+    }
+
+    /// One frame's delay from whichever animated format it is (GIF, WebP, PNG, HEIF sequence).
+    private static func frameDelay(_ props: [CFString: Any]?) -> Double {
+        let pairs: [(CFString, CFString, CFString)] = [
+            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime),
+            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+            (kCGImagePropertyHEICSDictionary, kCGImagePropertyHEICSUnclampedDelayTime, kCGImagePropertyHEICSDelayTime),
+        ]
+        for (dictionary, unclamped, clamped) in pairs {
+            guard let d = props?[dictionary] as? [CFString: Any] else { continue }
+            if let delay = (d[unclamped] as? Double) ?? (d[clamped] as? Double) { return delay < 0.02 ? 0.1 : delay }
+        }
+        return 0.1
+    }
+
+    /// True for an animation (WebP, PNG or HEIF sequence with frame timing), not just a file that
+    /// holds several pictures (a burst or a multi-picture JPEG).
+    static func isAnimation(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 1,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 1, nil) as? [CFString: Any] else { return false }
+        let timed: [(CFString, CFString, CFString)] = [
+            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime),
+            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+            (kCGImagePropertyHEICSDictionary, kCGImagePropertyHEICSUnclampedDelayTime, kCGImagePropertyHEICSDelayTime),
+        ]
+        return timed.contains { keys in
+            guard let d = props[keys.0] as? [CFString: Any] else { return false }
+            return d[keys.1] != nil || d[keys.2] != nil
+        }
     }
 
     static func frameCount(_ data: Data) -> Int {

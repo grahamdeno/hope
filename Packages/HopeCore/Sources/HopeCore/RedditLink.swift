@@ -90,6 +90,42 @@ public enum RedditLink {
         return try media(post: post)
     }
 
+    /// A link straight to a file on Reddit's media hosts. A preview.redd.it link to a GIF with a
+    /// `format=` other than MP4 (what copying a GIF's link in Reddit often gives) is a still frame of
+    /// it; the GIF itself on i.redd.it goes first, and that still only as the fallback.
+    public static func fileMedia(_ url: URL) -> [Media] {
+        let ext = url.pathExtension.lowercased()
+        let format = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { $0.name.lowercased() == "format" }?.value?.lowercased()
+        if format == "mp4" || ext == "mp4" { return [Media(url: url, kind: .video, width: 0, height: 0, label: "File")] }
+        if ext == "gif" {
+            if url.host?.lowercased() == "preview.redd.it", let format, !format.isEmpty,
+               let original = https(host: "i.redd.it", path: "/" + url.lastPathComponent) {
+                return [Media(url: original, kind: .gif, width: 0, height: 0, label: "File"),
+                        Media(url: url, kind: .image, width: 0, height: 0, label: "File")]
+            }
+            return [Media(url: url, kind: .gif, width: 0, height: 0, label: "File")]
+        }
+        return [Media(url: url, kind: .image, width: 0, height: 0, label: "File")]
+    }
+
+    /// The page a link post points at, off Reddit (a RedGIFs, Imgur or Streamable link, or any page),
+    /// or nil for a post whose media is on Reddit or that links straight to a still picture. For a
+    /// post that gives only a still (Reddit's preview of the page), the app looks there for the GIF
+    /// or video itself.
+    public static func externalLink(json data: Data) -> URL? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        let listing = (root as? [Any])?.first ?? root
+        guard var post = (((listing as? [String: Any])?["data"] as? [String: Any])?["children"] as? [[String: Any]])?.first?["data"] as? [String: Any]
+        else { return nil }
+        if let parent = (post["crosspost_parent_list"] as? [[String: Any]])?.first { post = parent }
+        guard let raw = (post["url_overridden_by_dest"] as? String) ?? (post["url"] as? String),
+              let url = ImageImport.link(raw.replacingOccurrences(of: "&amp;", with: "&")), let host = url.host?.lowercased() else { return nil }
+        if host == "reddit.com" || host.hasSuffix(".reddit.com") || host == "redd.it" || host.hasSuffix(".redd.it") { return nil }
+        if FoundMedia.directKind(url) == .image { return nil }
+        return url
+    }
+
     static func media(post: [String: Any]) throws -> [Media] {
         if post["removed_by_category"] is String { throw Failure.removed }
         // A crosspost carries its media on the original.

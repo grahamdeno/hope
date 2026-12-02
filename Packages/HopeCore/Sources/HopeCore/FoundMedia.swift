@@ -20,8 +20,13 @@ public enum FoundMedia {
         public var width: Int
         public var height: Int
         public var source: Source
+        /// Other files for the same thing, best first (for example the MP4 behind a GIF, or the
+        /// page's still picture last). The app tries these when this one can't be fetched, and
+        /// prefers an animated one over keeping a still.
+        public var alternatives: [Item]
 
-        public init(url: URL, kind: Kind, playsAsGIF: Bool = false, audioCandidates: [URL] = [], width: Int = 0, height: Int = 0, source: Source) {
+        public init(url: URL, kind: Kind, playsAsGIF: Bool = false, audioCandidates: [URL] = [], width: Int = 0, height: Int = 0,
+                    source: Source, alternatives: [Item] = []) {
             self.url = url
             self.kind = kind
             self.playsAsGIF = playsAsGIF
@@ -29,7 +34,27 @@ public enum FoundMedia {
             self.width = width
             self.height = height
             self.source = source
+            self.alternatives = alternatives
         }
+
+        /// A GIF or a video (anything that moves), as opposed to a still picture.
+        public var isAnimated: Bool { kind != .image }
+    }
+
+    /// The first item, with the rest (each with its own alternatives, flattened) as its alternatives.
+    static func chain(_ candidates: [Item], limit: Int = 5) -> [Item] {
+        var seen: Set<URL> = []
+        var flat: [Item] = []
+        for c in candidates {
+            for one in [c] + c.alternatives where seen.insert(one.url).inserted {
+                var plain = one
+                plain.alternatives = []
+                flat.append(plain)
+            }
+        }
+        guard var first = flat.first else { return [] }
+        first.alternatives = Array(flat.dropFirst().prefix(limit - 1))
+        return [first]
     }
 
     public enum Site: Equatable, Sendable {
@@ -102,8 +127,21 @@ public enum FoundMedia {
         switch site(url) {
         case .reddit: return RedditLink.target(url) != nil ? url : nil
         case .x: return url
-        case .web: return directKind(url) != nil ? url : nil
+        case .web: return directItem(url) != nil || redgifsID(url) != nil ? url : nil
         }
+    }
+
+    /// A direct link to a media file, as the item to download. An Imgur `.gifv` link is a small
+    /// web page around an MP4; its MP4 is fetched instead (a still of it is all the page's tags give).
+    public static func directItem(_ url: URL) -> Item? {
+        let host = url.host?.lowercased() ?? ""
+        if host == "i.imgur.com" || host == "imgur.com", url.pathExtension.lowercased() == "gifv" {
+            let id = url.deletingPathExtension().lastPathComponent
+            guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+                  let mp4 = https(host: "i.imgur.com", path: "/\(id).mp4") else { return nil }
+            return Item(url: mp4, kind: .video, source: .web)
+        }
+        return directKind(url).map { Item(url: url, kind: $0, source: .web) }
     }
 
     /// A direct link to a media file, by its extension.
@@ -135,9 +173,21 @@ public enum FoundMedia {
             }
             out.append(item)
         }
-        // A gallery: its items in order. Anything else: only the best one (a GIF, else the video, else the image).
+        // A gallery: its items in order. Anything else: only the best one (a GIF, else the video, else
+        // the image), with the others as its alternatives, so a GIF that won't download (or turns out
+        // to be a still) falls back to the post's MP4 instead of a still picture.
         let gallery = media.contains { $0.label.hasPrefix("Item") }
-        return Array(gallery ? out.prefix(maxItems) : out.prefix(1))
+        return gallery ? Array(out.prefix(maxItems)) : chain(out)
+    }
+
+    /// A Reddit post that only gave a still picture, and the media found on the page it links to
+    /// (`RedditLink.externalLink`): the page's GIF or video when it has one, with Reddit's still
+    /// kept as the last alternative; otherwise Reddit's own.
+    public static func preferAnimated(reddit: [Item], external: [Item]) -> [Item] {
+        guard let first = reddit.first, reddit.count == 1, !first.isAnimated, !first.alternatives.contains(where: \.isAnimated),
+              let found = external.first, found.isAnimated || found.alternatives.contains(where: \.isAnimated) else { return reddit }
+        let animatedFirst = ([found] + found.alternatives).filter(\.isAnimated) + ([found] + found.alternatives).filter { !$0.isAnimated }
+        return chain(animatedFirst + [first] + first.alternatives)
     }
 
     /// Where Reddit keeps a v.redd.it video's sound (newer posts first, then older layouts).
@@ -263,44 +313,141 @@ public enum FoundMedia {
 
     // MARK: Any other page
 
-    /// The page's shared media (Open Graph and Twitter card tags): a video file first, else its image.
+    /// The page's shared media (Open Graph and Twitter card tags, then its own video tags): a video
+    /// file first, then a GIF, then a still picture, as one item whose alternatives are the rest. Many
+    /// pages point og:video at a web player; only a real file (by its extension or its declared MP4
+    /// type) counts as a video. Attribute values may be quoted or not.
     public static func items(html: String, base: URL) -> [Item] {
-        var tags: [String: String] = [:]
-        let metaPattern = try? NSRegularExpression(pattern: "<meta\\b[^>]*>", options: [.caseInsensitive])
-        let keyPattern = try? NSRegularExpression(pattern: "(?:property|name)\\s*=\\s*[\"']([^\"']+)[\"']", options: [.caseInsensitive])
-        let contentPattern = try? NSRegularExpression(pattern: "content\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", options: [.caseInsensitive])
         let ns = html as NSString
         let scanned = NSRange(location: 0, length: min(ns.length, 600_000))
-        for match in metaPattern?.matches(in: html, range: scanned) ?? [] {
-            let tag = ns.substring(with: match.range)
-            let t = tag as NSString
-            let whole = NSRange(location: 0, length: t.length)
-            guard let k = keyPattern?.firstMatch(in: tag, range: whole), let c = contentPattern?.firstMatch(in: tag, range: whole) else { continue }
-            let key = t.substring(with: k.range(at: 1)).lowercased()
-            let valueRange = c.range(at: 1).location != NSNotFound ? c.range(at: 1) : c.range(at: 2)
-            guard valueRange.location != NSNotFound else { continue }
-            if tags[key] == nil { tags[key] = decodeEntities(t.substring(with: valueRange)) }
+        var tags: [String: [String]] = [:]
+        for tag in elements("meta", in: html, range: scanned) {
+            guard let key = attribute("property", in: tag) ?? attribute("name", in: tag),
+                  let value = attribute("content", in: tag) else { continue }
+            tags[key.lowercased(), default: []].append(value)
         }
         func resolve(_ raw: String?) -> URL? {
             guard let raw, !raw.isEmpty, let url = URL(string: raw, relativeTo: base)?.absoluteURL else { return nil }
             return ImageImport.link(url.absoluteString)
         }
-        var out: [Item] = []
-        let videoType = (tags["og:video:type"] ?? "").lowercased()
-        for key in ["og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"] {
-            guard let url = resolve(tags[key]) else { continue }
-            // Many pages point og:video at a web player; only a real file is kept.
-            if directKind(url) == .video || videoType.hasPrefix("video/mp4") || videoType.hasPrefix("video/quicktime") {
-                out.append(Item(url: url, kind: .video, source: .web))
-                break
+        func values(_ keys: [String]) -> [URL] { keys.flatMap { tags[$0] ?? [] }.compactMap(resolve) }
+        let notFiles: Set<String> = ["webm", "ogv", "ogg", "m3u8", "mpd", "html", "htm", "php", "swf", "js"]
+        func declaresMP4(_ types: [String]) -> Bool {
+            types.contains { let t = $0.lowercased(); return t.hasPrefix("video/mp4") || t.hasPrefix("video/quicktime") }
+        }
+
+        var candidates: [Item] = []
+        // Videos: og:video by its extension, or with no extension when the page declares an MP4.
+        let ogMP4 = declaresMP4(tags["og:video:type"] ?? [])
+        for url in values(["og:video:secure_url", "og:video:url", "og:video"]) {
+            let ext = url.pathExtension.lowercased()
+            if directKind(url) == .video || (ogMP4 && directKind(url) == nil && !notFiles.contains(ext)) {
+                candidates.append(Item(url: url, kind: .video, source: .web))
             }
         }
-        for key in ["og:image:secure_url", "og:image:url", "og:image", "twitter:image", "twitter:image:src"] {
-            guard let url = resolve(tags[key]) else { continue }
-            out.append(Item(url: url, kind: directKind(url) == .gif ? .gif : .image, source: .web))
-            break
+        let streamMP4 = declaresMP4(tags["twitter:player:stream:content_type"] ?? [])
+        for url in values(["twitter:player:stream"]) {
+            let ext = url.pathExtension.lowercased()
+            if directKind(url) == .video || (streamMP4 && directKind(url) == nil && !notFiles.contains(ext)) {
+                candidates.append(Item(url: url, kind: .video, source: .web))
+            }
         }
-        return Array(out.prefix(1))
+        // The page's own <video> and <source> tags.
+        for tag in elements("video", in: html, range: scanned) + elements("source", in: html, range: scanned) {
+            guard let url = resolve(attribute("src", in: tag)) else { continue }
+            let typed = declaresMP4([attribute("type", in: tag) ?? ""])
+            if directKind(url) == .video || (typed && directKind(url) == nil) {
+                candidates.append(Item(url: url, kind: .video, source: .web))
+            }
+        }
+        // Pictures: a GIF (by extension, or the page says so) before a still. A WebP or other picture
+        // may still be animated; the app keeps it as a GIF when it is.
+        let gifDeclared = (tags["og:image:type"] ?? []).contains { $0.lowercased() == "image/gif" }
+        let pictures = values(["og:image:secure_url", "og:image:url", "og:image", "twitter:image", "twitter:image:src"])
+        let gifs = pictures.filter { directKind($0) == .gif || (gifDeclared && directKind($0) == nil) }
+        candidates += gifs.map { Item(url: $0, kind: .gif, source: .web) }
+        candidates += pictures.filter { !gifs.contains($0) }.map { Item(url: $0, kind: .image, source: .web) }
+        return chain(candidates)
+    }
+
+    /// Where a page's `<meta http-equiv="refresh" content="0;url=…">` sends it (https only), or nil.
+    public static func metaRefresh(html: String, base: URL) -> URL? {
+        let ns = html as NSString
+        let scanned = NSRange(location: 0, length: min(ns.length, 200_000))
+        for tag in elements("meta", in: html, range: scanned) {
+            guard attribute("http-equiv", in: tag)?.lowercased() == "refresh", let content = attribute("content", in: tag),
+                  let r = content.range(of: "url=", options: .caseInsensitive) else { continue }
+            let raw = content[r.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " '\""))
+            guard let url = URL(string: raw, relativeTo: base)?.absoluteURL else { continue }
+            return ImageImport.link(url.absoluteString)
+        }
+        return nil
+    }
+
+    /// Every `<name …>` start tag in the range.
+    static func elements(_ name: String, in html: String, range: NSRange) -> [String] {
+        guard let pattern = try? NSRegularExpression(pattern: "<\(name)\\b[^>]*>", options: [.caseInsensitive]) else { return [] }
+        let ns = html as NSString
+        return pattern.matches(in: html, range: range).map { ns.substring(with: $0.range) }
+    }
+
+    /// One attribute's value in a start tag (double-quoted, single-quoted or bare), entities decoded.
+    static func attribute(_ name: String, in tag: String) -> String? {
+        let escaped = NSRegularExpression.escapedPattern(for: name)
+        guard let pattern = try? NSRegularExpression(
+            pattern: "[\\s\"'/]\(escaped)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))", options: [.caseInsensitive]),
+              let m = pattern.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)) else { return nil }
+        for i in 1...3 where m.range(at: i).location != NSNotFound {
+            var value = (tag as NSString).substring(with: m.range(at: i))
+            // A bare value right before "/>" picks up the slash.
+            if i == 3, value.hasSuffix("/"), (tag as NSString).substring(from: NSMaxRange(m.range(at: i))).trimmingCharacters(in: .whitespaces) == ">" {
+                value.removeLast()
+            }
+            return decodeEntities(value)
+        }
+        return nil
+    }
+
+    // MARK: RedGIFs
+
+    static let redgifsHosts: Set<String> = ["redgifs.com", "www.redgifs.com", "v3.redgifs.com", "i.redgifs.com", "m.redgifs.com"]
+
+    /// The clip id in a RedGIFs link (`/watch/<id>`, `/ifr/<id>`, `/i/<id>.jpg`). Its page is drawn
+    /// by script, so its tags give nothing; the clip comes from RedGIFs' public API instead.
+    public static func redgifsID(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), redgifsHosts.contains(host) else { return nil }
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard parts.count >= 2, ["watch", "ifr", "i"].contains(parts[0].lowercased()) else { return nil }
+        let id = (parts[1].split(separator: ".").first.map(String.init) ?? "").lowercased()
+        guard (3...80).contains(id.count), id.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+        return id
+    }
+
+    /// RedGIFs' guest token (no account), sent as a bearer token with the clip request.
+    public static var redgifsTokenURL: URL? { https(host: "api.redgifs.com", path: "/v2/auth/temporary") }
+
+    public static func redgifsClipURL(id: String) -> URL? { https(host: "api.redgifs.com", path: "/v2/gifs/\(id)") }
+
+    public static func redgifsToken(json data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let token = root["token"] as? String, !token.isEmpty, !token.contains(where: \.isWhitespace) else { return nil }
+        return token
+    }
+
+    /// The clip's MP4 (the full one, then the smaller one) from RedGIFs' answer for one clip.
+    public static func items(redgifs data: Data) throws -> [Item] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let gif = root["gif"] as? [String: Any], let urls = gif["urls"] as? [String: Any] else { throw Failure.noMedia }
+        let w = (gif["width"] as? Int) ?? 0, h = (gif["height"] as? Int) ?? 0
+        let files = ["hd", "sd"].compactMap { key -> Item? in
+            guard let raw = urls[key] as? String, let url = URL(string: raw), url.scheme == "https",
+                  let host = url.host?.lowercased(), host == "redgifs.com" || host.hasSuffix(".redgifs.com"),
+                  directKind(url) == .video else { return nil }
+            return Item(url: url, kind: .video, width: w, height: h, source: .web)
+        }
+        let found = chain(files)
+        guard !found.isEmpty else { throw Failure.noMedia }
+        return found
     }
 
     static func decodeEntities(_ text: String) -> String {

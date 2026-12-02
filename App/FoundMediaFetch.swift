@@ -37,8 +37,15 @@ enum FoundMediaFetch {
         switch FoundMedia.site(link) {
         case .reddit:
             guard RedditLink.target(link) != nil else { throw RedditLink.Failure.notAPost }
-            let found = try await LinkImageDownload.redditMedia(link)
-            let items = FoundMedia.items(reddit: found)
+            let post = try await LinkImageDownload.redditPost(link)
+            var items = FoundMedia.items(reddit: post.media)
+            // A link post (RedGIFs, Imgur, Streamable, any page) often has only Reddit's still preview;
+            // the GIF or video itself is on the page it links to.
+            let onlyStill = !items.contains { $0.isAnimated || $0.alternatives.contains(where: \.isAnimated) }
+            if onlyStill, let external = post.external, FoundMedia.site(external) != .reddit,
+               case .items(let found)? = try? await resolve(external) {
+                items = items.isEmpty ? found : FoundMedia.preferAnimated(reddit: items, external: found)
+            }
             guard !items.isEmpty else { throw RedditLink.Failure.noMedia }
             return .items(items)
         case .x(let id):
@@ -52,15 +59,35 @@ enum FoundMediaFetch {
             let items = try FoundMedia.items(xSyndication: data)
             return .items(items)
         case .web:
-            if let kind = FoundMedia.directKind(link) {
-                return .items([FoundMedia.Item(url: link, kind: kind, source: .web)])
+            if let id = FoundMedia.redgifsID(link) {
+                return .items(try await redgifs(id: id))
+            }
+            if let item = FoundMedia.directItem(link) {
+                return .items([item])
             }
             return try await page(link)
         }
     }
 
+    /// A RedGIFs clip: its page is drawn by script (no tags to read), so the clip's MP4 comes from
+    /// RedGIFs' public API with a guest token. Both requests use one session, since the token only
+    /// works from the device that asked for it.
+    static func redgifs(id: String) async throws -> [FoundMedia.Item] {
+        guard let tokenURL = FoundMedia.redgifsTokenURL, let clipURL = FoundMedia.redgifsClipURL(id: id) else { throw FoundMedia.Failure.badLink }
+        let session = LinkImageDownload.makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        let (tokenData, _) = try await LinkImageDownload.get(tokenURL, accept: "application/json", session: session, limit: 1 << 20)
+        guard let token = FoundMedia.redgifsToken(json: tokenData) else { throw FoundMedia.Failure.noMedia }
+        let (data, _) = try await LinkImageDownload.get(clipURL, accept: "application/json", session: session, limit: 4 << 20,
+                                                        headers: ["Authorization": "Bearer \(token)"]) { (status: Int) -> Error? in
+            if status == 404 || status == 410 { return FoundMedia.Failure.noMedia }
+            return nil
+        }
+        return try FoundMedia.items(redgifs: data)
+    }
+
     /// Any other link: a picture as it is, a video file by its type, or a page's shared media tags.
-    static func page(_ link: URL) async throws -> Resolved {
+    static func page(_ link: URL, redirects: Int = 1) async throws -> Resolved {
         guard link.scheme?.lowercased() == "https" else { throw FoundMedia.Failure.badLink }
         let session = LinkImageDownload.makeSession()
         defer { session.finishTasksAndInvalidate() }
@@ -98,17 +125,53 @@ enum FoundMediaFetch {
             }
         }
         if ImageImport.kind(data) != nil, !isVideoContainer(data) { return .picture(data) }
-        let items = FoundMedia.items(html: String(decoding: data, as: UTF8.self), base: final)
+        let html = String(decoding: data, as: UTF8.self)
+        let items = FoundMedia.items(html: html, base: final)
+        if items.isEmpty, redirects > 0, let next = FoundMedia.metaRefresh(html: html, base: final), next != final {
+            // A short link page that only forwards (`<meta http-equiv="refresh">`) to the real one.
+            return try await page(next, redirects: redirects - 1)
+        }
         guard !items.isEmpty else { throw FoundMedia.Failure.noMedia }
         return .items(items)
     }
 
     // MARK: Keeping it
 
-    /// Downloads one item and keeps it: a picture re-encoded (no metadata), a GIF as it is, a video
-    /// as an MP4 (Reddit's sound merged in when it can be found), and an MP4 that's really a GIF made
-    /// into a GIF on the phone.
+    /// Downloads one item and keeps it, trying its alternatives when it can't be fetched, and when it
+    /// turns out to be a still while an alternative is a GIF or video (a GIF link that answers with a
+    /// still frame, say): the moving one is kept, and the still only when nothing else works.
     static func save(_ item: FoundMedia.Item) async throws -> Saved {
+        let candidates = [item] + item.alternatives
+        let anyAnimated = candidates.contains(where: \.isAnimated)
+        var still: Saved?
+        var firstError: Error?
+        for candidate in candidates {
+            // Once a still is kept, only something that moves can replace it.
+            if still != nil, !candidate.isAnimated { continue }
+            do {
+                let saved = try await saveOne(candidate)
+                if saved.kind != .image || !anyAnimated {
+                    if let still { discard(still) }
+                    return saved
+                }
+                still = saved
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        if let still { return still }
+        throw firstError ?? FoundMedia.Failure.noMedia
+    }
+
+    /// Removes a file this fetch kept and then replaced (a still, once the GIF or video worked).
+    private static func discard(_ saved: Saved) {
+        try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: saved.fileName))
+    }
+
+    /// Downloads one file and keeps it: a picture re-encoded (no metadata), a GIF as it is, an
+    /// animated WebP or PNG made into a GIF, a video as an MP4 (Reddit's sound merged in when it can
+    /// be found), and an MP4 that's really a GIF made into a GIF on the phone.
+    static func saveOne(_ item: FoundMedia.Item) async throws -> Saved {
         switch item.kind {
         case .image, .gif:
             let session = LinkImageDownload.makeSession()
@@ -156,13 +219,22 @@ enum FoundMediaFetch {
         return !["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1", "avif"].contains(brand)
     }
 
-    /// A GIF with more than one frame is kept as it is; anything else becomes a still JPEG at most
-    /// 2048 px on the long side, which also drops location and other metadata.
+    /// A GIF with more than one frame is kept as it is; an animated WebP, PNG or HEIF sequence (many
+    /// GIF sites and CDNs answer with an animated WebP) is made into a GIF; anything else becomes a
+    /// still JPEG at most 2048 px on the long side, which also drops location and other metadata.
     static func savePicture(_ data: Data) throws -> Saved {
         guard let kind = ImageImport.kind(data), !isVideoContainer(data) else { throw FoundMedia.Failure.notMedia }
-        if kind == .gif, GIFTools.frameCount(data) > 1 {
+        let frameCount = GIFTools.frameCount(data)
+        if kind == .gif, frameCount > 1 {
             let name = "found-\(UUID().uuidString).gif"
             try Storage.writePicture(data, to: Storage.imagesDirectory.appending(path: name))
+            return Saved(fileName: name, kind: .gif)
+        }
+        // 480 px and 150 frames at most, so a long animation can't run the phone out of memory.
+        if frameCount > 1, GIFTools.isAnimation(data), let frames = GIFTools.frames(data, maxSide: 480, frameLimit: 150), frames.images.count > 1,
+           let gif = GIFTools.encode(frames) {
+            let name = "found-\(UUID().uuidString).gif"
+            try Storage.writePicture(gif, to: Storage.imagesDirectory.appending(path: name))
             return Saved(fileName: name, kind: .gif)
         }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),

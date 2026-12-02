@@ -39,11 +39,12 @@ enum LinkImageDownload {
 
     /// Size-capped GET, https only (redirects too).
     static func get(_ url: URL, accept: String, session: URLSession, limit: Int = ImageImport.maxBytes,
-                    onStatus: ((Int) -> Error?)? = nil) async throws -> (Data, URL) {
+                    headers: [String: String] = [:], onStatus: ((Int) -> Error?)? = nil) async throws -> (Data, URL) {
         guard url.scheme?.lowercased() == "https" else { throw Failure.badLink }
         var request = URLRequest(url: url)
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
         let (bytes, response) = try await session.bytes(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw onStatus?(http.statusCode) ?? Failure.http(http.statusCode)
@@ -62,6 +63,14 @@ enum LinkImageDownload {
 
     /// The media in a Reddit post he linked: the post's public JSON, read on the phone.
     static func redditMedia(_ link: URL) async throws -> [RedditLink.Media] {
+        let media = try await redditPost(link).media
+        guard !media.isEmpty else { throw RedditLink.Failure.noMedia }
+        return media
+    }
+
+    /// The media in a Reddit post he linked, and the page it links to off Reddit, if it's a link post
+    /// (`RedditLink.externalLink`), where the GIF or video itself may be when Reddit only has a still.
+    static func redditPost(_ link: URL) async throws -> (media: [RedditLink.Media], external: URL?) {
         guard var target = RedditLink.target(link) else { throw RedditLink.Failure.notAPost }
         let session = makeSession()
         defer { session.finishTasksAndInvalidate() }
@@ -73,12 +82,16 @@ enum LinkImageDownload {
         }
         switch target {
         case .file(let url):
-            let kind: RedditLink.Media.Kind = url.pathExtension.lowercased() == "gif" && !(url.query ?? "").contains("format=mp4") ? .gif
-                : (url.query ?? "").contains("format=mp4") || url.pathExtension.lowercased() == "mp4" ? .video : .image
-            return [RedditLink.Media(url: url, kind: kind, width: 0, height: 0, label: "File")]
+            return (RedditLink.fileMedia(url), nil)
         case .post(let json):
             let (data, _) = try await get(json, accept: "application/json", session: session, limit: 8 << 20) { RedditLink.failure(status: $0) }
-            return try RedditLink.media(json: data)
+            let external = RedditLink.externalLink(json: data)
+            do {
+                return (try RedditLink.media(json: data), external)
+            } catch RedditLink.Failure.noMedia where external != nil {
+                // A link post with no preview at all: the page it links to may still have it.
+                return ([], external)
+            }
         case .resolve:
             throw RedditLink.Failure.notAPost
         }
