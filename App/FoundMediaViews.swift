@@ -147,8 +147,9 @@ struct LoopingVideoView: UIViewRepresentable {
     }
 }
 
-/// Full screen: a picture with zoom (the chat's viewer), a GIF playing, or the video with its
-/// controls and sound (press and hold a side to go forward or back, swipe down or X to close).
+/// Full screen: a picture with zoom (the chat's viewer), a GIF playing (pinch, pan and double-tap
+/// zoom, the same limits as a video), or the video with its controls and sound (press and hold a
+/// side to go forward or back, swipe down or X to close).
 /// No share sheet, no Save, no AirPlay: it stays in Hope. Opened from her post in the chat or
 /// from the Found gallery.
 struct FoundMediaViewer: View {
@@ -205,10 +206,10 @@ struct FoundMediaViewer: View {
                         Color.black
                             .opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag)))
                             .ignoresSafeArea()
-                        if let gif { AnimatedImageView(image: gif).offset(y: dismissDrag) }
+                        if let gif {
+                            ZoomableAnimatedImage(image: gif, dismissDrag: dismissDrag, onClose: onClose) { dismissDrag = $0 }
+                        }
                     }
-                    .contentShape(Rectangle())
-                    .gesture(swipeDownToClose)
                     .overlay(alignment: .topTrailing) { closeButton.opacity(dismissDrag > 0 ? 0 : 1) }
                     .task {
                         gif = await Task.detached(priority: .userInitiated) { () -> UIImage? in
@@ -231,23 +232,6 @@ struct FoundMediaViewer: View {
         .statusBarHidden()
     }
 
-    /// Swipe down to close, the same distances as the video and picture viewers.
-    private var swipeDownToClose: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                if value.translation.height > abs(value.translation.width) || dismissDrag > 0 {
-                    dismissDrag = max(0, value.translation.height)
-                }
-            }
-            .onEnded { value in
-                if dismissDrag > 0, value.translation.height > 120 || value.predictedEndTranslation.height > 300 {
-                    onClose()
-                } else {
-                    withAnimation(.spring(duration: 0.25)) { dismissDrag = 0 }
-                }
-            }
-    }
-
     private var closeButton: some View {
         Button(action: onClose) {
             Image(systemName: "xmark")
@@ -258,6 +242,95 @@ struct FoundMediaViewer: View {
         }
         .accessibilityLabel("Close")
         .padding()
+    }
+}
+
+/// A GIF in the same full-screen viewer as a video: pinch to zoom (1x to 4x) under the fingers,
+/// drag to pan while zoomed, double-tap to toggle 1x and 2x at the tap. At 1x a downward drag
+/// closes it, the same distances as the video. The zoom is forgotten when this view goes away.
+private struct ZoomableAnimatedImage: View {
+    let image: UIImage
+    var dismissDrag: CGFloat
+    var onClose: () -> Void
+    var onDismiss: (CGFloat) -> Void
+    @State private var zoom = VideoZoom.Transform.identity
+    @State private var gestureStart = VideoZoom.Transform.identity
+    @State private var dragging = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let viewport = VideoZoom.Size(width: Double(geo.size.width), height: Double(geo.size.height))
+            AnimatedImageView(image: image)
+                .allowsHitTesting(false)
+                .scaleEffect(CGFloat(zoom.scale), anchor: .center)
+                .offset(x: CGFloat(zoom.offset.x), y: CGFloat(zoom.offset.y) + (zoom.isZoomed ? 0 : dismissDrag))
+                .frame(width: geo.size.width, height: geo.size.height)
+                .background {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(magnify(viewport).simultaneously(with: drag(viewport)))
+                        .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { value in
+                            let point = VideoZoom.Point(x: Double(value.location.x), y: Double(value.location.y))
+                            let next = VideoZoom.toggled(current: zoom, at: point, viewport: viewport)
+                            withAnimation(.spring(duration: 0.3)) {
+                                zoom = next
+                                gestureStart = next
+                            }
+                        })
+                }
+        }
+        .ignoresSafeArea()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("GIF")
+        .accessibilityHint("Pinch or double-tap to zoom")
+    }
+
+    private func magnify(_ viewport: VideoZoom.Size) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                let at = VideoZoom.Point(x: Double(value.startLocation.x), y: Double(value.startLocation.y))
+                zoom = VideoZoom.pinch(start: gestureStart, magnification: Double(value.magnification),
+                                       startCentroid: at, centroid: at, viewport: viewport)
+            }
+            .onEnded { _ in
+                gestureStart = zoom
+                if !zoom.isZoomed {
+                    withAnimation(.spring(duration: 0.25)) {
+                        zoom = .identity
+                        gestureStart = .identity
+                    }
+                }
+            }
+    }
+
+    private func drag(_ viewport: VideoZoom.Size) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                if !dragging {
+                    dragging = true
+                    gestureStart = zoom
+                }
+                if gestureStart.isZoomed {
+                    let moved = VideoZoom.pan(
+                        startOffset: gestureStart.offset,
+                        translation: VideoZoom.Point(x: Double(value.translation.width), y: Double(value.translation.height)),
+                        scale: gestureStart.scale, viewport: viewport
+                    )
+                    zoom = VideoZoom.Transform(scale: gestureStart.scale, offset: moved)
+                } else if value.translation.height > abs(value.translation.width) || dismissDrag > 0 {
+                    onDismiss(max(0, value.translation.height))
+                }
+            }
+            .onEnded { value in
+                dragging = false
+                gestureStart = zoom
+                guard !zoom.isZoomed else { return }
+                if dismissDrag > 0, value.translation.height > 120 || value.predictedEndTranslation.height > 300 {
+                    onClose()
+                } else {
+                    withAnimation(.spring(duration: 0.25)) { onDismiss(0) }
+                }
+            }
     }
 }
 
