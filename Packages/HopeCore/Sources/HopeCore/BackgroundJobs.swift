@@ -78,6 +78,15 @@ public struct PendingRenders: Codable, Equatable, Sendable {
     }
 
     /// The jobs to run again now, oldest first; stale ones are dropped.
+    /// Fresh launch (build 30): chat photos and chat GIFs left from before Hope closed are not started
+    /// again on their own (one that hung would come back every launch). They are taken out of the
+    /// queue and their message ids returned, so each can show Try again. Comics are handled by ComicJobs.
+    public mutating func dropChatPictures() -> [UUID] {
+        let dropped = jobs.filter { $0.kind == .photo || $0.kind == .gif }.map(\.messageID)
+        jobs.removeAll { $0.kind == .photo || $0.kind == .gif }
+        return dropped
+    }
+
     public mutating func takeResumable(now: Date = Date()) -> [Job] {
         jobs.removeAll { now.timeIntervalSince($0.startedAt) > Self.maxAge || $0.startedAt > now.addingTimeInterval(60) }
         return jobs

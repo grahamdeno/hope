@@ -10,6 +10,11 @@ public enum PictureProgress {
         case loading
         case drawing(step: Int, of: Int)
         case finishing
+        /// After the last step: the decoder turns the finished latents into the picture (build 30). It
+        /// can load a shape pack's decoder for the first time, so it gets a longer limit of its own.
+        case decoding
+        /// The vision model checks the finished picture (build 30). It has its own time limit as well.
+        case checking
     }
 
     /// Longest time with no change before it's called stuck.
@@ -19,10 +24,26 @@ public enum PictureProgress {
         case .loading: firstLoad ? 900 : 300
         case .drawing: 180
         case .finishing: 120
+        case .decoding: firstLoad ? 900 : 480
+        case .checking: 150
         }
     }
 
     /// The step reached for a 0...1 fraction (1-based, never past the last).
+    /// The phase a step fraction means: drawing, then decoding once the last step is done.
+    public static func phase(fraction: Double, of total: Int) -> Phase {
+        fraction >= 1 ? .decoding : .drawing(step: step(fraction: fraction, of: total), of: total)
+    }
+
+    /// A stall after the last step (decoding, or the old finishing phase) of a portrait or landscape
+    /// picture is blamed on that shape pack, never on the photo model.
+    public static func isAfterLastStep(_ phase: Phase?) -> Bool {
+        switch phase {
+        case .some(.decoding), .some(.finishing): true
+        default: false
+        }
+    }
+
     public static func step(fraction: Double, of total: Int) -> Int {
         guard total > 0, fraction.isFinite else { return 0 }
         return min(total, max(1, Int((fraction * Double(total)).rounded())))
@@ -36,6 +57,8 @@ public enum PictureProgress {
             return "Loading picture model… \(clock)" + (firstLoad ? " (the first time can take several minutes)" : "")
         case .drawing(let step, let total): return "Drawing \(step)/\(total)"
         case .finishing: return "Finishing the picture…"
+        case .decoding: return "Finishing the picture… \(clock)"
+        case .checking: return "Checking the photo… \(clock)"
         }
     }
 
@@ -49,6 +72,8 @@ public enum PictureProgress {
         case .loading: return "the picture model didn't load in \(minutes) minutes"
         case .drawing(let step, let total): return "step \(step) of \(total) took over \(minutes) minutes"
         case .finishing: return "finishing took over \(minutes) minutes"
+        case .decoding: return "finishing the picture took over \(minutes) minutes"
+        case .checking: return "checking the photo took over \(minutes) minutes"
         }
     }
 }

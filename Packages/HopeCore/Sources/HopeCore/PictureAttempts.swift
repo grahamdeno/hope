@@ -134,7 +134,9 @@ public enum PictureStall {
     /// Whether a stalled phase is only waiting on something else (so the photo model is not to blame).
     public static func blamesModel(_ phase: PictureProgress.Phase?) -> Bool {
         switch phase {
-        case .some(.waiting): false
+        // Waiting on something else, finishing (the decoder, often a shape pack's) or the vision
+        // check: none of these means the photo model is broken, so the model is never switched (build 30).
+        case .some(.waiting), .some(.finishing), .some(.decoding), .some(.checking): false
         default: true
         }
     }

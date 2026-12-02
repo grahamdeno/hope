@@ -31,6 +31,28 @@ final class ShapePackStore {
     }
 
     private(set) var states: [String: State] = [:]
+
+    /// Which packs have finished a picture, and which stalled after the last step (build 30).
+    private(set) var health: ShapeHealth = ShapeHealth.decode(UserDefaults.standard.data(forKey: ShapePackStore.healthKey)) {
+        didSet { UserDefaults.standard.set(health.encoded(), forKey: Self.healthKey) }
+    }
+    nonisolated static let healthKey = "shapePackHealth"
+
+    /// A picture finished with this pack: Automatic may use it from now on.
+    func pictureFinished(_ kind: ImageModelSpec.Kind, _ shape: ImageShape) {
+        guard shape != .square, health.state(kind, shape) != .proven else { return }
+        health.succeeded(kind, shape)
+    }
+
+    /// A picture with this pack stalled after its last step: photos with this shape and kind fall back
+    /// to square until Try again in Settings. Nothing is deleted and the photo model is not changed.
+    func pictureStalledFinishing(_ kind: ImageModelSpec.Kind, _ shape: ImageShape) {
+        guard shape != .square else { return }
+        health.stalled(kind, shape)
+    }
+
+    /// Settings > Photo shape > Try again.
+    func tryPackAgain(_ kind: ImageModelSpec.Kind, _ shape: ImageShape) { health.reset(kind, shape) }
     private var task: Task<Void, Never>?
 
     var preference: Preference {
@@ -66,6 +88,12 @@ final class ShapePackStore {
         [.square] + [ImageShape.portrait, .landscape].filter { folder(kind, $0, baseFolder: baseFolder) != nil }
     }
 
+    /// The shapes that may be drawn with `kind` (build 30): installed, and not set aside after a stall
+    /// while finishing. Square always.
+    func usable(_ kind: ImageModelSpec.Kind, baseFolder: URL) -> [ImageShape] {
+        available(kind, baseFolder: baseFolder).filter { health.state(kind, $0) != .stalled }
+    }
+
     /// The folder to load for `shape`: the square model itself, or a view over its shared parts and the
     /// shape pack. Nil when the pack isn't installed.
     func folder(_ kind: ImageModelSpec.Kind, _ shape: ImageShape, baseFolder: URL) -> URL? {
@@ -82,15 +110,28 @@ final class ShapePackStore {
     }
 
     /// The shape for a photo: his fixed pick, or the automatic one, falling back to square when that
-    /// shape isn't installed.
-    func shape(request: String?, scene: String, framing: ImagePrompt.Framing, available: [ImageShape]) -> ImageShape {
-        let wanted: ImageShape = switch preference {
-        case .automatic: ImageShape.automatic(request: request, scene: scene, framing: framing)
-        case .square: ImageShape.asked(in: request) ?? .square
-        case .portrait: ImageShape.asked(in: request) ?? .portrait
-        case .landscape: ImageShape.asked(in: request) ?? .landscape
+    /// shape isn't installed. Build 30: Automatic uses a pack only after it has finished one picture
+    /// for this kind (his own words or a fixed pick may try an untested one), and a pack that stalled
+    /// after its last step is not used until Try again (see ShapeHealth).
+    func shape(kind: ImageModelSpec.Kind, request: String?, scene: String, framing: ImagePrompt.Framing, available: [ImageShape]) -> ImageShape {
+        let asked = ImageShape.asked(in: request)
+        let wanted: ImageShape
+        let explicit: Bool
+        switch preference {
+        case .automatic:
+            wanted = asked ?? ImageShape.automatic(request: request, scene: scene, framing: framing)
+            explicit = asked != nil
+        case .square:
+            wanted = asked ?? .square
+            explicit = asked != nil
+        case .portrait:
+            wanted = asked ?? .portrait
+            explicit = true
+        case .landscape:
+            wanted = asked ?? .landscape
+            explicit = true
         }
-        return available.contains(wanted) ? wanted : .square
+        return health.pick(wanted, explicit: explicit, kind: kind, available: available)
     }
 
     /// Downloads and installs the portrait and landscape packs for `kind` (skipping any already in).
