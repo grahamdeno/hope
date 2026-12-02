@@ -36,7 +36,7 @@ final class ModelAutoFetchTests: XCTestCase {
     }
 
     func testABrokenPrivateModelIsRepairedOnlyWhenItIsTheOneInUse() {
-        let onCharacter = ModelAutoFetch.Inventory(activePhoto: "character", repairPrivate: true, photoWarmed: true, chatWarmed: true, visionWarmed: true)
+        let onCharacter = ModelAutoFetch.Inventory(activePhoto: "character", photoWarmed: true, chatWarmed: true, visionWarmed: true, repairPrivate: true)
         XCTAssertNil(ModelAutoFetch.next(onCharacter, enabled: true))
         let onPrivate = ModelAutoFetch.Inventory(activePhoto: "private", repairPrivate: true)
         XCTAssertEqual(ModelAutoFetch.next(onPrivate, enabled: true), .repairPrivate)

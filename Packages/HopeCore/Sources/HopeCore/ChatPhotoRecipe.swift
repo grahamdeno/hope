@@ -56,7 +56,7 @@ public enum ChatPhotoRecipe {
             return ImagePrompt.build(
                 appearance: appearance, scene: scene, request: request, hasReference: hasReference,
                 illustrated: illustrated, extraParts: extraParts, favored: favored, avoid: avoid,
-                artStyle: artStyle, director: row, trigger: trigger
+                style: artStyle, director: row, trigger: trigger
             )
         }
         if refuses(scene, request) { return .refused }
@@ -64,7 +64,7 @@ public enum ChatPhotoRecipe {
         return ImagePrompt.build(
             appearance: appearance, scene: made.scene, request: made.request, hasReference: hasReference,
             illustrated: illustrated, extraParts: extraParts, favored: favored, avoid: avoid,
-            artStyle: artStyle, director: made.row, trigger: trigger,
+            style: artStyle, director: made.row, trigger: trigger,
             lead: anatomyLead(framing: made.framing, part: made.part)
         )
     }
