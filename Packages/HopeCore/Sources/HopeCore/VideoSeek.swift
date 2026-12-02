@@ -1,0 +1,115 @@
+import Foundation
+
+/// Press-and-hold seek on a full-screen video: which third of the screen was pressed, how fast
+/// to go forward, and how far to step back. The app applies this to `AVPlayer`; inline looping
+/// videos in the chat are left alone.
+public enum VideoSeek {
+    public enum Zone: Equatable, Sendable {
+        case rewind
+        case middle
+        case fastForward
+    }
+
+    public enum Direction: Equatable, Sendable {
+        case backward
+        case forward
+    }
+
+    /// How long a press must last before seek starts, so a short tap can still toggle controls.
+    public static let holdDelay: TimeInterval = 0.2
+    /// Finger travel, in points, that turns a press into a swipe instead of a seek.
+    public static let moveSlop: Double = 16
+    public static let startRate: Double = 2
+    public static let maxRate: Double = 4
+    /// Time on a hold at which the forward rate (and the rewind step) reach their maximum.
+    public static let rampDuration: TimeInterval = 1.5
+    public static let rewindInterval: TimeInterval = 0.1
+    /// Playhead step back at the start of a rewind hold, applied once per `rewindInterval` (5×).
+    public static let rewindStartStep: TimeInterval = 0.5
+    /// Playhead step back after `rampDuration` (10×).
+    public static let rewindMaxStep: TimeInterval = 1.0
+    /// Double-tap on a side jumps by this many seconds.
+    public static let jump: TimeInterval = 10
+
+    /// Left third rewinds, right third fast-forwards, middle does neither. `x` and `width` are in
+    /// the same space (points). A zero or invalid width is treated as the middle.
+    public static func zone(x: Double, width: Double) -> Zone {
+        guard width > 0, x.isFinite, width.isFinite else { return .middle }
+        let t = x / width
+        if t < 1.0 / 3.0 { return .rewind }
+        if t > 2.0 / 3.0 { return .fastForward }
+        return .middle
+    }
+
+    public static func direction(for zone: Zone) -> Direction? {
+        switch zone {
+        case .rewind: .backward
+        case .fastForward: .forward
+        case .middle: nil
+        }
+    }
+
+    /// 2× at the start of the hold, about 4× after `rampDuration`, then held there.
+    public static func forwardRate(held: TimeInterval) -> Double {
+        ramp(from: startRate, to: maxRate, held: held)
+    }
+
+    /// Seconds to step the playhead back each `rewindInterval`.
+    public static func rewindStep(held: TimeInterval) -> TimeInterval {
+        ramp(from: rewindStartStep, to: rewindMaxStep, held: held)
+    }
+
+    /// Effective rewind speed (step ÷ interval), for the on-screen label.
+    public static func rewindRate(held: TimeInterval) -> Double {
+        guard rewindInterval > 0 else { return 0 }
+        return rewindStep(held: held) / rewindInterval
+    }
+
+    public static func ramp(from start: Double, to end: Double, held: TimeInterval,
+                            duration: TimeInterval = rampDuration) -> Double {
+        guard start.isFinite, end.isFinite, held.isFinite, duration.isFinite, duration > 0 else {
+            return start.isFinite ? start : 0
+        }
+        let t = min(1, max(0, held / duration))
+        return start + (end - start) * t
+    }
+
+    public static func clamped(time: TimeInterval, duration: TimeInterval) -> TimeInterval {
+        guard time.isFinite else { return 0 }
+        guard duration.isFinite, duration > 0 else { return 0 }
+        return min(duration, max(0, time))
+    }
+
+    public static func jumped(from time: TimeInterval, direction: Direction,
+                              duration: TimeInterval, by amount: TimeInterval = jump) -> TimeInterval {
+        let delta = direction == .forward ? amount : -amount
+        return clamped(time: time + delta, duration: duration)
+    }
+
+    public static func rewound(from time: TimeInterval, held: TimeInterval,
+                               duration: TimeInterval) -> TimeInterval {
+        clamped(time: time - rewindStep(held: held), duration: duration)
+    }
+
+    /// On-screen label while seeking: "» 2x" or "« 5x".
+    public static func indicator(_ direction: Direction, held: TimeInterval) -> String {
+        switch direction {
+        case .forward: "» \(formatRate(forwardRate(held: held)))"
+        case .backward: "« \(formatRate(rewindRate(held: held)))"
+        }
+    }
+
+    public static func formatRate(_ rate: Double) -> String {
+        guard rate.isFinite else { return "0x" }
+        if abs(rate - rate.rounded()) < 0.05 {
+            return "\(Int(rate.rounded()))x"
+        }
+        return String(format: "%.1fx", rate)
+    }
+
+    /// 0...1 for the thin progress bar; 0 when the duration isn't known yet.
+    public static func progress(time: TimeInterval, duration: TimeInterval) -> Double {
+        guard duration.isFinite, duration > 0, time.isFinite else { return 0 }
+        return min(1, max(0, time / duration))
+    }
+}

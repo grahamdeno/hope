@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 import ImageIO
-import AVKit
 import AVFoundation
 import UniformTypeIdentifiers
 import HopeCore
@@ -149,8 +148,9 @@ struct LoopingVideoView: UIViewRepresentable {
 }
 
 /// Full screen: a picture with zoom (the chat's viewer), a GIF playing, or the video with its
-/// controls and sound. No share sheet, no Save, no AirPlay: it stays in Hope. Opened from her post in
-/// the chat or from the Found gallery.
+/// controls and sound (press and hold a side to go forward or back, swipe down or X to close).
+/// No share sheet, no Save, no AirPlay: it stays in Hope. Opened from her post in the chat or
+/// from the Found gallery.
 struct FoundMediaViewer: View {
     let url: URL?
     let kind: FoundMedia.Kind?
@@ -178,7 +178,8 @@ struct FoundMediaViewer: View {
                     ZStack {
                         Color.black.ignoresSafeArea()
                         if let player {
-                            VideoPlayer(player: player).ignoresSafeArea()
+                            SeekableVideoPlayer(player: player, onClose: onClose)
+                                .ignoresSafeArea()
                         }
                     }
                     .overlay(alignment: .topTrailing) { closeButton }
