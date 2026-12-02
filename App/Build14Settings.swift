@@ -116,6 +116,10 @@ struct PhotoShapeSection: View {
                             Spacer()
                             Text(status(kind, shape)).font(.caption).foregroundStyle(.secondary)
                         }
+                        if ShapePackStore.isInstalled(kind, shape), shapes.health.state(kind, shape) == .stalled {
+                            Button("Try \(shape.rawValue) again") { shapes.tryPackAgain(kind, shape) }
+                                .buttonStyle(.borderless).font(.caption)
+                        }
                         if case .working(_, let fraction) = shapes.state(kind, shape) { ProgressView(value: fraction) }
                     }
                     if [ImageShape.portrait, .landscape].allSatisfy({ ShapePackStore.isInstalled(kind, $0) }) {
@@ -128,12 +132,18 @@ struct PhotoShapeSection: View {
         } header: {
             Text("Photo shape")
         } footer: {
-            Text("Automatic picks portrait for full-length photos and landscape for wide scenes, and follows words like \"portrait\" or \"landscape\" in your request. Comic panels use the shape closest to their frame. Without the shapes, photos stay square.")
+            Text("Automatic picks portrait for full-length photos and landscape for wide scenes, and follows words like \"portrait\" or \"landscape\" in your request. Comic panels use the shape closest to their frame. Without the shapes, photos stay square. A new shape is used on its own only after one picture with it has finished (ask for portrait or landscape, or pick it above, to try it). A shape whose picture stalls while finishing goes back to square until you tap Try again.")
         }
     }
 
     private func status(_ kind: ImageModelSpec.Kind, _ shape: ImageShape) -> String {
-        if ShapePackStore.isInstalled(kind, shape) { return "Ready" }
+        if ShapePackStore.isInstalled(kind, shape) {
+            switch modelStore.shapes.health.state(kind, shape) {
+            case .proven: return "Ready"
+            case .untested: return "Ready, square until one finishes"
+            case .stalled: return "Stalled finishing; using square"
+            }
+        }
         switch modelStore.shapes.state(kind, shape) {
         case .working(let phase, _): return phase
         case .failed(let message): return message
