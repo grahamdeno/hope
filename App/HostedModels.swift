@@ -35,7 +35,7 @@ final class HostedModelStore {
         let stored = UserDefaults.standard.string(forKey: "chatModelChoice").flatMap(ChatModelChoice.init(rawValue:))
         // Use a local value: reading `choice` here fails to compile, because `fasterReplies`
         // is not initialized yet (build 25, HostedModels.swift).
-        // Wren (Lunaris + her LoRA) is the default from build 27: applied once, over Lexi or Lunaris
+        // Wren (Lunaris + her LoRA) is the default from build 30: applied once, over Lexi or Lunaris
         // (the earlier defaults). An explicit pick of Stheno stays. Until Wren is downloaded and
         // checked, `chosenURL` is nil and she keeps running on the installed model.
         let resolved: ChatModelChoice

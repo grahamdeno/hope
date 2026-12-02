@@ -34,7 +34,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
     case lexi
     case stheno
     case lunaris
-    /// Lunaris with the Wren LoRA (pass 3, Dec 2 2026) merged in: the default since build 27.
+    /// Lunaris with the Wren LoRA (pass 3, Dec 2 2026) merged in: the default from build 30 (the next TestFlight build after 29).
     case wren
 
     public var id: String { rawValue }
