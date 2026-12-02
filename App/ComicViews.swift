@@ -863,15 +863,24 @@ struct ComicReader: View {
 }
 
 /// Pinch and double-tap zoom with panning, like Photos. A single tap toggles the reader's controls.
+/// At 1x the scroll view does not take a sideways drag, so a gallery pager can turn the page.
+/// While zoomed it pans, and a clearly downward drag at 1x can close the page.
 struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
     var onTap: () -> Void = {}
+    var onZoomed: (Bool) -> Void = { _ in }
+    /// When set, a downward drag at 1x closes. Comics leave these nil and keep their own paging.
+    var onDismissChanged: ((CGFloat) -> Void)? = nil
+    var onDismissEnded: ((CGFloat, CGFloat) -> Void)? = nil
+    /// False when this page is not the one on screen: the zoom goes back to fitted.
+    var resetZoom: Bool = false
 
     func makeUIView(context: Context) -> UIScrollView {
         let scroll = UIScrollView()
         scroll.delegate = context.coordinator
         scroll.minimumZoomScale = 1
         scroll.maximumZoomScale = 5
+        scroll.isScrollEnabled = false
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
         scroll.backgroundColor = .black
@@ -887,26 +896,43 @@ struct ZoomableImage: UIViewRepresentable {
         let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.singleTap))
         single.require(toFail: double)
         scroll.addGestureRecognizer(single)
+        let dismiss = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.dismissPan(_:)))
+        dismiss.delegate = context.coordinator
+        context.coordinator.dismissPan = dismiss
+        scroll.addGestureRecognizer(dismiss)
         scroll.isAccessibilityElement = true
-        scroll.accessibilityLabel = "Comic page"
-        scroll.accessibilityHint = "Pinch or double-tap to zoom"
+        scroll.accessibilityLabel = "Photo"
+        scroll.accessibilityHint = "Pinch or double-tap to zoom. Swipe sideways for the next one."
         return scroll
     }
 
     func updateUIView(_ scroll: UIScrollView, context: Context) {
         context.coordinator.onTap = onTap
+        context.coordinator.onZoomed = onZoomed
+        context.coordinator.onDismissChanged = onDismissChanged
+        context.coordinator.onDismissEnded = onDismissEnded
+        if resetZoom, scroll.zoomScale > 1.01 {
+            scroll.setZoomScale(1, animated: false)
+            scroll.isScrollEnabled = false
+            onZoomed(false)
+        }
         if context.coordinator.imageView?.image !== image {
             context.coordinator.imageView?.image = image
             scroll.zoomScale = 1
+            scroll.isScrollEnabled = false
         }
         DispatchQueue.main.async { context.coordinator.layout(scroll) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(onTap: onTap) }
 
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         weak var imageView: UIImageView?
+        weak var dismissPan: UIPanGestureRecognizer?
         var onTap: () -> Void
+        var onZoomed: (Bool) -> Void = { _ in }
+        var onDismissChanged: ((CGFloat) -> Void)?
+        var onDismissEnded: ((CGFloat, CGFloat) -> Void)?
         private var laidOutSize: CGSize = .zero
         init(onTap: @escaping () -> Void) { self.onTap = onTap }
 
@@ -920,11 +946,37 @@ struct ZoomableImage: UIViewRepresentable {
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
 
         func scrollViewDidZoom(_ scroll: UIScrollView) {
+            // Panning belongs to this view only while zoomed. At 1x the gallery pager takes a sideways drag.
+            scroll.isScrollEnabled = scroll.zoomScale > 1.01
+            onZoomed(scroll.zoomScale > 1.01)
             // Keeps the page centered while it's smaller than the screen.
             guard let imageView else { return }
             let x = max(0, (scroll.bounds.width - imageView.frame.width) / 2)
             let y = max(0, (scroll.bounds.height - imageView.frame.height) / 2)
             scroll.contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+        }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer, pan === dismissPan,
+                  onDismissChanged != nil || onDismissEnded != nil else { return false }
+            let scroll = pan.view as? UIScrollView
+            if (scroll?.zoomScale ?? 1) > 1.01 { return false }
+            let t = pan.translation(in: pan.view)
+            if MediaStrip.turnsPage(dx: Double(t.x), dy: Double(t.y), zoomed: false, minimum: 8) { return false }
+            return t.y > abs(t.x) && t.y > 8
+        }
+
+        @objc func dismissPan(_ gesture: UIPanGestureRecognizer) {
+            let t = gesture.translation(in: gesture.view)
+            switch gesture.state {
+            case .changed:
+                onDismissChanged?(max(0, t.y))
+            case .ended, .cancelled, .failed:
+                let v = gesture.velocity(in: gesture.view)
+                onDismissEnded?(max(0, t.y), t.y + v.y * 0.25)
+            default:
+                break
+            }
         }
 
         @objc func doubleTap(_ gesture: UITapGestureRecognizer) {
@@ -1067,7 +1119,12 @@ struct PanelViewer: View {
     private var topBar: some View {
         HStack {
             if let current {
-                Text("Page \(current.page + 1) · Panel \(current.index + 1)").font(.headline).foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Page \(current.page + 1) · Panel \(current.index + 1)").font(.headline).foregroundStyle(.white)
+                    if let place = items.firstIndex(where: { $0.id == current.id }) {
+                        Text(MediaStrip.label(index: place, count: items.count)).font(.caption).foregroundStyle(.white.opacity(0.8))
+                    }
+                }
             }
             Spacer()
             if let current {

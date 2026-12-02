@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import UIKit
 import ImageIO
 import AVFoundation
@@ -153,184 +154,164 @@ struct LoopingVideoView: UIViewRepresentable {
 /// No share sheet, no Save, no AirPlay: it stays in Hope. Opened from her post in the chat or
 /// from the Found gallery.
 struct FoundMediaViewer: View {
-    let url: URL?
-    let kind: FoundMedia.Kind?
+    let startID: UUID?
+    let startURL: URL?
     let onClose: () -> Void
-    @State private var gif: UIImage?
-    @State private var player: AVPlayer?
+    @Query(sort: \FoundItem.savedAt, order: .reverse) private var items: [FoundItem]
+    @State private var index = 0
+    @State private var zoomed = false
     /// Swipe-down-to-close progress (points pulled down); the close button fades with it.
     @State private var dismissDrag: CGFloat = 0
 
     init(message: ChatMessage, onClose: @escaping () -> Void) {
-        self.url = ChatController.foundURL(message)
-        self.kind = message.foundKind
+        self.startID = nil
+        self.startURL = ChatController.foundURL(message)
         self.onClose = onClose
     }
 
     init(item: FoundItem, onClose: @escaping () -> Void) {
-        self.url = item.url
-        self.kind = item.kind
+        self.startID = item.id
+        self.startURL = item.url
         self.onClose = onClose
     }
 
     var body: some View {
-        Group {
-            if let url, FileManager.default.fileExists(atPath: url.path) {
-                switch kind {
-                case .video:
-                    ZStack {
-                        if let player {
-                            // Draws its own black backdrop, which fades on swipe down so the page
-                            // this was opened from shows through (the cover's background is clear).
-                            SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: { dismissDrag = $0 })
-                                .ignoresSafeArea()
-                        } else {
-                            Color.black.ignoresSafeArea()
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) { closeButton.opacity(dismissDrag > 0 ? 0 : 1) }
-                    .onAppear {
-                        try? AVAudioSession.sharedInstance().setCategory(.playback)
-                        let p = AVPlayer(url: url)
-                        p.allowsExternalPlayback = false
-                        player = p
-                        p.play()
-                    }
-                    .onDisappear {
-                        player?.pause()
-                        player = nil
-                        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-                    }
-                case .gif:
-                    ZStack {
-                        Color.black
-                            .opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag)))
-                            .ignoresSafeArea()
-                        if let gif {
-                            ZoomableAnimatedImage(image: gif, dismissDrag: dismissDrag, onClose: onClose) { dismissDrag = $0 }
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) { closeButton.opacity(dismissDrag > 0 ? 0 : 1) }
-                    .task {
-                        gif = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                            guard let data = try? Data(contentsOf: url), let frames = GIFTools.frames(data, maxSide: 1024) else { return nil }
-                            let images = frames.images.map { UIImage(cgImage: $0) }
-                            return images.count == 1 ? images[0] : UIImage.animatedImage(with: images, duration: frames.delays.reduce(0, +))
-                        }.value
-                    }
-                default:
-                    if let image = UIImage(contentsOfFile: url.path) {
-                        ImageViewer(image: image, onKeepLook: nil, onClose: onClose)
-                    } else {
-                        Color.black.ignoresSafeArea().onAppear(perform: onClose)
-                    }
-                }
-            } else {
-                Color.black.ignoresSafeArea().onAppear(perform: onClose)
+        let pages = items.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+        TabView(selection: $index) {
+            ForEach(Array(pages.enumerated()), id: \.element.id) { offset, item in
+                FoundStripPage(item: item, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
+                               playing: offset == index, resetZoom: offset != index, onClose: onClose,
+                               onZoomed: { if offset == index { zoomed = $0 } },
+                               onDismissDrag: { if offset == index { dismissDrag = $0 } })
+                    .tag(offset)
             }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .scrollDisabled(zoomed)
+        .background(Color.black.opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag))).ignoresSafeArea())
+        .ignoresSafeArea()
+        .overlay(alignment: .top) {
+            HStack {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(12)
+                        .background(.white.opacity(0.15), in: .circle)
+                }
+                .accessibilityLabel("Close")
+                Spacer()
+                Text(MediaStrip.label(index: index, count: pages.count))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            .padding(.horizontal)
+            .padding(.top, 12)
+            .opacity(dismissDrag > 0 ? 0 : 1)
+        }
+        .onAppear {
+            if pages.isEmpty { onClose(); return }
+            try? AVAudioSession.sharedInstance().setCategory(.playback)
+            if let startID, let found = pages.firstIndex(where: { $0.id == startID }) {
+                index = found
+            } else if let startURL, let found = pages.firstIndex(where: { $0.url == startURL }) {
+                index = found
+            }
+        }
+        .onDisappear {
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        }
+        .onChange(of: index) { _, _ in
+            zoomed = false
+            dismissDrag = 0
         }
         .statusBarHidden()
     }
 
-    private var closeButton: some View {
-        Button(action: onClose) {
-            Image(systemName: "xmark")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(12)
-                .background(.white.opacity(0.15), in: .circle)
-        }
-        .accessibilityLabel("Close")
-        .padding()
-    }
 }
 
-/// A GIF in the same full-screen viewer as a video: pinch to zoom (1x to 4x) under the fingers,
-/// drag to pan while zoomed, double-tap to toggle 1x and 2x at the tap. At 1x a downward drag
-/// closes it, the same distances as the video. The zoom is forgotten when this view goes away.
-private struct ZoomableAnimatedImage: View {
-    let image: UIImage
-    var dismissDrag: CGFloat
+/// One file in the Found gallery. Only the page on screen and its neighbors are loaded.
+private struct FoundStripPage: View {
+    let item: FoundItem
+    let loaded: Bool
+    /// Only the page on screen plays. Neighbors stay loaded and paused.
+    var playing: Bool
+    var resetZoom: Bool
     var onClose: () -> Void
-    var onDismiss: (CGFloat) -> Void
-    @State private var zoom = VideoZoom.Transform.identity
-    @State private var gestureStart = VideoZoom.Transform.identity
-    @State private var dragging = false
+    var onZoomed: (Bool) -> Void
+    var onDismissDrag: (CGFloat) -> Void
+    @State private var player: AVPlayer?
+    @State private var gif: UIImage?
+    @State private var still: UIImage?
 
     var body: some View {
-        GeometryReader { geo in
-            let viewport = VideoZoom.Size(width: Double(geo.size.width), height: Double(geo.size.height))
-            AnimatedImageView(image: image)
-                .allowsHitTesting(false)
-                .scaleEffect(CGFloat(zoom.scale), anchor: .center)
-                .offset(x: CGFloat(zoom.offset.x), y: CGFloat(zoom.offset.y) + (zoom.isZoomed ? 0 : dismissDrag))
-                .frame(width: geo.size.width, height: geo.size.height)
-                .background {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .gesture(magnify(viewport).simultaneously(with: drag(viewport)))
-                        .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { value in
-                            let point = VideoZoom.Point(x: Double(value.location.x), y: Double(value.location.y))
-                            let next = VideoZoom.toggled(current: zoom, at: point, viewport: viewport)
-                            withAnimation(.spring(duration: 0.3)) {
-                                zoom = next
-                                gestureStart = next
-                            }
-                        })
-                }
-        }
-        .ignoresSafeArea()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("GIF")
-        .accessibilityHint("Pinch or double-tap to zoom")
-    }
-
-    private func magnify(_ viewport: VideoZoom.Size) -> some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                let at = VideoZoom.Point(x: Double(value.startLocation.x), y: Double(value.startLocation.y))
-                zoom = VideoZoom.pinch(start: gestureStart, magnification: Double(value.magnification),
-                                       startCentroid: at, centroid: at, viewport: viewport)
-            }
-            .onEnded { _ in
-                gestureStart = zoom
-                if !zoom.isZoomed {
-                    withAnimation(.spring(duration: 0.25)) {
-                        zoom = .identity
-                        gestureStart = .identity
+        ZStack {
+            Color.black
+            if loaded {
+                switch item.kind {
+                case .video:
+                    if playing, let player {
+                        SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: onDismissDrag, onZoomed: onZoomed)
+                    }
+                case .gif:
+                    if let gif {
+                        ZoomableImage(image: gif, onZoomed: onZoomed,
+                                      onDismissChanged: onDismissDrag,
+                                      onDismissEnded: { drag, predicted in
+                                          if drag > 120 || predicted > 300 { onClose() } else { onDismissDrag(0) }
+                                      },
+                                      resetZoom: resetZoom)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                case .image:
+                    if let still {
+                        ZoomableImage(image: still, onZoomed: onZoomed,
+                                      onDismissChanged: onDismissDrag,
+                                      onDismissEnded: { drag, predicted in
+                                          if drag > 120 || predicted > 300 { onClose() } else { onDismissDrag(0) }
+                                      },
+                                      resetZoom: resetZoom)
+                    } else {
+                        ProgressView().tint(.white)
                     }
                 }
             }
-    }
-
-    private func drag(_ viewport: VideoZoom.Size) -> some Gesture {
-        DragGesture(minimumDistance: 8)
-            .onChanged { value in
-                if !dragging {
-                    dragging = true
-                    gestureStart = zoom
-                }
-                if gestureStart.isZoomed {
-                    let moved = VideoZoom.pan(
-                        startOffset: gestureStart.offset,
-                        translation: VideoZoom.Point(x: Double(value.translation.width), y: Double(value.translation.height)),
-                        scale: gestureStart.scale, viewport: viewport
-                    )
-                    zoom = VideoZoom.Transform(scale: gestureStart.scale, offset: moved)
-                } else if value.translation.height > abs(value.translation.width) || dismissDrag > 0 {
-                    onDismiss(max(0, value.translation.height))
-                }
+        }
+        .task(id: "\(loaded)-\(playing)") {
+            if !playing {
+                player?.pause()
+                player = nil
             }
-            .onEnded { value in
-                dragging = false
-                gestureStart = zoom
-                guard !zoom.isZoomed else { return }
-                if dismissDrag > 0, value.translation.height > 120 || value.predictedEndTranslation.height > 300 {
-                    onClose()
-                } else {
-                    withAnimation(.spring(duration: 0.25)) { onDismiss(0) }
-                }
+            guard loaded else {
+                gif = nil
+                still = nil
+                return
             }
+            switch item.kind {
+            case .video:
+                guard playing else { return }
+                let next = AVPlayer(url: item.url)
+                next.allowsExternalPlayback = false
+                player = next
+                next.play()
+            case .gif:
+                let url = item.url
+                gif = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    guard let data = try? Data(contentsOf: url) else { return nil }
+                    return GIFTools.animatedImage(data)
+                }.value
+            case .image:
+                still = UIImage(contentsOfFile: item.url.path)
+            }
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+            onZoomed(false)
+        }
     }
 }
 

@@ -439,11 +439,28 @@ struct ChatView: View {
             }
             .environment(\.openImage) { viewing = $0 }
             .fullScreenCover(item: $viewing) { item in
-                if let image = UIImage(contentsOfFile: item.url.path) {
-                    ImageViewer(image: image, onKeepLook: keepLookAction(item), onClose: { viewing = nil })
-                } else {
-                    Color.black.ignoresSafeArea().onAppear { viewing = nil }
+                let hers = messages.filter { $0.role == .assistant && $0.imageFileName != nil }.reversed()
+                let attachments = messages.filter { $0.attachmentFileName != nil }.reversed()
+                let source = item.messageID == nil ? attachments : hers
+                let gallery = source.compactMap { message -> GalleryItem? in
+                    let name = item.messageID == nil ? message.attachmentFileName : message.imageFileName
+                    guard let name else { return nil }
+                    return GalleryItem(id: message.id, fileName: name, date: message.createdAt, hearted: message.hearted,
+                                       animated: message.imageIsAnimated, canKeepLook: message.imageSeed != nil)
                 }
+                let pages = gallery.isEmpty
+                    ? [GalleryItem(id: item.messageID ?? UUID(), fileName: item.url.lastPathComponent, date: .now, canKeepLook: item.messageID != nil)]
+                    : gallery
+                let start = pages.firstIndex { $0.id == item.messageID || Storage.imagesDirectory.appending(path: $0.fileName).path == item.url.path } ?? 0
+                GalleryPager(items: pages, index: start,
+                             onJump: { id in viewing = nil; jumpTo = id },
+                             onHeart: { id in
+                                 if let message = messages.first(where: { $0.id == id }) { chat.toggleHeart(message, context: context) }
+                             },
+                             onKeepLook: { id in
+                                 if let message = messages.first(where: { $0.id == id }) { chat.keepLook(message, context: context) }
+                             },
+                             onClose: { viewing = nil })
             }
             .fullScreenCover(item: $viewingFound) { message in
                 FoundMediaViewer(message: message) { viewingFound = nil }

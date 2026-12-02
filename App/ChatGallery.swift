@@ -57,7 +57,9 @@ struct ChatGalleryView: View {
             ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
         }
         .fullScreenCover(item: $opened) { start in
-            GalleryPager(items: photos.compactMap { m in m.imageFileName.map { GalleryItem(id: m.id, fileName: $0, date: m.createdAt, hearted: m.hearted) } },
+            GalleryPager(items: photos.compactMap { m in
+                m.imageFileName.map { GalleryItem(id: m.id, fileName: $0, date: m.createdAt, hearted: m.hearted, animated: m.imageIsAnimated, canKeepLook: m.imageSeed != nil) }
+            },
                          index: start.index,
                          onJump: { id in
                              opened = nil
@@ -94,6 +96,9 @@ struct GalleryItem: Identifiable, Equatable {
     let fileName: String
     let date: Date
     var hearted: Bool = false
+    var animated: Bool = false
+    /// Her photo has a saved seed, so "Keep this look" applies.
+    var canKeepLook: Bool = false
 }
 
 private struct GalleryCell: View {
@@ -131,16 +136,20 @@ private struct GalleryCell: View {
 }
 
 /// Full screen, swipe between her photos. Each page decodes its photo at screen size when it
-/// shows and lets go of it when it leaves, so only a few are ever in memory.
+/// shows and lets go of it when it leaves, so only a few are ever in memory. A sideways swipe
+/// turns the page; while zoomed that drag pans instead.
 struct GalleryPager: View {
     let items: [GalleryItem]
     @State var index: Int
     let onJump: (UUID) -> Void
     var onHeart: ((UUID) -> Void)? = nil
+    var onKeepLook: ((UUID) -> Void)? = nil
     let onClose: () -> Void
     @State private var sharing: URL?
     @State private var saving: URL?
     @State private var hearted: Set<UUID> = []
+    @State private var zoomed = false
+    @State private var dismissDrag: CGFloat = 0
 
     #if DEBUG
     static let debugAdvance = Notification.Name("GalleryPager.debugAdvance")
@@ -149,13 +158,24 @@ struct GalleryPager: View {
     var body: some View {
         TabView(selection: $index) {
             ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
-                GalleryPage(fileName: item.fileName)
+                GalleryPage(fileName: item.fileName, animated: item.animated,
+                            loaded: MediaStrip.resident(index, count: items.count).contains(offset),
+                            resetZoom: offset != index,
+                            onZoomed: { if offset == index { zoomed = $0 } },
+                            onDismissChanged: { if offset == index { dismissDrag = $0 } },
+                            onDismissEnded: { drag, predicted in
+                                if drag > 120 || predicted > 300 { onClose() }
+                                else { withAnimation(.spring(duration: 0.25)) { dismissDrag = 0 } }
+                            })
                     .tag(offset)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .background(Color.black.ignoresSafeArea())
+        .scrollDisabled(zoomed)
+        .background(Color.black.opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag))).ignoresSafeArea())
+        .offset(y: dismissDrag)
         .onAppear { hearted = Set(items.filter(\.hearted).map(\.id)) }
+        .onChange(of: index) { _, _ in zoomed = false; dismissDrag = 0 }
         .ignoresSafeArea()
         .overlay(alignment: .top) {
             HStack {
@@ -165,7 +185,14 @@ struct GalleryPager: View {
                 .accessibilityLabel("Close")
                 Spacer()
                 if items.indices.contains(index) {
-                    Text("\(index + 1) of \(items.count)").font(.footnote).foregroundStyle(.white.opacity(0.8))
+                    Text(MediaStrip.label(index: index, count: items.count)).font(.footnote).foregroundStyle(.white.opacity(0.8))
+                }
+                if let item = current, item.canKeepLook, let onKeepLook {
+                    Button { onKeepLook(item.id) } label: {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                            .font(.title3.bold()).padding(12).background(.black.opacity(0.5), in: .circle)
+                    }
+                    .accessibilityLabel("Keep this look")
                 }
                 if let item = current, onHeart != nil {
                     Button {
@@ -234,43 +261,41 @@ private struct SheetURL: Identifiable {
 
 private struct GalleryPage: View {
     let fileName: String
+    var animated: Bool = false
+    var loaded: Bool = true
+    var resetZoom: Bool = false
+    var onZoomed: (Bool) -> Void = { _ in }
+    var onDismissChanged: (CGFloat) -> Void = { _ in }
+    var onDismissEnded: (CGFloat, CGFloat) -> Void = { _, _ in }
     @State private var image: UIImage?
-    @State private var scale: CGFloat = 1
-    @State private var lastScale: CGFloat = 1
 
     var body: some View {
         ZStack {
             Color.black
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .scaleEffect(scale)
-                    .gesture(MagnifyGesture()
-                        .onChanged { scale = min(5, max(1, lastScale * $0.magnification)) }
-                        .onEnded { _ in lastScale = scale })
-                    .onTapGesture(count: 2) {
-                        withAnimation { scale = scale > 1 ? 1 : 2.5 }
-                        lastScale = scale
-                    }
-                    .accessibilityLabel("Photo")
-            } else {
+            if let image, loaded {
+                ZoomableImage(image: image, onZoomed: onZoomed, onDismissChanged: onDismissChanged,
+                              onDismissEnded: onDismissEnded, resetZoom: resetZoom)
+            } else if loaded {
                 ProgressView().tint(.white)
             }
         }
-        .task(id: fileName) {
+        .task(id: "\(fileName)-\(loaded)") {
+            guard loaded else { image = nil; return }
             let url = Storage.imagesDirectory.appending(path: fileName)
-            let side = Int(max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale)
-            image = await Task.detached(priority: .userInitiated) { GalleryPage.decode(url, maxPixels: side) }.value
+            if animated {
+                image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    guard let data = try? Data(contentsOf: url) else { return nil }
+                    return GIFTools.animatedImage(data)
+                }.value
+            } else {
+                let side = Int(max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale)
+                image = await Task.detached(priority: .userInitiated) { GalleryPage.decode(url, maxPixels: side) }.value
+            }
         }
-        .onDisappear {
-            image = nil
-            scale = 1
-            lastScale = 1
-        }
+        .onDisappear { image = nil }
     }
 
-    /// The photo at screen size (a GIF shows its first frame here; it plays in the chat).
+    /// A still photo at screen size. GIFs are loaded as an animation instead.
     nonisolated static func decode(_ url: URL, maxPixels: Int) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [

@@ -533,19 +533,59 @@ struct MotionCompareView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .fullScreenCover(item: Binding(get: { items.first { $0.id == focused } }, set: { focused = $0?.id })) { item in
-                ZStack(alignment: .topTrailing) {
-                    Color.black.ignoresSafeArea()
-                    if let name = item.photo?.plainFileName,
-                       let data = try? Data(contentsOf: Storage.imagesDirectory.appending(path: name)),
-                       let image = GIFTools.animatedImage(data) {
-                        AnimatedImageView(image: image).ignoresSafeArea()
-                    }
-                    Button { focused = nil } label: { Image(systemName: "xmark.circle.fill").font(.largeTitle) }
-                        .padding()
-                        .accessibilityLabel("Close")
-                }
+                CompareStrip(items: items, startID: item.id) { focused = nil }
             }
         }
+    }
+}
+
+/// The compared GIFs, full screen, in the same order as the grid. Swipe sideways at 1x for the next one.
+private struct CompareStrip: View {
+    let items: [ComparedGIF]
+    let startID: ComparedGIF.ID
+    let onClose: () -> Void
+    @State private var index = 0
+    @State private var zoomed = false
+
+    var body: some View {
+        TabView(selection: $index) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
+                ZStack {
+                    Color.black
+                    if MediaStrip.resident(index, count: items.count).contains(offset),
+                       let name = item.photo?.plainFileName,
+                       let data = try? Data(contentsOf: Storage.imagesDirectory.appending(path: name)),
+                       let image = GIFTools.animatedImage(data) {
+                        ZoomableImage(image: image, resetZoom: offset != index, onZoomed: { if offset == index { zoomed = $0 } },
+                                      onDismissEnded: { drag, predicted in
+                                          if drag > 120 || predicted > 300 { onClose() }
+                                      })
+                    }
+                }
+                .tag(offset)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .scrollDisabled(zoomed)
+        .ignoresSafeArea()
+        .overlay(alignment: .top) {
+            HStack {
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
+                        .padding(12).background(.white.opacity(0.15), in: .circle)
+                }
+                .accessibilityLabel("Close")
+                Spacer()
+                Text(MediaStrip.label(index: index, count: items.count))
+                    .font(.footnote.monospacedDigit()).foregroundStyle(.white)
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            .padding()
+        }
+        .onAppear { if let found = items.firstIndex(where: { $0.id == startID }) { index = found } }
+        .onChange(of: index) { _, _ in zoomed = false }
+        .statusBarHidden()
     }
 }
 
