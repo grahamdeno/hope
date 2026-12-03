@@ -61,7 +61,7 @@ struct SettingsView: View {
                     NavigationLink {
                         DecoySettingsView()
                     } label: {
-                        LabeledContent("Decoy chat", value: settings.decoyActive ? "On" : "Off")
+                        LabeledContent("Decoy journal", value: settings.decoyActive ? "On" : "Off")
                     }
                 } footer: {
                     Text("Hope makes no network calls once the model is checked. It never sends notifications.")

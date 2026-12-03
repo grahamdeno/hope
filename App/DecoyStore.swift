@@ -74,6 +74,35 @@ enum DecoyPatternStore {
     }
 }
 
+/// The journal's own notes, in Application Support/HopeDecoy. That folder is not Application
+/// Support/Hope, so it is not part of the chat store, the photos, or the encrypted backup.
+enum DecoyJournalDisk {
+    static var directory: URL {
+        URL.applicationSupportDirectory.appending(path: "HopeDecoy", directoryHint: .isDirectory)
+    }
+    static var fileURL: URL { directory.appending(path: "journal.json") }
+
+    static func load() -> DecoyJournal.Saved {
+        guard let data = try? Data(contentsOf: fileURL) else { return .empty }
+        return DecoyJournal.decode(data)
+    }
+
+    static func store(_ saved: DecoyJournal.Saved) {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true,
+                                attributes: [.protectionKey: FileProtectionType.complete])
+        try? DecoyJournal.encode(saved).write(to: fileURL, options: [.atomic, .completeFileProtection])
+        try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: directory.path)
+        try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: fileURL.path)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var dir = directory
+        var file = fileURL
+        try? dir.setResourceValues(values)
+        try? file.setResourceValues(values)
+    }
+}
+
 /// The forgotten-pattern fallback. iPhone Settings > Apps > Hope has one switch, "Reset start screen"
 /// (App/Settings.bundle). When it's on, the next time Hope comes to the front it turns the switch
 /// back off and asks for Face ID or the phone's passcode; on success the decoy is turned off and the

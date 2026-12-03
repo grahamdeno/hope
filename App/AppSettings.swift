@@ -10,7 +10,7 @@ final class AppSettings {
     var faceIDLock: Bool {
         didSet { UserDefaults.standard.set(faceIDLock, forKey: "faceIDLock") }
     }
-    /// Open to the decoy chat (after Face ID, when that's on); the real app opens only after the
+    /// Open to the decoy journal (after Face ID, when that's on); the real app opens only after the
     /// secret pattern. Only takes effect while a pattern is saved (`decoyPatternSet`).
     var decoyEnabled: Bool {
         didSet { UserDefaults.standard.set(decoyEnabled, forKey: "decoyEnabled") }
