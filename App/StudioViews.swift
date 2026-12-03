@@ -726,9 +726,9 @@ struct CaptionEditor: View {
                 job = nil
                 BackgroundRender.shared.end(job: id, produced: produced, keepQueued: false)
                 if stopped.value {
-                    status = "Paused when you left. It picks up when you're back."
+                    status = NightMode.leftAppNote
                     resumeSeed = .some(seed)
-                    JobCenter.shared.setAside(id, detail: "Paused when you left. It picks up when you open it again.")
+                    JobCenter.shared.setAside(id, detail: NightMode.leftAppNote)
                 } else if produced {
                     JobCenter.shared.finish(id, .done)
                 } else if !cancelFlag.value {

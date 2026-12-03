@@ -364,8 +364,8 @@ final class ChatController {
         guard isRendering, renderInfo?.messageID == id else { return }
         backgroundStopped.insert(id)
         if !pausedRenders.contains(where: { $0.id == id }) { pausedRenders.append((id, renderSeed)) }
-        cancelRenderSoon(id: id, note: "Paused when you left. It picks up when you're back.",
-                         gifNote: "Paused when you left. The GIF starts over when you're back.", keepQueued: true)
+        cancelRenderSoon(id: id, note: NightMode.leftAppNote,
+                         gifNote: NightMode.leftAppGIFNote, keepQueued: true)
     }
 
     /// The first resume after launch (build 30): chat pictures from before are not restarted.
@@ -1152,7 +1152,7 @@ final class ChatController {
                 // A replaced or released attempt (its slot was freed with the reason already shown) says nothing.
                 guard self.renderSlot.isCurrent(generation) else { return }
                 if Task.isCancelled, self.backgroundStopped.contains(id) {
-                    message.imageNote = "Paused when you left. It picks up when you're back."
+                    message.imageNote = NightMode.leftAppNote
                 } else if Task.isCancelled, self.pausedRenders.contains(where: { $0.id == id }) {
                     message.imageNote = "Paused while she answers you; it picks up right after."
                 } else if Task.isCancelled {
@@ -3149,7 +3149,7 @@ extension ChatController {
                 guard self.renderSlot.isCurrent(generation) else { return }
                 await self.images.unload()
                 if Task.isCancelled, self.backgroundStopped.contains(id) {
-                    message.imageNote = "Paused when you left. The GIF starts over when you're back."
+                    message.imageNote = NightMode.leftAppGIFNote
                 } else if Task.isCancelled, self.pausedRenders.contains(where: { $0.id == id }) {
                     message.imageNote = "Paused while she answers you; the GIF starts over right after."
                 } else if Task.isCancelled {
@@ -3241,7 +3241,7 @@ extension ChatController {
             } catch {
                 guard self.renderSlot.isCurrent(generation) else { return }
                 if Task.isCancelled, self.backgroundStopped.contains(id) {
-                    message.imageNote = "Paused when you left. The GIF starts over when you're back."
+                    message.imageNote = NightMode.leftAppGIFNote
                 } else if Task.isCancelled {
                     message.imageNote = "GIF stopped."
                 } else {

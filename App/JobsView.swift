@@ -12,6 +12,8 @@ struct JobsView: View {
 
     var body: some View {
         List {
+            // Night mode (t269u): jobs only run with Hope open, so overnight work runs with it open on the charger.
+            NightModeStartSection(showsFooter: true)
             Section {
                 if jobs.board.queue.isEmpty {
                     Text("Nothing is waiting or running.").foregroundStyle(.secondary)

@@ -6,6 +6,7 @@
 	<array>
 		<string>com.grahamdeno.hope.task.*</string>
 		<string>com.grahamdeno.hope.nightly-comic</string>
+		<string>com.grahamdeno.hope.queued-jobs</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>

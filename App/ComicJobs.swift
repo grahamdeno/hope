@@ -107,7 +107,7 @@ final class ComicJobs {
             let stopped = self.backgroundStopped.remove(id) != nil
             let produced = !stopped && !Task.isCancelled
             if stopped {
-                JobCenter.shared.setAside(id, detail: "Paused when you left. It picks up when you're back.")
+                JobCenter.shared.setAside(id, detail: NightMode.leftAppNote)
             } else if Task.isCancelled {
                 JobCenter.shared.finish(id, .cancelled, reason: "Stopped.")
             } else if let problem = self.problems[id] {
@@ -117,7 +117,7 @@ final class ComicJobs {
             }
             BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
             self.tasks[id] = nil
-            self.progress[id] = stopped ? Progress(phase: "Paused when you left. It picks up when you're back.", fraction: 0) : nil
+            self.progress[id] = stopped ? Progress(phase: NightMode.leftAppNote, fraction: 0) : nil
             NightlyComicScheduler.shared.jobEnded(id: id, produced: produced, stopped: stopped)
         }
         return true
@@ -670,11 +670,14 @@ final class ComicJobs {
         var unplugged: Date?
         while let reason = NightlyComicScheduler.shared.pauseReason() {
             if Task.isCancelled { return true }
+            let night = NightModeController.shared.isActive
             progress[comic.id] = Progress(phase: reason == .tooHot
                                           ? "Paused: the phone is too warm. It picks up when it cools down."
+                                          : night ? "Paused: the battery is low. Plug the phone in to keep going."
                                           : "Paused: plug the phone in to keep going.",
                                           fraction: progress[comic.id]?.fraction ?? 0)
-            if reason == .noCharger {
+            // In night mode Hope stays in front, so a low battery waits for the charger instead of stopping.
+            if reason == .noCharger, !night {
                 if unplugged == nil { unplugged = Date() }
                 if let unplugged, Date().timeIntervalSince(unplugged) > 120 { return true }
             } else {
