@@ -31,69 +31,99 @@ actor ImageEngine {
         }
     }
 
-    private func load(kind: ImageModelSpec.Kind, folder: URL) throws -> any StableDiffusionPipelineProtocol {
-        if let pipeline, loadedKind == kind, loadedFolder == folder { return pipeline }
-        unload()
-        let config = MLModelConfiguration()
-        config.computeUnits = Self.computeUnits
-        let made: any StableDiffusionPipelineProtocol
-        switch kind {
-        case .sd15:
-            made = try StableDiffusionPipeline(
-                resourcesAt: folder,
-                controlNet: [],
-                configuration: config,
-                disableSafety: true,
-                reduceMemory: true
-            )
-        case .sdxl, .wai17, .privateModel, .character:
-            made = try StableDiffusionXLPipeline(resourcesAt: folder, configuration: config, reduceMemory: true)
-        }
-        try made.loadResources()
-        pipeline = made
-        loadedKind = kind
-        loadedFolder = folder
-        return made
-    }
+    /// One queue for every load and unload. Release picture model unloads here, and the next
+    /// refresh loads here afterwards, so the two never run on the thread that is waiting for them
+    /// (that reload is what held the model again and never finished).
+    private static let pipelineQueue = DispatchQueue(label: "com.grahamdeno.hope.image-pipeline", qos: .userInitiated)
+    /// True while this actor has handed the pipeline to `pipelineQueue`.
+    private var pipelineBusy = false
 
     /// How many renders have started, so a delayed unload knows whether the model was used again.
     private var renders = 0
+    /// Bumped by Release picture model so a keep-alive timer from the stopped picture can't unload
+    /// the pipeline a refresh just loaded.
+    private var keepToken = 0
     static let keepAfterStop: Duration = .seconds(60)
 
-    /// After a stopped picture: unload in a minute unless another render started meanwhile.
+    private func claimPipeline() async throws {
+        while pipelineBusy {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        pipelineBusy = true
+    }
+
+    /// After a stopped picture: unload in a minute unless another render started or Release ran.
     private func unloadSoonIfUnused() {
         let mark = renders
+        let token = keepToken
         Task { [weak self] in
             try? await Task.sleep(for: Self.keepAfterStop)
-            await self?.unloadIfUnused(since: mark)
+            await self?.unloadIfUnused(since: mark, token: token)
         }
     }
 
-    private func unloadIfUnused(since mark: Int) {
-        guard renders == mark, !activity.isBusy else { return }
-        unload()
+    private func unloadIfUnused(since mark: Int, token: Int) async {
+        guard token == keepToken, renders == mark, !activity.isBusy, !pipelineBusy else { return }
+        await unload()
     }
 
-    func unload() {
-        pipeline?.unloadResources()
+    /// Drops a keep-alive timer scheduled by a picture Release just stopped.
+    func invalidateKeeps() { keepToken &+= 1 }
+
+    func unload() async {
+        // A draw still inside the queue owns the pipeline and drops it when it returns.
+        guard !pipelineBusy else { return }
+        pipelineBusy = true
+        defer { pipelineBusy = false }
+        let previous = pipeline
         pipeline = nil
         loadedKind = nil
         loadedFolder = nil
+        guard let previous else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.pipelineQueue.async {
+                previous.unloadResources()
+                continuation.resume()
+            }
+        }
     }
 
     /// Loads the pipeline once, then unloads it. The model is not left in memory: `render` unloads
     /// after every picture unless `keepLoaded` is set, and this does the same. The first load is what
     /// specializes the compiled model for this phone; that specialized copy stays on disk.
-    func warmUp(spec: ImageModelSpec, folder: URL) throws {
+    func warmUp(spec: ImageModelSpec, folder: URL) async throws {
+        try await claimPipeline()
+        defer { pipelineBusy = false }
         activity.begin(owner: nil, label: "warming up the photo model")
         defer { activity.end() }
         if Task.isCancelled { return }
-        _ = try load(kind: spec.kind, folder: folder)
-        unload()
+        let previous = pipeline
+        pipeline = nil
+        loadedKind = nil
+        loadedFolder = nil
+        let units = Self.computeUnits
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            Self.pipelineQueue.async {
+                do {
+                    previous?.unloadResources()
+                    let made = try Self.makePipeline(kind: spec.kind, folder: folder, computeUnits: units)
+                    try made.loadResources()
+                    made.unloadResources()
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     /// Renders one image. `progress` gets 0...1; cancelling the task stops it. `latentsFinite` (CI only)
     /// hears after each step whether the latents are free of NaN and infinity.
+    ///
+    /// The load, the draw and the unload run on `pipelineQueue`, off the thread that is awaiting
+    /// them. Release picture model unloads on that same queue and only then returns, so a refresh
+    /// loads after the unload has finished instead of taking the model and never coming back.
     func render(
         spec: ImageModelSpec,
         folder: URL,
@@ -107,20 +137,102 @@ actor ImageEngine {
         keepLoaded: Bool = false,
         owner: UUID? = nil,
         label: String = "an earlier picture"
-    ) throws -> CGImage {
+    ) async throws -> CGImage {
+        try await claimPipeline()
+        defer { pipelineBusy = false }
         activity.begin(owner: owner, label: label)
         defer { activity.end() }
         try Task.checkCancellation()
         renders += 1
-        let pipeline = try load(kind: spec.kind, folder: folder)
+        let stop = StopBox()
+        let lettingGo = activity
+        let existing = pipeline
+        let existingKind = loadedKind
+        let existingFolder = loadedFolder
+        let units = Self.computeUnits
+        let outcome = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<DrawOutcome, Never>) in
+                Self.pipelineQueue.async {
+                    let value = Self.draw(
+                        existing: existing, existingKind: existingKind, existingFolder: existingFolder,
+                        spec: spec, folder: folder, prompt: prompt, negative: negative, seed: seed,
+                        reference: reference, strength: strength, keepLoaded: keepLoaded, computeUnits: units,
+                        stop: stop, lettingGo: { lettingGo.isLettingGo }, progress: progress, latentsFinite: latentsFinite
+                    )
+                    continuation.resume(returning: value)
+                }
+            }
+        } onCancel: {
+            stop.stop()
+        }
+        pipeline = outcome.pipeline
+        loadedKind = outcome.pipeline == nil ? nil : spec.kind
+        loadedFolder = outcome.pipeline == nil ? nil : folder
         // Stopped while the model loaded (that part can't be interrupted): return at once, but keep
         // what was loaded for a short while (build 33). A Retry of the same photo then starts drawing
-        // straight away instead of paying for the whole load again; nothing else is loaded meanwhile,
-        // since every other model unloads this engine first. Unused, it is unloaded after a minute.
-        if Task.isCancelled { unloadSoonIfUnused(); throw CancellationError() }
-        // A run of frames (a GIF) keeps the model loaded between them; the caller unloads it after.
-        defer {
-            if Task.isCancelled { unloadSoonIfUnused() } else if !keepLoaded { unload() }
+        // straight away instead of paying for the whole load again. Release picture model cancels
+        // that timer and unloads. Unused, it is unloaded after a minute.
+        if outcome.cancelled {
+            unloadSoonIfUnused()
+            throw CancellationError()
+        }
+        if let error = outcome.error { throw error }
+        guard let image = outcome.image else { throw ImageError.noImage }
+        return image
+    }
+
+    private nonisolated static func makePipeline(kind: ImageModelSpec.Kind, folder: URL, computeUnits: MLComputeUnits) throws -> any StableDiffusionPipelineProtocol {
+        let config = MLModelConfiguration()
+        config.computeUnits = computeUnits
+        switch kind {
+        case .sd15:
+            return try StableDiffusionPipeline(
+                resourcesAt: folder,
+                controlNet: [],
+                configuration: config,
+                disableSafety: true,
+                reduceMemory: true
+            )
+        case .sdxl, .wai17, .privateModel, .character:
+            return try StableDiffusionXLPipeline(resourcesAt: folder, configuration: config, reduceMemory: true)
+        }
+    }
+
+    /// Runs on `pipelineQueue`. Does not touch the actor. A stopped load keeps the pipeline so the
+    /// caller can reuse it; a finished picture unloads it unless a GIF still needs it.
+    private nonisolated static func draw(
+        existing: (any StableDiffusionPipelineProtocol)?,
+        existingKind: ImageModelSpec.Kind?,
+        existingFolder: URL?,
+        spec: ImageModelSpec,
+        folder: URL,
+        prompt: String,
+        negative: String,
+        seed: UInt32,
+        reference: CGImage?,
+        strength: Float,
+        keepLoaded: Bool,
+        computeUnits: MLComputeUnits,
+        stop: StopBox,
+        lettingGo: @escaping @Sendable () -> Bool,
+        progress: @escaping @Sendable (Double) -> Void,
+        latentsFinite: (@Sendable (Bool) -> Void)?
+    ) -> DrawOutcome {
+        let pipeline: any StableDiffusionPipelineProtocol
+        do {
+            if let existing, existingKind == spec.kind, existingFolder == folder {
+                pipeline = existing
+            } else {
+                existing?.unloadResources()
+                let made = try makePipeline(kind: spec.kind, folder: folder, computeUnits: computeUnits)
+                try made.loadResources()
+                pipeline = made
+            }
+        } catch {
+            return DrawOutcome(image: nil, pipeline: nil, cancelled: false, error: error)
+        }
+        if stop.isStopped || lettingGo() {
+            return DrawOutcome(image: nil, pipeline: pipeline, cancelled: true, error: nil)
         }
         var config = PipelineConfiguration(prompt: prompt)
         config.negativePrompt = negative
@@ -141,17 +253,45 @@ actor ImageEngine {
             config.originalSize = Float32(spec.imageSize)
             config.targetSize = Float32(spec.imageSize)
         }
-        let images = try pipeline.generateImages(configuration: config) { step in
-            progress(Double(step.step + 1) / Double(max(step.stepCount, 1)))
-            // Only the CI check asks for this (it reads every latent value).
-            if let latentsFinite {
-                latentsFinite(step.currentLatentSamples.allSatisfy { $0.scalars.allSatisfy(\.isFinite) })
+        do {
+            let images = try pipeline.generateImages(configuration: config) { step in
+                progress(Double(step.step + 1) / Double(max(step.stepCount, 1)))
+                // Only the CI check asks for this (it reads every latent value).
+                if let latentsFinite {
+                    latentsFinite(step.currentLatentSamples.allSatisfy { $0.scalars.allSatisfy(\.isFinite) })
+                }
+                return !stop.isStopped && !lettingGo()
             }
-            return !Task.isCancelled
+            if stop.isStopped || lettingGo() {
+                return DrawOutcome(image: nil, pipeline: pipeline, cancelled: true, error: nil)
+            }
+            guard let image = images.compactMap({ $0 }).first else {
+                if !keepLoaded { pipeline.unloadResources() }
+                return DrawOutcome(image: nil, pipeline: keepLoaded ? pipeline : nil, cancelled: false, error: ImageError.noImage)
+            }
+            if !keepLoaded { pipeline.unloadResources() }
+            return DrawOutcome(image: image, pipeline: keepLoaded ? pipeline : nil, cancelled: false, error: nil)
+        } catch {
+            if !keepLoaded { pipeline.unloadResources() }
+            return DrawOutcome(image: nil, pipeline: keepLoaded ? pipeline : nil, cancelled: false, error: error)
         }
-        guard let image = images.compactMap({ $0 }).first else { throw ImageError.noImage }
-        return image
     }
+}
+
+/// The picture a queue draw came back with. The pipeline is nil when it was unloaded.
+private struct DrawOutcome: @unchecked Sendable {
+    var image: CGImage?
+    var pipeline: (any StableDiffusionPipelineProtocol)?
+    var cancelled: Bool
+    var error: Error?
+}
+
+/// Set when the render task is cancelled. Read from the pipeline queue, which is not that task.
+private final class StopBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    func stop() { lock.withLock { stopped = true } }
+    var isStopped: Bool { lock.withLock { stopped } }
 }
 
 /// Lock-protected render state of the image engine.

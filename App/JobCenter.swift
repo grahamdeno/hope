@@ -96,6 +96,12 @@ final class JobCenter {
     /// Only jobs with a live task can hold anyone up (build 32).
     func mayGo(_ id: UUID?) -> Bool { board.mayGo(id, live: Set(cancelers.keys)) }
 
+    /// The picture has the model (it is loading or drawing), so it isn't a job waiting for a turn.
+    func began(_ id: UUID) {
+        guard board.entry(id) != nil else { return }
+        board.start(id)
+    }
+
     func setWaiting(_ id: UUID?, _ waiting: Bool) {
         guard let id, board.entry(id) != nil else { return }
         if waiting { board.yield(id) }

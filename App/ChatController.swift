@@ -229,6 +229,9 @@ final class ChatController {
         ComicJobs.shared.stopAll()
         modelStore?.stopModelPrep()
         images.activity.abandon()
+        // The stopped picture may have kept its load for a minute. Drop that timer before the
+        // unload, so it can't unload the pipeline a refresh loads next.
+        await images.invalidateKeeps()
         let activity = images.activity
         _ = await TimeLimit.value(limit: 20) { () async -> Bool? in
             while activity.isBusy {
@@ -239,6 +242,20 @@ final class ChatController {
         }
         if !activity.isBusy { await images.unload() }
         return PictureEngineWait.releaseMessage(holder: activity.holder)
+    }
+
+    /// A call Release or Stop already abandoned is still inside a load, which can't be interrupted.
+    /// Wait for it to return before the next picture loads. No job is queued during this wait:
+    /// the chat capsule was showing "1 job waiting" for a photo that had not started.
+    private func waitUntilPictureEngineFree() async -> Bool {
+        let started = Date()
+        let limit = PictureProgress.limit(.loading, firstLoad: true)
+        while images.activity.isBusy {
+            if Task.isCancelled { return false }
+            if Date().timeIntervalSince(started) > limit { return false }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return true
     }
 
     struct ChatStalled: LocalizedError {
@@ -1180,9 +1197,9 @@ final class ChatController {
     /// fails after a background switch hands over to the one that worked before.
     func render(_ message: ChatMessage, seed: UInt32?, context: ModelContext, modelStore: ModelStore, isFallbackRetry: Bool = false) {
         guard let scene = message.imageScene else { return }
-        // Build 33: Retry never waits on its own last try. While that try is live and inside the
-        // picture model (a load or finish that can't be stopped part-way), it is left to finish.
-        if PictureEngineWait.retryKeepsRunningAttempt(holder: images.activity.holder, retrying: message.id, slotHolder: renderSlot.holder) {
+        // A live try of this photo is left to finish. After Release picture model the slot is free
+        // and that try is abandoned, so a refresh draws instead of waiting on the call it replaced.
+        if case .leaveRunning = PictureEngineWait.next(holder: images.activity.holder, retrying: message.id, slotHolder: renderSlot.holder) {
             return
         }
         // Trying the same photo again replaces the attempt still running; it never waits for it.
@@ -1206,15 +1223,34 @@ final class ChatController {
         renderInfo = RenderInfo(messageID: id, firstLoad: firstLoad)
         renderSeed = seed
         message.imageNote = nil
-        startBackground(id, isGIF: false, seed: seed)
-        JobCenter.shared.track(id, kind: .chatPhoto, title: "Her photo in the chat", cancel: { [weak self] in self?.cancelRender(id: id) },
-                               outcome: { [weak self, weak message] in
-                                   guard let message else { return (.cancelled, nil) }
-                                   if self?.pausedRenders.contains(where: { $0.id == id }) == true { return (.queued, "Paused while she answered you") }
-                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
-                               })
         renderTask = Task { [weak self] in
             guard let self else { return }
+            // The attempt Release stopped may still be inside a load. Don't enqueue a job, and don't
+            // load the model again, until that call has let go.
+            if self.images.activity.holder?.abandoned == true {
+                let label = self.images.activity.holder?.label ?? "a stopped picture"
+                self.notePicture(.waiting(PictureEngineWait.what(.lettingGo(label)) ?? "the picture model to let go"))
+                let free = await self.waitUntilPictureEngineFree()
+                // Stopped by someone else (Release, Stop): that path already cleared this attempt.
+                guard self.renderSlot.isCurrent(generation) else { return }
+                if !free || Task.isCancelled {
+                    self.releaseRender(id: id,
+                                       note: Task.isCancelled ? self.stoppedNote : PictureEngineStuck().localizedDescription,
+                                       failure: Task.isCancelled ? nil : "The picture model didn't let go.")
+                    return
+                }
+                self.picturePhase = nil
+            }
+            guard self.renderSlot.isCurrent(generation) else { return }
+            self.startBackground(id, isGIF: false, seed: seed)
+            JobCenter.shared.track(id, kind: .chatPhoto, title: "Her photo in the chat", cancel: { [weak self] in self?.cancelRender(id: id) },
+                                   outcome: { [weak self, weak message] in
+                                       guard let message else { return (.cancelled, nil) }
+                                       if self?.pausedRenders.contains(where: { $0.id == id }) == true { return (.queued, "Paused while she answered you") }
+                                       return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                                   })
+            // It has the turn now. The capsule was calling this "waiting" while the model was held.
+            JobCenter.shared.began(id)
             // The watchdog: gives up on a wait, a model that never starts or a step that never ends.
             let watchdog = self.startRenderWatchdog(id: id, generation: generation, modelStore: modelStore, isGIF: false)
             var produced = false

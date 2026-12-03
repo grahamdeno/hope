@@ -53,6 +53,14 @@ struct ChatView: View {
         return statusText ?? ""
     }
 
+    /// The small capsule above the composer. Nil when nothing is actually queued or running,
+    /// the same queue the Jobs screen shows.
+    private var chatCapsuleNote: String? {
+        if let studio = chat.backgroundStudioText { return studio }
+        if ComicJobs.shared.anyRunning { return "Your comic is working in the background" }
+        return JobCenter.shared.board.capsuleLine
+    }
+
     /// One status line at a time, shown as the last row of the chat.
     private var statusText: String? {
         if chat.isLoadingModel { return "Waking her up…" }
@@ -370,22 +378,25 @@ struct ChatView: View {
                     .padding(.horizontal)
                 }
                 // Studio work keeps going while he chats (t135u); a small note says so.
-                if let note = chat.backgroundStudioText ?? (ComicJobs.shared.anyRunning ? "Your comic is working in the background" : nil)
-                    ?? (JobCenter.shared.hasWork ? "\(JobCenter.shared.board.queue.count) job\(JobCenter.shared.board.queue.count == 1 ? "" : "s") waiting" : nil) {
-                    Button { showJobs = true } label: {
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            Label(chat.backgroundStudioText ?? note, systemImage: "paintbrush.pointed")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color(white: 0.12), in: .capsule)
+                // The line is read again each second from the live queue. It used to be captured
+                // once, so it could still say "1 job waiting" after Jobs had nothing queued.
+                if chat.backgroundStudioText != nil || ComicJobs.shared.anyRunning || !JobCenter.shared.board.queue.isEmpty {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        if let note = chatCapsuleNote {
+                            Button { showJobs = true } label: {
+                                Label(note, systemImage: "paintbrush.pointed")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color(white: 0.12), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 2)
+                            .accessibilityLabel(note + ". Opens Jobs.")
                         }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.top, 2)
-                    .accessibilityLabel(note + ". Opens Jobs.")
                 }
                 Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
                     if pendingPhoto == nil, let link = FoundMedia.loneMediaLink(draft) {

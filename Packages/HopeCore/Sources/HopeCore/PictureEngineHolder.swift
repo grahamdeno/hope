@@ -36,12 +36,36 @@ public enum PictureEngineWait {
     }
 
     /// What a picture for `me` is waiting on. `live` is every owner that still has a running task.
+    ///
+    /// A holder Release or Stop already abandoned is letting go, even when it is this photo.
+    /// Matching the owner first made a refresh wait on "this photo's last try" for the call
+    /// Release had just stopped, so the new job sat in the queue and the model stayed held.
     public static func kind(holder: PictureEngineHolder?, me: UUID?, live: Set<UUID>) -> Kind {
         guard let holder else { return .free }
-        if let me, holder.owner == me { return .ownLastTry }
         if holder.abandoned { return .lettingGo(holder.label) }
         if let owner = holder.owner, !live.contains(owner) { return .lettingGo(holder.label) }
+        if let me, holder.owner == me { return .ownLastTry }
         return .other(holder.label)
+    }
+
+    /// What Retry or the chat's refresh should do with the picture model.
+    public enum Next: Equatable, Sendable {
+        /// This photo's live try is inside the model (a load or finish can't be stopped). Leave it.
+        case leaveRunning
+        /// Draw. `joinAbandoned` means a stopped call still has the model: wait until that call
+        /// returns, and don't put a job in the queue while waiting. Then draw. The new attempt
+        /// does not wait on itself and does not take the model until the old call has let go.
+        case draw(joinAbandoned: Bool)
+    }
+
+    /// After Release picture model the slot is free and the holder is abandoned (or already gone).
+    /// A refresh must draw, joining that abandoned call first when it hasn't returned yet.
+    /// A live try of the same photo is left alone so it isn't started twice.
+    public static func next(holder: PictureEngineHolder?, retrying id: UUID, slotHolder: UUID?) -> Next {
+        if retryKeepsRunningAttempt(holder: holder, retrying: id, slotHolder: slotHolder) {
+            return .leaveRunning
+        }
+        return .draw(joinAbandoned: holder?.abandoned == true)
     }
 
     /// The words after "Waiting for …" (PictureProgress.waiting).
