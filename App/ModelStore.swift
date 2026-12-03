@@ -41,6 +41,12 @@ final class ModelStore {
     private var visionTask: Task<Void, Never>?
     /// One automatic download or warmup at a time. Nil when none is running.
     private var prepTask: Task<Void, Never>?
+    /// Set while a warmup (loading a model once, then unloading it) is running, in words
+    /// ("the picture model"). The chat reads it to say why she hasn't started yet.
+    private(set) var warmingNow: String?
+    /// True while the chat is writing or loading. Automatic prep never starts a step then: its
+    /// warmups and unloads take the models the reply needs (build 32: dots for minutes).
+    var chatIsActive: () -> Bool = { false }
     /// A step failed this launch. The next time Hope comes to the front, it may try again.
     private var prepPaused = false
     private var characterPrepSkipped = false
@@ -1083,6 +1089,8 @@ final class ModelStore {
         var spins = 0
         while spins < 12 {
             guard FeatureFlags.autoModelPrepOn, UIApplication.shared.applicationState == .active else { return }
+            // He's chatting: nothing new starts. It carries on from the next step once the chat is idle.
+            guard !chatIsActive() else { return }
             guard let step = ModelAutoFetch.next(prepInventory(), enabled: true) else { return }
             spins += 1
             switch await performPrep(step) {
@@ -1208,12 +1216,15 @@ final class ModelStore {
     private func warmActivePhoto() async -> PrepResult {
         guard UIApplication.shared.applicationState == .active else { return .later }
         guard imageState == .ready else { return .done }
+        guard !chatIsActive() else { return .later }
+        warmingNow = "the picture model"
+        defer { warmingNow = nil }
         await unloadEngines()
         let kind = imageKind
         let extras = [ImageShape.portrait, .landscape].filter { ShapePackStore.isInstalled(kind, $0) }
         let folders = [imageFolder] + extras.compactMap { shapes.folder(kind, $0, baseFolder: imageFolder) }
         for folder in folders {
-            guard UIApplication.shared.applicationState == .active else { return .later }
+            guard UIApplication.shared.applicationState == .active, !chatIsActive() else { return .later }
             do {
                 try await ImageEngine.shared.warmUp(spec: imageSpec, folder: folder)
             } catch {
@@ -1227,8 +1238,11 @@ final class ModelStore {
     private func warmChatModel() async -> PrepResult {
         guard UIApplication.shared.applicationState == .active else { return .later }
         guard let url = modelURL else { return .done }
+        guard !chatIsActive() else { return .later }
+        warmingNow = "her chat model"
+        defer { warmingNow = nil }
         await unloadEngines()
-        guard UIApplication.shared.applicationState == .active else { return .later }
+        guard UIApplication.shared.applicationState == .active, !chatIsActive() else { return .later }
         await LLMEngine.shared.warmUp(modelURL: url, sizeBytes: modelBytes)
         UserDefaults.standard.set(true, forKey: "modelWarmed.chat.\(url.lastPathComponent)")
         return .done
@@ -1237,8 +1251,11 @@ final class ModelStore {
     private func warmVisionModel() async -> PrepResult {
         guard UIApplication.shared.applicationState == .active else { return .later }
         guard let urls = visionURLs else { return .done }
+        guard !chatIsActive() else { return .later }
+        warmingNow = "the vision model"
+        defer { warmingNow = nil }
         await unloadEngines()
-        guard UIApplication.shared.applicationState == .active else { return .later }
+        guard UIApplication.shared.applicationState == .active, !chatIsActive() else { return .later }
         await VisionEngine.shared.warmUp(model: urls.model, projector: urls.projector)
         UserDefaults.standard.set(true, forKey: "modelWarmed.vision.\(visionSpec.model.fileName)")
         return .done

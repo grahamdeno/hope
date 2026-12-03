@@ -14,6 +14,13 @@ import HopeCore
 final class ChatController {
     private(set) var isGenerating = false { didSet { if !isGenerating { drainSoon() } } }
     private(set) var isLoadingModel = false
+    /// What her reply is waiting on, and since when. The chat shows the same typing dots for every
+    /// stage, so this is what puts words under them (see `ChatWait`).
+    private(set) var stage: (stage: ChatStage, since: Date)?
+    /// The cold read of the conversation hit its no-progress limit and was stopped.
+    private var readStalled = false
+    /// How far the model has read the prompt of the reply being started.
+    var prefill: PrefillProgress { LLMEngine.shared.prefill }
     private(set) var errorText: String?
     /// The id of the message being written right now.
     private(set) var streamingID: UUID?
@@ -166,22 +173,80 @@ final class ChatController {
 
     /// Waits (visibly) while the image engine finishes a stopped picture's model load, which can't
     /// be interrupted. Gives up with a clear error after the loading limit.
-    func waitForPictureEngine() async throws {
+    func waitForPictureEngine(preparing: (() -> String?)? = nil) async throws {
         let started = Date()
         var noted = false
-        defer { if noted, let phase = picturePhase, case .waiting = phase { picturePhase = nil } }
+        defer {
+            if noted, let phase = picturePhase, case .waiting = phase { picturePhase = nil }
+            if noted { setStage(nil) }
+        }
         while let since = images.activity.busySince {
             try Task.checkCancellation()
-            if images.activity.isLettingGo {
+            if let what = preparing?() {
+                // Hope itself is warming a model (build 32): it can't be interrupted, so she says so
+                // instead of showing bare dots, and gives it the long first-load limit.
                 noted = true
+                setStage(.preparing(what))
+                if ChatWait.stalled(.preparing(what), elapsed: Date().timeIntervalSince(started)) {
+                    throw ChatStalled(message: ChatWait.stalledMessage(.preparing(what)))
+                }
+            } else if images.activity.isLettingGo {
+                noted = true
+                setStage(.waitingForPicture(letGo: true))
                 notePictureIfWaiting("the picture model to let go of a stopped picture")
                 if Date().timeIntervalSince(max(since, started)) > PictureProgress.limit(.loading, firstLoad: true) { throw PictureEngineStuck() }
             } else {
                 noted = true
+                setStage(.waitingForPicture(letGo: false))
                 notePictureIfWaiting("the picture model to finish an earlier picture")
                 if Date().timeIntervalSince(started) > PictureProgress.limit(.waiting(""), firstLoad: false) { throw PictureEngineStuck() }
             }
             try await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    struct ChatStalled: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    /// Sets or clears what her reply is waiting on. Unchanged stages keep their start time.
+    func setStage(_ next: ChatStage?) {
+        guard let next else {
+            if stage != nil { stage = nil }
+            return
+        }
+        if stage?.stage != next { stage = (next, Date()) }
+    }
+
+    /// Waits (with a limit) for her background writing and memory upkeep to let go before a reply.
+    /// Returns the error to show when one of them is still going after the limit.
+    private func waitForOtherWork() async -> String? {
+        for task in [backgroundTask, upkeepTask].compactMap({ $0 }) {
+            setStage(.finishingOtherWork)
+            if (try? await BoundedWait.wait(for: task, limit: Self.waitLimit)) == .timedOut {
+                return ChatWait.stalledMessage(.finishingOtherWork)
+            }
+        }
+        return nil
+    }
+
+    /// Stops a cold read that makes no progress at all for `ChatWait.readStallLimit` (the read stops
+    /// between chunks, so it can be cancelled), instead of leaving the dots up for good.
+    private func startReadWatchdog() -> Task<Void, Never> {
+        readStalled = false
+        return Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !Task.isCancelled else { return }
+                guard let current = self.stage, current.stage == .reading else { continue }
+                let changed = self.prefill.snapshot()?.changed ?? current.since
+                if Date().timeIntervalSince(max(changed, current.since)) > ChatWait.readStallLimit {
+                    self.readStalled = true
+                    self.generationTask?.cancel()
+                    return
+                }
+            }
         }
     }
 
@@ -228,7 +293,17 @@ final class ChatController {
     // MARK: Loading
 
     func ensureLoaded(modelStore: ModelStore, settings: AppSettings) async -> Int? {
-        await yieldToHim()
+        defer { setStage(nil) }
+        // Her own background writing is told to stop and given a limited time to let go (it used to be
+        // waited on with no limit, with only the typing dots showing).
+        if !Self.inBackground, let task = backgroundTask {
+            stopBackgroundWork()
+            setStage(.finishingOtherWork)
+            if (try? await BoundedWait.wait(for: task, limit: Self.waitLimit)) == .timedOut {
+                errorText = ChatWait.stalledMessage(.finishingOtherWork)
+                return nil
+            }
+        }
         guard let url = modelStore.modelURL, modelStore.installed != nil else {
             errorText = "The model is not installed."
             return nil
@@ -237,10 +312,11 @@ final class ChatController {
         defer { isLoadingModel = false }
         // The image model and the chat model are never in memory together. A stopped picture whose
         // model load is still finishing is waited for with a time limit, not forever.
-        do { try await waitForPictureEngine() } catch {
+        do { try await waitForPictureEngine(preparing: { [weak modelStore] in modelStore?.warmingNow }) } catch {
             errorText = error.localizedDescription
             return nil
         }
+        setStage(.loadingModel)
         await images.unload()
         do {
             let draft = modelStore.hosted.draftURL
@@ -623,8 +699,15 @@ final class ChatController {
 
     /// Her reply to everything so far. Runs inside `generationTask`.
     private func writeReply(context: ModelContext, modelStore: ModelStore, settings: AppSettings, countsAsTurn: Bool) async {
-        await self.backgroundTask?.value
-        await self.upkeepTask?.value
+        self.setStage(.starting)
+        if let blocked = await self.waitForOtherWork() {
+            self.errorText = blocked
+            self.canRetry = true
+            self.setStage(nil)
+            self.isGenerating = false
+            self.generationTask = nil
+            return
+        }
         guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else {
             self.canRetry = true
             self.isGenerating = false
@@ -696,16 +779,23 @@ final class ChatController {
         let batcher = TokenBatcher()
         let live = self.live
         var failed = false
+        self.setStage(.reading)
+        let watchdog = self.startReadWatchdog()
         do {
             try await self.engine.stream(prompt) { token in
                 if let chunk = await batcher.add(token) {
-                    await MainActor.run { live.text += chunk }
+                    await MainActor.run {
+                        live.text += chunk
+                        self.setStage(nil)
+                    }
                 }
             }
         } catch {
             failed = true
-            self.errorText = "She couldn't answer: \(error.localizedDescription)"
+            self.errorText = self.readStalled ? ChatWait.stalledMessage(.reading) : "She couldn't answer: \(error.localizedDescription)"
         }
+        watchdog.cancel()
+        self.setStage(nil)
         live.text += await batcher.flush()
         let (text, photo) = ImagePrompt.extractMarker(live.text)
         answer.text = text.trimmingCharacters(in: .whitespacesAndNewlines)

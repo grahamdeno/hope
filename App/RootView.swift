@@ -54,6 +54,7 @@ struct RootView: View {
             }
         }
         .onAppear {
+            modelStore.chatIsActive = { [chat] in chat.isBusy || chat.isLoadingModel }
             if !handleResetRequest(), settings.faceIDLock { authenticate() }
             modelStore.kickModelPrep(isBusy: chat.isBusy)
         }

@@ -44,6 +44,9 @@ actor LLMEngine {
     private var loadedSettings: LoadSettings?
     private(set) var contextTokens: Int = LoadSettings.fullContext
     private(set) var lastStats: ReplyStats?
+    /// How far the model has read the prompt of the reply being started, readable without waiting on
+    /// the engine (which is busy doing the reading). The chat shows it under the typing dots.
+    nonisolated let prefill = PrefillProgress()
 
     enum EngineError: LocalizedError {
         case noModel
@@ -182,7 +185,7 @@ actor LLMEngine {
         let prompt = runner.tokens(for: fitted)
         var stats = ReplyStats()
         stats.promptTokens = prompt.count
-        stats.reusedTokens = try runner.ingest(prompt)
+        stats.reusedTokens = try runner.ingest(prompt, progress: prefill)
         stats.usedDraft = runner.draft != nil
         runner.resetDraftCounts()
         var produced = 0
@@ -378,7 +381,7 @@ final class ChatRunner: @unchecked Sendable {
     /// Puts `prompt` in the KV cache, reusing the longest common prefix with what's already there.
     /// Returns how many tokens were reused.
     @discardableResult
-    func ingest(_ prompt: [llama_token]) throws -> Int {
+    func ingest(_ prompt: [llama_token], progress: PrefillProgress? = nil) throws -> Int {
         guard !prompt.isEmpty, prompt.count < contextTokens else {
             throw LLMEngine.EngineError.tooLong(prompt: prompt.count, limit: contextTokens)
         }
@@ -395,6 +398,8 @@ final class ChatRunner: @unchecked Sendable {
         cached = Array(prompt.prefix(common))
         llama_sampler_reset(sampler)
         var start = common
+        progress?.begin(total: prompt.count, done: common)
+        defer { progress?.clear() }
         while start < prompt.count {
             let end = min(prompt.count, start + batchSize)
             // A cancelled request (a timeout, or Stop) stops between chunks; what was read stays cached.
@@ -411,6 +416,7 @@ final class ChatRunner: @unchecked Sendable {
             }
             cached.append(contentsOf: chunk)
             start = end
+            progress?.advance(to: end)
         }
         // The draft reads the same prompt (it keeps its own common prefix too). If it can't, it's
         // dropped for this reply and the chat model carries on alone.

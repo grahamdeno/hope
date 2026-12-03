@@ -1,0 +1,125 @@
+import Foundation
+
+/// What she is waiting on before her first words appear. The chat shows the same three dots for every
+/// one of these, so a long wait looked like a hang; this names the stage and says how long it has been
+/// (build 32: "typing dots for 3 minutes").
+public enum ChatStage: Equatable, Sendable {
+    /// Just started (his message was sent, nothing has run yet).
+    case starting
+    /// Her own background writing or memory upkeep is letting go of the models.
+    case finishingOtherWork
+    /// Hope is preparing a model on its own ("the picture model"), and that can't be interrupted.
+    case preparing(String)
+    /// The picture engine is finishing a picture or a model load.
+    case waitingForPicture(letGo: Bool)
+    /// The chat model file is being loaded into memory.
+    case loadingModel
+    /// The model is reading the whole conversation (the first reply after opening Hope starts cold).
+    case reading
+}
+
+public enum ChatWait {
+    /// Nothing is said for the first few seconds, so a quick reply never flashes a status.
+    public static let showAfter: TimeInterval = 4
+    /// The longest the cold read may go with no progress at all before it is stopped with Retry.
+    public static let readStallLimit: TimeInterval = 240
+
+    public static func clock(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// The line shown under the typing dots, or nil while it is still quick.
+    public static func line(_ stage: ChatStage, elapsed: TimeInterval, readDone: Int? = nil, readTotal: Int? = nil) -> String? {
+        guard elapsed >= showAfter else { return nil }
+        let clock = clock(elapsed)
+        switch stage {
+        case .starting:
+            return "Getting started… \(clock)"
+        case .finishingOtherWork:
+            return "Finishing something she was doing on her own… \(clock)"
+        case .preparing(let what):
+            return "Hope is getting \(what) ready first (a one-time step after an update). She answers when it's done, so keep Hope open. \(clock)"
+        case .waitingForPicture(let letGo):
+            return letGo ? "Waiting for the picture model to let go of a stopped picture… \(clock)"
+                         : "Waiting for the picture model to finish an earlier picture… \(clock)"
+        case .loadingModel:
+            return "Loading her model… \(clock)"
+        case .reading:
+            var text = "Reading the conversation… "
+            if let done = readDone, let total = readTotal, total > 0 {
+                text += "\(done.formatted()) of \(total.formatted()) · "
+            }
+            text += clock
+            if elapsed >= 20 { text += ". The first reply after opening Hope reads the whole chat, so it takes longest." }
+            return text
+        }
+    }
+
+    /// How long a stage may take before it is called stuck. Nil when it can't be interrupted or has
+    /// its own progress check (loading a model file, the cold read).
+    public static func limit(_ stage: ChatStage) -> TimeInterval? {
+        switch stage {
+        case .starting, .loadingModel, .reading: nil
+        case .finishingOtherWork: 170
+        case .preparing: 900
+        case .waitingForPicture(let letGo): letGo ? 900 : 180
+        }
+    }
+
+    /// The error shown when a stage ran past its limit.
+    public static func stalledMessage(_ stage: ChatStage) -> String {
+        switch stage {
+        case .finishingOtherWork:
+            return "She was still finishing something else after about 3 minutes. Tap Retry."
+        case .preparing(let what):
+            return "Hope was still getting \(what) ready after 15 minutes. Turn off \"Download and prepare new models\" in Settings > Model, then reopen Hope."
+        case .waitingForPicture:
+            return "The picture model is still busy. Close Hope (swipe it away), open it again and give it a moment before you write."
+        case .reading:
+            return "She stopped making progress reading the conversation. Tap Retry."
+        case .starting, .loadingModel:
+            return "She didn't start answering. Tap Retry."
+        }
+    }
+
+    /// True once `since` has gone `limit` seconds with no change.
+    public static func stalled(_ stage: ChatStage, elapsed: TimeInterval) -> Bool {
+        guard let limit = limit(stage) else { return false }
+        return elapsed > limit
+    }
+}
+
+/// Progress of the model reading a prompt, readable from the main actor without waiting on the engine
+/// (the engine is busy doing the reading). Lock-protected.
+public final class PrefillProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = 0
+    private var total = 0
+    private var changed = Date()
+
+    public init() {}
+
+    public struct Snapshot: Equatable, Sendable {
+        public var done: Int
+        public var total: Int
+        public var changed: Date
+    }
+
+    public func begin(total: Int, done: Int) {
+        lock.withLock { self.total = total; self.done = done; changed = Date() }
+    }
+
+    public func advance(to done: Int) {
+        lock.withLock { self.done = done; changed = Date() }
+    }
+
+    public func clear() {
+        lock.withLock { done = 0; total = 0; changed = Date() }
+    }
+
+    /// Nil when nothing is being read.
+    public func snapshot() -> Snapshot? {
+        lock.withLock { total > 0 ? Snapshot(done: done, total: total, changed: changed) : nil }
+    }
+}

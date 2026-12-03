@@ -269,6 +269,11 @@ struct ChatView: View {
                                 .id("status")
                                 .transition(.opacity)
                             }
+                            // Words under the dots: the dots look the same whether she is waking up, reading
+                            // the chat from scratch or waiting on a model Hope is preparing.
+                            if let current = chat.stage, chat.isGenerating || chat.isLoadingModel {
+                                ChatStageLine(stage: current.stage, since: current.since, progress: chat.prefill)
+                            }
                             Color.clear.frame(height: 1).id("bottom")
                         }
                         .padding()
@@ -601,6 +606,28 @@ struct ChatView: View {
 }
 
 /// Three dots pulsing in turn inside a gray bubble, on her side of the chat.
+/// "Reading the conversation… 2,048 of 5,400 · 0:42", shown under the typing dots after a few seconds.
+struct ChatStageLine: View {
+    let stage: ChatStage
+    let since: Date
+    let progress: PrefillProgress
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let snapshot = progress.snapshot()
+            if let text = ChatWait.line(stage, elapsed: timeline.date.timeIntervalSince(since),
+                                        readDone: snapshot?.done, readTotal: snapshot?.total) {
+                Text(text)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 6)
+                    .padding(.bottom, 4)
+            }
+        }
+    }
+}
+
 struct TypingBubble: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
