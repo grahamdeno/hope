@@ -1064,9 +1064,11 @@ final class ModelStore {
     /// and this runs one model at a time with the chat model unloaded.
     ///
     /// Downloads keep their partial file (or a background transfer) if Hope leaves the foreground.
-    /// Warmup runs only while Hope is open: the image pipeline is loaded and then unloaded, so the
-    /// on-device specialization stays on disk and the model does not stay in memory. Background time
-    /// is too short for that, and leaving the app pauses image work, so warmup is not started there.
+    /// Warmup (load, then unload) is not started on open while `ModelAutoFetch.warmupOnLaunch` is
+    /// false. Loading the picture model here runs on the CPU and Neural Engine, cannot be stopped,
+    /// and repeats on the next open if the app is closed before the warmed flag is saved. The first
+    /// real photo still specializes that model. Background time is too short for a warmup anyway,
+    /// and leaving the app pauses image work.
     ///
     /// Off: the private-model auto install and the quiet WAI switch behave as they did before.
     func kickModelPrep(isBusy: Bool, becameActive: Bool = false) {
@@ -1193,10 +1195,15 @@ final class ModelStore {
             if wait == .later { return .later }
             return privateModelNeedsUpdate ? .failed : .done
         case .warmPhoto:
+            // `.later` stops this pass without writing the warmed flag, so turning
+            // `warmupOnLaunch` back on tries the load again. It does not load the model.
+            guard ModelAutoFetch.warmupOnLaunch else { return .later }
             return await warmActivePhoto()
         case .warmChat:
+            guard ModelAutoFetch.warmupOnLaunch else { return .later }
             return await warmChatModel()
         case .warmVision:
+            guard ModelAutoFetch.warmupOnLaunch else { return .later }
             return await warmVisionModel()
         }
     }

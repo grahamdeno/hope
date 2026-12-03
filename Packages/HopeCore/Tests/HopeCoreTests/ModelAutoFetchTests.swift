@@ -21,8 +21,10 @@ final class ModelAutoFetchTests: XCTestCase {
         let steps = ModelAutoFetch.queue(inventory, enabled: true)
         XCTAssertEqual(steps, [
             .hostedChat("lunaris-1"), .draft, .character, .shapePacks, .vision,
-            .warmPhoto, .warmChat, .warmVision,
         ])
+        XCTAssertFalse(steps.contains(.warmPhoto))
+        XCTAssertFalse(steps.contains(.warmChat))
+        XCTAssertFalse(steps.contains(.warmVision))
         XCTAssertEqual(ModelAutoFetch.characterTag, "illustrated-v2-char")
         XCTAssertEqual(ModelAutoFetch.characterTag, CharacterModel.tag)
         XCTAssertFalse(steps.contains(.repairPrivate))
@@ -46,5 +48,18 @@ final class ModelAutoFetchTests: XCTestCase {
     func testTheChatAndPhotoModelsComeFirstWhenTheyAreMissing() {
         let inventory = ModelAutoFetch.Inventory(chatReady: false, photoReady: false, activePhoto: "wai17", characterReady: false)
         XCTAssertEqual(Array(ModelAutoFetch.queue(inventory, enabled: true).prefix(2)), [.chatBase, .currentPhoto])
+    }
+
+    /// Files already on the phone, nothing warmed yet: opening Hope must not schedule a load.
+    func testLaunchDoesNotLoadModelsJustToWarmThem() {
+        XCTAssertFalse(ModelAutoFetch.warmupOnLaunch)
+        let ready = ModelAutoFetch.Inventory(
+            chatReady: true, photoReady: true, activePhoto: "wai17",
+            hostedID: "wren-lunaris-1", hostedReady: true, draftWanted: true, draftReady: true,
+            characterReady: true, shapePacksReady: true, visionReady: true,
+            photoWarmed: false, chatWarmed: false, visionWarmed: false
+        )
+        XCTAssertNil(ModelAutoFetch.next(ready, enabled: true))
+        XCTAssertTrue(ModelAutoFetch.queue(ready, enabled: true).isEmpty)
     }
 }
