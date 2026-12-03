@@ -925,16 +925,11 @@ final class ChatController {
         // A room wins over her look photo: its photo is the starting image, kept mostly as it is, and
         // she is added into it. Without a room photo (or a model that can start from one) the room's
         // name still sets the scene.
-        // Comics use their locked look: the illustrated model, fixed steps and guidance, no rooms or
-        // photo touch-ups, so every panel matches.
+        // Comics use the phone's photo model with a locked sampler and style, so every panel matches.
+        // They do not load a second photo model.
         var spec = modelStore.imageSpec
         var folder = modelStore.imageFolder
         if comic {
-            let wai = ImageModelCatalog.spec(Comics.Look.modelKind)
-            if ModelStore.imageFilesPresent(wai) {
-                spec = wai
-                folder = ModelStore.imageFolder(Comics.Look.modelKind)
-            }
             spec = Comics.Look.spec(from: spec)
         }
         // The broken private release made only textures: no pictures with it until the fix is in.

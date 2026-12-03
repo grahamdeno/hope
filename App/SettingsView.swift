@@ -20,11 +20,10 @@ struct SettingsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Model")
-                            if let progress = modelStore.defaultImageProgress {
-                                // The background photo-model download, visible without opening the page.
-                                Text("Getting the photo model: \(progress.formatted(.percent.precision(.fractionLength(0))))")
+                            if case .working(let what, let fraction) = modelStore.privateInstall {
+                                Text(what)
                                     .font(.caption).foregroundStyle(.secondary)
-                                ProgressView(value: progress)
+                                ProgressView(value: fraction)
                             }
                         }
                     }
@@ -278,21 +277,9 @@ struct ModelSettingsView: View {
             }
             Section {
                 LabeledContent("State", value: text(for: modelStore.imageState))
-                LabeledContent("Model", value: modelStore.imageSpec.displayName)
-                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.imageSpec.sizeBytes, countStyle: .file))
-                if modelStore.canUseSDXL {
-                    Picker("Photo model", selection: imageKind) {
-                        Text("Standard (SD 1.5)").tag(ImageModelSpec.Kind.sd15)
-                        Text("SDXL (larger, slower)").tag(ImageModelSpec.Kind.sdxl)
-                        Text("WAI-Illustrious (illustrated, 4.3 GB)").tag(ImageModelSpec.Kind.wai17)
-                        if modelStore.imageKind == .privateModel || ModelStore.imageFilesPresent(ImageModelCatalog.privateModel) {
-                            Text(modelStore.privateModelName ?? "Private model").tag(ImageModelSpec.Kind.privateModel)
-                        }
-                    }
-                    .disabled(isImageBusy)
-                }
-                if let progress = modelStore.defaultImageProgress {
-                    LabeledContent("Getting the photo model in the background", value: progress.formatted(.percent.precision(.fractionLength(0))))
+                LabeledContent("Model", value: photoModelName)
+                if modelStore.imageSpec.sizeBytes > 0 {
+                    LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.imageSpec.sizeBytes, countStyle: .file))
                 }
                 if case .failed = modelStore.imageState {
                     Button("Try the photo download again") { modelStore.retryImage() }
@@ -313,7 +300,9 @@ struct ModelSettingsView: View {
             } header: {
                 Text("Photos")
             } footer: {
-                Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download.")
+                Text(modelStore.canUseSDXL
+                     ? "Photos use your private model. They're rendered on this phone and stay inside Hope. SD 1.5, SDXL and the public illustrated download are removed from this phone once that model is installed."
+                     : "Photos are rendered on this phone and stay inside Hope.")
             }
             if modelStore.canUseSDXL {
                 PrivateModelSection()
@@ -363,20 +352,11 @@ struct ModelSettingsView: View {
         }
     }
 
-    private var imageKind: Binding<ImageModelSpec.Kind> {
-        Binding(get: { modelStore.imageKind }, set: { kind in
-            Task {
-                await ImageEngine.shared.unload()
-                modelStore.useImageModel(kind)
-            }
-        })
-    }
-
-    private var isImageBusy: Bool {
-        switch modelStore.imageState {
-        case .downloading, .checking: true
-        default: false
+    private var photoModelName: String {
+        if modelStore.imageKind == .privateModel {
+            return modelStore.privateModelName ?? "Your private model"
         }
+        return modelStore.imageSpec.displayName
     }
 
     private func text(for state: ModelStore.State) -> String {

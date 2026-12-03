@@ -50,8 +50,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   before another loads.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient` and `apple/ml-stable-diffusion`, each pinned to a commit in `Hope.xcodeproj`. The only
-  network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
-  `App/ModelStore.swift`; after the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+  network use is the one-time model downloads: the chat model and the optional vision model from Hugging Face in
+  `App/ModelStore.swift`, and the private photo model from his private GitHub release in `App/PrivateModel.swift`.
+  On a phone that can run that private model, SD 1.5, Apple's SDXL build and the public WAI-Illustrious download are not downloaded.
+  After the files pass their checks the app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.

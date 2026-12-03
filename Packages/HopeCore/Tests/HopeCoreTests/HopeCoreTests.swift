@@ -798,6 +798,17 @@ final class PrivateModelTests: XCTestCase {
         XCTAssertTrue(spec.supportsReference)
         XCTAssertEqual(spec.imageSize, 1024)
     }
+
+    func testPublicPhotoModelsAreRetiredOnAPhoneThatRunsThePrivateModel() {
+        XCTAssertEqual(ImageModelCatalog.retiredFromPhone, [.sd15, .sdxl, .wai17])
+        XCTAssertFalse(ImageModelCatalog.retiredFromPhone.contains(.privateModel))
+        XCTAssertTrue(ImageModelCatalog.usesPrivatePhotoModel(physicalMemory: 7_900_000_000))
+        XCTAssertFalse(ImageModelCatalog.usesPrivatePhotoModel(physicalMemory: 5_900_000_000))
+        XCTAssertEqual(
+            ImageModelCatalog.usesPrivatePhotoModel(physicalMemory: 7_900_000_000),
+            ImageModelCatalog.canUseSDXL(physicalMemory: 7_900_000_000)
+        )
+    }
 }
 
 final class DetailFramingTests: XCTestCase {
