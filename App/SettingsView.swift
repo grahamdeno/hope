@@ -291,7 +291,7 @@ struct ModelSettingsView: View {
             Section {
                 Toggle("Download and prepare new models", isOn: $autoModelPrep)
             } footer: {
-                Text("When a build adds a model that is not on this phone yet, Hope downloads it and prepares it while the app is open. That is the chat model, the photo model you are using, her character model, the portrait and landscape packs, and the vision model. It does not change which photo model is in use. Off leaves downloads as they are now.")
+                Text("When a build adds a model that is not on this phone yet, Hope downloads it while the app is open. That is the chat model, the photo model you are using, her character model, the portrait and landscape packs, and the vision model. It does not load those into memory just to prepare them, and it does not change which photo model is in use. A model loads when you use it: a reply, a photo, or a picture you attach. Off leaves downloads as they are now.")
             }
             .onChange(of: autoModelPrep) { _, _ in
                 modelStore.kickModelPrep(isBusy: false, becameActive: true)

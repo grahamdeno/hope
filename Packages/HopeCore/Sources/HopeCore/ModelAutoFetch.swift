@@ -6,11 +6,19 @@ import Foundation
 /// and installing it would switch the photo model.
 ///
 /// The app runs a step only while Hope is open. Downloads stay resumable (a partial file, or a
-/// background transfer). Warmup is a separate step the app runs in the foreground and then unloads;
-/// it is not started in the background, because that time is too short and leaving the app pauses
-/// image work.
+/// background transfer).
+///
+/// Warmup (load a model, then unload it) is not scheduled while `warmupOnLaunch` is false.
+/// Doing it as soon as Hope opens heats the phone and can close the app: the picture load cannot
+/// be interrupted, it runs for the photo model and each installed shape, and the "warmed" flag is
+/// saved only after that finishes. A kill before the flag is saved repeats the load on the next
+/// open. The first real reply, photo, or attached picture still loads that model.
 public enum ModelAutoFetch {
     public static let characterTag = CharacterModel.tag
+
+    /// Flip to true to put picture, chat, and vision warmup back on the automatic queue.
+    /// One line, so the launch behavior is easy to roll back.
+    public static let warmupOnLaunch = false
 
     public enum Step: Equatable, Sendable {
         /// The chat model from the first-run download, if it is not on the phone yet.
@@ -91,7 +99,8 @@ public enum ModelAutoFetch {
         }
     }
 
-    /// The next model to fetch or warm. Nil when the switch is off, or when nothing is missing.
+    /// The next model to fetch, or to warm when `warmupOnLaunch` is true. Nil when the switch is
+    /// off, when nothing is missing, or when the only remaining steps are warmups and launch warmup is off.
     public static func next(_ inventory: Inventory, enabled: Bool) -> Step? {
         guard enabled else { return nil }
         if inventory.repairPrivate, inventory.activePhoto == "private" { return .repairPrivate }
@@ -102,6 +111,7 @@ public enum ModelAutoFetch {
         if !inventory.characterReady { return .character }
         if !inventory.shapePacksReady { return .shapePacks }
         if !inventory.visionReady { return .vision }
+        guard warmupOnLaunch else { return nil }
         if !inventory.photoWarmed { return .warmPhoto }
         if !inventory.chatWarmed { return .warmChat }
         if inventory.visionReady, !inventory.visionWarmed { return .warmVision }
