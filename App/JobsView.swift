@@ -46,7 +46,13 @@ struct JobsView: View {
             } header: {
                 Text("Running and waiting")
             } footer: {
-                Text("Drag to change what runs next; the running job stays on top. Swipe left to cancel, right to pause or resume. Pausing takes effect before its next step. Her replies to you always come first.")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Drag to change what runs next; the running job stays on top. Swipe left to cancel, right to pause or resume. Pausing takes effect before its next step. Her replies to you always come first.")
+                    if !jobs.board.queue.isEmpty {
+                        Button("Clear stuck jobs", role: .destructive) { jobs.clearStuck() }
+                            .font(.footnote.weight(.semibold))
+                    }
+                }
             }
             Section {
                 if jobs.board.history.isEmpty {

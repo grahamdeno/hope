@@ -30,6 +30,9 @@ final class JobCenter {
     private init() {
         var saved = JobBoard.decode(UserDefaults.standard.data(forKey: Self.key))
         saved.relaunched()
+        // Launch sweep (build 32): a fresh process has nothing running, so every saved entry is stale.
+        // Jobs that really resume (downloads, comics) call track() again and come back on their own.
+        saved.sweep(keeping: [], reason: "Hope was closed before it finished.")
         board = saved
         // Jobs from before the relaunch that nothing picked up again go to the history with Retry.
         Task { @MainActor [weak self] in
@@ -90,7 +93,8 @@ final class JobCenter {
 
     // MARK: Turns
 
-    func mayGo(_ id: UUID?) -> Bool { board.mayGo(id) }
+    /// Only jobs with a live task can hold anyone up (build 32).
+    func mayGo(_ id: UUID?) -> Bool { board.mayGo(id, live: Set(cancelers.keys)) }
 
     func setWaiting(_ id: UUID?, _ waiting: Bool) {
         guard let id, board.entry(id) != nil else { return }
@@ -104,7 +108,19 @@ final class JobCenter {
     func cancel(_ id: UUID) {
         let cancel = cancelers[id]
         finish(id, .cancelled, reason: "You cancelled it.")
+        // Never picked up again after a relaunch, whatever kind of job it was (build 32).
+        BackgroundRender.updateQueue { $0.remove(id) }
         cancel?()
+    }
+
+    /// Clear stuck jobs (build 32): every entry is cancelled and dropped, its cancel action is run,
+    /// and nothing is left in the saved picture queue. For when a job count won't go away.
+    func clearStuck() {
+        let live = cancelers
+        let ids = board.clearAll(reason: "You cleared stuck jobs.")
+        for id in ids { pausers[id] = nil; resumers[id] = nil; outcomes[id] = nil; cancelers[id] = nil }
+        BackgroundRender.queue = PendingRenders()
+        for id in ids { live[id]?() }
     }
 
     /// Takes effect before its next step (a step already drawing finishes first).

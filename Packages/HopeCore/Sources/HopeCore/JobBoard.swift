@@ -155,10 +155,32 @@ public struct JobBoard: Codable, Equatable, Sendable {
 
     /// Whether this job may take the models now: nothing ahead of it in his order is waiting for
     /// them, and it isn't paused. (Jobs not on the board always may.)
-    public func mayGo(_ id: UUID?) -> Bool {
+    ///
+    /// `live` (build 32): the ids of jobs that really have a task behind them in this run. An entry
+    /// that isn't live (left over from before a relaunch, or whose task ended without clearing it)
+    /// never holds anyone up. Nil counts every entry as live (the old behavior).
+    public func mayGo(_ id: UUID?, live: Set<UUID>? = nil) -> Bool {
         guard let id, let mine = queue.firstIndex(where: { $0.id == id }) else { return true }
         if queue[mine].status == .paused { return false }
-        return !queue[..<mine].contains { $0.waiting && $0.status != .paused }
+        return !queue[..<mine].contains { $0.waiting && $0.status != .paused && (live?.contains($0.id) ?? true) }
+    }
+
+    /// Clear stuck jobs (build 32): every waiting, running or paused entry goes to the history as
+    /// cancelled, whatever state it is in. Returns the ids so their cancel actions can run.
+    @discardableResult
+    public mutating func clearAll(reason: String, at date: Date = Date()) -> [UUID] {
+        let ids = queue.map(\.id)
+        for id in ids { finish(id, .cancelled, reason: reason, at: date) }
+        return ids
+    }
+
+    /// Launch sweep (build 32): in a fresh process nothing is running, so any entry not in `live`
+    /// is dropped to the history as failed (it shows Retry where that applies). Returns the ids.
+    @discardableResult
+    public mutating func sweep(keeping live: Set<UUID>, reason: String, at date: Date = Date()) -> [UUID] {
+        let stale = queue.map(\.id).filter { !live.contains($0) }
+        for id in stale { finish(id, .failed, reason: reason, at: date) }
+        return stale
     }
 
     /// After a relaunch: nothing is running any more; each job waits to be picked up again.
