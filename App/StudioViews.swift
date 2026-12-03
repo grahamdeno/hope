@@ -269,6 +269,7 @@ enum StudioThumbCache {
     static var debugThumbBytes = 0
     #endif
 
+    /// Index 0 only, so a GIF in a gallery grid is its first frame at thumbnail size.
     static func downsample(_ url: URL) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
