@@ -65,10 +65,9 @@ public enum Comics {
     public static let maxPages = 12
     public static let defaultPageCount = 8
 
-    /// The locked comic look: one model, one sampler setup and fixed neutral style words, so every
-    /// panel of every comic matches.
+    /// The locked comic look: the phone's photo model, one sampler setup and fixed neutral style
+    /// words, so every panel of every comic matches. It does not download a second photo model.
     public enum Look {
-        public static let modelKind = ImageModelSpec.Kind.wai17
         public static let stepCount = 24
         public static let guidance: Float = 6.0
         public static let styleTags = "anime comic art, crisp clean lineart, soft cel shading, gentle painterly gradients, warm vibrant saturated palette, glossy detailed eyes, bright high-key lighting, clean simple background"
