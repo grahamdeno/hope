@@ -25,6 +25,31 @@ public struct StorageReport: Equatable, Sendable {
     public var total: Int64 { lines.reduce(0) { $0 + $1.bytes } }
 }
 
+/// One item Clear caches could not remove, with the reason the file system gave.
+public struct CacheClearFailure: Equatable, Sendable, Identifiable {
+    /// Path from Library/Caches or tmp, prefixed with that folder's name.
+    public let path: String
+    public let message: String
+    public var id: String { path }
+
+    public init(path: String, message: String) {
+        self.path = path
+        self.message = message
+    }
+}
+
+public struct CacheClearReport: Equatable, Sendable {
+    /// Bytes of the files that were removed.
+    public let removedBytes: Int64
+    /// Items still on disk. An empty list means both folders were cleared.
+    public let failures: [CacheClearFailure]
+
+    public init(removedBytes: Int64, failures: [CacheClearFailure]) {
+        self.removedBytes = removedBytes
+        self.failures = failures
+    }
+}
+
 /// The folders Hope can measure. The app fills these in from the phone; tests pass a stand-in tree.
 public struct StorageRoots: Sendable {
     public var container: URL
@@ -47,6 +72,7 @@ public struct StorageRoots: Sendable {
 /// Where Hope's data can live, and how much disk each place takes. Chat, photo and shape models are
 /// named from the catalogs. Staging and building folders are installs that did not finish. A shape
 /// view is links, so it is counted as the links and not as a second copy of the weights.
+/// `measure` only reads. `clearCaches` deletes the contents of Library/Caches and tmp, and nothing else.
 public enum StorageSurvey {
     public static let interruptedNote = "Interrupted install, still on disk."
     public static let notMovedNote = "Compiled for this phone, not moved into place."
@@ -59,9 +85,17 @@ public enum StorageSurvey {
     public static let compileTempNote = "Left behind while a model was prepared for this phone."
     public static let otherNote = "In the app container, outside the folders above."
     public static let otherInHopeNote = "Conversation store and anything beside Models and Images."
+    /// A folder big enough to list, whose files are each under `namedFileMinimum`.
+    static let smallerFilesNote = "Smaller files."
+    static let cacheClearRefusedNote = "Not cleared. Clear caches only deletes the contents of Library/Caches and temporary files."
+    private static let cacheClearOutsideNote = "Left in place because it is outside Library/Caches and temporary files."
 
-    /// Files smaller than this, and not a known model, are folded into an Other row.
+    /// Files smaller than this, and not a known model or cache label, are folded into an Other row.
     static let namedFileMinimum: Int64 = 1 << 20
+    /// How many named rows one folder shows. The rest, largest first, stay in its Other row.
+    static let detailRowLimit = 40
+    /// Folder levels under Caches or tmp. Deeper than this, the largest files are listed by path.
+    private static let detailDepthLimit = 8
 
     public static func measure(_ roots: StorageRoots) -> StorageReport {
         let hopeURL = roots.applicationSupport.appending(path: "Hope", directoryHint: .isDirectory)
@@ -85,6 +119,59 @@ public enum StorageSurvey {
         if let groupURL = roots.appGroup, isInside(groupURL, roots.container) { inside += group.bytes }
         let other = StorageLine(id: "other", title: "Other", note: otherNote, bytes: max(0, bytes(at: roots.container) - inside))
         return StorageReport(lines: [hope, replaced, restore, documents, caches, temporary, group, other])
+    }
+
+    /// Removes the contents of Library/Caches and the temporary directory. The two directories stay.
+    /// A symbolic link is removed and the file it points at is not. Nothing under Application Support
+    /// (models, images, clips, the conversation store, replaced data, a restore in progress), Documents
+    /// or the app group is deleted. A root that is one of those folders, inside one, or a parent of one
+    /// is refused. An item the system will not delete is reported and the rest are still removed.
+    public static func clearCaches(_ roots: StorageRoots) -> CacheClearReport {
+        clearCaches(roots, remove: { try FileManager.default.removeItem(at: $0) })
+    }
+
+    static func clearCaches(_ roots: StorageRoots, remove: @Sendable (URL) throws -> Void) -> CacheClearReport {
+        let protected = cacheClearProtectedRoots(roots)
+        var removed = Int64(0)
+        var failures: [CacheClearFailure] = []
+        func clear(_ url: URL, label: String) {
+            let resolvedURL = url.resolvingSymlinksInPath()
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: resolvedURL.path, isDirectory: &isDirectory) else { return }
+            guard isDirectory.boolValue, rootIsSafe(resolvedURL, protected: protected) else {
+                failures.append(CacheClearFailure(path: label, message: cacheClearRefusedNote))
+                return
+            }
+            let outcome = deleteContents(of: resolvedURL, label: label, remove: remove)
+            removed += outcome.removed
+            failures.append(contentsOf: outcome.failures)
+        }
+        clear(roots.caches, label: "Library/Caches")
+        clear(roots.temporary, label: "tmp")
+        return CacheClearReport(removedBytes: removed, failures: failures)
+    }
+
+    /// Application Support (Hope, Hope-replaced, Hope-restore and the rest), Documents and the app group.
+    private static func cacheClearProtectedRoots(_ roots: StorageRoots) -> [URL] {
+        var urls = [
+            roots.applicationSupport,
+            roots.applicationSupport.appending(path: "Hope", directoryHint: .isDirectory),
+            roots.applicationSupport.appending(path: "Hope-replaced", directoryHint: .isDirectory),
+            roots.applicationSupport.appending(path: "Hope-restore", directoryHint: .isDirectory),
+            roots.documents,
+        ]
+        if let appGroup = roots.appGroup { urls.append(appGroup) }
+        return urls
+    }
+
+    /// True when removing `item` stays inside `root`. The root itself is never removed.
+    /// A symbolic link that sits inside `root` may be removed; the file it points at is not.
+    static func cacheClearMayDelete(_ item: URL, root: URL) -> Bool {
+        let rootPath = lexicalPath(root)
+        let itemPath = lexicalPath(item)
+        guard !rootPath.isEmpty, rootPath != "/", itemPath != rootPath, itemPath.hasPrefix(rootPath + "/") else { return false }
+        if let kind = fileKind(item), kind.symlink { return true }
+        return isInside(item, root)
     }
 
     /// Bytes of the files at `url`. A symbolic link counts as the link, not as the file it points at.
@@ -282,42 +369,113 @@ public enum StorageSurvey {
     // MARK: Caches, temporary files, app group
 
     private static func cachesLine(_ caches: URL) -> StorageLine {
-        let kids = childURLs(caches).sorted { $0.lastPathComponent < $1.lastPathComponent }
-        var children: [StorageLine] = []
-        var shown = Int64(0)
-        for kid in kids {
-            let name = kid.lastPathComponent
-            let size = bytes(at: kid)
-            let (title, note) = cacheLabel(name)
-            if note != nil || size >= namedFileMinimum {
-                children.append(StorageLine(id: "caches/\(name)", title: title, note: note, bytes: size))
-                shown += size
-            }
-        }
-        let total = bytes(at: caches)
-        if !children.isEmpty, total > shown {
-            children.append(StorageLine(id: "caches/other", title: "Other caches", bytes: total - shown))
-        }
-        return StorageLine(id: "caches", title: "Caches", note: "Library/Caches", bytes: total, children: children)
+        placeLine(id: "caches", title: "Caches", note: "Library/Caches", root: caches, otherID: "caches/other", otherTitle: "Other caches")
     }
 
-    private static func cacheLabel(_ name: String) -> (String, String?) {
+    private static func temporaryLine(_ tmp: URL) -> StorageLine {
+        placeLine(id: "tmp", title: "Temporary files", note: "tmp", root: tmp, otherID: "tmp/other", otherTitle: "Other temporary files")
+    }
+
+    /// One folder, its total, and the large folders and files inside it. Small entries fold into Other.
+    private static func placeLine(id: String, title: String, note: String, root: URL, otherID: String, otherTitle: String) -> StorageLine {
+        let node = diskNode(at: root)
+        let children = detailLines(node, idPrefix: id, depth: 0, otherID: otherID, otherTitle: otherTitle)
+        return StorageLine(id: id, title: title, note: note, bytes: node.total, children: children)
+    }
+
+    private static func entryLabel(_ name: String) -> (title: String, note: String?) {
         let lower = name.lowercased()
         if lower.contains("nsurlsession") { return ("Background downloads", backgroundDownloadsNote) }
         if lower.contains("e5rt") || lower.contains("coreml") || lower.contains("espresso") {
             return ("Core ML specialized models", coreMLNote)
         }
+        if lower.contains(".mlmodelc") { return ("Core ML compile temporary", compileTempNote) }
         return (name, nil)
     }
 
-    private static func temporaryLine(_ tmp: URL) -> StorageLine {
-        let files = listFiles(at: tmp)
-        let compile = files.filter { $0.relative.contains(".mlmodelc") }
-        guard sum(compile) > 0 else {
-            return StorageLine(id: "tmp", title: "Temporary files", note: "tmp", bytes: sum(files))
+    private struct RankedLine {
+        var bytes: Int64
+        var line: StorageLine
+        var pinned: Bool
+    }
+
+    private static func detailLines(_ node: DiskNode, idPrefix: String, depth: Int, otherID: String, otherTitle: String) -> [StorageLine] {
+        var ranked: [RankedLine] = []
+        for (name, child) in node.dirs {
+            let size = child.total
+            let (title, note) = entryLabel(name)
+            let pinned = note != nil
+            guard pinned || size >= namedFileMinimum else { continue }
+            let childID = "\(idPrefix)/\(name)"
+            let kids: [StorageLine]
+            if depth + 1 >= detailDepthLimit {
+                kids = largestFileLines(child, idPrefix: childID)
+            } else {
+                kids = detailLines(child, idPrefix: childID, depth: depth + 1, otherID: "fold:\(childID)", otherTitle: "Other items")
+            }
+            var rowNote = note
+            if kids.isEmpty, size > 0, rowNote == nil { rowNote = smallerFilesNote }
+            ranked.append(RankedLine(
+                bytes: size,
+                line: StorageLine(id: childID, title: title, note: rowNote, bytes: size, children: kids),
+                pinned: pinned
+            ))
         }
-        let children = [StorageLine(id: "tmp/coreml", title: "Core ML compile temporary", note: compileTempNote, bytes: sum(compile))]
-        return balanced(id: "tmp", title: "Temporary files", note: "tmp", files: files, children: children, otherID: "tmp/other", otherTitle: "Other temporary files")
+        for file in node.files {
+            let (title, note) = entryLabel(file.name)
+            let pinned = note != nil
+            guard pinned || file.bytes >= namedFileMinimum else { continue }
+            ranked.append(RankedLine(
+                bytes: file.bytes,
+                line: StorageLine(id: "\(idPrefix)/file/\(file.name)", title: title, note: note, bytes: file.bytes),
+                pinned: pinned
+            ))
+        }
+        return balance(ranked, total: node.total, otherID: otherID, otherTitle: otherTitle)
+    }
+
+    /// Past `detailDepthLimit`, name the largest files (their path under this folder) instead of every directory.
+    private static func largestFileLines(_ node: DiskNode, idPrefix: String) -> [StorageLine] {
+        var files: [(path: String, name: String, bytes: Int64)] = []
+        func walk(_ node: DiskNode, _ prefix: String) {
+            for file in node.files {
+                let path = prefix.isEmpty ? file.name : prefix + "/" + file.name
+                files.append((path, file.name, file.bytes))
+            }
+            for (name, child) in node.dirs {
+                let next = prefix.isEmpty ? name : prefix + "/" + name
+                walk(child, next)
+            }
+        }
+        walk(node, "")
+        let ranked = files.compactMap { file -> RankedLine? in
+            let (title, note) = entryLabel(file.name)
+            let pinned = note != nil
+            guard pinned || file.bytes >= namedFileMinimum else { return nil }
+            let shown = note == nil ? file.path : title
+            return RankedLine(
+                bytes: file.bytes,
+                line: StorageLine(id: "\(idPrefix)/file/\(file.path)", title: shown, note: note, bytes: file.bytes),
+                pinned: pinned
+            )
+        }
+        return balance(ranked, total: node.total, otherID: "fold:\(idPrefix)", otherTitle: "Other items")
+    }
+
+    /// Largest rows, with labeled rows always kept. Anything not named folds into one Other row.
+    private static func balance(_ ranked: [RankedLine], total: Int64, otherID: String, otherTitle: String) -> [StorageLine] {
+        let pinned = ranked.filter(\.pinned)
+        var flex = ranked.filter { !$0.pinned }
+        flex.sort { $0.bytes == $1.bytes ? $0.line.title < $1.line.title : $0.bytes > $1.bytes }
+        let room = max(0, detailRowLimit - pinned.count)
+        let kept = pinned + Array(flex.prefix(room))
+        guard !kept.isEmpty else { return [] }
+        let shown = kept.reduce(Int64(0)) { $0 + $1.bytes }
+        var rows = kept.map(\.line).sorted { $0.bytes == $1.bytes ? $0.title < $1.title : $0.bytes > $1.bytes }
+        if total > shown {
+            rows.append(StorageLine(id: otherID, title: otherTitle, bytes: total - shown))
+        }
+        return rows
     }
 
     private static func appGroupLine(_ url: URL?) -> StorageLine {
@@ -364,6 +522,43 @@ public enum StorageSurvey {
         var relative: String
         var name: String
         var bytes: Int64
+    }
+
+    /// Files grouped by the folders under one root. Directory totals are the files inside them.
+    private struct DiskNode {
+        var files: [DiskFile] = []
+        var dirs: [String: DiskNode] = [:]
+
+        var total: Int64 {
+            files.reduce(0) { $0 + $1.bytes } + dirs.values.reduce(0) { $0 + $1.total }
+        }
+
+        mutating func insert(_ file: DiskFile) {
+            let parts = file.relative.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            guard let name = parts.first else { return }
+            if parts.count == 1 {
+                files.append(file)
+                return
+            }
+            var child = dirs[name] ?? DiskNode()
+            child.insert(DiskFile(relative: parts.dropFirst().joined(separator: "/"), name: file.name, bytes: file.bytes))
+            dirs[name] = child
+        }
+
+        mutating func ensureDir(_ name: String) {
+            guard !name.isEmpty, !files.contains(where: { $0.name == name }), dirs[name] == nil else { return }
+            dirs[name] = DiskNode()
+        }
+    }
+
+    private static func diskNode(at root: URL) -> DiskNode {
+        var node = DiskNode()
+        for file in listFiles(at: root) { node.insert(file) }
+        for url in childURLs(root) {
+            guard let kind = fileKind(url), kind.directory, !kind.symlink else { continue }
+            node.ensureDir(url.lastPathComponent)
+        }
+        return node
     }
 
     private static func sum(_ files: [DiskFile]) -> Int64 { files.reduce(0) { $0 + $1.bytes } }
@@ -455,5 +650,81 @@ public enum StorageSurvey {
     private static func resolved(_ url: URL) -> String {
         let path = url.resolvingSymlinksInPath().path
         return path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+    }
+
+    /// `.` and `..` removed, symbolic links left as links. Used so a path cannot step out of a cache folder.
+    private static func lexicalPath(_ url: URL) -> String {
+        let raw = url.path
+        let absolute = raw.hasPrefix("/")
+        var parts: [String] = []
+        for part in raw.split(separator: "/", omittingEmptySubsequences: true) {
+            if part == "." { continue }
+            if part == ".." {
+                if let last = parts.last, last != ".." { parts.removeLast() }
+                else if !absolute { parts.append("..") }
+                continue
+            }
+            parts.append(String(part))
+        }
+        return (absolute ? "/" : "") + parts.joined(separator: "/")
+    }
+
+    private static func rootIsSafe(_ root: URL, protected: [URL]) -> Bool {
+        let path = resolved(root)
+        guard !path.isEmpty, path != "/", directoryExists(root) else { return false }
+        for guardURL in protected {
+            let guarded = resolved(guardURL)
+            guard !guarded.isEmpty, guarded != "/" else { continue }
+            if path == guarded || path.hasPrefix(guarded + "/") || guarded.hasPrefix(path + "/") { return false }
+        }
+        return true
+    }
+
+    private static func deleteContents(of root: URL, label: String, remove: (URL) throws -> Void) -> (removed: Int64, failures: [CacheClearFailure]) {
+        var removed = Int64(0)
+        var failures: [CacheClearFailure] = []
+        for child in childURLs(root) {
+            let outcome = deleteItem(child, root: root, label: label, remove: remove)
+            removed += outcome.removed
+            failures.append(contentsOf: outcome.failures)
+        }
+        return (removed, failures)
+    }
+
+    private static func deleteItem(_ item: URL, root: URL, label: String, remove: (URL) throws -> Void) -> (removed: Int64, failures: [CacheClearFailure]) {
+        let display = label + "/" + relativePath(of: item, root: root)
+        guard cacheClearMayDelete(item, root: root) else {
+            return (0, [CacheClearFailure(path: display, message: cacheClearOutsideNote)])
+        }
+        guard let kind = fileKind(item) else { return (0, []) }
+        if kind.symlink || !kind.directory {
+            do {
+                try remove(item)
+                return (kind.bytes, [])
+            } catch {
+                return (0, [CacheClearFailure(path: display, message: errorMessage(error))])
+            }
+        }
+        var removed = Int64(0)
+        var failures: [CacheClearFailure] = []
+        for child in childURLs(item) {
+            let outcome = deleteItem(child, root: root, label: label, remove: remove)
+            removed += outcome.removed
+            failures.append(contentsOf: outcome.failures)
+        }
+        // A child that stayed (in use, or outside this folder) keeps the directory. One report is enough.
+        guard failures.isEmpty else { return (removed, failures) }
+        do {
+            try remove(item)
+        } catch {
+            failures.append(CacheClearFailure(path: display, message: errorMessage(error)))
+        }
+        return (removed, failures)
+    }
+
+    private static func errorMessage(_ error: Error) -> String {
+        if let text = (error as? LocalizedError)?.errorDescription, !text.isEmpty { return text }
+        let text = (error as NSError).localizedDescription
+        return text.isEmpty ? "Could not delete it." : text
     }
 }

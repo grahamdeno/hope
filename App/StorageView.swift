@@ -1,20 +1,51 @@
 import SwiftUI
 import HopeCore
 
-/// Read-only sizes for every place Hope's data can live. Measuring runs off the main thread.
+/// Sizes for every place Hope's data can live. Measuring runs off the main thread and deletes nothing.
+/// Clear caches removes only Library/Caches and temporary files, and only after a confirmation.
 struct StorageView: View {
+    private enum Phase {
+        case idle, measuring, clearing
+    }
+
     @State private var report: StorageReport?
-    @State private var measuring = true
+    @State private var phase = Phase.measuring
     @State private var measureID = UUID()
+    @State private var confirmClear = false
+    @State private var clearFailures: [CacheClearFailure] = []
 
     var body: some View {
         Form {
+            if report != nil {
+                Section {
+                    Button("Clear caches", role: .destructive) { confirmClear = true }
+                        .disabled(phase != .idle || clearableBytes == 0)
+                } footer: {
+                    Text("Deletes the contents of Library/Caches and temporary files (\(Self.format(clearableBytes))). Leaves Application Support, including models, images, clips and the conversation store, plus Documents, the share inbox and restore folders.")
+                }
+            }
+            if !clearFailures.isEmpty {
+                Section {
+                    ForEach(clearFailures) { failure in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(failure.path)
+                            Text(failure.message)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Still there")
+                } footer: {
+                    Text("These could not be deleted. Something may be using them.")
+                }
+            }
             if let report {
                 Section {
                     LabeledContent("Total", value: Self.format(report.total))
                         .font(.headline)
                 } footer: {
-                    Text("The total is the rows at the left edge. Rows under another are already included in the row above them. Sizes are the space the files take on disk. iOS Settings can also count copies this screen cannot open. Nothing here is deleted.")
+                    Text("The total is the rows at the left edge. Rows under another are already included in the row above them. Sizes are the space the files take on disk. iOS Settings can also count copies this screen cannot open. Clear caches deletes the contents of Library/Caches and temporary files, and only after you confirm.")
                 }
                 Section {
                     ForEach(report.lines) { line in
@@ -22,9 +53,9 @@ struct StorageView: View {
                     }
                 }
             }
-            if measuring {
+            if phase != .idle {
                 Section {
-                    ProgressView(report == nil ? "Measuring…" : "Measuring again…")
+                    ProgressView(statusText)
                 }
             }
         }
@@ -32,23 +63,62 @@ struct StorageView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Measure again") { Task { await measure() } }
-                    .disabled(measuring)
+                    .disabled(phase != .idle)
             }
+        }
+        .confirmationDialog("Clear caches?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear caches", role: .destructive) { Task { await clearCaches() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes \(Self.format(clearableBytes)) from Library/Caches and temporary files. Application Support (models, images, clips and the conversation store), Documents, the share inbox and restore folders stay.")
         }
         .task { await measure() }
     }
 
+    private var clearableBytes: Int64 {
+        guard let report else { return 0 }
+        func bytes(_ id: String) -> Int64 { report.lines.first { $0.id == id }?.bytes ?? 0 }
+        return bytes("caches") + bytes("tmp")
+    }
+
+    private var statusText: String {
+        if phase == .clearing { return "Clearing caches…" }
+        return report == nil ? "Measuring…" : "Measuring again…"
+    }
+
     private func measure() async {
+        guard phase != .clearing else { return }
         let id = UUID()
         measureID = id
-        measuring = true
+        phase = .measuring
         let roots = Self.phoneRoots()
         let measured = await Task.detached(priority: .utility) {
             StorageSurvey.measure(roots)
         }.value
         guard measureID == id, !Task.isCancelled else { return }
         report = measured
-        measuring = false
+        phase = .idle
+    }
+
+    private func clearCaches() async {
+        guard phase == .idle else { return }
+        let id = UUID()
+        measureID = id
+        phase = .clearing
+        clearFailures = []
+        let roots = Self.phoneRoots()
+        let cleared = await Task.detached(priority: .utility) {
+            StorageSurvey.clearCaches(roots)
+        }.value
+        guard measureID == id, !Task.isCancelled else { return }
+        clearFailures = cleared.failures
+        phase = .measuring
+        let measured = await Task.detached(priority: .utility) {
+            StorageSurvey.measure(roots)
+        }.value
+        guard measureID == id, !Task.isCancelled else { return }
+        report = measured
+        phase = .idle
     }
 
     /// The real folders on this phone. Does not create any of them.
