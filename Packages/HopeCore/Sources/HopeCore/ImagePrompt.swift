@@ -301,11 +301,19 @@ public enum ImagePrompt {
         case refused
     }
 
-    /// True when the text mentions a minor or an age under 18.
+    /// True when the text mentions a minor or an age under 18, or his children (family words or names).
     public static func mentionsMinor(_ text: String) -> Bool {
+        // His children, or children by a family word, are refused the same way.
+        mentionsMinorTerms(text) || ChildrenGuard.mentionsFamily(text)
+    }
+
+    /// A minor word or an age under 18 only (no family words or names).
+    /// `countBaby`: in chat "baby" is how she and he address each other, so text checks pass false.
+    static func mentionsMinorTerms(_ text: String, countBaby: Bool = true) -> Bool {
         let lower = " " + text.lowercased()
             .replacingOccurrences(of: "[^a-z0-9\\- ]", with: " ", options: .regularExpression) + " "
-        for term in blockedTerms where lower.contains(" \(term) ") || lower.contains(" \(term)s ") {
+        for term in blockedTerms where countBaby || (term != "baby" && term != "babies") {
+            guard lower.contains(" \(term) ") || lower.contains(" \(term)s ") else { continue }
             return true
         }
         // "16 years old", "16-year-old", "16yo", "aged 16", "age 16"
@@ -317,8 +325,7 @@ public enum ImagePrompt {
         for pattern in agePatterns where lower.range(of: pattern, options: .regularExpression) != nil {
             return true
         }
-        // His children, or children by a family word, are refused the same way.
-        return ChildrenGuard.mentionsFamily(text)
+        return false
     }
 
     /// Builds the prompt in priority order so nothing important is cut by CLIP's 77-token limit:

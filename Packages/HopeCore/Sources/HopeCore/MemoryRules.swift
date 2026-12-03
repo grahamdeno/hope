@@ -46,7 +46,7 @@ public enum MemoryRules {
             var line = String(raw).trimmed
             guard line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") else { continue }
             line = String(line.dropFirst(2)).trimmed
-            guard !line.isEmpty, line.uppercased() != "NONE", line.count <= 300, !ChildrenGuard.mentions(line) else { continue }
+            guard !line.isEmpty, line.uppercased() != "NONE", line.count <= 300, !ChildrenGuard.blocksText(line) else { continue }
             let key = line.lowercased()
             if seen.insert(key).inserted { out.append(line) }
         }

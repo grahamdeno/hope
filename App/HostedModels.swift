@@ -21,7 +21,7 @@ final class HostedModelStore {
     private(set) var states: [String: State] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
 
-    /// The chat model she runs on. Lunaris unless he picks another one that's downloaded.
+    /// The chat model she runs on. Wren unless he picks another one that's downloaded.
     var choice: ChatModelChoice {
         didSet { UserDefaults.standard.set(choice.rawValue, forKey: "chatModelChoice") }
     }
@@ -31,17 +31,21 @@ final class HostedModelStore {
     }
 
     init() {
-        // Lunaris is the default since the Dec 1 judge baseline (best overall score).
+        // Lunaris was the default from the Dec 1 judge baseline; Wren replaces it (Dec 2 pass-3 judge, 9.6).
         let stored = UserDefaults.standard.string(forKey: "chatModelChoice").flatMap(ChatModelChoice.init(rawValue:))
         // Use a local value: reading `choice` here fails to compile, because `fasterReplies`
         // is not initialized yet (build 25, HostedModels.swift).
+        // Wren (Lunaris + her LoRA) is the default from build 30: applied once, over Lexi or Lunaris
+        // (the earlier defaults). An explicit pick of Stheno stays. Until Wren is downloaded and
+        // checked, `chosenURL` is nil and she keeps running on the installed model.
         let resolved: ChatModelChoice
-        if !UserDefaults.standard.bool(forKey: "chatDefaultLunarisApplied") {
-            UserDefaults.standard.set(true, forKey: "chatDefaultLunarisApplied")
-            resolved = (stored == nil || stored == .lexi) ? .lunaris : stored!
+        UserDefaults.standard.set(true, forKey: "chatDefaultLunarisApplied")
+        if !UserDefaults.standard.bool(forKey: "chatDefaultWrenApplied") {
+            UserDefaults.standard.set(true, forKey: "chatDefaultWrenApplied")
+            resolved = (stored == nil || stored == .lexi || stored == .lunaris) ? .wren : stored!
             UserDefaults.standard.set(resolved.rawValue, forKey: "chatModelChoice")
         } else {
-            resolved = stored ?? .lunaris
+            resolved = stored ?? .wren
         }
         choice = resolved
         fasterReplies = UserDefaults.standard.object(forKey: "fasterReplies") as? Bool ?? true
