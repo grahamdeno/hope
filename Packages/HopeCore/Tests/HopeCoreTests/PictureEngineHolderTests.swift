@@ -9,9 +9,21 @@ final class PictureEngineHolderTests: XCTestCase {
 
     func testARetryNamesItsOwnLastTry() {
         let photo = UUID()
-        let holder = PictureEngineHolder(owner: photo, label: "a chat photo", abandoned: true)
-        XCTAssertEqual(PictureEngineWait.kind(holder: holder, me: photo, live: []), .ownLastTry)
+        let holder = PictureEngineHolder(owner: photo, label: "a chat photo")
+        XCTAssertEqual(PictureEngineWait.kind(holder: holder, me: photo, live: [photo]), .ownLastTry)
         XCTAssertTrue(PictureEngineWait.what(.ownLastTry)!.contains("this photo's last try"))
+    }
+
+    func testAReleasedTryIsLettingGoSoRefreshDoesNotWaitOnIt() {
+        let photo = UUID()
+        let stopped = PictureEngineHolder(owner: photo, label: "a chat photo", abandoned: true)
+        // Release already stopped this photo's call. A refresh must not call that its own last try.
+        XCTAssertEqual(PictureEngineWait.kind(holder: stopped, me: photo, live: []), .lettingGo("a chat photo"))
+        XCTAssertEqual(PictureEngineWait.next(holder: stopped, retrying: photo, slotHolder: nil), .draw(joinAbandoned: true))
+        XCTAssertEqual(PictureEngineWait.next(holder: nil, retrying: photo, slotHolder: nil), .draw(joinAbandoned: false))
+        let live = PictureEngineHolder(owner: photo, label: "a chat photo")
+        XCTAssertEqual(PictureEngineWait.next(holder: live, retrying: photo, slotHolder: photo), .leaveRunning)
+        XCTAssertEqual(PictureEngineWait.next(holder: live, retrying: photo, slotHolder: nil), .draw(joinAbandoned: false))
     }
 
     func testAnotherLiveJobIsNamed() {

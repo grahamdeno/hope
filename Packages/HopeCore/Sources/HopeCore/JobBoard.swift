@@ -80,6 +80,18 @@ public struct JobBoard: Codable, Equatable, Sendable {
 
     public func entry(_ id: UUID) -> Entry? { queue.first { $0.id == id } }
 
+    /// Chat capsule. Nil when nothing is queued, running or paused, which is when the Jobs screen
+    /// says nothing is waiting or running. History is not counted. A running job is not called waiting.
+    public var capsuleLine: String? {
+        guard !queue.isEmpty else { return nil }
+        let count = queue.count
+        let word = count == 1 ? "job" : "jobs"
+        let running = queue.reduce(0) { $0 + ($1.status == .running ? 1 : 0) }
+        if running == count { return "\(count) \(word) running" }
+        if running == 0 { return "\(count) \(word) waiting" }
+        return "\(running) running · \(count - running) waiting"
+    }
+
     /// Adds a job (or brings back one with the same id, keeping its place if it's already queued).
     public mutating func add(_ entry: Entry) {
         history.removeAll { $0.id == entry.id }

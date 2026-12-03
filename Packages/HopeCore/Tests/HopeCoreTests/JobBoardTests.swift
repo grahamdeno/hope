@@ -44,6 +44,22 @@ final class JobBoardTests: XCTestCase {
         XCTAssertEqual(board.queue.map(\.id), [a])
     }
 
+    func testCapsuleMatchesTheQueueAndIgnoresHistory() {
+        var board = JobBoard()
+        XCTAssertNil(board.capsuleLine)
+        let photo = UUID(), other = UUID()
+        board.add(.init(id: photo, kind: .chatPhoto, title: "Her photo in the chat"))
+        XCTAssertEqual(board.capsuleLine, "1 job waiting")
+        board.start(photo)
+        XCTAssertEqual(board.capsuleLine, "1 job running")
+        board.add(.init(id: other, kind: .download, title: "Download"))
+        XCTAssertEqual(board.capsuleLine, "1 running · 1 waiting")
+        board.finish(photo, .cancelled, reason: "stopped")
+        board.finish(other, .failed, reason: "closed")
+        XCTAssertNil(board.capsuleLine, "a cancelled or failed job is history, not a waiting job")
+        XCTAssertEqual(board.history.count, 2)
+    }
+
     func testQueueSurvivesARelaunch() {
         var board = board()
         board.start(a)
