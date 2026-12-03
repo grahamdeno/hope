@@ -119,7 +119,33 @@ final class NightlyComicScheduler {
     }
 
     func pauseReason() -> NightlyComic.UnfinishedReason? {
-        NightlyComic.pauseReason(charging: isCharging(), thermal: thermal())
+        // Night mode (t269u): its own rules apply while its screen is up (heat, or under 20% off the charger).
+        if NightModeController.shared.isActive {
+            return NightModeController.shared.paused.map(NightMode.comicReason)
+        }
+        return NightlyComic.pauseReason(charging: isCharging(), thermal: thermal())
+    }
+
+    /// Tonight's comic can't run because a model isn't on the phone (night mode doesn't wait for it).
+    var blockedByMissingModel: Bool {
+        guard let modelStore else { return false }
+        return modelStore.state != .ready || modelStore.imageState != .ready
+    }
+
+    // MARK: Night mode
+
+    /// Night mode's tick: start tonight's comic once its midnight window opens, or pick it up where
+    /// it stopped. Night mode's pause rules stand in for the charger check (see considerRunning).
+    func nightModeTick() {
+        considerRunning(finishNow: false)
+    }
+
+    /// The bonus background processing task (QueuedJobsBackgroundTask): carry on comics left in the
+    /// queue, from where they stopped. Returns true when something started.
+    func resumeQueuedInBackground() -> Bool {
+        guard let container, let chat, let modelStore, let appSettings else { return false }
+        chat.resumeAfterBackground(context: ModelContext(container), modelStore: modelStore, settings: appSettings)
+        return ComicJobs.shared.anyRunning || considerRunning(finishNow: false)
     }
 
     // MARK: Entry points
@@ -136,6 +162,8 @@ final class NightlyComicScheduler {
     func appGoingToBackground() {
         schedule()
         considerRunning(finishNow: false)
+        // The bonus try for comics left in the queue (iOS may never grant it; see QueuedJobsBackgroundTask).
+        QueuedJobsBackgroundTask.scheduleIfNeeded()
     }
 
     func finishNow(comic: Comic? = nil, chat: ChatController, context: ModelContext, modelStore: ModelStore,
@@ -153,6 +181,9 @@ final class NightlyComicScheduler {
     // MARK: Background task
 
     private func handle(_ task: BGProcessingTask) {
+        // While a processing task is held, the short background time ending doesn't stop a job;
+        // the task's own expiry does.
+        if processing !== task { BackgroundRender.shared.holdProcessingGrant() }
         processing = task
         task.expirationHandler = {
             Task { @MainActor in NightlyComicScheduler.shared.expireProcessing() }
@@ -187,6 +218,7 @@ final class NightlyComicScheduler {
     private func finishProcessing(success: Bool) {
         guard let task = processing else { return }
         processing = nil
+        BackgroundRender.shared.releaseProcessingGrant()
         task.setTaskCompleted(success: success)
     }
 
@@ -198,7 +230,7 @@ final class NightlyComicScheduler {
         let context = ModelContext(container)
         let decision = NightlyComic.decide(
             settings: NightlyComicStore.settings, state: NightlyComicStore.state, now: Date(), calendar: .current,
-            charging: isCharging() || finishNow, thermal: thermal(),
+            charging: isCharging() || finishNow || NightModeController.shared.allowsWork, thermal: thermal(),
             chatReady: modelStore.state == .ready, pictureReady: modelStore.imageState == .ready,
             finishNow: finishNow
         )

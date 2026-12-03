@@ -36,6 +36,7 @@ struct SettingsView: View {
                     NavigationLink("Jobs") { JobsView() }
                     NavigationLink("Backup") { BackupView() }
                 }
+                NightModeStartSection(showsFooter: true)
                 Section {
                     Toggle("Show her pose as a photo", isOn: $showPose)
                 } footer: {
@@ -529,6 +530,20 @@ struct NightlyComicSettingsView: View {
                 Stepper("Ready by \(hour(settings.readyByHour))", value: $settings.readyByHour, in: 0...23)
             } footer: {
                 Text("Each night she writes a new \(settings.pageCount)-page comic from the last comic's premise, the pictures you've hearted, and your recent conversation. \(NightlyComic.durationLabel(pageCount: settings.pageCount)) of drawing, so leave the phone plugged in overnight; it pauses if the phone gets too warm and picks up when it cools or when you open Hope. If it isn't finished by morning, Comics offers a Finish now button. While it runs, a discreet system banner may appear; no ready notice is sent. Off by default. Adults only, always.")
+            }
+            if settings.enabled {
+                // Offered when the comic is scheduled (t269u): iOS rarely gives Hope enough time with it
+                // closed, so the reliable way is Night mode, with Hope open on the charger.
+                Section {
+                    Button {
+                        NightModeController.shared.start()
+                    } label: {
+                        Label(NightModeController.shared.isActive ? "Night mode is on" : "Start Night mode at bedtime",
+                              systemImage: "moon.zzz")
+                    }
+                } footer: {
+                    Text("iOS doesn't let a big picture job run with Hope closed, so the comic may not get made overnight on its own. Before bed, start Night mode and leave Hope open on the charger: the screen goes almost black and the comic starts at midnight.")
+                }
             }
         }
         .navigationTitle("Nightly comic")

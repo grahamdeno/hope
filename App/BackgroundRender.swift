@@ -108,6 +108,26 @@ final class BackgroundRender {
         job.expire()
     }
 
+    // MARK: Background processing tasks (t269u)
+
+    /// How many BGProcessingTasks are running now (the nightly comic, the queued-jobs try).
+    private static var processingGrants = 0
+
+    func holdProcessingGrant() { Self.processingGrants += 1 }
+
+    /// The processing task ended. In the background, any job whose short time already ran out (and
+    /// has no continued processing) is stopped now, checkpointed, as it would have been without it.
+    func releaseProcessingGrant() {
+        Self.processingGrants = max(0, Self.processingGrants - 1)
+        guard Self.processingGrants == 0, UIApplication.shared.applicationState == .background else { return }
+        for (id, job) in jobs where job.shortTime == .invalid && job.continued == nil && !job.ended { expire(id) }
+    }
+
+    /// iOS wants the background time back: stop every job cleanly, checkpointed.
+    func expireAll() {
+        for id in Array(jobs.keys) { expire(id) }
+    }
+
     #if DEBUG
     /// The UI test's stand-in for the system taking the time back.
     func debugExpire(_ id: UUID) { expire(id) }
@@ -118,7 +138,9 @@ final class BackgroundRender {
         let ending = job.shortTime
         job.shortTime = .invalid
         jobs[id] = job
-        if job.continued == nil { expire(id) }
+        // Inside a background processing task (the nightly comic, or the queued-jobs try) the task's
+        // own expiry stops the job (expireAll), not the short time.
+        if job.continued == nil && Self.processingGrants == 0 { expire(id) }
         if ending != .invalid { UIApplication.shared.endBackgroundTask(ending) }
     }
 
