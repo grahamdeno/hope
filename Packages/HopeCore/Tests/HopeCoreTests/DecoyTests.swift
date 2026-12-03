@@ -1,7 +1,7 @@
 import XCTest
 @testable import HopeCore
 
-/// The decoy chat's secret pattern and its canned replies.
+/// The decoy journal's secret pattern and its pages.
 final class DecoyPatternTests: XCTestCase {
     private func p(_ x: Double, _ y: Double) -> DecoyPattern.Point { .init(x: x, y: y) }
 
@@ -53,40 +53,108 @@ final class DecoyPatternTests: XCTestCase {
     }
 }
 
-final class DecoyChatTests: XCTestCase {
-    func testRepliesIgnoreTheWords() {
-        for turn in 0..<30 {
-            XCTAssertEqual(DecoyChat.reply(to: "what's for dinner", turn: turn),
-                           DecoyChat.reply(to: "NAME_A FACT_A", turn: turn))
-            XCTAssertEqual(DecoyChat.reply(to: "where is it?", turn: turn),
-                           DecoyChat.reply(to: "show me FACT_A?", turn: turn))
+final class DecoyJournalTests: XCTestCase {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+
+    private var day: Date { Date(timeIntervalSince1970: 1_700_000_000) }
+
+    func testSeedsAreRecentMundanePages() {
+        let seeds = DecoyJournal.seeds(on: day, calendar: calendar)
+        XCTAssertGreaterThanOrEqual(seeds.count, 6)
+        XCTAssertLessThanOrEqual(seeds.count, 8)
+        let start = calendar.startOfDay(for: day)
+        XCTAssertEqual(seeds.map(\.date), seeds.map(\.date).sorted(by: >))
+        for seed in seeds {
+            XCTAssertTrue(seed.seeded)
+            XCTAssertFalse(seed.edited)
+            XCTAssertFalse(seed.title.isEmpty)
+            XCTAssertFalse(seed.body.isEmpty)
+            XCTAssertLessThan(seed.date, start)
+            XCTAssertFalse(DecoyJournal.canDelete(seed))
         }
+        XCTAssertEqual(Set(seeds.map(\.id)).count, seeds.count)
+        XCTAssertEqual(DecoyJournal.seeds(on: day, calendar: calendar).map(\.id), seeds.map(\.id))
     }
 
-    func testRepliesComeFromTheCannedList() {
-        let all = Set(DecoyChat.allReplies)
-        for turn in -3..<40 {
-            XCTAssertTrue(all.contains(DecoyChat.reply(to: "hi", turn: turn)))
-            XCTAssertTrue(all.contains(DecoyChat.reply(to: "hi?", turn: turn)))
-        }
+    func testPreviewIsOneShortLine() {
+        let text = "Line one is here.\n\nLine two continues the thought and goes on until the preview has to stop somewhere sensible."
+        let preview = DecoyJournal.preview(text, limit: 60)
+        XCTAssertFalse(preview.contains("\n"))
+        XCTAssertTrue(preview.hasPrefix("Line one is here."))
+        XCTAssertLessThan(preview.count, text.count)
+        XCTAssertEqual(DecoyJournal.preview("  short   note  "), "short note")
     }
 
-    func testQuestionsGetAnswerStyleReplies() {
-        XCTAssertTrue(DecoyChat.answers.contains(DecoyChat.reply(to: "  ok? ", turn: 2)))
-        XCTAssertTrue(DecoyChat.general.contains(DecoyChat.reply(to: "ok", turn: 2)))
+    func testBlankEntryIsRefused() {
+        XCTAssertNil(DecoyJournal.cleaned(title: "  ", body: "\n"))
+        XCTAssertNil(DecoyJournal.adding(title: " ", body: " ", on: day, to: .empty))
+        let named = DecoyJournal.cleaned(title: "", body: "Bought milk.")
+        XCTAssertEqual(named?.title, "Bought milk.")
     }
 
-    func testReplyDelayIsShort() {
-        for turn in -2..<10 {
-            let d = DecoyChat.replyDelay(turn: turn)
-            XCTAssertGreaterThanOrEqual(d, 1)
-            XCTAssertLessThan(d, 3)
-        }
+    func testWrittenNoteSavesAndDeletes() throws {
+        let id = UUID(uuidString: "E1A00001-0000-4000-8000-000000000099")!
+        let saved = DecoyJournal.adding(title: "  Library  ", body: " Returned a book. ", on: day, to: .empty, id: id)
+        let pages = DecoyJournal.entries(saved: saved!, on: day, calendar: calendar)
+        let note = try XCTUnwrap(pages.first { $0.id == id })
+        XCTAssertEqual(note.title, "Library")
+        XCTAssertEqual(note.body, "Returned a book.")
+        XCTAssertEqual(note.date, day)
+        XCTAssertEqual(note.seeded, false)
+        XCTAssertEqual(note.edited, false)
+        XCTAssertTrue(DecoyJournal.canDelete(note))
+        XCTAssertEqual(pages.count, DecoyJournal.seeds(on: day, calendar: calendar).count + 1)
+        let gone = DecoyJournal.deleting(id: id, from: saved!)
+        XCTAssertFalse(DecoyJournal.entries(saved: gone!, on: day, calendar: calendar).contains { $0.id == id })
+        XCTAssertNil(DecoyJournal.deleting(id: id, from: gone!))
     }
 
-    func testOpeningIsNonEmpty() {
-        XCTAssertFalse(DecoyChat.opening.isEmpty)
-        XCTAssertTrue(DecoyChat.opening.contains { $0.fromMe })
-        XCTAssertTrue(DecoyChat.opening.contains { !$0.fromMe })
+    func testSeedEditKeepsTheDateAndSurvivesRelaunch() throws {
+        let seed = DecoyJournal.seeds(on: day, calendar: calendar)[0]
+        let updated = DecoyJournal.updating(id: seed.id, title: " Desk ", body: " Cleared the papers. ", in: .empty, on: day, calendar: calendar)
+        let data = DecoyJournal.encode(updated!)
+        let loaded = DecoyJournal.decode(data)
+        let page = try XCTUnwrap(DecoyJournal.entries(saved: loaded, on: day, calendar: calendar).first { $0.id == seed.id })
+        XCTAssertEqual(page.title, "Desk")
+        XCTAssertEqual(page.body, "Cleared the papers.")
+        XCTAssertEqual(page.date, seed.date)
+        XCTAssertEqual(page.seeded, true)
+        XCTAssertEqual(page.edited, true)
+        XCTAssertFalse(DecoyJournal.canDelete(page))
+        XCTAssertNil(DecoyJournal.deleting(id: seed.id, from: loaded))
+        XCTAssertEqual(loaded.edits.count, 1)
+        XCTAssertTrue(loaded.written.isEmpty)
+    }
+
+    func testOwnNoteKeepsItsDateWhenEdited() {
+        let id = UUID()
+        let saved = DecoyJournal.adding(title: "Errand", body: "Forms.", on: day, to: .empty, id: id)!
+        let later = day.addingTimeInterval(86_400)
+        let edited = DecoyJournal.updating(id: id, title: "Errand", body: "Forms dropped off.", in: saved, on: later, calendar: calendar)
+        let page = DecoyJournal.entries(saved: edited!, on: later, calendar: calendar).first { $0.id == id }
+        XCTAssertEqual(page?.date, day)
+        XCTAssertEqual(page?.body, "Forms dropped off.")
+        XCTAssertEqual(page?.edited, true)
+        let same = DecoyJournal.updating(id: id, title: "Errand", body: "Forms dropped off.", in: edited!, on: later, calendar: calendar)
+        XCTAssertEqual(DecoyJournal.entries(saved: same!, on: later, calendar: calendar).first { $0.id == id }?.edited, true)
+    }
+
+    func testRestoringASeedClearsTheEdit() {
+        let seed = DecoyJournal.seeds(on: day, calendar: calendar)[0]
+        let edited = DecoyJournal.updating(id: seed.id, title: "Changed", body: "Different.", in: .empty, on: day, calendar: calendar)!
+        let restored = DecoyJournal.updating(id: seed.id, title: seed.title, body: seed.body, in: edited, on: day, calendar: calendar)
+        let page = DecoyJournal.entries(saved: restored!, on: day, calendar: calendar).first { $0.id == seed.id }
+        XCTAssertEqual(page?.edited, false)
+        XCTAssertEqual(page?.title, seed.title)
+        XCTAssertTrue(restored!.edits.isEmpty)
+    }
+
+    func testUnknownEditIsRefusedAndCorruptDataIsEmpty() {
+        XCTAssertNil(DecoyJournal.updating(id: UUID(), title: "No", body: "Page.", in: .empty, on: day, calendar: calendar))
+        XCTAssertEqual(DecoyJournal.decode(Data("nope".utf8)), .empty)
     }
 }

@@ -130,12 +130,13 @@ A private iPhone app for one person. It is never released and is installed only 
 - Optional Face ID lock; the app covers its screen in the app switcher; no push notifications. While a job runs in the
   background, a discreet system banner may appear ("Working" / "Processing…"); it never names the work. No "ready"
   notice is sent. The only local notifications are the optional "Hope" pings when She writes first is on.
-- Optional decoy chat (Settings > Decoy chat): after Face ID (when on), Hope opens to an ordinary-looking text thread
-  with canned small-talk replies (`DecoyChat`; never the chat model or anything stored). The real app opens only
-  after his secret pattern, drawn on an invisible 3 × 3 grid over the whole screen (`DecoyPattern`); leaving Hope
-  brings the decoy back. The pattern is set in Settings (drawn twice) and kept only as a salted SHA-256 in the
-  Keychain (this device only). The decoy can't be switched on without a pattern. Forgot it: iPhone Settings > Apps >
-  Hope > Reset start screen (`App/Settings.bundle`), then open Hope; after Face ID or the passcode the decoy is
-  turned off and the pattern removed. The decoy is a disguise, not a lock; Face ID is the lock.
+- Optional decoy journal (Settings > Decoy journal, the same `decoyEnabled` switch): after Face ID (when on), Hope
+  opens to a simple journal (`DecoyJournal`; a few ordinary built-in notes, plus anything he adds or edits, kept in
+  Application Support/HopeDecoy, never the chat model or Hope's own store). The real app opens only after his secret
+  pattern, drawn on an invisible 3 × 3 grid over the whole screen (`DecoyPattern`); leaving Hope brings the journal
+  back. The pattern is set in Settings (drawn twice) and kept only as a salted SHA-256 in the Keychain (this device
+  only). The decoy can't be switched on without a pattern. Forgot it: iPhone Settings > Apps > Hope > Reset start
+  screen (`App/Settings.bundle`), then open Hope; after Face ID or the passcode the decoy is turned off and the
+  pattern removed. The decoy is a disguise, not a lock; Face ID is the lock.
 
 See CLAUDE.md for the upload table and the rules.

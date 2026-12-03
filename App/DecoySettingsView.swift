@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import HopeCore
 
-/// Settings > Decoy chat: the switch, and setting or changing the secret pattern. The decoy can
+/// Settings > Decoy journal: the switch, and setting or changing the secret pattern. The decoy can
 /// only be switched on once a pattern is saved, so he can't lock himself out.
 struct DecoySettingsView: View {
     @Environment(AppSettings.self) private var settings
@@ -13,7 +13,7 @@ struct DecoySettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Open to a decoy chat", isOn: Binding(
+                Toggle("Decoy journal", isOn: Binding(
                     get: { settings.decoyActive },
                     set: { on in
                         if on && !settings.decoyPatternSet {
@@ -25,7 +25,7 @@ struct DecoySettingsView: View {
                     }
                 ))
             } footer: {
-                Text("When Hope opens (after Face ID, if that's on) it shows an ordinary-looking chat with harmless replies instead of the real app. Draw your secret pattern on that screen to open Hope. Leaving Hope brings the decoy back next time. It starts the next time you leave Hope.")
+                Text("When Hope opens (after Face ID, if that's on) it shows a simple journal instead of the real app. Draw your secret pattern on that screen to open Hope. Leaving Hope brings the journal back next time. It starts the next time you leave Hope.")
             }
             Section {
                 Button(settings.decoyPatternSet ? "Change secret pattern" : "Set secret pattern") {
@@ -48,7 +48,7 @@ struct DecoySettingsView: View {
                 Text("Forgot it? In the iPhone Settings app, open Apps > Hope and turn on Reset start screen, then open Hope. After Face ID or your passcode, the decoy is turned off and the pattern removed.")
             }
         }
-        .navigationTitle("Decoy chat")
+        .navigationTitle("Decoy journal")
         .fullScreenCover(isPresented: $settingPattern) {
             PatternSetupView { cells in
                 if let cells, DecoyPatternStore.save(cells) {
