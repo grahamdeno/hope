@@ -161,10 +161,258 @@ final class StorageSurveyTests: XCTestCase {
         XCTAssertFalse(titles.contains("Background downloads"))
     }
 
+    func testCacheAndTemporaryDetailNamesLargeFilesAndFoldsSmallOnes() throws {
+        let container = root.appending(path: "detail", directoryHint: .isDirectory)
+        let caches = container.appending(path: "Library/Caches", directoryHint: .isDirectory)
+        let tmp = container.appending(path: "tmp", directoryHint: .isDirectory)
+        let bundle = caches.appending(path: "com.grahamdeno.hope", directoryHint: .isDirectory)
+
+        let big = try writeLarge(bundle.appending(path: "fsCachedData/big.bin"), bytes: 1_200_000)
+        let tiny = try write(bundle.appending(path: "fsCachedData/tiny.bin"), count: 100)
+        let smallDir = try write(bundle.appending(path: "smalldir/x.bin"), count: 50)
+        // Each file stays under the 1 MB cutoff, including a block-size round-up. Together the folder crosses it.
+        var wideFiles: [URL] = []
+        for index in 0..<20 {
+            let file = try write(bundle.appending(path: "wide/w\(index).bin"), count: 60_000)
+            XCTAssertLessThan(StorageSurvey.bytes(at: file), StorageSurvey.namedFileMinimum)
+            wideFiles.append(file)
+        }
+        let wideBytes = wideFiles.reduce(Int64(0)) { $0 + StorageSurvey.bytes(at: $1) }
+        XCTAssertGreaterThanOrEqual(wideBytes, StorageSurvey.namedFileMinimum)
+        var buriedURL = bundle
+        for index in 0..<12 {
+            buriedURL = buriedURL.appending(path: "d\(index)", directoryHint: .isDirectory)
+        }
+        let buried = try writeLarge(buriedURL.appending(path: "buried.bin"), bytes: 1_300_000)
+        try FileManager.default.createDirectory(at: caches.appending(path: "com.apple.nsurlsessiond"), withIntermediateDirectories: true)
+
+        let clip = try writeLarge(tmp.appending(path: "clip-render.bin"), bytes: 1_400_000)
+        let part = try writeLarge(tmp.appending(path: "scratch/part.bin"), bytes: 1_500_000)
+        let little = try write(tmp.appending(path: "scratch/little.bin"), count: 20)
+        let note = try write(tmp.appending(path: "note.txt"), count: 10)
+
+        let report = StorageSurvey.measure(roots(container))
+        for row in report.lines { assertChildrenSum(row) }
+        XCTAssertNotNil(try? FileManager.default.attributesOfItem(atPath: big.path))
+
+        let bundleLine = try line(report, title: "com.grahamdeno.hope")
+        XCTAssertEqual(bundleLine.bytes, StorageSurvey.bytes(at: bundle))
+        let cached = try line(report, title: "fsCachedData")
+        XCTAssertEqual(cached.bytes, StorageSurvey.bytes(at: big) + StorageSurvey.bytes(at: tiny))
+        XCTAssertEqual(try line(report, title: "big.bin").bytes, StorageSurvey.bytes(at: big))
+        XCTAssertEqual(cached.children.first { $0.title == "Other items" }?.bytes, StorageSurvey.bytes(at: tiny))
+        XCTAssertFalse(flat(report).contains { $0.title == "tiny.bin" || $0.title == "smalldir" || $0.title == "x.bin" })
+        XCTAssertEqual(bundleLine.bytes, cached.bytes + wideBytes + StorageSurvey.bytes(at: buried) + StorageSurvey.bytes(at: smallDir))
+
+        let wide = try line(report, title: "wide")
+        XCTAssertEqual(wide.note, StorageSurvey.smallerFilesNote)
+        XCTAssertEqual(wide.bytes, wideBytes)
+        XCTAssertTrue(wide.children.isEmpty)
+        XCTAssertFalse(flat(report).contains { $0.title.hasPrefix("w") && $0.title.hasSuffix(".bin") })
+
+        XCTAssertTrue(flat(report).contains { $0.title.contains("buried.bin") })
+        XCTAssertEqual(try line(report, title: "Background downloads").bytes, 0)
+        XCTAssertEqual(try line(report, title: "Background downloads").note, StorageSurvey.backgroundDownloadsNote)
+
+        XCTAssertEqual(try line(report, title: "clip-render.bin").bytes, StorageSurvey.bytes(at: clip))
+        let scratch = try line(report, title: "scratch")
+        XCTAssertEqual(scratch.bytes, StorageSurvey.bytes(at: part) + StorageSurvey.bytes(at: little))
+        XCTAssertEqual(try line(report, title: "part.bin").bytes, StorageSurvey.bytes(at: part))
+        XCTAssertEqual(scratch.children.first { $0.title == "Other items" }?.bytes, StorageSurvey.bytes(at: little))
+        XCTAssertFalse(flat(report).contains { $0.title == "little.bin" || $0.title == "note.txt" })
+        XCTAssertEqual(try line(report, title: "Other temporary files").bytes, StorageSurvey.bytes(at: note))
+    }
+
+    func testDetailKeepsTheLargestRowsAndFoldsTheRest() throws {
+        let container = root.appending(path: "cap", directoryHint: .isDirectory)
+        let bucket = container.appending(path: "Library/Caches/bucket", directoryHint: .isDirectory)
+        let extra = 5
+        var written: [(name: String, bytes: Int64)] = []
+        for index in 0..<(StorageSurvey.detailRowLimit + extra) {
+            let name = String(format: "part-%02d.bin", index)
+            let url = try writeLarge(bucket.appending(path: name), bytes: Int(StorageSurvey.namedFileMinimum) + (index + 1) * 8_192)
+            let size = StorageSurvey.bytes(at: url)
+            XCTAssertGreaterThanOrEqual(size, StorageSurvey.namedFileMinimum)
+            written.append((name, size))
+        }
+        written.sort { $0.bytes == $1.bytes ? $0.name < $1.name : $0.bytes > $1.bytes }
+        let kept = written.prefix(StorageSurvey.detailRowLimit)
+        let folded = written.dropFirst(StorageSurvey.detailRowLimit)
+
+        let report = StorageSurvey.measure(roots(container))
+        for row in report.lines { assertChildrenSum(row) }
+        let titles = Set(flat(report).map(\.title))
+        for item in kept { XCTAssertTrue(titles.contains(item.name), item.name) }
+        for item in folded { XCTAssertFalse(titles.contains(item.name), item.name) }
+        XCTAssertEqual(try line(report, title: "Other items").bytes, folded.reduce(Int64(0)) { $0 + $1.bytes })
+        XCTAssertEqual(try line(report, title: "bucket").bytes, written.reduce(Int64(0)) { $0 + $1.bytes })
+    }
+
+    func testClearCachesTouchesOnlyCachesAndTemporary() throws {
+        let container = root.appending(path: "clear", directoryHint: .isDirectory)
+        let support = container.appending(path: "Library/Application Support", directoryHint: .isDirectory)
+        let hope = support.appending(path: "Hope", directoryHint: .isDirectory)
+        let group = root.appending(path: "clear-group", directoryHint: .isDirectory)
+        let model = try write(hope.appending(path: "Models/model.bin"), count: 500)
+        let photo = try write(hope.appending(path: "Images/pic.bin"), count: 90)
+        let store = try write(hope.appending(path: "Hope.store"), count: 40)
+        let decoy = try write(support.appending(path: "HopeDecoy/note.txt"), count: 30)
+        let replaced = try write(support.appending(path: "Hope-replaced/old.bin"), count: 80)
+        let restore = try write(support.appending(path: "Hope-restore/new.bin"), count: 70)
+        let document = try write(container.appending(path: "Documents/note.txt"), count: 15)
+        let prefs = try write(container.appending(path: "Library/Preferences/prefs.plist"), count: 9)
+        let shared = try write(group.appending(path: "ShareInbox/clip.bin"), count: 60)
+        let cacheFile = try writeLarge(container.appending(path: "Library/Caches/com.grahamdeno.hope/fsCachedData/big.bin"), bytes: 1_200_000)
+        let cacheLink = container.appending(path: "Library/Caches/link-to-model")
+        try FileManager.default.createSymbolicLink(at: cacheLink, withDestinationURL: model)
+        let cacheDirLink = container.appending(path: "Library/Caches/link-to-hope")
+        try FileManager.default.createSymbolicLink(at: cacheDirLink, withDestinationURL: hope)
+        let tempFile = try writeLarge(container.appending(path: "tmp/clip.bin"), bytes: 1_100_000)
+
+        let kept = [model, photo, store, decoy, replaced, restore, document, prefs, shared]
+        let roots = roots(container, appGroup: group)
+        let before = Dictionary(uniqueKeysWithValues: kept.map { ($0.path, StorageSurvey.bytes(at: $0)) })
+        let report = StorageSurvey.measure(roots)
+        XCTAssertEqual(kept.map(\.path).filter { FileManager.default.fileExists(atPath: $0) }.count, kept.count)
+        let cacheBytes = try line(report, title: "Caches").bytes
+        let tempBytes = try line(report, title: "Temporary files").bytes
+
+        let cleared = StorageSurvey.clearCaches(roots)
+        XCTAssertEqual(cleared.failures, [])
+        XCTAssertEqual(cleared.removedBytes, cacheBytes + tempBytes)
+        XCTAssertEqual(StorageSurvey.bytes(at: roots.caches), 0)
+        XCTAssertEqual(StorageSurvey.bytes(at: roots.temporary), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: roots.caches.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: roots.temporary.path))
+        XCTAssertNil(try? FileManager.default.attributesOfItem(atPath: cacheFile.path))
+        XCTAssertNil(try? FileManager.default.attributesOfItem(atPath: tempFile.path))
+        XCTAssertNil(try? FileManager.default.attributesOfItem(atPath: cacheLink.path))
+        XCTAssertNil(try? FileManager.default.attributesOfItem(atPath: cacheDirLink.path))
+        for url in kept {
+            XCTAssertEqual(StorageSurvey.bytes(at: url), before[url.path], url.lastPathComponent)
+        }
+
+        let again = StorageSurvey.measure(roots)
+        XCTAssertEqual(try line(again, title: "Caches").bytes, 0)
+        XCTAssertEqual(try line(again, title: "Temporary files").bytes, 0)
+        XCTAssertEqual(try line(again, title: "Hope").bytes, StorageSurvey.bytes(at: hope))
+        XCTAssertEqual(try line(again, title: "Replaced data").bytes, StorageSurvey.bytes(at: replaced))
+        XCTAssertEqual(try line(again, title: "Restore waiting").bytes, StorageSurvey.bytes(at: restore))
+        XCTAssertEqual(try line(again, title: "Documents").bytes, StorageSurvey.bytes(at: document))
+        XCTAssertEqual(try line(again, title: "App Group").bytes, StorageSurvey.bytes(at: shared))
+    }
+
+    func testClearCachesRefusesProtectedRoots() throws {
+        let container = root.appending(path: "refuse", directoryHint: .isDirectory)
+        let support = container.appending(path: "Library/Application Support", directoryHint: .isDirectory)
+        let model = try write(support.appending(path: "Hope/Models/model.bin"), count: 200)
+        let document = try write(container.appending(path: "Documents/note.txt"), count: 20)
+        let cacheFile = try write(container.appending(path: "Library/Caches/keep.bin"), count: 40)
+        let replaced = try write(support.appending(path: "Hope-replaced/old.bin"), count: 50)
+        var swapped = roots(container)
+        swapped.caches = support
+        swapped.temporary = swapped.documents
+
+        let before = [model, document, cacheFile, replaced].map { ($0, StorageSurvey.bytes(at: $0)) }
+        let cleared = StorageSurvey.clearCaches(swapped)
+        XCTAssertEqual(cleared.removedBytes, 0)
+        XCTAssertEqual(cleared.failures.map(\.path).sorted(), ["Library/Caches", "tmp"])
+        XCTAssertTrue(cleared.failures.allSatisfy { $0.message == StorageSurvey.cacheClearRefusedNote })
+        for (url, size) in before {
+            XCTAssertEqual(StorageSurvey.bytes(at: url), size, url.lastPathComponent)
+        }
+    }
+
+    func testClearCachesRefusesARootThatContainsProtectedData() throws {
+        let container = root.appending(path: "parent", directoryHint: .isDirectory)
+        let model = try write(container.appending(path: "Library/Application Support/Hope/Models/model.bin"), count: 200)
+        let document = try write(container.appending(path: "Documents/note.txt"), count: 20)
+        let cacheFile = try write(container.appending(path: "Library/Caches/keep.bin"), count: 40)
+        let tempFile = try write(container.appending(path: "tmp/clip.bin"), count: 30)
+        var swapped = roots(container)
+        swapped.caches = container
+
+        let tempBytes = StorageSurvey.bytes(at: tempFile)
+        let cleared = StorageSurvey.clearCaches(swapped)
+        XCTAssertEqual(cleared.failures.map(\.path), ["Library/Caches"])
+        XCTAssertEqual(cleared.failures.first?.message, StorageSurvey.cacheClearRefusedNote)
+        XCTAssertEqual(cleared.removedBytes, tempBytes)
+        XCTAssertNil(try? FileManager.default.attributesOfItem(atPath: tempFile.path))
+        for url in [model, document, cacheFile] {
+            XCTAssertNotNil(try? FileManager.default.attributesOfItem(atPath: url.path), url.lastPathComponent)
+        }
+    }
+
+    func testClearCachesReportsAFileThatIsInUse() throws {
+        let container = root.appending(path: "busy", directoryHint: .isDirectory)
+        let busy = try write(container.appending(path: "Library/Caches/com.grahamdeno.hope/busy.bin"), count: 300)
+        let gone = try write(container.appending(path: "Library/Caches/com.grahamdeno.hope/gone.bin"), count: 400)
+        let tempFile = try write(container.appending(path: "tmp/also-gone.bin"), count: 50)
+        let model = try write(container.appending(path: "Library/Application Support/Hope/Models/model.bin"), count: 200)
+        let roots = roots(container)
+        _ = StorageSurvey.measure(roots)
+        XCTAssertNotNil(try? FileManager.default.attributesOfItem(atPath: busy.path))
+        let goneBytes = StorageSurvey.bytes(at: gone)
+        let tempBytes = StorageSurvey.bytes(at: tempFile)
+
+        let cleared = StorageSurvey.clearCaches(roots, remove: { url in
+            if url.lastPathComponent == "busy.bin" { throw FileInUse() }
+            try FileManager.default.removeItem(at: url)
+        })
+        XCTAssertEqual(cleared.failures.map(\.path), ["Library/Caches/com.grahamdeno.hope/busy.bin"])
+        XCTAssertTrue(cleared.failures[0].message.contains("in use"))
+        XCTAssertEqual(cleared.removedBytes, goneBytes + tempBytes)
+        XCTAssertNotNil(try? FileManager.default.attributesOfItem(atPath: busy.path))
+        XCTAssertNotNil(try? FileManager.default.attributesOfItem(atPath: model.path))
+        XCTAssertNil(try? FileManager.default.attributesOfItem(atPath: gone.path))
+        XCTAssertNil(try? FileManager.default.attributesOfItem(atPath: tempFile.path))
+        XCTAssertNotNil(try? FileManager.default.attributesOfItem(atPath: busy.deletingLastPathComponent().path))
+    }
+
+    func testCacheClearMayDeleteOnlyInsideTheRoot() throws {
+        let container = root.appending(path: "rule", directoryHint: .isDirectory)
+        let caches = container.appending(path: "Library/Caches", directoryHint: .isDirectory)
+        let model = try write(container.appending(path: "Library/Application Support/Hope/Models/model.bin"), count: 20)
+        let cacheFile = try write(caches.appending(path: "keep.bin"), count: 20)
+        let link = caches.appending(path: "link-to-model")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: model)
+        let escaped = URL(fileURLWithPath: caches.path + "/sub/../../Library/Application Support/Hope/Models/model.bin")
+
+        XCTAssertTrue(StorageSurvey.cacheClearMayDelete(cacheFile, root: caches))
+        XCTAssertTrue(StorageSurvey.cacheClearMayDelete(link, root: caches))
+        XCTAssertFalse(StorageSurvey.cacheClearMayDelete(caches, root: caches))
+        XCTAssertFalse(StorageSurvey.cacheClearMayDelete(model, root: caches))
+        XCTAssertFalse(StorageSurvey.cacheClearMayDelete(escaped, root: caches))
+    }
+
     private func write(_ url: URL, count: Int) throws -> URL {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(repeating: 7, count: count).write(to: url)
         return url
+    }
+
+    /// A file whose length is `bytes`, without writing every byte. The survey counts that length.
+    private func writeLarge(_ url: URL, bytes: Int) throws -> URL {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard FileManager.default.createFile(atPath: url.path, contents: Data()) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(bytes - 1))
+        try handle.write(contentsOf: Data([7]))
+        return url
+    }
+
+    private func roots(_ container: URL, appGroup: URL? = nil) -> StorageRoots {
+        StorageRoots(
+            container: container,
+            applicationSupport: container.appending(path: "Library/Application Support", directoryHint: .isDirectory),
+            documents: container.appending(path: "Documents", directoryHint: .isDirectory),
+            caches: container.appending(path: "Library/Caches", directoryHint: .isDirectory),
+            temporary: container.appending(path: "tmp", directoryHint: .isDirectory),
+            appGroup: appGroup
+        )
     }
 
     private func flat(_ report: StorageReport) -> [StorageLine] {
@@ -192,4 +440,9 @@ final class StorageSurveyTests: XCTestCase {
             line.children.forEach { assertChildrenSum($0, file: file, line: lineNumber) }
         }
     }
+}
+
+/// Stands in for iOS refusing to delete a file that is in use.
+private struct FileInUse: LocalizedError {
+    var errorDescription: String? { "The file “busy.bin” couldn’t be removed because it is in use." }
 }
