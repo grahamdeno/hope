@@ -130,6 +130,13 @@ public enum VideoSeek {
         return String(format: "%.1fx", rate)
     }
 
+    /// A video that is playing starts again at the beginning when it reaches the end.
+    /// Pausing leaves the playhead where it is. A press-and-hold seek that is still
+    /// down, or that stopped on the end, does not restart it either.
+    public static func loopsWhenPlaybackEnds(paused: Bool, holding: Bool, heldToEnd: Bool) -> Bool {
+        !paused && !holding && !heldToEnd
+    }
+
     /// 0...1 for the thin progress bar; 0 when the duration isn't known yet.
     public static func progress(time: TimeInterval, duration: TimeInterval) -> Double {
         guard duration.isFinite, duration > 0, time.isFinite else { return 0 }

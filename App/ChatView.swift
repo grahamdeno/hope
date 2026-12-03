@@ -34,7 +34,7 @@ struct ChatView: View {
     /// A chat image just copied into Studio > Captioned photos, open in the caption editor.
     @State private var captioning: CaptionedPhoto?
     /// Something he shared that she posted, open full screen.
-    @State private var viewingFound: ChatMessage?
+    @State private var viewingFound: FoundViewerRequest?
     /// The Share a link sheet, and the link it starts with (a message that was only a link).
     @State private var showLinkSheet = false
     @State private var linkPrefill = ""
@@ -118,7 +118,9 @@ struct ChatView: View {
                                 Group {
                                     if message.foundKindRaw != nil {
                                         SwipeRow(onRegenerate: nil, onDelete: { chat.delete(message, context: context) }) {
-                                        FoundMediaBubble(message: message) { viewingFound = message }
+                                        FoundMediaBubble(message: message) {
+                                            viewingFound = FoundViewerRequest(startURL: ChatController.foundURL(message))
+                                        }
                                             .contextMenu {
                                                 Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
                                                     chat.toggleHeart(message, context: context)
@@ -478,8 +480,8 @@ struct ChatView: View {
                              },
                              onClose: { viewing = nil })
             }
-            .fullScreenCover(item: $viewingFound) { message in
-                FoundMediaViewer(message: message) { viewingFound = nil }
+            .fullScreenCover(item: $viewingFound) { request in
+                FoundMediaViewer(startID: request.startID, startURL: request.startURL) { viewingFound = nil }
                     // Clear, so swiping a video or GIF down shows this page coming back underneath.
                     .presentationBackground(.clear)
             }

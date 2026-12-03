@@ -17,6 +17,15 @@ final class MediaStripTests: XCTestCase {
         XCTAssertEqual(MediaStrip.resident(99, count: 5), [3, 4])
     }
 
+    func testRemovingAnItemShowsTheNextOrCloses() {
+        XCTAssertNil(MediaStrip.indexAfterRemoval(of: 0, count: 0))
+        XCTAssertNil(MediaStrip.indexAfterRemoval(of: 0, count: 1))
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(of: 0, count: 4), 0) // the next item slides into this place
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(of: 2, count: 4), 2)
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(of: 3, count: 4), 2) // the last one: land on the new last
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(of: -1, count: 4), 0)
+    }
+
     func testIndexLabel() {
         XCTAssertEqual(MediaStrip.label(index: 0, count: 0), "")
         XCTAssertEqual(MediaStrip.label(index: 0, count: 12), "1 of 12")

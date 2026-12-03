@@ -29,6 +29,16 @@ public enum MediaStrip {
         return abs(dx) > minimum && abs(dx) > abs(dy)
     }
 
+    /// Where to land after removing the item at `index` from a strip of `count` items
+    /// (`count` is the size before the removal). Nil means nothing is left. The same
+    /// index then shows the following item. Removing the last item lands on the new last one.
+    public static func indexAfterRemoval(of index: Int, count: Int) -> Int? {
+        guard count > 1 else { return nil }
+        let remaining = count - 1
+        let landing = index < remaining ? index : remaining - 1
+        return clamped(landing, count: remaining)
+    }
+
     /// -1 is the previous item (finger moves right), +1 the next, 0 stay. `width` is the page width.
     public static func step(dx: Double, width: Double) -> Int {
         guard width > 1, dx.isFinite else { return 0 }
