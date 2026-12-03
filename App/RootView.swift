@@ -50,12 +50,14 @@ struct RootView: View {
                 if showDecoy { DecoyWindow.shared.show { decoyPassed = true } }
                 if handleResetRequest() { return }
                 if settings.faceIDLock, !unlocked { authenticate() }
+                DuplicateCacheCleanup.runIfEnabled()
                 modelStore.kickModelPrep(isBusy: chat.isBusy, becameActive: true)
             }
         }
         .onAppear {
             modelStore.chatIsActive = { [chat] in chat.isBusy || chat.isLoadingModel }
             if !handleResetRequest(), settings.faceIDLock { authenticate() }
+            DuplicateCacheCleanup.runIfEnabled()
             modelStore.kickModelPrep(isBusy: chat.isBusy)
         }
         // The decoy lives in its own window above everything (see DecoyWindow), so any sheet or

@@ -3,6 +3,7 @@ import HopeCore
 
 /// Sizes for every place Hope's data can live. Measuring runs off the main thread and deletes nothing.
 /// Clear caches removes only Library/Caches and temporary files, and only after a confirmation.
+/// The duplicate-cache switch removes older specialized copies and leftover download temp files.
 struct StorageView: View {
     private enum Phase {
         case idle, measuring, clearing
@@ -13,9 +14,15 @@ struct StorageView: View {
     @State private var measureID = UUID()
     @State private var confirmClear = false
     @State private var clearFailures: [CacheClearFailure] = []
+    @AppStorage(DuplicateCacheCleanup.key) private var removeDuplicates = true
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Remove duplicate model caches", isOn: $removeDuplicates)
+            } footer: {
+                Text("On, Hope keeps the newest specialized copy of a model and removes older copies of that same size, and removes download files left in temporary storage. Off, those stay until you tap Clear caches. Installed models are not touched.")
+            }
             if report != nil {
                 Section {
                     Button("Clear caches", role: .destructive) { confirmClear = true }
@@ -73,6 +80,20 @@ struct StorageView: View {
             Text("This deletes \(Self.format(clearableBytes)) from Library/Caches and temporary files. Application Support (models, images, clips and the conversation store), Documents, the share inbox and restore folders stay.")
         }
         .task { await measure() }
+        .onChange(of: removeDuplicates) { _, on in
+            guard on else { return }
+            Task { await pruneThenMeasure() }
+        }
+    }
+
+    private func pruneThenMeasure() async {
+        let caches = URL.cachesDirectory
+        let temporary = FileManager.default.temporaryDirectory
+        await Task.detached(priority: .utility) {
+            guard DuplicateCacheCleanup.enabled, !ImageEngine.shared.activity.isBusy else { return }
+            _ = CacheHygiene.prune(caches: caches, temporary: temporary)
+        }.value
+        await measure()
     }
 
     private var clearableBytes: Int64 {
