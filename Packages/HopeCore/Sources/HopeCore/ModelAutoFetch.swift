@@ -12,7 +12,8 @@ import Foundation
 /// Doing it as soon as Hope opens heats the phone and can close the app: the picture load cannot
 /// be interrupted, it runs for the photo model and each installed shape, and the "warmed" flag is
 /// saved only after that finishes. A kill before the flag is saved repeats the load on the next
-/// open. The first real reply, photo, or attached picture still loads that model.
+/// open. Picture warmup does not load the Core ML models: loading a UNet chunk and dropping it
+/// writes another `weights1.bin` into Library/Caches. The first real photo still specializes it.
 public enum ModelAutoFetch {
     public static let characterTag = CharacterModel.tag
 

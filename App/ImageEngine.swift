@@ -89,9 +89,11 @@ actor ImageEngine {
         }
     }
 
-    /// Loads the pipeline once, then unloads it. The model is not left in memory: `render` unloads
-    /// after every picture unless `keepLoaded` is set, and this does the same. The first load is what
-    /// specializes the compiled model for this phone; that specialized copy stays on disk.
+    /// Confirms the picture folder opens, and drops a pipeline already in memory. It does not load
+    /// the Core ML models. With reduced memory, `loadResources` loads each UNet chunk and unloads it
+    /// at once. That abandoned Neural Engine compile is a new `weights1.bin` in Library/Caches, and
+    /// the next picture writes another. A picture loads the chunk and holds it for the draw, which
+    /// is long enough for that specialized copy to be the one later pictures reuse.
     func warmUp(spec: ImageModelSpec, folder: URL) async throws {
         try await claimPipeline()
         defer { pipelineBusy = false }
@@ -107,9 +109,7 @@ actor ImageEngine {
             Self.pipelineQueue.async {
                 do {
                     previous?.unloadResources()
-                    let made = try Self.makePipeline(kind: spec.kind, folder: folder, computeUnits: units)
-                    try made.loadResources()
-                    made.unloadResources()
+                    _ = try Self.makePipeline(kind: spec.kind, folder: folder, computeUnits: units)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -225,7 +225,9 @@ actor ImageEngine {
             } else {
                 existing?.unloadResources()
                 let made = try makePipeline(kind: spec.kind, folder: folder, computeUnits: computeUnits)
-                try made.loadResources()
+                // Not loadResources(). With reduced memory that prewarms each UNet chunk and drops
+                // it before the draw, and Core ML leaves another weights1.bin in Caches. The draw
+                // loads each model when it needs it and holds the UNet until the steps finish.
                 pipeline = made
             }
         } catch {
