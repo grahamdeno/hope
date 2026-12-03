@@ -167,8 +167,8 @@ public enum StorageSurvey {
     /// True when removing `item` stays inside `root`. The root itself is never removed.
     /// A symbolic link that sits inside `root` may be removed; the file it points at is not.
     static func cacheClearMayDelete(_ item: URL, root: URL) -> Bool {
-        let rootPath = lexicalPath(root)
-        let itemPath = lexicalPath(item)
+        let rootPath = comparablePath(root)
+        let itemPath = comparablePath(item)
         guard !rootPath.isEmpty, rootPath != "/", itemPath != rootPath, itemPath.hasPrefix(rootPath + "/") else { return false }
         if let kind = fileKind(item), kind.symlink { return true }
         return isInside(item, root)
@@ -631,10 +631,21 @@ public enum StorageSurvey {
     }
 
     private static func relativePath(of url: URL, root: URL) -> String {
-        let rootPath = root.path.hasSuffix("/") ? String(root.path.dropLast()) : root.path
-        let path = url.path
+        let rootPath = comparablePath(root)
+        let path = comparablePath(url)
         if path.hasPrefix(rootPath + "/") { return String(path.dropFirst(rootPath.count + 1)) }
         return url.lastPathComponent
+    }
+
+    /// `.` and `..` removed, and symlinks in the folders resolved, so `/var` and `/private/var`
+    /// name the same place. A symlink at the very end is kept: the link can sit inside a cache
+    /// folder while the file it points at does not.
+    private static func comparablePath(_ url: URL) -> String {
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        let base = parent.hasSuffix("/") && parent.count > 1 ? String(parent.dropLast()) : parent
+        let name = url.lastPathComponent
+        guard !base.isEmpty, !name.isEmpty, name != "/" else { return lexicalPath(url) }
+        return lexicalPath(URL(fileURLWithPath: base).appending(path: name))
     }
 
     private static func directoryExists(_ url: URL) -> Bool {
