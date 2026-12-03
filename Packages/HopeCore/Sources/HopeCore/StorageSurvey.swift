@@ -466,12 +466,21 @@ public enum StorageSurvey {
     private static func balance(_ ranked: [RankedLine], total: Int64, otherID: String, otherTitle: String) -> [StorageLine] {
         let pinned = ranked.filter(\.pinned)
         var flex = ranked.filter { !$0.pinned }
-        flex.sort { $0.bytes == $1.bytes ? $0.line.title < $1.line.title : $0.bytes > $1.bytes }
+        flex.sort { lhs, rhs in
+            if lhs.bytes != rhs.bytes { return lhs.bytes > rhs.bytes }
+            return lhs.line.title < rhs.line.title
+        }
         let room = max(0, detailRowLimit - pinned.count)
         let kept = pinned + Array(flex.prefix(room))
         guard !kept.isEmpty else { return [] }
         let shown = kept.reduce(Int64(0)) { $0 + $1.bytes }
-        var rows = kept.map(\.line).sorted { $0.bytes == $1.bytes ? $0.title < $1.title : $0.bytes > $1.bytes }
+        // The map and the sort are separate statements, each with a known row type.
+        // One chained map and ternary comparison is too much for the Xcode type checker.
+        let lines: [StorageLine] = kept.map { item in item.line }
+        var rows: [StorageLine] = lines.sorted { lhs, rhs in
+            if lhs.bytes != rhs.bytes { return lhs.bytes > rhs.bytes }
+            return lhs.title < rhs.title
+        }
         if total > shown {
             rows.append(StorageLine(id: otherID, title: otherTitle, bytes: total - shown))
         }
