@@ -497,7 +497,8 @@ struct ComparedGIF: Identifiable {
     let note: String?
 }
 
-/// The same source made with each motion, playing side by side (each is also in the GIF library).
+/// The same source made with each motion (each is also in the GIF library). The grid shows each
+/// GIF's first frame; it plays when opened full screen.
 struct MotionCompareView: View {
     let items: [ComparedGIF]
     @Environment(\.dismiss) private var dismiss
@@ -510,13 +511,8 @@ struct MotionCompareView: View {
                     ForEach(items) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.motion.label).font(.headline)
-                            if let photo = item.photo, let name = photo.plainFileName,
-                               let data = try? Data(contentsOf: Storage.imagesDirectory.appending(path: name)),
-                               let image = GIFTools.animatedImage(data) {
-                                AnimatedImageView(image: image)
-                                    .aspectRatio(image.size.width / max(1, image.size.height), contentMode: .fit)
-                                    .clipShape(.rect(cornerRadius: 8))
-                                    .onTapGesture { focused = item.id }
+                            if let photo = item.photo, let name = photo.plainFileName {
+                                CompareGridStill(fileName: name) { focused = item.id }
                             } else {
                                 RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.15)).aspectRatio(0.75, contentMode: .fit)
                                     .overlay { Text("Not made").foregroundStyle(.secondary) }
@@ -536,6 +532,29 @@ struct MotionCompareView: View {
                 CompareStrip(items: items, startID: item.id) { focused = nil }
             }
         }
+    }
+}
+
+/// A GIF's first frame at thumbnail size. It plays in the full-screen strip, not in the compare grid.
+private struct CompareGridStill: View {
+    let fileName: String
+    let onTap: () -> Void
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(image.size.width / max(1, image.size.height), contentMode: .fit)
+            } else {
+                RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.15)).aspectRatio(0.75, contentMode: .fit)
+            }
+        }
+        .clipShape(.rect(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .task(id: fileName) { image = await StudioThumbCache.thumbnail(fileName) }
     }
 }
 

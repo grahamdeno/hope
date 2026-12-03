@@ -1,15 +1,15 @@
 import SwiftUI
 import SwiftData
 import UIKit
-import ImageIO
 import AVFoundation
 import HopeCore
 
 /// Everything he has sent her: links and files he shared (Share > Hope, the link sheet) and photos he
-/// sent in the chat, newest first, whether or not she has shown it to him yet. A grid with GIFs
-/// playing in their cells and a still frame for each video; tap for full screen. Each cell says whether
-/// she has shared it. Delete asks first and can be undone for a few seconds. There is no share, export
-/// or Save to Files here: it stays in Hope. These never appear in her photo gallery.
+/// sent in the chat, newest first, whether or not she has shown it to him yet. The grid shows a still
+/// for each picture, a GIF's first frame, and a video's first frame; a GIF or video plays only when
+/// opened full screen. Each cell says whether she has shared it. Delete asks first and can be undone
+/// for a few seconds. There is no share, export or Save to Files here: it stays in Hope. These never
+/// appear in her photo gallery.
 struct FoundGalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
@@ -133,8 +133,8 @@ struct FoundGalleryView: View {
     }
 }
 
-/// One square in the grid: the picture, the playing GIF or the video's first frame, a mark for where it
-/// came from, and a badge for whether she has shared it.
+/// One square in the grid: the picture, a GIF's first frame or the video's first frame, a mark for where
+/// it came from, and a badge for whether she has shared it. A GIF is marked so the still reads as a GIF.
 private struct FoundCell: View {
     let item: FoundItem
 
@@ -162,6 +162,16 @@ private struct FoundCell: View {
                     .padding(5)
                     .accessibilityHidden(true)
             }
+            .overlay(alignment: .bottomTrailing) {
+                if item.kind == .gif {
+                    Text("GIF")
+                        .font(.caption2.bold())
+                        .padding(3)
+                        .background(.black.opacity(0.6), in: .rect(cornerRadius: 3))
+                        .padding(4)
+                        .accessibilityHidden(true)
+                }
+            }
             .contentShape(Rectangle())
     }
 
@@ -169,10 +179,8 @@ private struct FoundCell: View {
     private var content: some View {
         if FileManager.default.fileExists(atPath: item.url.path) {
             switch item.kind {
-            case .image:
+            case .image, .gif:
                 FoundGridStill(fileName: item.fileName)
-            case .gif:
-                FoundGridGIF(url: item.url)
             case .video:
                 FoundGridVideoFrame(url: item.url)
                     .overlay {
@@ -191,6 +199,7 @@ private struct FoundCell: View {
 }
 
 /// A still at grid size, from the Studio's small capped thumbnail cache (never the full picture).
+/// A GIF contributes its first frame only. It plays in the full-screen viewer, not in this grid.
 private struct FoundGridStill: View {
     let fileName: String
     @State private var image: UIImage?
@@ -204,67 +213,6 @@ private struct FoundGridStill: View {
             }
         }
         .task(id: fileName) { image = await StudioThumbCache.thumbnail(fileName) }
-    }
-}
-
-/// A GIF playing in its cell. At most the first 40 frames at 240 px are decoded (a few MB), only while
-/// the cell is on screen; they are let go when it scrolls away.
-private struct FoundGridGIF: View {
-    let url: URL
-    @State private var image: UIImage?
-
-    var body: some View {
-        Group {
-            if let image {
-                GridAnimatedImage(image: image)
-            } else {
-                Color.clear
-            }
-        }
-        .task(id: url) {
-            let url = url
-            image = await Task.detached(priority: .utility) { () -> UIImage? in
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-                let count = min(CGImageSourceGetCount(source), 40)
-                guard count > 0 else { return nil }
-                var images: [UIImage] = []
-                var total = 0.0
-                for index in 0..<count {
-                    guard let cg = CGImageSourceCreateThumbnailAtIndex(source, index, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceShouldCacheImmediately: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 240,
-                    ] as CFDictionary) else { continue }
-                    images.append(UIImage(cgImage: cg))
-                    let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-                    let gif = props?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
-                    let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
-                    total += delay < 0.02 ? 0.1 : delay
-                }
-                guard !images.isEmpty else { return nil }
-                return images.count == 1 ? images[0] : UIImage.animatedImage(with: images, duration: total)
-            }.value
-        }
-        .onDisappear { image = nil }
-    }
-}
-
-/// Fills its cell (unlike `AnimatedImageView`, which fits).
-private struct GridAnimatedImage: UIViewRepresentable {
-    let image: UIImage
-
-    func makeUIView(context: Context) -> UIImageView {
-        let view = UIImageView()
-        view.contentMode = .scaleAspectFill
-        view.clipsToBounds = true
-        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        return view
-    }
-
-    func updateUIView(_ view: UIImageView, context: Context) {
-        if view.image !== image { view.image = image }
     }
 }
 
