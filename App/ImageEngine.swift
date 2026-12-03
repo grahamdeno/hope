@@ -56,6 +56,24 @@ actor ImageEngine {
         return made
     }
 
+    /// How many renders have started, so a delayed unload knows whether the model was used again.
+    private var renders = 0
+    static let keepAfterStop: Duration = .seconds(60)
+
+    /// After a stopped picture: unload in a minute unless another render started meanwhile.
+    private func unloadSoonIfUnused() {
+        let mark = renders
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.keepAfterStop)
+            await self?.unloadIfUnused(since: mark)
+        }
+    }
+
+    private func unloadIfUnused(since mark: Int) {
+        guard renders == mark, !activity.isBusy else { return }
+        unload()
+    }
+
     func unload() {
         pipeline?.unloadResources()
         pipeline = nil
@@ -67,7 +85,7 @@ actor ImageEngine {
     /// after every picture unless `keepLoaded` is set, and this does the same. The first load is what
     /// specializes the compiled model for this phone; that specialized copy stays on disk.
     func warmUp(spec: ImageModelSpec, folder: URL) throws {
-        activity.begin()
+        activity.begin(owner: nil, label: "warming up the photo model")
         defer { activity.end() }
         if Task.isCancelled { return }
         _ = try load(kind: spec.kind, folder: folder)
@@ -86,16 +104,24 @@ actor ImageEngine {
         strength: Float = LookReference.loosest,
         progress: @escaping @Sendable (Double) -> Void,
         latentsFinite: (@Sendable (Bool) -> Void)? = nil,
-        keepLoaded: Bool = false
+        keepLoaded: Bool = false,
+        owner: UUID? = nil,
+        label: String = "an earlier picture"
     ) throws -> CGImage {
-        activity.begin()
+        activity.begin(owner: owner, label: label)
         defer { activity.end() }
         try Task.checkCancellation()
+        renders += 1
         let pipeline = try load(kind: spec.kind, folder: folder)
-        // Stopped while the model loaded (that part can't be interrupted): let it go at once.
-        if Task.isCancelled { unload(); throw CancellationError() }
+        // Stopped while the model loaded (that part can't be interrupted): return at once, but keep
+        // what was loaded for a short while (build 33). A Retry of the same photo then starts drawing
+        // straight away instead of paying for the whole load again; nothing else is loaded meanwhile,
+        // since every other model unloads this engine first. Unused, it is unloaded after a minute.
+        if Task.isCancelled { unloadSoonIfUnused(); throw CancellationError() }
         // A run of frames (a GIF) keeps the model loaded between them; the caller unloads it after.
-        defer { if !keepLoaded || Task.isCancelled { unload() } }
+        defer {
+            if Task.isCancelled { unloadSoonIfUnused() } else if !keepLoaded { unload() }
+        }
         var config = PipelineConfiguration(prompt: prompt)
         config.negativePrompt = negative
         config.seed = seed
@@ -131,13 +157,17 @@ actor ImageEngine {
 /// Lock-protected render state of the image engine.
 final class EngineActivity: @unchecked Sendable {
     private let lock = NSLock()
-    private var since: Date?
-    private var stopped = false
+    private var current: PictureEngineHolder?
 
-    func begin() { lock.withLock { since = Date(); stopped = false } }
-    func end() { lock.withLock { since = nil; stopped = false } }
+    /// Build 33: who has the engine and what it is, so a picture waiting for it can say so.
+    func begin(owner: UUID? = nil, label: String = "an earlier picture") {
+        lock.withLock { current = PictureEngineHolder(owner: owner, label: label) }
+    }
+    func end() { lock.withLock { current = nil } }
     /// A stopped picture whose model load is still finishing.
-    func abandon() { lock.withLock { if since != nil { stopped = true } } }
-    var busySince: Date? { lock.withLock { since } }
-    var isLettingGo: Bool { lock.withLock { since != nil && stopped } }
+    func abandon() { lock.withLock { current?.abandoned = true } }
+    var holder: PictureEngineHolder? { lock.withLock { current } }
+    var busySince: Date? { lock.withLock { current?.since } }
+    var isLettingGo: Bool { lock.withLock { current?.abandoned == true } }
+    var isBusy: Bool { lock.withLock { current != nil } }
 }

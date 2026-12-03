@@ -173,7 +173,9 @@ final class ChatController {
 
     /// Waits (visibly) while the image engine finishes a stopped picture's model load, which can't
     /// be interrupted. Gives up with a clear error after the loading limit.
-    func waitForPictureEngine(preparing: (() -> String?)? = nil) async throws {
+    /// Build 33: `me` is the job or photo asking. The wait names what holds the engine: this photo's
+    /// own last try, another job, or something stopped that is letting go.
+    func waitForPictureEngine(preparing: (() -> String?)? = nil, me: UUID? = nil) async throws {
         let started = Date()
         var noted = false
         defer {
@@ -190,19 +192,53 @@ final class ChatController {
                 if ChatWait.stalled(.preparing(what), elapsed: Date().timeIntervalSince(started)) {
                     throw ChatStalled(message: ChatWait.stalledMessage(.preparing(what)))
                 }
-            } else if images.activity.isLettingGo {
-                noted = true
-                setStage(.waitingForPicture(letGo: true))
-                notePictureIfWaiting("the picture model to let go of a stopped picture")
-                if Date().timeIntervalSince(max(since, started)) > PictureProgress.limit(.loading, firstLoad: true) { throw PictureEngineStuck() }
             } else {
+                let kind = PictureEngineWait.kind(holder: images.activity.holder, me: me, live: livePictureOwners)
+                let letGo: Bool = switch kind {
+                case .ownLastTry, .lettingGo: true
+                default: images.activity.isLettingGo
+                }
                 noted = true
-                setStage(.waitingForPicture(letGo: false))
-                notePictureIfWaiting("the picture model to finish an earlier picture")
-                if Date().timeIntervalSince(started) > PictureProgress.limit(.waiting(""), firstLoad: false) { throw PictureEngineStuck() }
+                setStage(.waitingForPicture(letGo: letGo))
+                notePictureIfWaiting(PictureEngineWait.what(kind) ?? "the picture model to finish an earlier picture")
+                if letGo {
+                    if Date().timeIntervalSince(max(since, started)) > PictureProgress.limit(.loading, firstLoad: true) { throw PictureEngineStuck() }
+                } else if Date().timeIntervalSince(started) > PictureProgress.limit(.waiting(""), firstLoad: false) {
+                    throw PictureEngineStuck()
+                }
             }
             try await Task.sleep(for: .seconds(1))
         }
+    }
+
+    /// Owners with a live task right now (build 33): the chat photo or GIF holding the slot, and the
+    /// Studio job whose picture runs. Anything else holding the engine has been stopped.
+    private var livePictureOwners: Set<UUID> {
+        var live: Set<UUID> = []
+        if let id = renderSlot.holder { live.insert(id) }
+        if studioToken != nil, let job = JobCenter.shared.running?.id { live.insert(job) }
+        return live
+    }
+
+    /// Jobs screen > Release picture model (build 33): stops every picture (chat, Studio, comics,
+    /// her own photos, model warmup), tells the engine to let go, waits up to 20 seconds for it,
+    /// unloads it, and says what is still holding it if it couldn't let go yet.
+    func releasePictureModelNow(modelStore: ModelStore?) async -> String {
+        stop()
+        stopBackgroundWork()
+        ComicJobs.shared.stopAll()
+        modelStore?.stopModelPrep()
+        images.activity.abandon()
+        let activity = images.activity
+        _ = await TimeLimit.value(limit: 20) { () async -> Bool? in
+            while activity.isBusy {
+                if Task.isCancelled { return nil }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            return true
+        }
+        if !activity.isBusy { await images.unload() }
+        return PictureEngineWait.releaseMessage(holder: activity.holder)
     }
 
     struct ChatStalled: LocalizedError {
@@ -1144,6 +1180,11 @@ final class ChatController {
     /// fails after a background switch hands over to the one that worked before.
     func render(_ message: ChatMessage, seed: UInt32?, context: ModelContext, modelStore: ModelStore, isFallbackRetry: Bool = false) {
         guard let scene = message.imageScene else { return }
+        // Build 33: Retry never waits on its own last try. While that try is live and inside the
+        // picture model (a load or finish that can't be stopped part-way), it is left to finish.
+        if PictureEngineWait.retryKeepsRunningAttempt(holder: images.activity.holder, retrying: message.id, slotHolder: renderSlot.holder) {
+            return
+        }
         // Trying the same photo again replaces the attempt still running; it never waits for it.
         supersedeRender(of: message.id)
         guard !isBusy else {
@@ -1617,7 +1658,11 @@ final class ChatController {
         // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
         if upkeepTask != nil { notePicture(.waiting("her to finish saving what she remembers")) }
         try await waitForUpkeepBounded()
-        try await waitForPictureEngine()
+        // Who this picture is for (build 33): the engine names it to anything that has to wait.
+        let owner: UUID? = Self.inBackground ? nil : (studioToken != nil ? JobCenter.current : renderRef?.id)
+        let ownerLabel = Self.inBackground ? "a photo she was preparing on her own"
+            : comic ? "a comic picture" : studioToken != nil ? "a Studio picture" : "a chat photo"
+        try await waitForPictureEngine(me: owner)
         try Task.checkCancellation()
         await engine.unload()
         let steps = spec.stepCount
@@ -1632,7 +1677,8 @@ final class ChatController {
                 Task { @MainActor [weak self] in
                     self?.notePicture(PictureProgress.phase(fraction: fraction, of: steps))
                 }
-            }
+            },
+            owner: owner, label: ownerLabel
         )
         UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
         // The decoder finished: this shape's pack has made a picture on this phone (build 30).
@@ -3210,7 +3256,8 @@ extension ChatController {
                                 self.renderInfo = info
                             }
                         },
-                        keepLoaded: index < seeds.count - 1
+                        keepLoaded: index < seeds.count - 1,
+                        owner: id, label: "a chat GIF"
                     )
                     frames.append(Self.gifFrame(image))
                 }

@@ -54,6 +54,11 @@ final class ComicJobs {
         tasks[comic.id]?.cancel()
     }
 
+    /// Release picture model (build 33): every comic job is told to stop.
+    func stopAll() {
+        for task in tasks.values { task.cancel() }
+    }
+
     /// Time the app spends suspended isn't counted as a stall.
     private var leftAt: Date?
     func appLeft() { leftAt = Date() }

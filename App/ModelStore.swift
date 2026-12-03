@@ -1085,6 +1085,13 @@ final class ModelStore {
 
     private enum PrepResult { case done, later, failed }
 
+    /// Release picture model (build 33): model prep stops before its next step and waits for the
+    /// next open of Hope (or Settings) to start again. A warmup already inside a load finishes first.
+    func stopModelPrep() {
+        prepTask?.cancel()
+        prepPaused = true
+    }
+
     private func runModelPrep() async {
         var spins = 0
         while spins < 12 {

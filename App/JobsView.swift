@@ -9,6 +9,9 @@ struct JobsView: View {
     @Environment(ChatController.self) private var chat
     private var jobs: JobCenter { JobCenter.shared }
     @State private var note: String?
+    @Environment(ModelStore.self) private var modelStore
+    @State private var releaseNote: String?
+    @State private var releasing = false
 
     var body: some View {
         List {
@@ -54,6 +57,18 @@ struct JobsView: View {
                         Button("Clear stuck jobs", role: .destructive) { jobs.clearStuck() }
                             .font(.footnote.weight(.semibold))
                     }
+                    // Build 33: stops every picture and frees the picture model, saying what still holds it.
+                    Button(releasing ? "Releasing the picture model…" : "Release picture model", role: .destructive) {
+                        releasing = true
+                        releaseNote = nil
+                        Task {
+                            releaseNote = await chat.releasePictureModelNow(modelStore: modelStore)
+                            releasing = false
+                        }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .disabled(releasing)
+                    if let releaseNote { Text(releaseNote).font(.footnote) }
                 }
             }
             Section {
