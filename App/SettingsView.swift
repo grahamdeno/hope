@@ -35,6 +35,7 @@ struct SettingsView: View {
                     NavigationLink("Nightly comic") { NightlyComicSettingsView() }
                     NavigationLink("Jobs") { JobsView() }
                     NavigationLink("Backup") { BackupView() }
+                    NavigationLink("Storage") { StorageView() }
                 }
                 NightModeStartSection(showsFooter: true)
                 Section {
