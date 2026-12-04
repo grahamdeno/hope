@@ -1271,7 +1271,7 @@ final class ChatController {
         guard let scene = message.imageScene else { return }
         guard takePictureTurn(message, seed: seed, context: context, modelStore: modelStore) else { return }
         guard modelStore.imageState == .ready else {
-            if message.imageFileName == nil { message.imageNote = "The photo model isn't ready yet (see Settings > Model)." }
+            if message.imageFileName == nil { message.imageNote = Self.photoModelNotReadyNote }
             try? context.save()
             return
         }
@@ -1421,6 +1421,10 @@ final class ChatController {
     }
 
     /// Try again on a photo that didn't come out, with the same look.
+    /// A photo asked for while her photo model is still downloading. The chat sends the newest one
+    /// of these again once the model is ready (ChatView); nothing loads the model early.
+    static let photoModelNotReadyNote = "Her photos are still downloading. This one comes once they're ready."
+
     func retryPhoto(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore) {
         if message.gifSourceID != nil { return renderGIF(message, context: context, modelStore: modelStore) }
         render(message, seed: message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }, context: context, modelStore: modelStore)
@@ -3476,7 +3480,7 @@ extension ChatController {
             return
         }
         guard modelStore.imageState == .ready else {
-            message.imageNote = "The photo model isn't ready yet (see Settings > Model)."
+            message.imageNote = Self.photoModelNotReadyNote
             try? context.save()
             return
         }

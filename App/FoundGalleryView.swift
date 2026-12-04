@@ -18,6 +18,8 @@ struct FoundGalleryView: View {
     let herName: String
     /// Called after "Show me one now" posted something, so the chat can be shown.
     let onShared: () -> Void
+    /// Off inside the Library tab, where there is nothing to dismiss.
+    var showsDone = true
 
     @State private var opened: FoundItem?
     @State private var pendingDelete: FoundItem?
@@ -54,7 +56,9 @@ struct FoundGalleryView: View {
         .navigationTitle("Found")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            if showsDone {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Show me one now") { showOne() }
                     .disabled(items.isEmpty || showing)
