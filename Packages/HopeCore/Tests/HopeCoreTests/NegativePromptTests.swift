@@ -21,7 +21,7 @@ final class NegativePromptTests: XCTestCase {
     func testIllustratedChatPhotoKeepsQualityAndCountTerms() {
         let negative = chatPhoto(illustrated: true)
         XCTAssertTrue(negative.hasPrefix(minorPrefix + ", chibi, youthful, school uniform"), negative)
-        for term in ["2girls", "multiple girls", "duplicate", "worst quality", "low quality", "bad anatomy", "bad hands", "headshot"] {
+        for term in ["2girls", "multiple girls", "duplicate", "worst quality", "low quality", "bad anatomy", "bad hands", "wide shot"] {
             XCTAssertTrue(negative.contains(term), "\(term) missing: \(negative)")
         }
         XCTAssertLessThanOrEqual(ImagePrompt.clipCount(negative), ImagePrompt.clipBudget)
@@ -40,7 +40,8 @@ final class NegativePromptTests: XCTestCase {
         let negative = chatPhoto(illustrated: true)
         let count = negative.range(of: "2girls")!.lowerBound
         let quality = negative.range(of: "worst quality")!.lowerBound
-        let framing = negative.range(of: "headshot")!.lowerBound
+        // Her scene's "full body" no longer makes a full-body shot, so the framing terms push away wide shots.
+        let framing = negative.range(of: "wide shot")!.lowerBound
         XCTAssertLessThan(count, quality, negative)
         XCTAssertLessThan(quality, framing, negative)
     }
