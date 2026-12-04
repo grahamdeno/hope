@@ -595,7 +595,8 @@ public enum StorageSurvey {
         var out: [DiskFile] = []
         while let item = enumerator.nextObject() as? URL {
             guard let kind = fileKind(item) else { continue }
-            if kind.symlink { enumerator.skipDescendants() }
+            // The enumerator does not follow links, so a link needs no skip. `skipDescendants()` after a
+            // link skipped the last real folder it had entered instead, and those files went uncounted.
             guard kind.symlink || !kind.directory else { continue }
             let relative = relativePath(of: item, root: root)
             guard !relative.isEmpty else { continue }
