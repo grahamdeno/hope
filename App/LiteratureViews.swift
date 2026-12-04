@@ -79,7 +79,7 @@ struct LiteratureLibraryView: View {
 }
 
 /// He types what the story is about. The chat model writes it on this phone.
-private struct LiteratureComposeView: View {
+struct LiteratureComposeView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
