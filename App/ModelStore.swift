@@ -698,6 +698,10 @@ final class ModelStore {
     private(set) var privateLatestTag: String? = UserDefaults.standard.string(forKey: "privateLatestTag") {
         didSet { UserDefaults.standard.set(privateLatestTag, forKey: "privateLatestTag") }
     }
+    /// When the last update check (or private install) read the latest release. Nil before any.
+    private(set) var privateCheckedAt: Date? = UserDefaults.standard.object(forKey: "privateCheckedAt") as? Date {
+        didSet { UserDefaults.standard.set(privateCheckedAt, forKey: "privateCheckedAt") }
+    }
     /// A short line from the last update check, for the Models screen.
     private(set) var updateCheckNote: String?
     private(set) var checkingForUpdates = false
@@ -732,6 +736,7 @@ final class ModelStore {
             do {
                 let (tag, _) = try await installer.latestAssets()
                 self.privateLatestTag = tag
+                self.privateCheckedAt = .now
                 if self.photoUpdateReady || self.characterModelNeedsUpdate {
                     self.updateCheckNote = "A newer model is ready to download."
                 } else {
@@ -872,6 +877,7 @@ final class ModelStore {
             throw PrivateModelInstaller.InstallError.badManifest("release \(tag) is the old one that made textured photos; a fixed release is needed")
         }
         privateLatestTag = tag
+        privateCheckedAt = .now
         // The same release is already prepared on the phone: nothing to download or compile.
         if Self.imageFilesPresent(ImageModelCatalog.privateModel), !privateModelNeedsUpdate,
            !ModelUpdates.isNewRelease(latest: tag, installed: UserDefaults.standard.string(forKey: "privateModelTag")) {
@@ -1130,6 +1136,14 @@ final class ModelStore {
             let missing = [ImageShape.portrait, .landscape].contains { !ShapePackStore.isInstalled(kind, $0) }
             if missing, !UserDefaults.standard.bool(forKey: "shapePacksTried.\(kind.rawValue)") {
                 UserDefaults.standard.set(true, forKey: "shapePacksTried.\(kind.rawValue)")
+                shapes.install(kind)
+                return
+            }
+            // Installed packs that a newer release replaces (her character model's, 2026-12-04):
+            // fetched once on their own; the old ones keep drawing until the new ones are ready.
+            let update = "shapePacksUpdate.\(kind.rawValue).\(PrivateReleases.shapesTag(for: kind))"
+            if ShapePackStore.needsUpdate(kind), !UserDefaults.standard.bool(forKey: update) {
+                UserDefaults.standard.set(true, forKey: update)
                 shapes.install(kind)
                 return
             }

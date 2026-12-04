@@ -36,7 +36,15 @@ struct ReplyStats: Sendable, Equatable {
 /// few tokens at a time and the chat model checks them in one batch (`Speculative`), keeping only the
 /// tokens its own sampler picks. The KV cache is 8-bit (q8_0).
 actor LLMEngine {
-    static let shared = LLMEngine()
+    static let shared = LLMEngine(keepsPlace: true)
+
+    /// Whether an unload saves where the chat was (`ChatPlace`) and the next load of the same model
+    /// picks it up. The app's engine does; the CI benchmark's doesn't, so it keeps timing cold loads.
+    let keepsPlace: Bool
+
+    init(keepsPlace: Bool = false) {
+        self.keepsPlace = keepsPlace
+    }
 
     private var runner: ChatRunner?
     private var loadedURL: URL?
@@ -105,6 +113,9 @@ actor LLMEngine {
         loadedURL = modelURL
         loadedSettings = settings
         contextTokens = settings.contextTokens
+        if keepsPlace, let runner {
+            ChatPlace.restore(runner, key: ChatPlace.key(model: modelURL, settings: settings))
+        }
         return settings.contextTokens
     }
 
@@ -116,6 +127,9 @@ actor LLMEngine {
     var isWarm: Bool { (runner?.cachedCount ?? 0) > 0 }
 
     func unload() {
+        if keepsPlace, let runner, let loadedURL, let loadedSettings {
+            ChatPlace.save(runner, key: ChatPlace.key(model: loadedURL, settings: loadedSettings))
+        }
         // A generation in progress keeps its own reference; memory is freed when it ends.
         runner = nil
         loadedURL = nil
@@ -424,6 +438,33 @@ final class ChatRunner: @unchecked Sendable {
         return common
     }
 
+    /// Writes the KV cache and the tokens it holds to `path`. False if there is nothing to save or it failed.
+    func saveState(to path: String) -> Bool {
+        guard !cached.isEmpty else { return false }
+        let written = cached.withUnsafeBufferPointer { buffer in
+            llama_state_seq_save_file(context, path, 0, buffer.baseAddress, buffer.count)
+        }
+        return written > 0
+    }
+
+    /// Reads a cache saved by `saveState` into this (empty) context. False if it doesn't fit or failed,
+    /// and then the context is left empty, the same as a fresh load.
+    func loadState(from path: String) -> Bool {
+        var tokens = [llama_token](repeating: 0, count: contextTokens)
+        var count = 0
+        let read = tokens.withUnsafeMutableBufferPointer { buffer in
+            llama_state_seq_load_file(context, path, 0, buffer.baseAddress, buffer.count, &count)
+        }
+        guard read > 0, count > 0, count < contextTokens else {
+            llama_memory_clear(llama_get_memory(context), true)
+            cached = []
+            return false
+        }
+        cached = Array(tokens.prefix(count))
+        pendingToken = nil
+        return true
+    }
+
     func resetDraftCounts() {
         draftedCount = 0
         acceptedCount = 0
@@ -657,5 +698,49 @@ final class DraftRunner: @unchecked Sendable {
             cached.append(token)
         }
         return out
+    }
+}
+
+/// Keeps her place in the conversation across a picture (change 4 of the loading and heat review).
+///
+/// Only one model is in memory at a time, so a picture unloads the chat model and the next reply
+/// loads it again with an empty cache, and the GPU reads the whole conversation again. That is
+/// slow and makes the phone warmer. Instead, an unload writes the chat model's cache to one file,
+/// and the next load of the same model, at the same settings, reads it back and deletes it. The
+/// usual common-prefix check in `ingest` then reuses what still matches.
+///
+/// The file holds the conversation in the model's internal form, so it lives in Library/Caches
+/// (never backed up, removed by Clear caches) with complete file protection, and is deleted as
+/// soon as it has been read. If anything doesn't match or fails, the chat just reads the
+/// conversation again as before.
+enum ChatPlace {
+    private static let keyName = "chatPlaceKey"
+
+    static var url: URL { URL.cachesDirectory.appending(path: "chat-place.bin") }
+
+    static func key(model: URL, settings: LoadSettings) -> String {
+        "\(model.lastPathComponent)|\(settings.contextTokens)|\(ChatRunner.kvType.rawValue)"
+    }
+
+    static func save(_ runner: ChatRunner, key: String) {
+        discard()
+        guard runner.saveState(to: url.path(percentEncoded: false)) else {
+            discard()
+            return
+        }
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path(percentEncoded: false))
+        UserDefaults.standard.set(key, forKey: keyName)
+    }
+
+    static func restore(_ runner: ChatRunner, key: String) {
+        defer { discard() }
+        guard UserDefaults.standard.string(forKey: keyName) == key,
+              FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return }
+        _ = runner.loadState(from: url.path(percentEncoded: false))
+    }
+
+    static func discard() {
+        try? FileManager.default.removeItem(at: url)
+        UserDefaults.standard.removeObject(forKey: keyName)
     }
 }

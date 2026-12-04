@@ -1274,7 +1274,8 @@ struct CaptionEditor: View {
             do {
                 let (image, used) = try await JobCenter.$current.withValue(id) {
                     try await chat.studioPicture(
-                        scene: description, request: description, seed: seed, context: context, modelStore: modelStore
+                        scene: description, request: description, seed: seed,
+                        fixedChatPhoto: FeatureFlags.chatPhotoFixOn, context: context, modelStore: modelStore
                     )
                 }
                 let target = photo ?? {
