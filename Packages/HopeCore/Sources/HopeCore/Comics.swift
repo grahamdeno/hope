@@ -73,6 +73,10 @@ public enum Comics {
         public static let guidance: Float = 6.0
         public static let styleTags = "anime comic art, crisp clean lineart, soft cel shading, gentle painterly gradients, warm vibrant saturated palette, glossy detailed eyes, bright high-key lighting, clean simple background"
         public static let negative = "photo, photorealistic, 3d render, blurry, sketch, rough lines, monochrome, muddy colors, dark lighting, text, watermark, signature, speech bubble"
+        /// `negative` as terms, for the last slot of `ImagePrompt.negative` (inside CLIP's budget, not after it).
+        public static var negativeTerms: [String] {
+            negative.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
         public static func spec(from base: ImageModelSpec) -> ImageModelSpec {
             var spec = base
             spec.stepCount = stepCount

@@ -1767,9 +1767,11 @@ final class ChatController {
             sceneFirst: comic,
             director: row,
             trigger: spec.kind == .character ? CharacterModel.trigger : nil,
-            lead: promptLead
+            lead: promptLead,
+            // The comic look's negatives go inside CLIP's budget (they used to be appended after the cut).
+            styleNegative: comic ? Comics.Look.negativeTerms : []
         ) else { throw PictureError.refused }
-        let negativeUsed = comic ? negative + ", " + Comics.Look.negative : negative
+        let negativeUsed = negative
         lastRecipe = PhotoRecipe(
             prompt: prompt, negative: negativeUsed, scene: scene, request: request ?? "", framing: shot.label, seed: useSeed,
             model: spec.displayName, steps: spec.stepCount, guidance: spec.guidanceScale, size: spec.imageSize, roomID: room?.id
