@@ -205,6 +205,7 @@ struct PersonaEditor: View {
         .safeAreaInset(edge: .bottom) {
             Button("Reset her photo look") {
                 Relationship.current(in: context).lookSeed = nil
+                UserDefaults.standard.set(false, forKey: ChatController.lookKeptKey)
                 try? context.save()
             }
             .font(.footnote)

@@ -94,6 +94,30 @@ final class CacheHygieneTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: link.path))
     }
 
+    func testAProtectedCopyStaysEvenWhenANewerOneHasTheSameSize() throws {
+        // The square and portrait packs of one model: same size, both in use.
+        let square = try weights("com.apple.e5rt.e5bundlecache/21F79/a/square.bundle/weights/weights1.bin", bytes: 100, modified: old.addingTimeInterval(-60))
+        let portrait = try weights("com.apple.e5rt.e5bundlecache/21F79/b/portrait.bundle/weights/weights1.bin", bytes: 100, modified: old)
+        let leftover = try weights("com.apple.e5rt.e5bundlecache/21F79/c/leftover.bundle/weights/weights1.bin", bytes: 100, modified: old.addingTimeInterval(-120))
+
+        let report = CacheHygiene.prune(caches: caches, temporary: temporary, now: now, minimumAge: 600,
+                                        protected: ["com.apple.e5rt.e5bundlecache/21F79/a/square.bundle"])
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: square.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: portrait.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: leftover.path))
+        XCTAssertEqual(report.removed.count, 1)
+    }
+
+    func testSnapshotListsFinishedCopiesRelativeToTheCache() throws {
+        _ = try weights("com.apple.e5rt.e5bundlecache/21F79/a/one.bundle/weights/weights1.bin", bytes: 100, modified: old)
+        _ = try weights("com.apple.e5rt.e5bundlecache/21F79/live.tmp.1_2.bundle/weights/weights1.bin", bytes: 50, modified: fresh)
+
+        let snapshot = CacheHygiene.snapshot(caches: caches)
+
+        XCTAssertEqual(snapshot, ["com.apple.e5rt.e5bundlecache/21F79/a/one.bundle": 100])
+    }
+
     private func weights(_ relative: String, bytes: Int, modified: Date) throws -> URL {
         try weights(caches.appending(path: relative), bytes: bytes, modified: modified)
     }
