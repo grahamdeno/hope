@@ -449,15 +449,22 @@ final class PhotoContinuityTests: XCTestCase {
         XCTAssertEqual(PhotoContinuity.intent("same but sitting down", hasLastPhoto: true), .edit)
         XCTAssertEqual(PhotoContinuity.intent("that one again but in the garden", hasLastPhoto: true), .edit)
         XCTAssertEqual(PhotoContinuity.intent("now with your hair down", hasLastPhoto: true), .edit)
+        // A new place or a new outfit is a new photo, not the last one redrawn.
+        XCTAssertEqual(PhotoContinuity.intent("now one in the shower", hasLastPhoto: true), .none)
+        XCTAssertEqual(PhotoContinuity.intent("now send one in bed", hasLastPhoto: true), .none)
+        XCTAssertEqual(PhotoContinuity.intent("change your outfit", hasLastPhoto: true), .none)
         XCTAssertEqual(PhotoContinuity.intent("send me something completely different", hasLastPhoto: true), .fresh)
         XCTAssertEqual(PhotoContinuity.intent("a new place and a new look please", hasLastPhoto: true), .fresh)
         XCTAssertEqual(PhotoContinuity.intent("how was work, NAME_A?", hasLastPhoto: true), .none)
         XCTAssertEqual(PhotoContinuity.intent("same but sitting down", hasLastPhoto: false), .none)
     }
 
-    func testFollowsOnByDefaultWithinTheWindow() {
+    func testFollowsOnOnlyWhenHePointsAtTheLastPhoto() {
         let now = Date()
-        XCTAssertTrue(PhotoContinuity.followsOn(intent: .none, lastAt: now.addingTimeInterval(-600), now: now, messagesSince: 4))
+        // A plain new request is always fresh, however recent the last photo.
+        XCTAssertFalse(PhotoContinuity.followsOn(intent: .none, lastAt: now.addingTimeInterval(-600), now: now, messagesSince: 4))
+        XCTAssertFalse(PhotoContinuity.followsOn(intent: .none, lastAt: now.addingTimeInterval(-60), now: now, messagesSince: 1))
+        XCTAssertTrue(PhotoContinuity.followsOn(intent: .aboutLast, lastAt: now.addingTimeInterval(-600), now: now, messagesSince: 4))
         XCTAssertFalse(PhotoContinuity.followsOn(intent: .none, lastAt: now.addingTimeInterval(-86_400), now: now, messagesSince: 4))
         XCTAssertFalse(PhotoContinuity.followsOn(intent: .none, lastAt: now.addingTimeInterval(-600), now: now, messagesSince: 80))
         XCTAssertFalse(PhotoContinuity.followsOn(intent: .fresh, lastAt: now.addingTimeInterval(-60), now: now, messagesSince: 1))
