@@ -25,7 +25,7 @@ final class ModelAutoFetchTests: XCTestCase {
         XCTAssertFalse(steps.contains(.warmPhoto))
         XCTAssertFalse(steps.contains(.warmChat))
         XCTAssertFalse(steps.contains(.warmVision))
-        XCTAssertEqual(ModelAutoFetch.characterTag, "illustrated-v2-char")
+        XCTAssertEqual(ModelAutoFetch.characterTag, "illustrated-v2-premium-e06")
         XCTAssertEqual(ModelAutoFetch.characterTag, CharacterModel.tag)
         XCTAssertFalse(steps.contains(.repairPrivate))
         var photo = inventory.activePhoto

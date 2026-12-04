@@ -1577,7 +1577,7 @@ final class ChatController {
         var folder = modelStore.imageFolder
         if comic {
             let wai = ImageModelCatalog.spec(Comics.Look.modelKind)
-            // Her character model (the original `illustrated-v2-char` release, the same illustrated base)
+            // Her character model (the private release `illustrated-v2-premium-e06`, the same illustrated base)
             // draws every panel: she stars in every comic, so she stays the same from panel to panel.
             // The plain illustrated model only when her character model isn't installed.
             let character = ImageModelCatalog.character

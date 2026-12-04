@@ -583,7 +583,13 @@ struct CharacterModelRow: View {
         case .installed:
             Text("Her character model is installed. Photos now use it.").font(.footnote)
         case nil:
-            if modelStore.imageKind == .character {
+            if modelStore.characterModelNeedsUpdate {
+                Text("An older character model is on this phone. Hope downloads the new one and replaces it. Photos stay on the model you picked.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Download the new character model (\(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))") {
+                    modelStore.updateCharacterModel()
+                }
+            } else if modelStore.imageKind == .character {
                 Text("Photos use her character model.").font(.footnote).foregroundStyle(.secondary)
             } else if !ModelStore.imageFilesPresent(ImageModelCatalog.character) {
                 Button("Download her character model (\(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))") {

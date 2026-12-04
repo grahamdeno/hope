@@ -1,7 +1,7 @@
 import Foundation
 
 /// Which model a build should fetch on its own, one at a time. Nothing in this list changes the
-/// photo model he is using. Her character model is the fixed release `illustrated-v2-char`. The
+/// photo model he is using. Her character model is the fixed release `illustrated-v2-premium-e06`. The
 /// private "latest" release is not fetched here: that release does not have her character look,
 /// and installing it would switch the photo model.
 ///

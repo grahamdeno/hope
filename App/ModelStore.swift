@@ -381,7 +381,9 @@ final class ModelStore {
         fallbackKind = nil
         if ImageModelCatalog.spec(kind).isXL && !canUseSDXL { return }
         if kind == .character {
-            if Self.imageFilesPresent(ImageModelCatalog.character) {
+            // A ready marker from an older release is not this build's model. Picking her character
+            // model downloads `CharacterModel.tag` instead of switching onto the files already there.
+            if Self.characterInstallIsCurrent() {
                 if imageKind != .character, Self.imageFilesPresent(imageSpec) { fallbackKind = imageKind }
                 imageKind = kind
                 UserDefaults.standard.set(kind.rawValue, forKey: "imageKind")
@@ -763,12 +765,15 @@ final class ModelStore {
         protectTree(building)
         if !activate {
             // On the phone, beside the photo model he is using. His choice does not change, and the
-            // other models stay.
+            // other models stay. A comic or a photo may still have this folder loaded, so the swap
+            // waits until that draw finishes and the pipeline is dropped.
+            if kind == .character { try await unloadImageEngineWhenIdle() }
             let final = Self.imageFolder(kind)
             try? FileManager.default.removeItem(at: final)
             try FileManager.default.moveItem(at: building, to: final)
-            UserDefaults.standard.set(tag, forKey: "\(kind.rawValue)ModelTag")
+            UserDefaults.standard.set(tag, forKey: Self.releaseTagKey(kind))
             UserDefaults.standard.set(false, forKey: "characterAlongsidePending")
+            if imageKind == kind { imageState = .ready }
             return
         }
         // Swap it in. The model that worked before stays as the fallback until this one makes a photo.
@@ -782,10 +787,8 @@ final class ModelStore {
         }
         if kind == .privateModel {
             UserDefaults.standard.set(manifest.name, forKey: "privateModelName")
-            UserDefaults.standard.set(tag, forKey: "privateModelTag")
-        } else {
-            UserDefaults.standard.set(tag, forKey: "\(kind.rawValue)ModelTag")
         }
+        UserDefaults.standard.set(tag, forKey: Self.releaseTagKey(kind))
         imageKind = kind
         UserDefaults.standard.set(kind.rawValue, forKey: "imageKind")
         try? kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
@@ -822,8 +825,9 @@ final class ModelStore {
         }
         if activate {
             UserDefaults.standard.set(true, forKey: "imageKindChosen")
-            UserDefaults.standard.set(false, forKey: "characterAlongsideStopped")
-        } else if UserDefaults.standard.bool(forKey: "characterAlongsideStopped") {
+            UserDefaults.standard.set(false, forKey: Self.characterAlongsideStoppedKey)
+            UserDefaults.standard.removeObject(forKey: Self.characterAlongsideStoppedTagKey)
+        } else if characterAutoFetchStopped {
             characterPrepSkipped = true
             return
         }
@@ -876,7 +880,10 @@ final class ModelStore {
         let alongside = UserDefaults.standard.bool(forKey: "characterAlongsidePending")
         UserDefaults.standard.set(false, forKey: "characterInstallPending")
         UserDefaults.standard.set(false, forKey: "characterAlongsidePending")
-        if alongside { UserDefaults.standard.set(true, forKey: "characterAlongsideStopped") }
+        if alongside {
+            UserDefaults.standard.set(true, forKey: Self.characterAlongsideStoppedKey)
+            UserDefaults.standard.set(CharacterModel.tag, forKey: Self.characterAlongsideStoppedTagKey)
+        }
         characterPrepSkipped = true
         imageTask?.cancel()
     }
@@ -884,12 +891,31 @@ final class ModelStore {
     /// Back in the app (or a relaunch): a character download the system cut off carries on.
     /// One he started himself becomes the photo model. One the prep switch started does not.
     func resumeCharacterIfPending() {
-        guard imageTask == nil, !Self.imageFilesPresent(ImageModelCatalog.character) else { return }
-        if UserDefaults.standard.bool(forKey: "characterInstallPending") {
+        guard imageTask == nil else { return }
+        let installPending = UserDefaults.standard.bool(forKey: "characterInstallPending")
+        let alongsidePending = UserDefaults.standard.bool(forKey: "characterAlongsidePending")
+        guard installPending || alongsidePending else { return }
+        // A finished install writes the tag before it clears these flags. An update of an older
+        // release keeps that release's ready marker until the new files are moved in, so a pending
+        // flag with a stale tag still has a download to finish.
+        if Self.characterInstallIsCurrent() {
+            UserDefaults.standard.set(false, forKey: "characterInstallPending")
+            UserDefaults.standard.set(false, forKey: "characterAlongsidePending")
+            return
+        }
+        if installPending {
             installCharacterModel()
-        } else if UserDefaults.standard.bool(forKey: "characterAlongsidePending") {
+        } else {
             installCharacterModel(activate: false)
         }
+    }
+
+    /// Settings: replace an older character release without switching the photo model.
+    /// A stop of the automatic download does not block this.
+    func updateCharacterModel() {
+        UserDefaults.standard.set(false, forKey: Self.characterAlongsideStoppedKey)
+        UserDefaults.standard.removeObject(forKey: Self.characterAlongsideStoppedTagKey)
+        installCharacterModel(activate: false)
     }
 
     func cancelPrivateInstall() {
@@ -943,6 +969,61 @@ final class ModelStore {
     var privateModelNeedsUpdate: Bool {
         Self.imageFilesPresent(ImageModelCatalog.privateModel)
             && PrivateModelRelease.needsReplacing(installedTag: UserDefaults.standard.string(forKey: "privateModelTag"))
+    }
+
+    /// Where an install records the release tag. Character uses `CharacterModel.installedTagKey`
+    /// (`characterModelTag`); the private model keeps its own key.
+    static func releaseTagKey(_ kind: ImageModelSpec.Kind) -> String {
+        switch kind {
+        case .character: CharacterModel.installedTagKey
+        case .privateModel: "privateModelTag"
+        default: "\(kind.rawValue)ModelTag"
+        }
+    }
+
+    /// The character folder is `CharacterModel.tag`. A ready marker from `illustrated-v2-char` or
+    /// any other tag is not current, so the next prep downloads the release this build names.
+    static func characterInstallIsCurrent() -> Bool {
+        CharacterModel.isInstalledCurrent(
+            filesPresent: imageFilesPresent(ImageModelCatalog.character),
+            installedTag: UserDefaults.standard.string(forKey: CharacterModel.installedTagKey)
+        )
+    }
+
+    /// An older character release is on the phone. The ready marker is there, and `characterModelTag`
+    /// is not this build's tag.
+    var characterModelNeedsUpdate: Bool {
+        Self.imageFilesPresent(ImageModelCatalog.character) && !Self.characterInstallIsCurrent()
+    }
+
+    private static let characterAlongsideStoppedKey = "characterAlongsideStopped"
+    private static let characterAlongsideStoppedTagKey = "characterAlongsideStoppedTag"
+
+    /// He stopped the automatic download of this build's character release. A stop recorded before
+    /// the tag was saved still blocks a phone with no character model. It does not block a phone
+    /// whose installed release is a different tag: that copy is replaced.
+    private var characterAutoFetchStopped: Bool {
+        guard UserDefaults.standard.bool(forKey: Self.characterAlongsideStoppedKey) else { return false }
+        let stoppedTag = UserDefaults.standard.string(forKey: Self.characterAlongsideStoppedTagKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !stoppedTag.isEmpty { return stoppedTag == CharacterModel.tag }
+        guard Self.imageFilesPresent(ImageModelCatalog.character) else { return true }
+        let installed = UserDefaults.standard.string(forKey: CharacterModel.installedTagKey)
+        return !CharacterModel.needsReplacing(installedTag: installed)
+    }
+
+    /// Waits out a picture that still has the image pipeline, then drops it. Replacing the character
+    /// folder while a draw has it open would remove the files that draw is reading.
+    private func unloadImageEngineWhenIdle() async throws {
+        while true {
+            try Task.checkCancellation()
+            if ImageEngine.shared.activity.isBusy {
+                try await Task.sleep(for: .milliseconds(200))
+                continue
+            }
+            await ImageEngine.shared.unload()
+            if !ImageEngine.shared.activity.isBusy { return }
+        }
     }
 
     // MARK: Vision model (seeing his photos)
@@ -1126,8 +1207,8 @@ final class ModelStore {
             hostedReady: hostedReady || hostedModel.map { hostedPrepSkipped.contains($0.id) } == true,
             draftWanted: hosted.fasterReplies,
             draftReady: !hosted.fasterReplies || HostedModelStore.isReady(HostedCatalog.draft) || hostedPrepSkipped.contains(HostedCatalog.draft.id),
-            characterReady: characterPrepSkipped || Self.imageFilesPresent(ImageModelCatalog.character) || !canUseSDXL
-                || UserDefaults.standard.bool(forKey: "characterAlongsideStopped"),
+            characterReady: characterPrepSkipped || Self.characterInstallIsCurrent() || !canUseSDXL
+                || characterAutoFetchStopped,
             shapePacksReady: shapePrepSkipped || packs || imageState != .ready,
             visionReady: visionPrepSkipped || visionState == .ready,
             photoWarmed: UserDefaults.standard.bool(forKey: "modelWarmed.photo.\(imageKind.rawValue)"),
@@ -1157,16 +1238,19 @@ final class ModelStore {
             await unloadEngines()
             return await fetchHosted(HostedCatalog.draft.id)
         case .character:
-            if Self.imageFilesPresent(ImageModelCatalog.character) { return .done }
+            // Files from an older release are not done. Prep downloads `CharacterModel.tag` beside
+            // the photo model he is using, then the swap replaces the character folder.
+            if Self.characterInstallIsCurrent() { return .done }
             await unloadEngines()
             if imageTask != nil {
                 let wait = await waitWhile { self.imageTask != nil }
                 if wait == .later { return .later }
             }
+            if Self.characterInstallIsCurrent() { return .done }
             if imageTask == nil { installCharacterModel(activate: false) }
             let wait = await waitWhile { self.imageTask != nil }
             if wait == .later { return .later }
-            if Self.imageFilesPresent(ImageModelCatalog.character) { return .done }
+            if Self.characterInstallIsCurrent() { return .done }
             characterPrepSkipped = true
             return .done
         case .shapePacks:

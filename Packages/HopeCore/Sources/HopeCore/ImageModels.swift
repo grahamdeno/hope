@@ -296,17 +296,37 @@ public struct PrivateModelManifest: Codable, Sendable, Equatable {
     }
 }
 
-/// Her character model (character A): WAI-Illustrious with the hopechar LoRA merged at 0.85, packed
-/// as the private release `illustrated-v2-char`. She's an original fictional adult. The trigger word
+/// Her character model: the illustrated model with her character LoRA merged in, packed as the
+/// private release `illustrated-v2-premium-e06`. She's an original fictional adult. The trigger word
 /// and a short look from the training captions lead her description; nothing else changes (the same
 /// adult rules and checks apply to every prompt).
 public enum CharacterModel {
-    public static let tag = "illustrated-v2-char"
+    public static let tag = "illustrated-v2-premium-e06"
     public static let trigger = "hopechar"
-    /// About 3.1 GB to download (21 release assets: 20 model files and the manifest).
-    public static let downloadBytes: Int64 = 3_117_637_302
+    /// Model files of `tag` (20 of the 21 release assets; the manifest is the other one).
+    public static let downloadBytes: Int64 = 3_117_637_324
+    /// UserDefaults key written when a character install finishes. The app builds the same string
+    /// as `character` + `ModelTag`.
+    public static let installedTagKey = "characterModelTag"
     /// The short look from her training captions (no tags that name an age group other than adult).
     public static let look = "hopechar, adult woman, mid 30s, long dark-brown wavy hair, brown eyes"
+
+    /// True when the character model already on the phone is not `tag`. `installedTag` is the
+    /// value stored at `installedTagKey`. A missing or blank tag is an install from before the
+    /// tag was kept. A phone with no character files downloads either way; this is for a folder
+    /// that is already there.
+    public static func needsReplacing(installedTag: String?) -> Bool {
+        guard let installed = installedTag?.trimmingCharacters(in: .whitespacesAndNewlines), !installed.isEmpty else {
+            return true
+        }
+        return installed != tag
+    }
+
+    /// The character folder is this build's release. The ready marker alone is not enough: an
+    /// older release stays on disk until `installedTag` matches `tag`.
+    public static func isInstalledCurrent(filesPresent: Bool, installedTag: String?) -> Bool {
+        filesPresent && !needsReplacing(installedTag: installedTag)
+    }
 
     /// Her description for this model: the trigger and the short trained look only (her saved look
     /// words could fight what the model learned).
