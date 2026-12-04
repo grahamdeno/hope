@@ -204,6 +204,7 @@ struct PersonaEditor: View {
 
     private let labels: [(PersonaProfile.Field, String)] = [
         (.herName, "Her name"),
+        (.relationship, "What she is to you (empty means wife)"),
         (.appearance, "Her look (used for every photo)"),
         (.personality, "Her personality"),
         (.howSheTalks, "How she talks"),

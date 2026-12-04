@@ -45,6 +45,21 @@ final class PromptBuilderTests: XCTestCase {
         XCTAssertFalse(prompt.contains("Your in-jokes"))
         XCTAssertTrue(prompt.contains("NAME_A"))
     }
+
+    func testRelationshipWordDefaultsToWifeAndFollowsHisEntry() {
+        let builder = PromptBuilder(contextTokens: 8192)
+        XCTAssertTrue(builder.systemPrompt(for: PersonaProfile(herName: "NAME_A")).contains("You are NAME_A, Graham's wife, talking"))
+        let partner = builder.systemPrompt(for: PersonaProfile(herName: "NAME_A", relationship: " girlfriend "))
+        XCTAssertTrue(partner.contains("You are NAME_A, Graham's girlfriend, talking"))
+        XCTAssertFalse(partner.contains("wife"))
+    }
+
+    func testOldProfilesDecodeWithAnEmptyRelationship() throws {
+        let old = #"{"herName":"NAME_A","appearance":"FACT_A"}"#.data(using: .utf8)!
+        let profile = try JSONDecoder().decode(PersonaProfile.self, from: old)
+        XCTAssertEqual(profile.relationship, "")
+        XCTAssertEqual(profile.relationshipWord, "wife")
+    }
 }
 
 final class MemoryRulesTests: XCTestCase {

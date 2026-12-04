@@ -58,9 +58,9 @@ public struct PromptBuilder: Sendable {
         var lines: [String] = []
         let name = profile.herName.trimmed
         if name.isEmpty {
-            lines.append("You are \(userName)'s wife, talking with him in a private chat on his phone.")
+            lines.append("You are \(userName)'s \(profile.relationshipWord), talking with him in a private chat on his phone.")
         } else {
-            lines.append("You are \(name), \(userName)'s wife, talking with him in a private chat on his phone.")
+            lines.append("You are \(name), \(userName)'s \(profile.relationshipWord), talking with him in a private chat on his phone.")
         }
         lines.append("Stay in character as her at all times. Write only her side of the conversation.")
         if !coreSheet.trimmed.isEmpty {
