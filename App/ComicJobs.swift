@@ -247,7 +247,7 @@ final class ComicJobs {
             return
         }
         // Writing needs only her chat model (not the draft or the shape packs).
-        if let need = ComicNext.missing(for: .write, chatReady: modelStore.installed != nil && modelStore.state == .ready, pictureReady: true),
+        if let need = ComicNext.missing(for: .write, chatReady: modelStore.chatReady, pictureReady: true),
            action == .write {
             report(comic, ComicNext.message(need), need: need)
             return

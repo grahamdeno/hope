@@ -501,7 +501,7 @@ final class ChatController {
                 return nil
             }
         }
-        guard let url = modelStore.modelURL, modelStore.installed != nil else {
+        guard let url = modelStore.modelURL else {
             errorText = "The model is not installed."
             return nil
         }

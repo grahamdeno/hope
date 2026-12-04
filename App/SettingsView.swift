@@ -747,22 +747,41 @@ struct ModelSettingsView: View {
 struct AdvancedModelSettingsView: View {
     @Environment(ModelStore.self) private var modelStore
     @State private var confirmReplace = false
+    @State private var confirmRemoveSetup = false
     @State private var importing = false
+
+    private var footer: String {
+        var lines: [String] = []
+        if let installed = modelStore.installed, modelStore.canRemoveSetupModel {
+            let size = ByteCountFormatter.string(fromByteCount: installed.sizeBytes, countStyle: .file)
+            lines.append("The setup model is the one from first setup. She doesn't use it while her own model is downloaded, so removing it frees \(size).")
+        }
+        if modelStore.installed != nil {
+            lines.append("Replace deletes the setup model and shows the download screen again. Photo and vision models are not touched.")
+        }
+        return lines.joined(separator: " ")
+    }
 
     var body: some View {
         Form {
             TemperatureSection()
             Section {
-                LabeledContent("This phone gets", value: modelStore.recommended.displayName)
+                LabeledContent("She runs on", value: modelStore.runningChatModelName ?? "Not downloaded yet")
                 if let installed = modelStore.installed {
+                    LabeledContent("Setup model", value: installed.displayName)
                     LabeledContent("Checked", value: installed.checkedAt.formatted(date: .abbreviated, time: .shortened))
                 }
+                if modelStore.canRemoveSetupModel {
+                    Button("Remove the setup model", role: .destructive) { confirmRemoveSetup = true }
+                }
                 Button("Import a chat model from Files") { importing = true }
-                Button("Replace the chat model", role: .destructive) { confirmReplace = true }
+                if modelStore.installed != nil {
+                    Button("Replace the setup model", role: .destructive) { confirmReplace = true }
+                }
             } header: {
                 Text("Chat model")
             } footer: {
-                Text("Replace deletes the chat model on this phone and shows the download screen again. Photo and vision models are not touched.")
+                Text(footer)
             }
             Section {
                 NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
@@ -770,8 +789,16 @@ struct AdvancedModelSettingsView: View {
             }
         }
         .navigationTitle("Advanced")
-        .confirmationDialog("Delete the chat model and download it again?", isPresented: $confirmReplace, titleVisibility: .visible) {
-            Button("Replace the chat model", role: .destructive) {
+        .confirmationDialog("Remove the setup model? She keeps running on \(modelStore.runningChatModelName ?? "her model").", isPresented: $confirmRemoveSetup, titleVisibility: .visible) {
+            Button("Remove the setup model", role: .destructive) {
+                Task {
+                    await LLMEngine.shared.unload()
+                    modelStore.removeSetupModel()
+                }
+            }
+        }
+        .confirmationDialog("Delete the setup model and download it again?", isPresented: $confirmReplace, titleVisibility: .visible) {
+            Button("Replace the setup model", role: .destructive) {
                 Task {
                     await LLMEngine.shared.unload()
                     modelStore.replace()
