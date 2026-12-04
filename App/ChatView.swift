@@ -49,6 +49,7 @@ struct ChatView: View {
 
     /// Which status is showing (not its live percentage), so the chat scrolls once per change.
     private var statusPhase: String {
+        if chat.photoCheck != nil { return "check" }
         if chat.isRendering { return chat.renderInfo?.loading == false ? "steps" : "render" }
         return statusText ?? ""
     }
@@ -142,6 +143,8 @@ struct ChatView: View {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
                                         PhotoBubble(message: message, progress: chat.renderProgress[message.id],
                                                     info: chat.renderInfo?.messageID == message.id ? chat.renderInfo : nil,
+                                                    review: chat.photoCheck?.messageID == message.id ? chat.photoCheck : nil,
+                                                    onReviewChoice: { chat.sayOnCheckedPhoto($0) },
                                                     onRetry: chat.isBusy ? nil : { chat.retryPhoto(message, context: context, modelStore: modelStore) })
                                             .contextMenu {
                                                 if message.imageFileName != nil {

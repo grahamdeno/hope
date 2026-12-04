@@ -243,3 +243,55 @@ public enum ChatPhotoJudge {
         return problemCount(redraw) <= problemCount(first)
     }
 }
+
+/// His optional say while a chat photo is on screen for the judge. No choice leaves the judge's decision.
+public enum PhotoReviewChoice: Equatable, Sendable {
+    /// Hold this picture even if the judge would drop it for a quality reason.
+    case keep
+    /// Accept whatever the judge decides.
+    case letGo
+}
+
+/// Combines his choice with the judge. A picture that may show anyone under 18 is thrown away,
+/// and Keep is not offered for it, whatever he tapped.
+public enum ChatPhotoReview {
+    public enum Outcome: Equatable, Sendable {
+        /// Keep this picture. Do not draw another.
+        case keepThis
+        /// The judge's redraw stands (he let it go, or he did not choose).
+        case redraw(DirectorRow)
+        /// Throw this picture away.
+        case discard
+    }
+
+    /// False once the answer may show anyone under 18. Keep can sit on screen while the judge is
+    /// still looking, because that answer is not in yet. After a minor flag it is withdrawn, and a
+    /// Keep tap already made does not save the picture.
+    public static func offersKeep(_ verdict: ComicJudge.Verdict?) -> Bool {
+        verdict?.minor != true
+    }
+
+    /// No choice and Let it go both leave `ChatPhotoJudge.decide` as it is. Keep holds this picture
+    /// when the judge would redraw it for another woman or a broken body. A minor flag is always
+    /// `.discard`.
+    public static func resolve(verdict: ComicJudge.Verdict?, choice: PhotoReviewChoice?, row: DirectorRow, attempt: Int) -> Outcome {
+        if verdict?.minor == true { return .discard }
+        switch ChatPhotoJudge.decide(verdict, row: row, attempt: attempt) {
+        case .discard:
+            return .discard
+        case .keep:
+            return .keepThis
+        case .redraw(let promoted):
+            if choice == .keep { return .keepThis }
+            return .redraw(promoted)
+        }
+    }
+
+    /// The redraw is the one he sees when he chose Keep and it is not a minor. Otherwise the
+    /// existing comparison stands. A redraw that may show a minor is not the one kept.
+    public static func preferShownRedraw(first: ComicJudge.Verdict?, redraw: ComicJudge.Verdict?, choice: PhotoReviewChoice?) -> Bool {
+        if redraw?.minor == true { return false }
+        if choice == .keep { return true }
+        return ChatPhotoJudge.preferRedraw(first: first, redraw: redraw)
+    }
+}

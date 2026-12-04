@@ -51,6 +51,8 @@ final class ChatController {
     private let vision = VisionEngine.shared
     /// Render progress (0...1) by message id, for the progress ring.
     private(set) var renderProgress: [UUID: Double] = [:]
+    /// The chat photo on screen while the judge checks it. Nil when that check is off or finished.
+    private(set) var photoCheck: PhotoCheck?
     private var renderTask: Task<Void, Never>?
     /// The seed the current render was asked for (nil = her saved look), so a paused one resumes alike.
     private var renderSeed: UInt32?
@@ -108,6 +110,25 @@ final class ChatController {
     /// Longest wait for her background work or memory upkeep to let go before a picture starts.
     static let waitLimit: Double = 170
 
+    /// A finished chat photo shown while the judge checks it. The file is the judge's copy, not the saved photo.
+    struct PhotoCheck: Equatable {
+        var messageID: UUID
+        var fileName: String
+        var choice: PhotoReviewChoice?
+        /// False once the judge's answer may show anyone under 18. Keep is not offered then.
+        var offerKeep: Bool
+        var url: URL { Storage.imagesDirectory.appending(path: fileName) }
+    }
+
+    /// Keep holds this picture unless the judge flags anyone under 18. Let it go leaves the judge's decision.
+    /// A second tap replaces the first until the check ends.
+    func sayOnCheckedPhoto(_ choice: PhotoReviewChoice) {
+        guard var check = photoCheck else { return }
+        if choice == .keep, !check.offerKeep { return }
+        check.choice = choice
+        photoCheck = check
+    }
+
     struct RenderInfo: Equatable {
         var messageID: UUID
         var firstLoad: Bool
@@ -159,6 +180,10 @@ final class ChatController {
     private var studioPreempt: (() -> Void)?
     private(set) var studioTextRunning = false
     private(set) var studioWaitingForChat = false
+    /// Set for the whole of a Studio story, including the wait between its parts.
+    private(set) var literatureRunning = false
+    /// "Writing part 2 of 3", for the story screen. Nil when idle.
+    private(set) var literatureNote: String?
 
     struct PictureStalled: LocalizedError {
         var reason: String
@@ -331,7 +356,7 @@ final class ChatController {
         if images.activity.isLettingGo { return "letting go of a stopped picture" }
         if isLooking { return "looking at a photo" }
         if isRendering { return "making a photo in the chat" }
-        if isGenerating { return "writing in the chat" }
+        if isGenerating { return literatureRunning ? "writing a story" : "writing in the chat" }
         return nil
     }
 
@@ -1295,7 +1320,9 @@ final class ChatController {
                                 self.renderProgress[id] = fraction
                                 JobCenter.shared.progress(id, fraction, detail: self.pictureStatus)
                             }
-                        }
+                        },
+                        reviewMessage: id,
+                        generation: generation
                     ) else {
                         guard self.renderSlot.isCurrent(generation) else { return }
                         message.imageNote = "She can't send that photo."
@@ -1444,6 +1471,7 @@ final class ChatController {
         renderRef = nil
         isRendering = false
         renderTask = nil
+        if photoCheck?.messageID == id { dropPhotoReview() }
     }
 
     /// Why a running chat picture counts as stuck, if it does: no change for longer than its phase's
@@ -1727,24 +1755,55 @@ final class ChatController {
     /// woman, or a doubled or broken body, is drawn once more and the worse picture is dropped.
     /// A picture that may show anyone under 18 is not returned. Without the vision model the picture
     /// is kept, since there is nothing to check it with. Comics do not call this.
+    ///
+    /// With "See a chat photo while it's checked" on, `reviewMessage` is the chat photo shown during
+    /// the check, with Keep and Let it go. Keep holds that picture when the judge would drop it for
+    /// a quality reason. No tap, or Let it go, leaves the judge's decision. A minor flag is never
+    /// kept, and Keep is withdrawn as soon as the answer says so. A photo prepared off the chat
+    /// (no `reviewMessage`) is still judged as before, with no choice on screen.
     private func reviewedChatPhoto(
         image: CGImage, seed: UInt32, scene: String, request: String?, roomID: UUID?,
         continueFrom: ChatMessage?, edit: Bool, startFrom: ChatMessage?,
         context: ModelContext, modelStore: ModelStore,
-        progress: @escaping @Sendable (Double) -> Void
+        progress: @escaping @Sendable (Double) -> Void,
+        reviewMessage: UUID? = nil,
+        generation: Int? = nil
     ) async throws -> (CGImage, UInt32)? {
         guard modelStore.visionURLs != nil else { return (image, seed) }
         let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords)
         guard let firstName = stash(image) else { return (image, seed) }
-        defer { removeStash(firstName) }
+        var stashed = [firstName]
+        // A picture left on screen (he may be keeping it) stays until the render ends. Every other
+        // copy is removed here, including when this attempt was replaced.
+        defer {
+            for name in stashed where photoCheck?.fileName != name { removeStash(name) }
+        }
+        guard reviewIsCurrent(generation) else { throw CancellationError() }
+        beginPhotoReview(fileName: firstName, messageID: reviewMessage, generation: generation)
         let firstAnswer = await lookAtChatPhoto(firstName, modelStore: modelStore)
+        guard reviewIsCurrent(generation) else {
+            closeReview(of: firstName)
+            throw CancellationError()
+        }
         let firstVerdict = firstAnswer.flatMap { ComicJudge.parse($0, row: plan.row) }
-        switch ChatPhotoJudge.decide(firstVerdict, row: plan.row, attempt: 0) {
-        case .keep:
+        switch settledReview(verdict: firstVerdict, fileName: firstName, row: plan.row, attempt: 0) {
+        case .keepThis:
             return (image, seed)
         case .discard:
+            closeReview(of: firstName)
             return nil
         case .redraw(let promoted):
+            closeReview(of: firstName)
+            if let reviewMessage {
+                renderProgress[reviewMessage] = 0
+                if var info = renderInfo, info.messageID == reviewMessage {
+                    info.fraction = 0
+                    info.stepsStartedAt = nil
+                    info.firstFraction = 0
+                    renderInfo = info
+                }
+                notePicture(.loading)
+            }
             let again: CGImage
             let againSeed: UInt32
             do {
@@ -1760,19 +1819,78 @@ final class ChatController {
                 // The redraw did not finish. The first picture is the one to keep.
                 return (image, seed)
             }
+            guard reviewIsCurrent(generation) else { throw CancellationError() }
             guard let secondName = stash(again) else { return (again, againSeed) }
+            stashed.append(secondName)
+            beginPhotoReview(fileName: secondName, messageID: reviewMessage, generation: generation)
             let secondAnswer = await lookAtChatPhoto(secondName, modelStore: modelStore)
-            removeStash(secondName)
+            guard reviewIsCurrent(generation) else {
+                closeReview(of: secondName)
+                throw CancellationError()
+            }
             let secondVerdict = secondAnswer.flatMap { ComicJudge.parse($0, row: promoted) }
-            if secondVerdict?.minor == true { return (image, seed) }
-            if ChatPhotoJudge.preferRedraw(first: firstVerdict, redraw: secondVerdict) {
+            // A redraw that may show anyone under 18 is not kept, even if he tapped Keep. The first
+            // picture (already checked, and not a minor) is the one that remains.
+            if !ChatPhotoReview.offersKeep(secondVerdict) {
+                withdrawKeepOffer()
+                closeReview(of: secondName)
+                return (image, seed)
+            }
+            let choice = reviewChoice(for: secondName)
+            if ChatPhotoReview.preferShownRedraw(first: firstVerdict, redraw: secondVerdict, choice: choice) {
                 return (again, againSeed)
             }
+            closeReview(of: secondName)
             return (image, seed)
         }
     }
 
-    /// A picture the judge can open. Removed as soon as the check is done; it is never the photo he sees.
+    /// True when this render still owns the picture slot. A photo prepared off the chat has no slot.
+    private func reviewIsCurrent(_ generation: Int?) -> Bool {
+        guard let generation else { return true }
+        return renderSlot.isCurrent(generation)
+    }
+
+    /// Puts the finished picture on screen for the check. Off, or with no chat message, does nothing:
+    /// the judge still runs and he sees the picture only if it is kept.
+    private func beginPhotoReview(fileName: String, messageID: UUID?, generation: Int?) {
+        guard FeatureFlags.seeCheckedPhotoOn, !Self.inBackground, let messageID, reviewIsCurrent(generation) else { return }
+        photoCheck = PhotoCheck(messageID: messageID, fileName: fileName, choice: nil, offerKeep: true)
+    }
+
+    private func reviewChoice(for fileName: String) -> PhotoReviewChoice? {
+        guard photoCheck?.fileName == fileName else { return nil }
+        return photoCheck?.choice
+    }
+
+    /// The judge's answer may show anyone under 18. Keep is taken off this check.
+    private func withdrawKeepOffer() {
+        guard var check = photoCheck else { return }
+        check.offerKeep = false
+        if check.choice == .keep { check.choice = nil }
+        photoCheck = check
+    }
+
+    /// Drops one check copy. The saved photo is a different file and is left alone.
+    private func closeReview(of fileName: String) {
+        if photoCheck?.fileName == fileName { photoCheck = nil }
+        removeStash(fileName)
+    }
+
+    /// The render ended. The check copy is not the saved photo.
+    private func dropPhotoReview() {
+        if let name = photoCheck?.fileName { removeStash(name) }
+        photoCheck = nil
+    }
+
+    private func settledReview(verdict: ComicJudge.Verdict?, fileName: String, row: DirectorRow, attempt: Int) -> ChatPhotoReview.Outcome {
+        let choice = reviewChoice(for: fileName)
+        if !ChatPhotoReview.offersKeep(verdict) { withdrawKeepOffer() }
+        return ChatPhotoReview.resolve(verdict: verdict, choice: choice, row: row, attempt: attempt)
+    }
+
+    /// A picture file the judge can open. With the review switch on, the chat shows it during the
+    /// check. Removed when that check ends. It is not the saved photo.
     private func stash(_ image: CGImage) -> String? {
         guard let data = UIImage(cgImage: image).pngData() else { return nil }
         let name = "check-\(UUID().uuidString).png"
@@ -1782,6 +1900,7 @@ final class ChatController {
     }
 
     private func removeStash(_ name: String) {
+        guard name.hasPrefix("check-") else { return }
         try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name))
     }
 
@@ -1836,6 +1955,7 @@ final class ChatController {
     /// Background Studio work runs now (writing or drawing), for the chat's small indicator.
     var backgroundStudioText: String? {
         if studioToken != nil { return "Drawing in the background" + (pictureStatus.map { " · \($0)" } ?? "") }
+        if literatureRunning { return "Writing a story in the background" }
         if studioTextRunning { return "Writing your comic or caption in the background" }
         if studioWaitingForChat { return "Drawing in the background · waits for her reply" }
         return nil
@@ -2074,6 +2194,102 @@ final class ChatController {
         let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction)
         let llm = self.engine
         let work = Task { try await llm.complete(prompt, maxTokens: maxTokens) }
+        studioPreempt = { flag.value = true; work.cancel() }
+        let text = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+        if flag.value { throw PausedForChat() }
+        try Task.checkCancellation()
+        return text
+    }
+
+    /// A prose story for Studio > Erotic literature. Uses the chat model with its own prompt
+    /// (not the chat history and not her look), in parts, so a five-minute story fits the context.
+    /// A request or a draft that brings in a minor, his family, or a private name is not returned.
+    func writeStory(request: String, modelStore: ModelStore, settings: AppSettings) async throws -> (title: String, body: String, words: Int) {
+        guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
+        let ask = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !EroticLiterature.rejectsRequest(ask) else { throw StoryProblem.refused }
+        literatureRunning = true
+        literatureNote = "Writing the story"
+        defer {
+            literatureRunning = false
+            literatureNote = nil
+        }
+        var parts: [String] = []
+        var title = ""
+        var part = 1
+        var words = 0
+        while EroticLiterature.shouldWritePart(part, wordsSoFar: words) {
+            let planned = max(EroticLiterature.partWordTargets.count, part)
+            literatureNote = "Writing part \(part) of \(planned)"
+            let target = EroticLiterature.wordTarget(part: part)
+            let closing = part >= EroticLiterature.partWordTargets.count
+            let soFar = EroticLiterature.excerpt(EroticLiterature.join(parts))
+            let messages = EroticLiterature.messages(request: ask, part: part, words: target, soFar: soFar, closing: closing)
+            var parsed = try await draftedPart(messages, maxTokens: EroticLiterature.replyTokens(forWords: target),
+                                               part: part, modelStore: modelStore, settings: settings)
+            if parsed.prose.isEmpty {
+                parsed = try await draftedPart(messages, maxTokens: EroticLiterature.replyTokens(forWords: target),
+                                               part: part, modelStore: modelStore, settings: settings)
+            }
+            if parsed.prose.isEmpty { throw StoryProblem.unfinished }
+            if let line = parsed.title, EroticLiterature.rejectsDraft(line) { throw StoryProblem.refused }
+            parts.append(parsed.prose)
+            let body = EroticLiterature.join(parts)
+            if EroticLiterature.rejectsDraft(body) { throw StoryProblem.refused }
+            if part == 1 { title = EroticLiterature.displayTitle(parsed.title, request: ask) }
+            words = EroticLiterature.wordCount(body)
+            part += 1
+            try Task.checkCancellation()
+        }
+        guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
+        let body = EroticLiterature.join(parts)
+        guard EroticLiterature.keep(words: words), !EroticLiterature.rejectsDraft(body) else {
+            throw EroticLiterature.rejectsDraft(body) ? StoryProblem.refused : StoryProblem.unfinished
+        }
+        if title.isEmpty { title = EroticLiterature.displayTitle(nil, request: ask) }
+        return (title, body, words)
+    }
+
+    /// One part. A draft that mentions a minor or a private name is refused and not retried as prose.
+    private func draftedPart(_ messages: [PromptMessage], maxTokens: Int, part: Int, modelStore: ModelStore,
+                             settings: AppSettings) async throws -> (title: String?, prose: String) {
+        let raw = try await literatureComplete(messages, maxTokens: maxTokens, modelStore: modelStore, settings: settings)
+        let parsed = EroticLiterature.parse(raw, part: part)
+        if EroticLiterature.rejectsDraft(parsed.prose) { throw StoryProblem.refused }
+        if let line = parsed.title, EroticLiterature.rejectsDraft(line) { throw StoryProblem.refused }
+        return parsed
+    }
+
+    private func literatureComplete(_ messages: [PromptMessage], maxTokens: Int, modelStore: ModelStore,
+                                    settings: AppSettings) async throws -> String {
+        var pauses = 0
+        while true {
+            try await waitForChatTurn(picture: false)
+            do {
+                return try await literatureCompleteOnce(messages, maxTokens: maxTokens, modelStore: modelStore, settings: settings)
+            } catch is PausedForChat where pauses < 8 {
+                pauses += 1
+            }
+        }
+    }
+
+    private func literatureCompleteOnce(_ messages: [PromptMessage], maxTokens: Int, modelStore: ModelStore,
+                                        settings: AppSettings) async throws -> String {
+        guard !isBusy else { throw StudioBusy() }
+        isGenerating = true
+        studioTextRunning = true
+        let flag = StopFlag()
+        defer {
+            studioPreempt = nil
+            studioTextRunning = false
+            isGenerating = false
+        }
+        guard await ensureLoaded(modelStore: modelStore, settings: settings) != nil else {
+            throw StudioBusy(message: errorText ?? "She couldn't wake up.")
+        }
+        if flag.value { throw PausedForChat() }
+        let llm = self.engine
+        let work = Task { try await llm.complete(messages, maxTokens: maxTokens) }
         studioPreempt = { flag.value = true; work.cancel() }
         let text = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         if flag.value { throw PausedForChat() }
