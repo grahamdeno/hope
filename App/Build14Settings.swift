@@ -122,6 +122,9 @@ struct PhotoShapeSection: View {
                         }
                         if case .working(_, let fraction) = shapes.state(kind, shape) { ProgressView(value: fraction) }
                     }
+                    if ShapePackStore.needsUpdate(kind), !shapes.isWorking {
+                        Button("Update the shapes to match this model") { shapes.install(kind) }.buttonStyle(.borderless)
+                    }
                     if [ImageShape.portrait, .landscape].allSatisfy({ ShapePackStore.isInstalled(kind, $0) }) {
                         Button("Remove the shapes", role: .destructive) { shapes.remove(kind) }.buttonStyle(.borderless)
                     } else if !shapes.isWorking {

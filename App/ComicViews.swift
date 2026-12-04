@@ -119,7 +119,13 @@ struct ComicsListView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if NightlyComicStore.settings.enabled {
+            if TonightComics.count > 0 {
+                Text("\(TonightComics.count) comic\(TonightComics.count == 1 ? "" : "s") waiting for Night mode tonight.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 6)
+            } else if NightlyComicStore.settings.enabled {
                 Text("Nightly comic is on. Leave the phone plugged in overnight.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -177,6 +183,8 @@ struct NewComicSheet: View {
     @State private var mode: Mode = .prompt
     @State private var story = ""
     @State private var pageCount = Comics.defaultPageCount
+    /// Draw tonight (the default): saved now, written and drawn in Night mode on the charger.
+    @AppStorage("comicDrawTonight") private var drawTonight = true
 
     @State private var title = ""
     @State private var premise = ""
@@ -198,6 +206,17 @@ struct NewComicSheet: View {
                         Stepper("Pages: \(pageCount)", value: $pageCount, in: 1...Comics.maxPages)
                     } footer: {
                         Text("She plans it (title, cast with fixed looks, pages), writes every panel, then draws the cover and all panels in the comic look, in the background. You can redo any panel or change its words after.")
+                    }
+                    Section {
+                        Picker("When", selection: $drawTonight) {
+                            Text("Draw tonight").tag(true)
+                            Text("Now").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                    } footer: {
+                        Text(drawTonight
+                             ? "Saved now; nothing runs during the day. Start Night mode tonight with the phone on the charger (Jobs > Night mode) and she writes and draws it there."
+                             : "Starts now: about \(Comics.estimateMinutes(pages: pageCount)) minutes of drawing, and the phone gets warm. Leaving Hope pauses it until you're back.")
                     }
                     if let problem {
                         Text(problem).foregroundStyle(.red).font(.footnote)
@@ -249,6 +268,11 @@ struct NewComicSheet: View {
         comic.storyPrompt = clean
         context.insert(comic)
         try? context.save()
+        if drawTonight {
+            TonightComics.add(comic.id, pageCount: pageCount)
+            dismiss()
+            return
+        }
         ComicJobs.shared.makeFromPrompt(comic, prompt: clean, pageCount: pageCount,
                                         herName: relationships.first?.profile.herName ?? "",
                                         chat: chat, context: context, modelStore: modelStore, settings: settings)

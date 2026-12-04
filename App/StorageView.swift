@@ -81,7 +81,7 @@ struct StorageView: View {
         let temporary = FileManager.default.temporaryDirectory
         await Task.detached(priority: .utility) {
             guard DuplicateCacheCleanup.enabled, !ImageEngine.shared.activity.isBusy else { return }
-            _ = CacheHygiene.prune(caches: caches, temporary: temporary)
+            _ = CacheHygiene.prune(caches: caches, temporary: temporary, protected: SpecializationRecord.protectedRoots())
         }.value
         await measure()
     }

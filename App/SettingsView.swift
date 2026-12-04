@@ -99,6 +99,7 @@ struct PhotoSettingsView: View {
     @AppStorage("faceTouchUp") private var faceTouchUp = true
     @AppStorage("showPose") private var showPose = true
     @AppStorage("hisLook") private var hisLook = ""
+    @AppStorage(ChatController.photoCheckKey) private var photoCheck = false
 
     var body: some View {
         Form {
@@ -122,6 +123,11 @@ struct PhotoSettingsView: View {
                 Text("Your look")
             } footer: {
                 Text("Used for the man when a photo is of the two of you, so he's drawn as you and not as a second her. A few comma-separated words work best. Kept on this phone only.")
+            }
+            Section {
+                Toggle("Check each photo", isOn: $photoCheck)
+            } footer: {
+                Text("On: after each chat photo the vision model looks at it and redraws it once if it's wrong. That's another model load, so it adds heat and waiting. Off: long-press a photo and tap Redraw when you want another.")
             }
             PhotoShapeSection()
         }
@@ -205,6 +211,7 @@ struct PersonaEditor: View {
         .safeAreaInset(edge: .bottom) {
             Button("Reset her photo look") {
                 Relationship.current(in: context).lookSeed = nil
+                UserDefaults.standard.set(false, forKey: ChatController.lookKeptKey)
                 try? context.save()
             }
             .font(.footnote)

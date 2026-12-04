@@ -16,9 +16,14 @@ on:
 jobs:
   upload:
     name: Archive and upload to TestFlight
-    runs-on: macos-26
+    # macos-15 with Xcode 26.3 (the same toolchain CI uses there): macos-26 runners were scarce for hours on Dec 4
+    # and builds sat queued while macos-15 jobs ran.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+
+      - name: Use Xcode 26.3
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app && xcodebuild -version
 
       - name: Install the App Store Connect API key
         env:
