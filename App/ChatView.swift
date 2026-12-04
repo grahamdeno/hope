@@ -199,7 +199,7 @@ struct ChatView: View {
                                                             chat.keepLook(message, context: context)
                                                         }
                                                     }
-                                                    Button("Try a new look", systemImage: "arrow.triangle.2.circlepath") {
+                                                    Button("Redraw", systemImage: "arrow.clockwise") {
                                                         chat.newLook(message, context: context, modelStore: modelStore)
                                                     }
                                                     .disabled(chat.isBusy)

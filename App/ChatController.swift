@@ -1408,7 +1408,7 @@ final class ChatController {
                         self.renderInfo = info
                     }
                 }
-                if FeatureFlags.chatPhotoFixOn {
+                if FeatureFlags.chatPhotoFixOn, Self.photoCheckOn {
                     guard let kept = try await self.reviewedChatPhoto(
                         image: image, seed: useSeed, scene: scene, request: message.imageRequest,
                         roomID: message.imageRoomID, continueFrom: continues, edit: edit, startFrom: chainStart,
@@ -1661,6 +1661,10 @@ final class ChatController {
     /// His own look for photos of the two of them (Settings > Photos > Your look). Typed on the phone only.
     /// True only after he taps "Keep this look". A seed saved on its own by older builds is not used.
     static let lookKeptKey = "lookSeedKept"
+    /// Settings > Photos > Check each photo. Off by default (his call): the vision check after each chat
+    /// photo is another model load; he redraws by hand instead (Redraw on the photo).
+    static let photoCheckKey = "chatPhotoCheck"
+    static var photoCheckOn: Bool { UserDefaults.standard.bool(forKey: photoCheckKey) }
     static var lookKept: Bool { UserDefaults.standard.bool(forKey: lookKeptKey) }
 
     static var hisLook: String {
@@ -2462,6 +2466,7 @@ final class ChatController {
         try? context.save()
     }
 
+    /// Redraw: the same photo request with a new seed, in place (the chat's long-press menu).
     func newLook(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore) {
         if !message.hearted { Self.recordRejected(message, context: context) }
         render(message, seed: UInt32.random(in: 1...UInt32.max), context: context, modelStore: modelStore)
@@ -3408,7 +3413,7 @@ extension ChatController {
             var (image, seed) = try await makePicture(scene: choice.scene, request: choice.request, seed: choice.seed,
                                                       fixedChatPhoto: FeatureFlags.chatPhotoFixOn,
                                                       context: context, modelStore: modelStore) { _ in }
-            if FeatureFlags.chatPhotoFixOn {
+            if FeatureFlags.chatPhotoFixOn, Self.photoCheckOn {
                 guard let kept = try await reviewedChatPhoto(
                     image: image, seed: seed, scene: choice.scene, request: choice.request, roomID: nil,
                     continueFrom: nil, edit: false, startFrom: nil, context: context, modelStore: modelStore,
