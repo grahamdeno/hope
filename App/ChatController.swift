@@ -172,6 +172,19 @@ final class ChatController {
         picturePhase.map { PictureProgress.text($0, elapsed: Date().timeIntervalSince(pictureChangedAt), firstLoad: pictureFirstLoad) }
     }
 
+    /// A picture he is waiting on doesn't start on a hot phone: it waits while iOS reports the
+    /// phone as seriously hot or worse, up to `HeatPacing.maxWait`, then starts anyway. Not in the
+    /// background (that time is short), and Night mode pauses for heat on its own.
+    private func waitForCoolerPhone() async throws {
+        guard !Self.inBackground, HeatPacing.shouldWait(ModelStore.currentHeat) else { return }
+        notePicture(.cooling)
+        let start = Date()
+        while HeatPacing.keepWaiting(ModelStore.currentHeat, waited: Date().timeIntervalSince(start)) {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .seconds(HeatPacing.checkEvery))
+        }
+    }
+
     func notePicture(_ phase: PictureProgress.Phase?) {
         guard !Self.inBackground, phase != picturePhase else { return }
         picturePhase = phase
@@ -1824,6 +1837,7 @@ final class ChatController {
         try await waitForPictureEngine(me: owner, attempt: attempt)
         try Task.checkCancellation()
         await engine.unload()
+        try await waitForCoolerPhone()
         let steps = spec.stepCount
         pictureFirstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)")
         notePicture(.loading)
@@ -3616,6 +3630,7 @@ extension ChatController {
                 var frames: [CGImage] = []
                 for (index, seed) in seeds.enumerated() {
                     try Task.checkCancellation()
+                    try await self.waitForCoolerPhone()
                     let image = try await self.images.render(
                         spec: spec, folder: folder, prompt: prompt, negative: negative, seed: seed,
                         reference: start, strength: ChatGIF.strength,

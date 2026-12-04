@@ -7,6 +7,8 @@ public enum PictureProgress {
     public enum Phase: Equatable, Sendable {
         /// Waiting for something else to let go of the models (named).
         case waiting(String)
+        /// Waiting for a hot phone to cool before the photo model loads (`HeatPacing`).
+        case cooling
         case loading
         case drawing(step: Int, of: Int)
         case finishing
@@ -28,6 +30,7 @@ public enum PictureProgress {
     public static func limit(_ phase: Phase, firstLoad: Bool) -> TimeInterval {
         switch phase {
         case .waiting: 180
+        case .cooling: HeatPacing.maxWait + 60
         case .loading: firstLoad ? 900 : 300
         case .drawing: 180
         case .finishing: 120
@@ -64,6 +67,7 @@ public enum PictureProgress {
         let clock = String(format: "%d:%02d", Int(elapsed) / 60, Int(elapsed) % 60)
         switch phase {
         case .waiting(let what): return "Waiting for \(what)… \(clock)"
+        case .cooling: return "Waiting for the phone to cool down… \(clock)"
         case .loading:
             return "Loading picture model… \(clock)" + (firstLoad ? " (the first time can take several minutes)" : "")
         case .drawing(let step, let total): return "Drawing \(step)/\(total)"
@@ -82,6 +86,7 @@ public enum PictureProgress {
         let minutes = Int(limit / 60)
         switch phase {
         case .waiting(let what): return "it waited over \(minutes) minutes for \(what)"
+        case .cooling: return "the phone stayed hot for over \(minutes) minutes"
         case .loading: return "the picture model didn't load in \(minutes) minutes"
         case .drawing(let step, let total): return "step \(step) of \(total) took over \(minutes) minutes"
         case .finishing: return "finishing took over \(minutes) minutes"
