@@ -6,16 +6,9 @@ name: Motion bench
 # optional AI video model from the private video-v1 release (HOPE_MODELS_TOKEN secret), runs it on the
 # neutral bench picture and logs time per stage and peak memory. Only numbers are logged. No
 # artifacts and no caches; the model is deleted with the runner. Uploads and deploys nothing.
+# Manual runs only (Dec 4): free GitHub Mac runners are scarce and these long jobs blocked
+# TestFlight builds, so they no longer run on pull requests.
 on:
-  pull_request:
-    paths:
-      - App/GIFMotionRender.swift
-      - App/VideoPipeline.swift
-      - Packages/HopeCore/Sources/HopeCore/GIFMotion.swift
-      - Packages/HopeCore/Sources/HopeCore/VideoMotion.swift
-      - Tools/MotionBench/**
-      - scripts/motion_fetch.py
-      - .github/workflows/motion-bench.yml
   workflow_dispatch:
 
 permissions:
