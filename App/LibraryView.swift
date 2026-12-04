@@ -36,7 +36,7 @@ struct LibraryView: View {
 
     @Environment(AppNavigation.self) private var navigation
     @Query private var relationships: [Relationship]
-    @AppStorage(FeatureFlags.eroticLiterature) private var eroticLiterature = true
+    private let eroticLiterature = FeatureFlags.eroticLiteratureOn
     @State private var section: Part = .photos
     @State private var photoKind: PhotoKind = .hers
     @State private var showJobs = false
@@ -73,9 +73,6 @@ struct LibraryView: View {
             }
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
-            .onChange(of: eroticLiterature) { _, on in
-                if !on, section == .stories { section = .photos }
-            }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {
                     JobsView()

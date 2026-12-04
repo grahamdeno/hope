@@ -1814,7 +1814,7 @@ final class ChatController {
         // The decoder finished: this shape's pack has made a picture on this phone (build 30).
         modelStore.shapes.pictureFinished(spec.kind, shape)
         let touchUp = !comic && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
-        return (touchUp ? PhotoFinish.apply(image) : image, useSeed)
+        return (touchUp ? PhotoFinish.apply(image, grain: !spec.illustrated) : image, useSeed)
     }
 
     /// With the chat-photo switch on, the vision judge looks at the finished picture. More than one

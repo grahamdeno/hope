@@ -5,11 +5,12 @@ import Vision
 
 /// A light finishing pass on every generated photo, all on the phone: faces found by Vision get a
 /// gentle denoise and sharpen (a touch-up, not a learned face restorer), then the whole picture gets
-/// a faint film grain so skin doesn't look airbrushed. Off in Settings > Model > "Face touch-up".
+/// a faint film grain so skin doesn't look airbrushed (realistic models only; illustrated pictures
+/// get no grain). Off in Settings > Photos > "Face touch-up".
 enum PhotoFinish {
     private static let context = CIContext(options: [.useSoftwareRenderer: false])
 
-    static func apply(_ image: CGImage) -> CGImage {
+    static func apply(_ image: CGImage, grain: Bool = true) -> CGImage {
         let input = CIImage(cgImage: image)
         let extent = input.extent
         var output = input
@@ -46,8 +47,8 @@ enum PhotoFinish {
             if let blended = blend.outputImage?.cropped(to: extent) { output = blended }
         }
 
-        // Faint monochrome grain.
-        if let noise = CIFilter.randomGenerator().outputImage?.cropped(to: extent) {
+        // Faint monochrome grain, on realistic pictures only.
+        if grain, let noise = CIFilter.randomGenerator().outputImage?.cropped(to: extent) {
             let mono = CIFilter.colorMatrix()
             mono.inputImage = noise
             mono.rVector = CIVector(x: 0, y: 0.04, z: 0, w: 0)

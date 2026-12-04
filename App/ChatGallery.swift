@@ -13,7 +13,7 @@ struct ChatGalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
-    @AppStorage(FeatureFlags.galleryCaptionPick) private var galleryCaptionPick = true
+    private let galleryCaptionPick = FeatureFlags.galleryCaptionPickOn
     @Query private var photos: [ChatMessage]
     /// Closes the gallery and scrolls the chat to that message.
     let onJump: (UUID) -> Void

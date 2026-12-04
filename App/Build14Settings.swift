@@ -13,13 +13,13 @@ struct ChatModelChoiceSection: View {
     var body: some View {
         let hosted = modelStore.hosted
         Section {
-            Picker("She runs on", selection: choice) {
-                ForEach(ChatModelChoice.offered(physicalMemory: ProcessInfo.processInfo.physicalMemory)) { option in
-                    Text(option.label).tag(option)
-                }
-            }
+            // One chat model: the one she runs on now. The comparison picker was removed (2026-12-04).
+            // Another model already downloaded is still listed, so it can be removed to free space.
+            LabeledContent("She runs on", value: hosted.choice.label)
             ForEach([HostedCatalog.wren, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
-                row(model)
+                if hosted.choice.hosted == model || HostedModelStore.isReady(model) {
+                    row(model)
+                }
             }
             Toggle("Faster replies", isOn: Binding(get: { hosted.fasterReplies }, set: { value in
                 hosted.fasterReplies = value
@@ -30,9 +30,9 @@ struct ChatModelChoiceSection: View {
                 LabeledContent("Last reply", value: Self.describe(stats, draft: hasDraft))
             }
         } header: {
-            Text("Compare models")
+            Text("Chat model")
         } footer: {
-            Text("The 8B models come from your private model release and are checked against their checksums. Only one chat model is loaded at a time. Faster replies loads a small 1B draft model next to it when memory allows; replies read the same, just sooner.")
+            Text("Only one chat model is loaded at a time. Faster replies loads a small 1B draft model next to it when memory allows; replies read the same, just sooner.")
         }
         .task {
             stats = await LLMEngine.shared.lastStats
