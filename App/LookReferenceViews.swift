@@ -31,23 +31,11 @@ struct LookReferenceSection: View {
     var body: some View {
         Section {
             ForEach(refs) { ref in
-                LookRefRow(ref: ref, onTag: { framing in
-                    chat.tagLookReference(ref.fileName, framing: framing, context: context)
-                }, onRemove: {
+                LookRefRow(ref: ref, onRemove: {
                     chat.removeLookReference(ref.fileName, context: context)
                 })
             }
             if !refs.isEmpty {
-                VStack(alignment: .leading) {
-                    Text("How close to her look")
-                    Slider(value: closeness, in: 0...1) {
-                        Text("How close to her look")
-                    } minimumValueLabel: {
-                        Text("Looser").font(.caption)
-                    } maximumValueLabel: {
-                        Text("Closer").font(.caption)
-                    }
-                }
                 if visionReady {
                     Button(describing ? "Looking…" : "Write her look from these photos") { analyze() }
                         .disabled(describing || chat.isBusy)
@@ -110,27 +98,15 @@ struct LookReferenceSection: View {
         }
     }
 
+    // The photos are never a starting image (that made every picture a headshot), so there is no framing tag
+    // or closeness slider: they are read once to write her look as short tags.
     private var footer: String {
-        var parts = ["Up to \(LookReference.maxReferences) photos. For each photo she sends, the one tagged with the same framing (close-up, waist up or full body) is the starting point; if none matches, her written look and saved seed are used."]
-        if !modelStore.imageSpec.supportsReference {
-            parts.append("The SDXL photo model can't start from a photo, so it uses her written look only; switch to Standard in Model to use these.")
-        }
-        if visionReady {
-            parts.append("New photos are tagged and her written look is filled in from all of them; you can change either.")
-        } else {
-            parts.append("Tag each photo and write her look by hand, or download \"Seeing your photos\" in Model to have both done for you.")
+        var parts = ["Up to \(LookReference.maxReferences) photos of her. They're read to write her look above as short tags; the photos themselves aren't drawn from."]
+        parts.append("Her look is used on your own photo model. Her character model uses the look it was trained on.")
+        if !visionReady {
+            parts.append("Write her look by hand, or download \"Seeing your photos\" in Model to have it written for you.")
         }
         return parts.joined(separator: " ")
-    }
-
-    private var closeness: Binding<Double> {
-        Binding(
-            get: { relationship?.lookCloseness ?? LookReference.defaultCloseness },
-            set: { value in
-                relationship?.lookCloseness = value
-                try? context.save()
-            }
-        )
     }
 
     private func save() {
@@ -172,10 +148,9 @@ struct LookReferenceSection: View {
     }
 }
 
-/// One reference: thumbnail, its framing tag (changeable by hand) and remove.
+/// One reference: thumbnail and remove.
 private struct LookRefRow: View {
     let ref: LookRef
-    let onTag: (ImagePrompt.Framing?) -> Void
     let onRemove: () -> Void
 
     var body: some View {
@@ -188,19 +163,6 @@ private struct LookRefRow: View {
                     .clipShape(.rect(cornerRadius: 10))
             } else {
                 RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.2)).frame(width: 64, height: 64)
-            }
-            Menu {
-                ForEach(ImagePrompt.Framing.choices, id: \.self) { framing in
-                    Button(framing.label) { onTag(framing) }
-                }
-                Button("Untagged") { onTag(nil) }
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ref.framing?.label ?? "Tag framing…")
-                    if ref.taggedByVision {
-                        Text("Tagged from the photo").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
             }
             Spacer()
             Button(role: .destructive, action: onRemove) {

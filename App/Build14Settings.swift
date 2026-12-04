@@ -3,40 +3,140 @@ import SwiftData
 import UniformTypeIdentifiers
 import HopeCore
 
-/// Which chat model she runs on: the one from setup, or one of the two hosted 8B models from his
-/// private release (downloaded only when he taps Download). Plus faster replies (the draft model).
+/// The one Chat model card: what she runs on at the top (status, size, context), then any other
+/// chat model still on the phone, plainly marked "Fallback, not in use" with Remove, then Faster
+/// replies and its small helper model.
 struct ChatModelChoiceSection: View {
     @Environment(ModelStore.self) private var modelStore
+    @AppStorage("loadedContextTokens") private var loadedContext = 0
     @State private var stats: ReplyStats?
     @State private var hasDraft = false
+    @State private var confirmRemoveSetup = false
+
+    private static func plainName(_ choice: ChatModelChoice) -> String {
+        switch choice {
+        case .lexi: "Lexi"
+        case .stheno: "Stheno"
+        case .lunaris: "Lunaris"
+        case .wren: "Wren"
+        }
+    }
+
+    private static func plainName(_ model: HostedModel) -> String {
+        if model == HostedCatalog.wren { return "Wren" }
+        if model == HostedCatalog.lunaris { return "Lunaris" }
+        if model == HostedCatalog.stheno { return "Stheno" }
+        return model.displayName
+    }
+
+    private func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    /// The model file she loads is on the phone.
+    private var inUseReady: Bool {
+        if let model = modelStore.hosted.choice.hosted { return HostedModelStore.isReady(model) }
+        return modelStore.state == .ready && modelStore.installed != nil
+    }
 
     var body: some View {
         let hosted = modelStore.hosted
+        let inUse = hosted.choice.hosted
         Section {
-            // One chat model: the one she runs on now. The comparison picker was removed (2026-12-04).
-            // Another model already downloaded is still listed, so it can be removed to free space.
-            LabeledContent("She runs on", value: hosted.choice.label)
-            ForEach([HostedCatalog.wren, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
-                if hosted.choice.hosted == model || HostedModelStore.isReady(model) {
-                    row(model)
+            // What she actually loads now: the hosted pick only once it's on the phone.
+            LabeledContent("She runs on", value: hosted.chosenURL != nil ? Self.plainName(hosted.choice) : "Lexi")
+            LabeledContent("Status") {
+                Text(inUseReady ? "Ready" : status(inUse))
+                    .foregroundStyle(inUseReady ? Color.green : Color.secondary)
+            }
+            if inUseReady {
+                LabeledContent("On this phone", value: size(inUse?.size ?? modelStore.installed?.sizeBytes ?? 0))
+                if loadedContext > 0 {
+                    LabeledContent("Context", value: "\(loadedContext) tokens")
                 }
             }
+            if let inUse, !inUseReady {
+                // Still coming down, or stopped: its download controls.
+                row(inUse, inUse: true)
+            }
+            if let progress = modelStore.upgradeProgress, inUse == nil {
+                LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
+            }
+            if let running = modelStore.runningChatModelName {
+                Text(running).font(.caption2).foregroundStyle(.secondary)
+            }
+
+            // Other chat models still on the phone: not loaded, only taking space.
+            if inUse != nil, modelStore.canRemoveSetupModel, let setup = modelStore.installed {
+                fallbackRow(name: "Lexi", bytes: setup.sizeBytes, detail: setup.displayName) {
+                    confirmRemoveSetup = true
+                }
+            }
+            ForEach([HostedCatalog.wren, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
+                if model != inUse, HostedModelStore.isReady(model) {
+                    fallbackRow(name: Self.plainName(model), bytes: model.size, detail: model.displayName) {
+                        hosted.remove(model)
+                    }
+                }
+            }
+
             Toggle("Faster replies", isOn: Binding(get: { hosted.fasterReplies }, set: { value in
                 hosted.fasterReplies = value
                 if value { hosted.fetchDraftIfNeeded() }
             }))
-            row(HostedCatalog.draft)
+            if hosted.fasterReplies || HostedModelStore.isReady(HostedCatalog.draft) {
+                row(HostedCatalog.draft, inUse: false, title: "Speed helper (small 1B model)")
+            }
             if let stats {
                 LabeledContent("Last reply", value: Self.describe(stats, draft: hasDraft))
             }
         } header: {
             Text("Chat model")
         } footer: {
-            Text("Only one chat model is loaded at a time. Faster replies loads a small 1B draft model next to it when memory allows; replies read the same, just sooner.")
+            Text("Only one chat model is loaded at a time. A fallback isn't used; remove it to free space. Faster replies loads the small helper next to her model when memory allows; replies read the same, just sooner.")
+        }
+        .confirmationDialog("Remove Lexi to free space?", isPresented: $confirmRemoveSetup, titleVisibility: .visible) {
+            Button("Remove Lexi", role: .destructive) { modelStore.removeSetupModel() }
+        } message: {
+            Text("She keeps running on \(Self.plainName(hosted.choice)). Lexi isn't used.")
         }
         .task {
             stats = await LLMEngine.shared.lastStats
             hasDraft = await LLMEngine.shared.hasDraft
+        }
+    }
+
+    private func status(_ model: HostedModel?) -> String {
+        guard let model else {
+            switch modelStore.state {
+            case .ready: return modelStore.installed == nil ? "Not on this phone" : "Ready"
+            case .missing: return "Not installed"
+            case .downloading(let f): return "Downloading \(Int(f * 100))%"
+            case .checking: return "Checking"
+            case .failed(let m): return m
+            }
+        }
+        switch modelStore.hosted.state(model) {
+        case .missing: return "Not downloaded"
+        case .downloading(let f): return "Downloading \(Int(f * 100))%"
+        case .checking: return "Checking"
+        case .ready: return "Ready"
+        case .failed: return "Download failed"
+        }
+    }
+
+    private func fallbackRow(name: String, bytes: Int64, detail: String, remove: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                    Text("Fallback, not in use").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(size(bytes)).foregroundStyle(.secondary)
+            }
+            Button("Remove", role: .destructive, action: remove).buttonStyle(.borderless)
+            Text(detail).font(.caption2).foregroundStyle(.secondary)
         }
     }
 
@@ -58,11 +158,11 @@ struct ChatModelChoiceSection: View {
         })
     }
 
-    @ViewBuilder private func row(_ model: HostedModel) -> some View {
+    @ViewBuilder private func row(_ model: HostedModel, inUse: Bool, title: String? = nil) -> some View {
         let hosted = modelStore.hosted
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(model.displayName)
+                Text(title ?? model.displayName)
                 Spacer()
                 Text(ByteCountFormatter.string(fromByteCount: model.size, countStyle: .file)).foregroundStyle(.secondary)
             }
@@ -77,12 +177,16 @@ struct ChatModelChoiceSection: View {
             case .checking:
                 Text("Checking").font(.caption).foregroundStyle(.secondary)
             case .ready:
-                Button("Remove", role: .destructive) {
-                    Task {
-                        if hosted.choice.hosted == model || model == HostedCatalog.draft { await LLMEngine.shared.unload() }
-                        hosted.remove(model)
-                    }
-                }.buttonStyle(.borderless)
+                // The model she runs on keeps no Remove here once the fallback is gone, so she is
+                // never left without a chat model.
+                if hosted.canRemove(model) {
+                    Button("Remove", role: .destructive) {
+                        Task {
+                            if hosted.choice.hosted == model || model == HostedCatalog.draft { await LLMEngine.shared.unload() }
+                            hosted.remove(model)
+                        }
+                    }.buttonStyle(.borderless)
+                }
             case .failed(let message):
                 Text(message).font(.caption).foregroundStyle(.red)
                 Button("Try again") { hosted.download(model) }.buttonStyle(.borderless)

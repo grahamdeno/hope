@@ -199,13 +199,14 @@ struct PhonePrivacySettingsView: View {
 
 struct PersonaEditor: View {
     @Environment(\.modelContext) private var context
+    @Environment(ModelStore.self) private var modelStore
     @State private var profile = PersonaProfile()
     @State private var loaded = false
 
     private let labels: [(PersonaProfile.Field, String)] = [
         (.herName, "Her name"),
         (.relationship, "What she is to you (empty means wife)"),
-        (.appearance, "Her look (used for every photo)"),
+        (.appearance, "Her look (short tags work best)"),
         (.personality, "Her personality"),
         (.howSheTalks, "How she talks"),
         (.sharedHistory, "Your shared history"),
@@ -215,9 +216,16 @@ struct PersonaEditor: View {
         (.explicitness, "How explicit she gets"),
     ]
 
+    /// Her look and her reference photos only matter on a model that isn't trained on her: her character model
+    /// (or his GitHub model when its release carries her training) draws her from the training, so both are
+    /// hidden then. Nothing stored is removed; they come back if he switches to an untrained model.
+    private var trainedOnHer: Bool {
+        !PrivateModelLikeness.isUntrained(modelStore.imageKind, hasHer: modelStore.privateLatestHasHer)
+    }
+
     var body: some View {
         Form {
-            ForEach(labels, id: \.0) { field, label in
+            ForEach(labels.filter { $0.0 != .appearance || !trainedOnHer }, id: \.0) { field, label in
                 Section(label) {
                     TextField(label, text: binding(field), axis: .vertical)
                         .lineLimit(1...10)
@@ -422,10 +430,7 @@ struct ModelSettingsView: View {
     var body: some View {
         Form {
             updatesSection
-            chatSection
-            if ChatModelChoice.offered(physicalMemory: ProcessInfo.processInfo.physicalMemory).count > 1 {
-                ChatModelChoiceSection()
-            }
+            ChatModelChoiceSection()
             photoSection
             visionSection
             Section {
@@ -489,24 +494,6 @@ struct ModelSettingsView: View {
             }
         } footer: {
             Text("Downloading is light. Preparing a new model for this phone is the heavy step, so with \"while charging\" it waits for the charger and a cool phone, and pauses if the phone gets hot. Photos keep using the current model the whole time. Nothing is loaded just to prepare it: your next photo does the one warm-up it needs.")
-        }
-    }
-
-    // MARK: Chat
-
-    private var chatSection: some View {
-        Section("Chat model") {
-            LabeledContent("Status", value: text(for: modelStore.state))
-            if let installed = modelStore.installed {
-                LabeledContent("Model", value: installed.displayName)
-                LabeledContent("On this phone", value: ByteCountFormatter.string(fromByteCount: installed.sizeBytes, countStyle: .file))
-            }
-            if loadedContext > 0 {
-                LabeledContent("Context", value: "\(loadedContext) tokens")
-            }
-            if let progress = modelStore.upgradeProgress {
-                LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
-            }
         }
     }
 
