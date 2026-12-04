@@ -62,6 +62,15 @@ public struct PendingRenders: Codable, Equatable, Sendable {
 
     public mutating func remove(_ id: UUID) { jobs.removeAll { $0.messageID == id } }
 
+    /// Drops every saved picture except `keep` (the one he is making). Nil drops the whole queue.
+    public mutating func removeAll(except keep: UUID? = nil) {
+        if let keep {
+            jobs.removeAll { $0.messageID != keep }
+        } else {
+            jobs.removeAll()
+        }
+    }
+
     /// Marks how far a job got when its background time ran out. Also refreshes `startedAt` so a
     /// long overnight comic is not dropped after `maxAge` while it is still being picked up.
     public mutating func checkpoint(_ id: UUID, fraction: Double, at date: Date = Date()) {

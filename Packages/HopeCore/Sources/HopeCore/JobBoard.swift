@@ -179,9 +179,15 @@ public struct JobBoard: Codable, Equatable, Sendable {
 
     /// Clear stuck jobs (build 32): every waiting, running or paused entry goes to the history as
     /// cancelled, whatever state it is in. Returns the ids so their cancel actions can run.
+    ///
+    /// `keeping` is the picture he is making right now. That entry stays on the board and is not
+    /// in the returned ids, so its cancel action does not run.
     @discardableResult
-    public mutating func clearAll(reason: String, at date: Date = Date()) -> [UUID] {
-        let ids = queue.map(\.id)
+    public mutating func clearAll(keeping livePhoto: UUID? = nil, reason: String, at date: Date = Date()) -> [UUID] {
+        let ids = queue.map(\.id).filter { id in
+            guard let livePhoto else { return true }
+            return id != livePhoto
+        }
         for id in ids { finish(id, .cancelled, reason: reason, at: date) }
         return ids
     }

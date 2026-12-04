@@ -54,10 +54,12 @@ struct JobsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Drag to change what runs next; the running job stays on top. Swipe left to cancel, right to pause or resume. Pausing takes effect before its next step. Her replies to you always come first.")
                     if !jobs.board.queue.isEmpty {
-                        Button("Clear stuck jobs", role: .destructive) { jobs.clearStuck() }
+                        Button("Clear stuck jobs", role: .destructive) {
+                            jobs.clearStuck(keeping: chat.currentLivePhoto)
+                        }
                             .font(.footnote.weight(.semibold))
                     }
-                    // Build 33: stops every picture and frees the picture model, saying what still holds it.
+                    // Frees the picture model. The picture he is making is left running.
                     Button(releasing ? "Releasing the picture model…" : "Release picture model", role: .destructive) {
                         releasing = true
                         releaseNote = nil

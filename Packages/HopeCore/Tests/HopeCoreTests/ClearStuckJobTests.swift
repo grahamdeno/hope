@@ -8,6 +8,25 @@ final class ClearStuckJobTests: XCTestCase {
         return b
     }
 
+    func testClearStuckLeavesTheCurrentLivePhoto() {
+        let live = UUID(), stuck = UUID(), paused = UUID()
+        var board = board([stuck, live, paused])
+        board.start(live)
+        board.pause(paused)
+        let cleared = board.clearAll(keeping: live, reason: "You cleared stuck jobs.")
+        XCTAssertEqual(Set(cleared), [stuck, paused])
+        XCTAssertFalse(cleared.contains(live))
+        XCTAssertEqual(board.queue.map(\.id), [live])
+        XCTAssertEqual(board.queue.first?.status, .running)
+        XCTAssertEqual(Set(board.history.map(\.id)), [stuck, paused])
+        XCTAssertTrue(board.history.allSatisfy { $0.status == .cancelled })
+        // The ids returned are the ones whose cancel actions run. The live photo is not among them.
+        XCTAssertFalse(PictureEngineWait.releaseCancels(job: live, livePhoto: live))
+        for id in cleared {
+            XCTAssertTrue(PictureEngineWait.releaseCancels(job: id, livePhoto: live))
+        }
+    }
+
     func testClearAllEmptiesTheQueueWhateverTheState() {
         let a = UUID(), b = UUID(), c = UUID()
         var board = board([a, b, c])

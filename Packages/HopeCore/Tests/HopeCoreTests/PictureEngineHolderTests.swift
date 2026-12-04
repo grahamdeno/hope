@@ -7,17 +7,43 @@ final class PictureEngineHolderTests: XCTestCase {
         XCTAssertNil(PictureEngineWait.what(.free))
     }
 
-    func testARetryNamesItsOwnLastTry() {
-        let photo = UUID()
-        let holder = PictureEngineHolder(owner: photo, label: "a chat photo")
-        XCTAssertEqual(PictureEngineWait.kind(holder: holder, me: photo, live: [photo]), .ownLastTry)
-        XCTAssertTrue(PictureEngineWait.what(.ownLastTry)!.contains("this photo's last try"))
+    func testAPhotoDoesNotWaitOnItself() {
+        let photo = UUID(), other = UUID()
+        let own = PictureEngineHolder(owner: photo, label: "a chat photo")
+        let abandoned = PictureEngineHolder(owner: photo, label: "a chat photo", abandoned: true)
+        XCTAssertEqual(PictureEngineWait.kind(holder: own, me: photo, live: [photo]), .ownWork)
+        XCTAssertEqual(PictureEngineWait.kind(holder: abandoned, me: photo, live: []), .ownWork)
+        XCTAssertFalse(PictureEngineWait.waits(.ownWork))
+        XCTAssertFalse(PictureEngineWait.waitsOnEngine(holder: own, photo: photo))
+        XCTAssertFalse(PictureEngineWait.waitsOnEngine(holder: abandoned, photo: photo))
+        XCTAssertNil(PictureEngineWait.what(.ownWork))
+        // Someone else's call is still a wait, so this photo is not treated as blocking that decision.
+        XCTAssertTrue(PictureEngineWait.waitsOnEngine(holder: own, photo: other))
+        // Asking for a different picture is accepted behind this one. This one is not cancelled for it.
+        XCTAssertTrue(PictureEngineWait.queuesBehind(livePhoto: photo, asking: other))
+        XCTAssertFalse(PictureEngineWait.queuesBehind(livePhoto: photo, asking: photo))
+        XCTAssertFalse(PictureEngineWait.queuesBehind(livePhoto: nil, asking: other))
     }
 
-    func testAReleasedTryIsLettingGoSoRefreshDoesNotWaitOnIt() {
-        let photo = UUID()
+    func testRetryDoesNotShowTheStuckLettingGoNoticeForTheCurrentPhoto() {
+        let photo = UUID(), other = UUID()
         let stopped = PictureEngineHolder(owner: photo, label: "a chat photo", abandoned: true)
-        // Release already stopped this photo's call. A refresh must not call that its own last try.
+        XCTAssertNil(PictureEngineWait.retryLettingGoNotice(holder: stopped, photo: photo))
+        XCTAssertEqual(PictureEngineWait.next(holder: stopped, retrying: photo, slotHolder: nil), .draw(joinAbandoned: false))
+        XCTAssertEqual(PictureEngineWait.next(holder: stopped, retrying: photo, slotHolder: photo), .leaveRunning)
+        // The line he kept seeing is the one a different stopped picture can still produce.
+        let stuck = "Waiting for the picture model to let go of a chat photo that was stopped"
+        let otherStopped = PictureEngineHolder(owner: other, label: "a chat photo", abandoned: true)
+        let notice = PictureEngineWait.retryLettingGoNotice(holder: otherStopped, photo: photo)
+        XCTAssertEqual(notice, "the picture model to let go of a chat photo that was stopped")
+        let line = PictureProgress.text(.waiting(notice!), elapsed: 65, firstLoad: false)
+        XCTAssertTrue(line.hasPrefix(stuck))
+        XCTAssertNil(PictureEngineWait.retryLettingGoNotice(holder: stopped, photo: photo))
+    }
+
+    func testAReleasedOtherPictureIsLettingGo() {
+        let photo = UUID(), other = UUID()
+        let stopped = PictureEngineHolder(owner: other, label: "a chat photo", abandoned: true)
         XCTAssertEqual(PictureEngineWait.kind(holder: stopped, me: photo, live: []), .lettingGo("a chat photo"))
         XCTAssertEqual(PictureEngineWait.next(holder: stopped, retrying: photo, slotHolder: nil), .draw(joinAbandoned: true))
         XCTAssertEqual(PictureEngineWait.next(holder: nil, retrying: photo, slotHolder: nil), .draw(joinAbandoned: false))
@@ -50,9 +76,32 @@ final class PictureEngineHolderTests: XCTestCase {
         let live = PictureEngineHolder(owner: photo, label: "a chat photo")
         XCTAssertTrue(PictureEngineWait.retryKeepsRunningAttempt(holder: live, retrying: photo, slotHolder: photo))
         XCTAssertFalse(PictureEngineWait.retryKeepsRunningAttempt(holder: live, retrying: photo, slotHolder: nil))
-        XCTAssertFalse(PictureEngineWait.retryKeepsRunningAttempt(holder: nil, retrying: photo, slotHolder: photo))
+        // The slot is the live attempt even before the engine records a holder, and even if that
+        // call was marked abandoned. Replacing it is what started the stuck notice.
+        XCTAssertTrue(PictureEngineWait.retryKeepsRunningAttempt(holder: nil, retrying: photo, slotHolder: photo))
         let stopped = PictureEngineHolder(owner: photo, label: "a chat photo", abandoned: true)
-        XCTAssertFalse(PictureEngineWait.retryKeepsRunningAttempt(holder: stopped, retrying: photo, slotHolder: photo))
+        XCTAssertTrue(PictureEngineWait.retryKeepsRunningAttempt(holder: stopped, retrying: photo, slotHolder: photo))
+    }
+
+    func testReleasePictureModelLeavesTheCurrentLivePhoto() {
+        let photo = UUID(), other = UUID()
+        XCTAssertFalse(PictureEngineWait.releaseCancels(job: photo, livePhoto: photo))
+        XCTAssertTrue(PictureEngineWait.releaseCancels(job: other, livePhoto: photo))
+        XCTAssertTrue(PictureEngineWait.releaseCancels(job: photo, livePhoto: nil))
+        let holder = PictureEngineHolder(owner: photo, label: "a chat photo")
+        XCTAssertFalse(PictureEngineWait.releaseAbandons(holder: holder, livePhoto: photo))
+        let abandoned = PictureEngineHolder(owner: photo, label: "a chat photo", abandoned: true)
+        XCTAssertFalse(PictureEngineWait.releaseAbandons(holder: abandoned, livePhoto: photo))
+        XCTAssertTrue(PictureEngineWait.releaseAbandons(holder: holder, livePhoto: other))
+        XCTAssertTrue(PictureEngineWait.releaseAbandons(holder: PictureEngineHolder(owner: nil, label: "warming up the photo model"), livePhoto: photo))
+        XCTAssertFalse(PictureEngineWait.releaseAbandons(holder: nil, livePhoto: photo))
+        let start = Date()
+        let spared = PictureEngineWait.releaseMessage(holder: PictureEngineHolder(owner: photo, label: "a chat photo", since: start),
+                                                       sparedLivePhoto: true, now: start.addingTimeInterval(75))
+        XCTAssertTrue(spared.contains("left running"))
+        XCTAssertTrue(spared.contains("a chat photo (1:15)"))
+        XCTAssertFalse(spared.contains("Tap Try again"))
+        XCTAssertTrue(PictureEngineWait.releaseMessage(holder: nil, sparedLivePhoto: true).contains("left running"))
     }
 
     func testReleaseMessage() {

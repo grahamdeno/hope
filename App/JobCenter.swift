@@ -119,14 +119,14 @@ final class JobCenter {
         cancel?()
     }
 
-    /// Clear stuck jobs (build 32): every entry is cancelled and dropped, its cancel action is run,
-    /// and nothing is left in the saved picture queue. For when a job count won't go away.
-    func clearStuck() {
-        let live = cancelers
-        let ids = board.clearAll(reason: "You cleared stuck jobs.")
+    /// Clear stuck jobs (build 32): every entry except the picture he is making is cancelled and
+    /// dropped, and that picture's cancel action is not run. `keeping` nil clears every entry.
+    func clearStuck(keeping livePhoto: UUID? = nil) {
+        let callbacks = cancelers
+        let ids = board.clearAll(keeping: livePhoto, reason: "You cleared stuck jobs.")
         for id in ids { pausers[id] = nil; resumers[id] = nil; outcomes[id] = nil; cancelers[id] = nil }
-        BackgroundRender.queue = PendingRenders()
-        for id in ids { live[id]?() }
+        BackgroundRender.updateQueue { $0.removeAll(except: livePhoto) }
+        for id in ids { callbacks[id]?() }
     }
 
     /// Takes effect before its next step (a step already drawing finishes first).
