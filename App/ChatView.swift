@@ -627,7 +627,7 @@ struct ChatView: View {
     }
 }
 
-/// Three dots pulsing in turn inside a gray bubble, on her side of the chat.
+/// Three dots pulsing in turn inside her gray bubble, on her side of the chat.
 /// "Reading the conversation… 2,048 of 5,400 · 0:42", shown under the typing dots after a few seconds.
 struct ChatStageLine: View {
     let stage: ChatStage
@@ -651,22 +651,25 @@ struct ChatStageLine: View {
 }
 
 struct TypingBubble: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
+            let ink = ChatColors.foreground(outgoing: false, colorScheme)
             HStack(spacing: 5) {
                 ForEach(0..<3, id: \.self) { index in
                     let phase = (t * 2.4 - Double(index) * 0.35).truncatingRemainder(dividingBy: 2.4)
                     let pulse = max(0, sin(min(phase, .pi)))
                     Circle()
-                        .fill(Color.white.opacity(0.35 + 0.5 * pulse))
+                        .fill(ink.opacity(0.35 + 0.5 * pulse))
                         .frame(width: 8, height: 8)
                         .scaleEffect(0.8 + 0.25 * pulse)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(Color(white: 0.17), in: .rect(cornerRadius: 18))
+            .background(ChatColors.incoming(colorScheme), in: .rect(cornerRadius: 18))
         }
         .accessibilityElement(children: .ignore)
     }

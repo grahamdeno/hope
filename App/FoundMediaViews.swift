@@ -6,12 +6,13 @@ import AVFoundation
 import UniformTypeIdentifiers
 import HopeCore
 
-/// Something he shared that she posted: a picture, a GIF (playing) or a video (playing silently on a
-/// loop), with her line under it. Read from the app's own protected folder; tap to open full screen.
-/// There is no share, save or export here: it never leaves Hope.
+/// Something he shared that she posted: a picture, a GIF or a video, with her line under it.
+/// The thread shows a still (a GIF's or video's first frame). It plays only when opened full screen.
+/// Read from the app's own protected folder. There is no share, save or export here: it never leaves Hope.
 struct FoundMediaBubble: View {
     let message: ChatMessage
     let onOpen: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack {
@@ -21,13 +22,14 @@ struct FoundMediaBubble: View {
                     if let url = ChatController.foundURL(message), FileManager.default.fileExists(atPath: url.path) {
                         switch message.foundKind {
                         case .gif:
-                            ChatGIFView(url: url)
+                            ChatFrameStill(url: url)
                                 .frame(width: 240, height: 240)
+                                .overlay(alignment: .bottomLeading) { ChatGIFMark() }
                         case .video:
-                            LoopingVideoView(url: url)
+                            ChatFrameStill(url: url, video: true)
                                 .frame(width: 240, height: 240)
                                 .overlay(alignment: .bottomTrailing) {
-                                    Image(systemName: message.foundHasAudio ? "speaker.slash.fill" : "play.fill")
+                                    Image(systemName: "play.fill")
                                         .font(.caption2)
                                         .foregroundStyle(.white)
                                         .padding(6)
@@ -53,8 +55,8 @@ struct FoundMediaBubble: View {
                     Text(message.text)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Color(white: 0.17), in: .rect(cornerRadius: 18))
-                        .foregroundStyle(.white)
+                        .background(ChatColors.incoming(colorScheme), in: .rect(cornerRadius: 18))
+                        .foregroundStyle(ChatColors.foreground(outgoing: false, colorScheme))
                         .frame(maxWidth: 240, alignment: .leading)
                 }
             }
@@ -101,50 +103,69 @@ private struct FoundStill: View {
     }
 }
 
-/// A video playing silently on a loop, filling its frame. Mixes with whatever else is playing.
-struct LoopingVideoView: UIViewRepresentable {
+/// The first frame of a chat GIF or video, at bubble size. Playback stays in the full-screen viewer.
+struct ChatFrameStill: View {
     let url: URL
+    var video = false
+    @State private var image: UIImage?
 
-    func makeUIView(context: Context) -> PlayerView {
-        let view = PlayerView()
-        view.play(url)
-        return view
-    }
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 48
+        return cache
+    }()
 
-    func updateUIView(_ view: PlayerView, context: Context) {
-        if view.url != url { view.play(url) }
-    }
-
-    static func dismantleUIView(_ view: PlayerView, coordinator: ()) {
-        view.stop()
-    }
-
-    final class PlayerView: UIView {
-        override class var layerClass: AnyClass { AVPlayerLayer.self }
-        private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-        private var looper: AVPlayerLooper?
-        private(set) var url: URL?
-
-        func play(_ url: URL) {
-            stop()
-            self.url = url
-            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-            let player = AVQueuePlayer()
-            player.isMuted = true
-            player.allowsExternalPlayback = false
-            player.preventsDisplaySleepDuringVideoPlayback = false
-            looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
-            playerLayer.videoGravity = .resizeAspectFill
-            playerLayer.player = player
-            player.play()
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Color(white: 0.12)
+            }
         }
-
-        func stop() {
-            playerLayer.player?.pause()
-            looper?.disableLooping()
-            looper = nil
-            playerLayer.player = nil
+        .task(id: url) {
+            let key = ((video ? "v:" : "s:") + url.path) as NSString
+            if let hit = Self.cache.object(forKey: key) {
+                image = hit
+                return
+            }
+            let made = await Self.frame(url, video: video)
+            if let made { Self.cache.setObject(made, forKey: key) }
+            image = made
         }
+    }
+
+    private static func frame(_ url: URL, video: Bool) async -> UIImage? {
+        if video {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 480, height: 480)
+            guard let result = try? await generator.image(at: .zero) else { return nil }
+            return UIImage(cgImage: result.image)
+        }
+        return await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceThumbnailMaxPixelSize: 480,
+                  ] as CFDictionary) else { return nil }
+            return UIImage(cgImage: thumb)
+        }.value
+    }
+}
+
+/// The small GIF mark the Found gallery uses, so a still in the thread still reads as a GIF.
+struct ChatGIFMark: View {
+    var body: some View {
+        Text("GIF")
+            .font(.caption2.bold())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(.black.opacity(0.6), in: .capsule)
+            .padding(8)
+            .accessibilityHidden(true)
     }
 }
 
