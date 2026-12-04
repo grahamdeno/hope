@@ -113,7 +113,7 @@ struct LookReferenceSection: View {
     private var footer: String {
         var parts = ["Up to \(LookReference.maxReferences) photos. For each photo she sends, the one tagged with the same framing (close-up, waist up or full body) is the starting point; if none matches, her written look and saved seed are used."]
         if !modelStore.imageSpec.supportsReference {
-            parts.append("The SDXL photo model can't start from a photo, so it uses her written look only; switch to Standard in Model to use these.")
+            parts.append("This photo model can't start from a photo, so it uses her written look only.")
         }
         if visionReady {
             parts.append("New photos are tagged and her written look is filled in from all of them; you can change either.")

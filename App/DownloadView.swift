@@ -47,6 +47,10 @@ struct DownloadView: View {
                         .tint(.pink)
                 }
             }
+            if modelStore.state == .ready, modelStore.canUseSDXL, !PrivateModelToken.isSaved, modelStore.imageState != .ready {
+                Form { PrivateModelSection() }
+                    .frame(maxHeight: 360)
+            }
             Spacer()
             if modelStore.state != .ready {
                 Button("Import a model from Files") { importing = true }
@@ -62,9 +66,18 @@ struct DownloadView: View {
         }
     }
 
-    /// The chat model first, then the image model.
+    /// The chat model first, then the photo model. On a phone that uses the private model, the
+    /// photo step is that install, not a public photo model.
     private var current: ModelStore.State {
-        modelStore.state == .ready ? modelStore.imageState : modelStore.state
+        if modelStore.state != .ready { return modelStore.state }
+        switch modelStore.privateInstall {
+        case .working(_, let fraction):
+            return .downloading(fraction)
+        case .failed(let why):
+            return modelStore.imageState == .ready ? modelStore.imageState : .failed(why)
+        case .installed, nil:
+            return modelStore.imageState
+        }
     }
 
     private var stepLabel: String {

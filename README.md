@@ -4,21 +4,23 @@ A private iPhone app for one person. It is never released and is installed only 
 
 - SwiftUI, iOS 18 or later, iPhone 15 Pro or newer.
 - Runs a GGUF model on the device with llama.cpp through `tattn/LocalLLMClient` (pinned to a commit).
-- On first launch it downloads the model once from Hugging Face into Application Support (excluded from backup),
-  checks its size and SHA-256, and then makes no network calls. A Files import is the fallback.
-- Optional: a private photo model from your own private GitHub repository's latest release
-  (Settings > Model > Private model). You paste a fine-grained read-only token once; it stays in
-  the Keychain on this phone only and is used only for that download. Every file is checked
-  against the release's manifest, then compiled on the phone. No model files or tokens are in this repo.
+- On first launch it downloads the chat model once from Hugging Face into Application Support (excluded from backup),
+  checks its size and SHA-256, and then makes no further calls for that file. A Files import is the fallback.
+- The photo model on an 8 GB phone is the private model from your private GitHub repository's latest release
+  (Settings > Model). A fine-grained read-only token stays in the Keychain on this phone only and is used only
+  for that download. Every file is checked against the release's manifest, then compiled on the phone.
+  SD 1.5, Apple's SDXL build and the public WAI-Illustrious download are not offered, and their copies are
+  removed from the phone once the private model is installed. A later release of the private model installs
+  the same way. Her character model (`illustrated-v2-premium-e06`) stays on the phone and is not one of those
+  public downloads. No model files or tokens are in this repo.
 - Comics: tap a drawn comic in the library to read it full screen; swipe pages, pinch to zoom.
   - 8 GB phones: Llama 3.1 8B Lexi Uncensored V2, Q4_K_M (`bartowski/Llama-3.1-8B-Lexi-Uncensored-V2-GGUF`).
   - Smaller phones: Llama 3.2 3B Instruct abliterated, Q4_K_M (`QuantFactory/Llama-3.2-3B-Instruct-abliterated-GGUF`).
   - Context 8192 tokens, 4096 when memory is tight. Temperature 0.8, top-p 0.9, repeat penalty 1.1. The chat
     template comes from the GGUF file.
 - Photos: on-device Core ML Stable Diffusion through `apple/ml-stable-diffusion` (pinned to a commit).
-  Default `apple/coreml-stable-diffusion-v1-5-palettized` (split einsum v2, compiled, 512 x 512, about 0.9 GB,
-  downloaded once after the chat model with the same flow and checks); SDXL (`apple/coreml-stable-diffusion-xl-base-ios`,
-  about 3 GB) is a Settings option on 8 GB phones. The chat and image models are never loaded together. Every
+  On an 8 GB phone the photo model is the private one above (installed after the chat model, compiled
+  on the phone). A phone that reports under 7 GB can still use SD 1.5. The chat and image models are never loaded together. Every
   image is of an adult (fixed adult descriptors, minor terms refused and negative-prompted). Her look is a profile
   field plus a saved seed; "Keep this look" on any photo saves its seed. Photos stay inside the app.
 - Seeing his photos (optional): Gemma 3 4B it abliterated, Q4_K_M, with its f16 vision projector
@@ -32,11 +34,11 @@ A private iPhone app for one person. It is never released and is installed only 
   and when the vision model is installed each is checked as well, the same way as his photos. Each is tagged by
   framing (close-up, waist up, full body): by the vision model when it's installed, otherwise by hand, and a hand tag
   always wins. For every photo she sends, the reference tagged with the same framing as the request is the
-  image-to-image start (SD 1.5; strength 0.70 to 0.55 from the "How close to her look" slider), with her saved seed;
+  image-to-image start on the private model (strength 0.70 to 0.55 from the "How close to her look" slider), with her saved seed;
   if none matches, it's text-to-image with the seed. A close-up is cropped square around the upper middle; waist-up and
   full-body references are fitted whole onto a blurred copy so her body isn't cropped. With the vision model
-  installed, her written look is filled in from all the photos together and stays editable. The SD 1.5 download
-  includes the VAE encoder; Apple's SDXL iOS build has no encoder, so SDXL uses the written look only.
+  installed, her written look is filled in from all the photos together and stays editable. The private model
+  includes the VAE encoder, so a photo can be the starting image.
 - Image prompts follow his request: adult descriptors first, then framing taken from his words (full body by default,
   waist up, or close-up only when asked), then his request, her scene, her look and the style. The whole prompt stays
   within CLIP's 77 tokens, so the request is never cut off. Only a reference with matching framing is used, so a
@@ -69,8 +71,8 @@ A private iPhone app for one person. It is never released and is installed only 
   for his own (rename and delete too). Each has up to 5 photos, kept in Application Support/Hope/Images with
   complete file protection, never in Photos, never in the repo. When his photo request names a room, or he picks
   one with the house button in the chat, the room's photo is the img2img starting image (strength 0.62, range
-  0.55-0.70), so the room stays and she's added in. This works on SD 1.5 and WAI-Illustrious; Apple's SDXL has no
-  VAE encoder, so there it uses only the room's name. Room photos must show nobody: he confirms that when adding
+  0.55-0.70), so the room stays and she's added in. The private model has the VAE encoder, so the room photo
+  can be that starting image. Room photos must show nobody: he confirms that when adding
   them, and when the vision model is on the phone it removes any photo with a person in it.
 - Captioned photos also take his own photos: from Photos (multi-select), Files, or Paste (for example an image
   copied in Safari, without going through Photos). They're re-encoded without metadata and kept in Application
@@ -105,7 +107,7 @@ A private iPhone app for one person. It is never released and is installed only 
   frame, ImageIO); save a GIF or image from a link he types or pastes (fetched only when he taps Download, checked to
   be an image, link kept as a note) or paste a GIF; GIFs play animated and can be captioned. Hearts in the library feed
   the same photo preferences as chat hearts; images without a recipe get neutral style tags read on the phone.
-- Comics: a locked comic look (the illustrated model, fixed steps and guidance, neutral style tags, 1414 x 2000
+- Comics: a locked comic look (the phone's photo model, or her character model when that release is installed, fixed steps and guidance, neutral style tags, 1414 x 2000
   pages with a page border). One-prompt comics: a story and a page count (8 by default); she plans the title and cast
   (fixed look tags and a fixed seed per character), writes every page, then draws the cover (with title lettering)
   and every panel in the background with progress per page. Any panel can be redrawn or its words changed.

@@ -91,22 +91,26 @@ final class ModelStore {
         } else if let installedKind = Self.imageMarkerKind() {
             imageKind = installedKind
         } else if canUseSDXL {
-            // A fresh install on a phone that can run it starts with WAI-Illustrious.
-            imageKind = .wai17
+            // A fresh install uses the private model. The public photo models are not downloaded.
+            imageKind = .privateModel
         }
         if Self.visionInstalled(visionSpec) {
             visionState = .ready
         } else if UserDefaults.standard.bool(forKey: "visionDownloadStarted") {
             startVisionDownload()
         }
-        if Self.imageMarkerKind() == imageKind {
+        if canUseSDXL, Self.privatePhotoModelReady(), imageKind != .character {
+            adoptPrivatePhotoModel()
+        } else if canUseSDXL, imageKind == .character, Self.imageFilesPresent(ImageModelCatalog.character) {
+            // Her character model stays the photo model. Public copies are unused.
+            imageState = .ready
+            removePublicPhotoModels()
+        } else if Self.imageMarkerKind() == imageKind {
             imageState = .ready
             // Installs from before "Her look from a photo" lack the small VAE encoder; fetch it quietly.
-            // Missing files of the model he is already using are filled in. The quiet switch to
-            // WAI-Illustrious only runs when automatic model prep is off: that switch changes the
-            // photo model, and the prep switch must not.
-            if !Self.imageFilesPresent(imageSpec) { topUpImageFiles() }
-            else if !FeatureFlags.autoModelPrepOn { fetchDefaultImageModelIfNeeded() }
+            // A phone on a public photo model does not top that model up: the private model replaces it.
+            let publicPhoto = canUseSDXL && ImageModelCatalog.retiredFromPhone.contains(imageKind)
+            if !publicPhoto, !Self.imageFilesPresent(imageSpec) { topUpImageFiles() }
         } else if UserDefaults.standard.bool(forKey: "imageDownloadStarted") {
             startImageDownload()
         }
@@ -373,10 +377,11 @@ final class ModelStore {
     }
 
     /// Switches the image model (Settings). Downloads the other one once, then removes the old one.
+    /// Public photo models are not switched to on a phone that uses a private photo model.
     func useImageModel(_ kind: ImageModelSpec.Kind) {
         guard kind != imageKind || imageState != .ready else { return }
+        if canUseSDXL, ImageModelCatalog.retiredFromPhone.contains(kind) { return }
         UserDefaults.standard.set(true, forKey: "imageKindChosen")
-        defaultImageProgress = nil
         imageFallbackNote = nil
         fallbackKind = nil
         if ImageModelCatalog.spec(kind).isXL && !canUseSDXL { return }
@@ -384,24 +389,24 @@ final class ModelStore {
             // A ready marker from an older release is not this build's model. Picking her character
             // model downloads `CharacterModel.tag` instead of switching onto the files already there.
             if Self.characterInstallIsCurrent() {
-                if imageKind != .character, Self.imageFilesPresent(imageSpec) { fallbackKind = imageKind }
+                // The private release stays on the phone. A public model is not kept as a fallback.
+                if imageKind != .character, !imageKind.isPrivateRelease, Self.imageFilesPresent(imageSpec) {
+                    fallbackKind = imageKind
+                }
                 imageKind = kind
                 UserDefaults.standard.set(kind.rawValue, forKey: "imageKind")
                 try? kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
                 Storage.protectModel(Self.imageMarkerURL)
                 imageState = .ready
+                removePublicPhotoModels()
             } else {
                 installCharacterModel()
             }
             return
         }
         if kind == .privateModel {
-            if Self.imageFilesPresent(ImageModelCatalog.privateModel) {
-                imageKind = kind
-                UserDefaults.standard.set(kind.rawValue, forKey: "imageKind")
-                try? kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
-                Storage.protectModel(Self.imageMarkerURL)
-                imageState = .ready
+            if Self.privatePhotoModelReady() {
+                adoptPrivatePhotoModel()
             } else {
                 installPrivateModel()
             }
@@ -427,11 +432,11 @@ final class ModelStore {
     }
 
     func retryImage() {
-        if imageKind == .character || characterInstall != nil {
+        if imageKind == .character {
             installCharacterModel()
             return
         }
-        if imageKind == .privateModel || privateInstall != nil {
+        if canUseSDXL || imageKind == .privateModel || privateInstall != nil {
             installPrivateModel()
             return
         }
@@ -453,8 +458,10 @@ final class ModelStore {
     }
 
     /// Downloads only the files that are missing, without leaving the chat or showing progress.
+    /// Public photo models are not topped up on a phone that uses a private photo model.
     private func topUpImageFiles() {
         guard imageTask == nil, !imageKind.isPrivateRelease else { return }
+        if canUseSDXL, ImageModelCatalog.retiredFromPhone.contains(imageKind) { return }
         let spec = imageSpec
         imageTask = Task { [weak self] in
             await self?.runImageDownload(spec, quiet: true)
@@ -463,6 +470,14 @@ final class ModelStore {
 
     func startImageDownload() {
         guard imageTask == nil else { return }
+        if canUseSDXL, ImageModelCatalog.retiredFromPhone.contains(imageKind) {
+            if Self.privatePhotoModelReady() {
+                adoptPrivatePhotoModel()
+                return
+            }
+            installPrivateModel()
+            return
+        }
         if imageKind == .character {
             installCharacterModel()
             return
@@ -481,22 +496,6 @@ final class ModelStore {
 
     /// Each file gets its own staging folder: compiled Core ML models repeat file names
     /// (`weight.bin`, `coremldata.bin`), and FileDownloader keys its check by file name.
-    /// Progress of the background download of WAI-Illustrious (the default on phones that can run it).
-    private(set) var defaultImageProgress: Double?
-
-    /// On phones that can run it, WAI-Illustrious is the default photo model. If he hasn't picked a
-    /// model himself, it downloads quietly while the current one keeps working, then takes over.
-    private func fetchDefaultImageModelIfNeeded() {
-        guard canUseSDXL, imageKind != .wai17, imageState == .ready, imageTask == nil,
-              !UserDefaults.standard.bool(forKey: "imageKindChosen"),
-              !UserDefaults.standard.bool(forKey: "imageDefaultFailed") else { return }
-        let spec = ImageModelCatalog.wai17
-        defaultImageProgress = 0
-        imageTask = Task { [weak self] in
-            await self?.runImageDownload(spec, quiet: true, switchWhenDone: true)
-            self?.defaultImageProgress = nil
-        }
-    }
 
     /// The model that worked before a background switch, kept on the phone until the new one has
     /// made a photo. Nil when there is none.
@@ -511,48 +510,40 @@ final class ModelStore {
     private var consecutiveImageFailures = 0
 
     /// A photo came out: the new model works, so the old one is no longer needed.
+    /// Her character model and the private release are not removed by this.
     func imageRenderSucceeded() {
         consecutiveImageFailures = 0
         guard let old = fallbackKind, old != imageKind else { fallbackKind = nil; return }
-        try? FileManager.default.removeItem(at: Self.imageFolder(old))
+        if !old.isPrivateRelease {
+            try? FileManager.default.removeItem(at: Self.imageFolder(old))
+            shapes.discard(old)
+        }
         fallbackKind = nil
     }
 
     /// A photo failed (an error or a model that never started). Returns true when the photo model
     /// was switched back to the previous one that worked, so the photo can be tried again at once.
-    /// Without one on the phone, two failures in a row of the background default (WAI-Illustrious)
-    /// fetch the small standard model quietly and switch to it when it's ready.
+    /// A phone on a private photo model does not download a public photo model as a fallback.
     func imageRenderFailed(_ reason: String) -> Bool {
         consecutiveImageFailures += 1
-        if let old = fallbackKind, old != imageKind, Self.imageFilesPresent(ImageModelCatalog.spec(old)) {
+        if let old = fallbackKind, old != imageKind, Self.imageFilesPresent(ImageModelCatalog.spec(old)),
+           !(canUseSDXL && ImageModelCatalog.retiredFromPhone.contains(old)) {
             let failed = imageKind
             imageKind = old
             UserDefaults.standard.set(old.rawValue, forKey: "imageKind")
             try? old.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
             Storage.protectModel(Self.imageMarkerURL)
             fallbackKind = nil
-            if failed == .wai17 { UserDefaults.standard.set(true, forKey: "imageDefaultFailed") }
             try? FileManager.default.removeItem(at: Self.imageFolder(failed))
             imageFallbackNote = "\(ImageModelCatalog.spec(failed).displayName) didn't work on this phone (\(reason)), so photos are back on \(ImageModelCatalog.spec(old).displayName)."
             imageState = .ready
             consecutiveImageFailures = 0
             return true
         }
-        if imageKind == .wai17, consecutiveImageFailures >= 2, imageTask == nil,
-           !UserDefaults.standard.bool(forKey: "imageKindChosen") {
-            UserDefaults.standard.set(true, forKey: "imageDefaultFailed")
-            imageFallbackNote = "WAI-Illustrious didn't work on this phone (\(reason)). Getting the standard photo model in the background; photos switch to it when it's ready."
-            let spec = ImageModelCatalog.sd15
-            defaultImageProgress = 0
-            imageTask = Task { [weak self] in
-                await self?.runImageDownload(spec, quiet: true, switchWhenDone: true, keepPrevious: false)
-                self?.defaultImageProgress = nil
-            }
-        }
         return false
     }
 
-    private func runImageDownload(_ spec: ImageModelSpec, quiet: Bool = false, switchWhenDone: Bool = false, keepPrevious: Bool = true) async {
+    private func runImageDownload(_ spec: ImageModelSpec, quiet: Bool = false) async {
         var fetched: [ImageModelFile] = []
         let final = Self.imageFolder(spec.kind)
         let staging = Self.imageRoot.appending(path: "staging-\(spec.kind.rawValue)", directoryHint: .isDirectory)
@@ -566,7 +557,6 @@ final class ModelStore {
             if ImageFileCheck.sizeMatches(target, file) {
                 done += file.sizeBytes
                 if !quiet { imageState = .downloading(Double(done) / total) }
-                if switchWhenDone { defaultImageProgress = Double(done) / total }
                 continue
             }
             let root = staging.appending(path: String(index), directoryHint: .isDirectory)
@@ -581,9 +571,7 @@ final class ModelStore {
                 do {
                     try await downloader.download { [weak self] fraction in
                         await MainActor.run {
-                            guard let self else { return }
-                            if switchWhenDone { self.defaultImageProgress = (Double(base) + fraction * Double(file.sizeBytes)) / total }
-                            guard !quiet, case .downloading = self.imageState else { return }
+                            guard let self, !quiet, case .downloading = self.imageState else { return }
                             self.imageState = .downloading((Double(base) + fraction * Double(file.sizeBytes)) / total)
                         }
                     }
@@ -613,27 +601,7 @@ final class ModelStore {
             done += file.sizeBytes
             fetched.append(file)
         }
-        if switchWhenDone {
-            let ok = await Task.detached(priority: .utility) {
-                spec.files.allSatisfy { ImageFileCheck.verify(final.appending(path: $0.path), $0) }
-            }.value
-            try? FileManager.default.removeItem(at: staging)
-            guard ok else {
-                try? FileManager.default.removeItem(at: final)
-                imageTask = nil
-                return
-            }
-            // Waits for any render in progress. The old model stays on the phone as the fallback
-            // until the new one has made a photo (see `imageRenderSucceeded`).
-            await ImageEngine.shared.unload()
-            if keepPrevious, imageKind != spec.kind, Self.imageFilesPresent(imageSpec) {
-                fallbackKind = imageKind
-            } else {
-                fallbackKind = nil
-            }
-            imageKind = spec.kind
-            UserDefaults.standard.set(spec.kind.rawValue, forKey: "imageKind")
-        } else if quiet {
+        if quiet {
             // Only the files fetched now are checked; the rest passed when they were installed.
             let toCheck = fetched
             let ok = await Task.detached(priority: .utility) {
@@ -645,14 +613,10 @@ final class ModelStore {
             imageTask = nil
             return
         }
-        if !switchWhenDone { imageState = .checking }
-        // A background switch was already checked above.
-        var ok = true
-        if !switchWhenDone {
-            ok = await Task.detached(priority: .userInitiated) {
-                spec.files.allSatisfy { ImageFileCheck.verify(final.appending(path: $0.path), $0) }
-            }.value
-        }
+        imageState = .checking
+        let ok = await Task.detached(priority: .userInitiated) {
+            spec.files.allSatisfy { ImageFileCheck.verify(final.appending(path: $0.path), $0) }
+        }.value
         guard ok else {
             try? FileManager.default.removeItem(at: final)
             imageState = .failed("The image model did not pass its check. Try again.")
@@ -660,9 +624,9 @@ final class ModelStore {
             return
         }
         try? FileManager.default.removeItem(at: staging)
-        // Only one image model is kept on the phone, and only one is ever loaded.
-        for other in ImageModelSpec.Kind.allCases where other != spec.kind && other != fallbackKind {
-            try? FileManager.default.removeItem(at: Self.imageFolder(other)); shapes.remove(other)
+        // A public download must not remove her character model or the private release.
+        for other in ImageModelSpec.Kind.allCases where other != spec.kind && other != fallbackKind && !other.isPrivateRelease {
+            try? FileManager.default.removeItem(at: Self.imageFolder(other)); shapes.discard(other)
         }
         try? spec.kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
         Storage.protectModel(Self.imageMarkerURL)
@@ -684,21 +648,23 @@ final class ModelStore {
     var privateModelName: String? { UserDefaults.standard.string(forKey: "privateModelName") }
 
     /// Downloads the private model from the latest release of `privateRepo` with his token from the
-    /// Keychain, checks every file, compiles it on the phone, then makes it the photo model. The
-    /// previous photo model stays until it's done (and as the fallback until it has made a photo).
+    /// Keychain, checks every file, compiles it on the phone, then makes it the photo model.
+    /// A public photo model already on the phone keeps working until this finishes, then it is removed.
+    /// Her character-model download is left to finish; this starts once that task is free.
     func installPrivateModel() {
         guard canUseSDXL else {
             privateInstall = .failed("This phone doesn't have the memory for SDXL-family models.")
             return
         }
+        ModelsTokenSeed.seedKeychainIfNeeded()
         guard let token = PrivateModelToken.read() else {
             privateInstall = .failed(PrivateModelInstaller.InstallError.noToken.localizedDescription)
             return
         }
+        if case .working = characterInstall { return }
         if imageTask != nil {
             imageTask?.cancel()
             imageTask = nil
-            defaultImageProgress = nil
             releaseStuckImageState()
         }
         UserDefaults.standard.set(true, forKey: "imageKindChosen")
@@ -776,15 +742,12 @@ final class ModelStore {
             if imageKind == kind { imageState = .ready }
             return
         }
-        // Swap it in. The model that worked before stays as the fallback until this one makes a photo.
+        // Swap it in, then remove the public photo models. Her character model and the private
+        // release stay on the phone; they are not a fallback copy of a public model.
         await ImageEngine.shared.unload()
         let final = Self.imageFolder(kind)
         try? FileManager.default.removeItem(at: final)
         try FileManager.default.moveItem(at: building, to: final)
-        if imageKind != kind, Self.imageFilesPresent(imageSpec) { fallbackKind = imageKind }
-        for other in ImageModelSpec.Kind.allCases where other != kind && other != fallbackKind {
-            try? FileManager.default.removeItem(at: Self.imageFolder(other)); shapes.remove(other)
-        }
         if kind == .privateModel {
             UserDefaults.standard.set(manifest.name, forKey: "privateModelName")
         }
@@ -793,8 +756,8 @@ final class ModelStore {
         UserDefaults.standard.set(kind.rawValue, forKey: "imageKind")
         try? kind.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
         Storage.protectModel(Self.imageMarkerURL)
-        imageFallbackNote = nil
         imageState = .ready
+        removePublicPhotoModels()
         report(.installed)
     }
 
@@ -817,10 +780,10 @@ final class ModelStore {
             characterInstall = .failed(PrivateModelInstaller.InstallError.noToken.localizedDescription)
             return
         }
+        if case .working = privateInstall { return }
         if imageTask != nil {
             imageTask?.cancel()
             imageTask = nil
-            defaultImageProgress = nil
             releaseStuckImageState()
         }
         if activate {
@@ -924,37 +887,106 @@ final class ModelStore {
         UserDefaults.standard.set(true, forKey: "privateAutoInstallStopped")
     }
 
-    /// With a token in the Keychain (built in or his), the private illustrated model is fetched and
-    /// installed on its own once the chat and the current photo model are ready. The current photo
-    /// model keeps working (and stays as the fallback) until the new one has made a photo.
-    /// While "Download and prepare new models" is on, this does not run: that release would replace
-    /// the photo model, and her character model is fetched beside it instead. A broken copy is still
-    /// replaced when it is already the photo model.
+    /// With a token in the Keychain (built in or his), a public photo model is replaced by the private
+    /// one, and public copies are removed once a private photo model is in place. Her character model,
+    /// when it is already the photo model, stays; public copies are still removed.
     func autoInstallPrivateModelIfNeeded() {
+        retirePublicPhotoModelsIfNeeded()
+    }
+
+    /// On a phone that can run it, the private model is the photo model unless her character model
+    /// already is. SD 1.5, Apple's SDXL build and the public WAI-Illustrious download are not kept
+    /// once that private model is installed and is not the broken illustrated-v1 release. A public
+    /// copy that is still the working model stays until the private install finishes.
+    private func retirePublicPhotoModelsIfNeeded() {
         ModelsTokenSeed.seedKeychainIfNeeded()
-        guard everythingReady, canUseSDXL, privateInstall == nil, PrivateModelToken.read() != nil else { return }
+        guard canUseSDXL else { return }
+        if case .working = privateInstall { return }
+        if ImageEngine.shared.activity.isBusy { return }
+        if imageKind == .character {
+            // She stays on her character model. Public copies go once that model is on the phone.
+            if Self.imageFilesPresent(ImageModelCatalog.character) {
+                removePublicPhotoModels()
+            }
+            return
+        }
+        if Self.privatePhotoModelReady() {
+            adoptPrivatePhotoModel()
+            return
+        }
+        guard privateInstall == nil, state == .ready, imageTask == nil, PrivateModelToken.read() != nil else { return }
+        let onPublic = ImageModelCatalog.retiredFromPhone.contains(imageKind)
+        guard onPublic || imageKind == .privateModel else { return }
         // A broken release on the phone (illustrated-v1 made only textures) is replaced on its own,
-        // once per launch, even if he stopped a first install before.
-        if privateModelNeedsUpdate {
-            // Automatic prep never switches him off the model he is using onto the private release.
-            // A broken copy is replaced only when that release is already the photo model.
-            if FeatureFlags.autoModelPrepOn, imageKind != .privateModel { return }
+        // once per launch, even if he stopped a first install before. Only when it is the photo model.
+        if imageKind == .privateModel, privateModelNeedsUpdate {
             installPrivateModel()
             return
         }
-        // The prep switch downloads her character model beside this one. It does not install the
-        // private "latest" release, which would become the photo model.
-        if FeatureFlags.autoModelPrepOn { return }
-        guard !Self.imageFilesPresent(ImageModelCatalog.privateModel),
-              !UserDefaults.standard.bool(forKey: "privateAutoInstallStopped") else { return }
-        installPrivateModel()
+        if !UserDefaults.standard.bool(forKey: "privateAutoInstallStopped") {
+            installPrivateModel()
+        }
     }
 
-    /// Fetches the portrait and landscape packs for the photo model in use (and the comic model) once,
-    /// in the background. A pack that isn't published yet just leaves photos square.
+    /// The private model is on the phone and is not a release that has to be replaced.
+    private static func privatePhotoModelReady() -> Bool {
+        imageFilesPresent(ImageModelCatalog.privateModel)
+            && !PrivateModelRelease.needsReplacing(installedTag: UserDefaults.standard.string(forKey: "privateModelTag"))
+    }
+
+    /// Makes the installed private model the photo model and deletes the public ones.
+    /// Her character model is left on disk.
+    private func adoptPrivatePhotoModel() {
+        imageKind = .privateModel
+        UserDefaults.standard.set(ImageModelSpec.Kind.privateModel.rawValue, forKey: "imageKind")
+        try? ImageModelSpec.Kind.privateModel.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
+        Storage.protectModel(Self.imageMarkerURL)
+        imageState = .ready
+        removePublicPhotoModels()
+    }
+
+    /// Deletes SD 1.5, Apple's SDXL build and the public WAI-Illustrious download, including a
+    /// half-finished download, a shape pack, and any copy kept as a fallback. Her character model
+    /// and the private release are not deleted.
+    private func removePublicPhotoModels() {
+        for kind in ImageModelCatalog.retiredFromPhone {
+            try? FileManager.default.removeItem(at: Self.imageFolder(kind))
+            try? FileManager.default.removeItem(at: Self.imageRoot.appending(path: "staging-\(kind.rawValue)", directoryHint: .isDirectory))
+            shapes.discard(kind)
+        }
+        if let old = fallbackKind, ImageModelCatalog.retiredFromPhone.contains(old) {
+            fallbackKind = nil
+        }
+        if imageKind == .privateModel || imageKind == .character {
+            imageFallbackNote = nil
+        }
+        if imageKind == .privateModel, privateInstall == nil, characterInstall == nil {
+            try? FileManager.default.removeItem(at: Self.imageRoot.appending(path: "staging-private", directoryHint: .isDirectory))
+            try? FileManager.default.removeItem(at: Self.imageRoot.appending(path: "building-private", directoryHint: .isDirectory))
+        }
+    }
+
+    /// The photo model in use, plus her character model when that release is installed beside it.
+    /// Public photo models are left out on a phone that uses a private one, so their shape packs
+    /// are not downloaded.
+    func installedDrawingKinds() -> [ImageModelSpec.Kind] {
+        var kinds: [ImageModelSpec.Kind] = []
+        let publicPhoto = canUseSDXL && ImageModelCatalog.retiredFromPhone.contains(imageKind)
+        if Self.imageFilesPresent(imageSpec), !publicPhoto {
+            kinds.append(imageKind)
+        }
+        if imageKind != .character, Self.characterInstallIsCurrent() {
+            kinds.append(.character)
+        }
+        return kinds
+    }
+
+    /// Fetches the portrait and landscape packs for the photo model in use (and her character model
+    /// when comics draw with it) once, in the background. A pack that isn't published yet just leaves
+    /// photos square.
     func fetchShapePacksIfNeeded() {
         guard imageState == .ready, !shapes.isWorking else { return }
-        for kind in [imageKind, Comics.Look.modelKind] where Self.imageFilesPresent(ImageModelCatalog.spec(kind)) {
+        for kind in installedDrawingKinds() {
             let missing = [ImageShape.portrait, .landscape].contains { !ShapePackStore.isInstalled(kind, $0) }
             if missing, !UserDefaults.standard.bool(forKey: "shapePacksTried.\(kind.rawValue)") {
                 UserDefaults.standard.set(true, forKey: "shapePacksTried.\(kind.rawValue)")
@@ -1151,12 +1183,11 @@ final class ModelStore {
     /// real photo still specializes that model. Background time is too short for a warmup anyway,
     /// and leaving the app pauses image work.
     ///
-    /// Off: the private-model auto install and the quiet WAI switch behave as they did before.
+    /// Off: the private photo model still replaces a public one. No public photo model is downloaded.
     func kickModelPrep(isBusy: Bool, becameActive: Bool = false) {
         if becameActive { prepPaused = false }
         guard FeatureFlags.autoModelPrepOn else {
-            if imageState == .ready, Self.imageFilesPresent(imageSpec) { fetchDefaultImageModelIfNeeded() }
-            autoInstallPrivateModelIfNeeded()
+            retirePublicPhotoModelsIfNeeded()
             return
         }
         guard !isBusy, !prepPaused, UIApplication.shared.applicationState == .active, prepTask == nil else { return }
@@ -1181,6 +1212,13 @@ final class ModelStore {
             guard FeatureFlags.autoModelPrepOn, UIApplication.shared.applicationState == .active else { return }
             // He's chatting: nothing new starts. It carries on from the next step once the chat is idle.
             guard !chatIsActive() else { return }
+            retirePublicPhotoModelsIfNeeded()
+            if case .working = privateInstall {
+                guard imageTask != nil else { return }
+                let wait = await waitWhile { self.imageTask != nil }
+                if wait == .later { return }
+                continue
+            }
             guard let step = ModelAutoFetch.next(prepInventory(), enabled: true) else { return }
             spins += 1
             switch await performPrep(step) {

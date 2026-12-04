@@ -99,9 +99,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   before another loads. The small draft model for faster replies loads only beside the chat model it speeds up.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient` and `apple/ml-stable-diffusion`, each pinned to a commit in `Hope.xcodeproj`. The only
-  network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
-  `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
-  private photo model, portrait and landscape shape packs, the two hosted chat models and the draft model) through
+  network use is the one-time model downloads: the chat model and the optional vision model from Hugging Face in
+  `App/ModelStore.swift`, and the downloads from his private `grahamdeno/hope-models` releases (his
+  private photo model, her character model `illustrated-v2-premium-e06`, portrait and landscape shape packs, the two hosted chat models and the draft model) through
   `App/PrivateModel.swift` (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he
   taps Download); and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
   post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
@@ -111,7 +111,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   through RedGIFs' public API with a guest token (no account), or a page's shared image or video tags or a direct
   file; ephemeral session, https only, size-capped). The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
-  app makes no network calls. No notifications. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+  app makes no network calls. No notifications. On a phone that can run the private photo model, SD 1.5, Apple's SDXL build and the public WAI-Illustrious download are not downloaded, and their copies are removed once that private model is installed (and is not the broken illustrated-v1 release). Her character model stays. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.

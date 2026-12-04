@@ -1,9 +1,9 @@
 import Foundation
 
 /// Which model a build should fetch on its own, one at a time. Nothing in this list changes the
-/// photo model he is using. Her character model is the fixed release `illustrated-v2-premium-e06`. The
-/// private "latest" release is not fetched here: that release does not have her character look,
-/// and installing it would switch the photo model.
+/// photo model he is using. Her character model is the fixed release `illustrated-v2-premium-e06`.
+/// A public photo model is replaced by the private release outside this queue. This list does not
+/// download SD 1.5, Apple's SDXL build, or the public WAI-Illustrious model.
 ///
 /// The app runs a step only while Hope is open. Downloads stay resumable (a partial file, or a
 /// background transfer).

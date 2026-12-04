@@ -98,9 +98,7 @@ struct PhotoShapeSection: View {
 
     var body: some View {
         let shapes = modelStore.shapes
-        let kinds = Array(Set([modelStore.imageKind, Comics.Look.modelKind]))
-            .filter { ModelStore.imageFilesPresent(ImageModelCatalog.spec($0)) }
-            .sorted { $0.rawValue < $1.rawValue }
+        let kinds = modelStore.installedDrawingKinds().sorted { $0.rawValue < $1.rawValue }
         Section {
             Picker("Photo shape", selection: Binding(get: { shapes.preference }, set: { shapes.preference = $0 })) {
                 ForEach(ShapePackStore.Preference.allCases) { Text($0.label).tag($0) }
