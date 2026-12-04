@@ -34,9 +34,37 @@ final class FoundMediaCenter {
     func dismissFailure() { failure = nil }
 
     /// A link he pasted in the chat (he confirmed anyone in it is an adult).
+    /// A link already in Found, or already waiting to be fetched, is not fetched again.
     func grab(_ link: URL, context: ModelContext) {
+        guard known(link, context: context) == nil else {
+            noteAlready()
+            return
+        }
         queue.append(.link(link))
         run(context: context)
+    }
+
+    enum Known { case saved(FoundItem), waiting }
+
+    /// Whether this link (by `FoundLinkKey`) is saved already or queued now.
+    func known(_ link: URL, context: ModelContext) -> Known? {
+        if let item = FoundLibrary.existing(for: link, in: context) { return .saved(item) }
+        let key = FoundLinkKey.key(link)
+        let waiting = queue.contains { job in
+            if case .link(let other) = job { return FoundLinkKey.key(other) == key }
+            return false
+        }
+        return waiting ? .waiting : nil
+    }
+
+    private func noteAlready() {
+        savedNote = "Already in Found"
+        noteTask?.cancel()
+        noteTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            self?.savedNote = nil
+        }
     }
 
     /// What the Share extension left in the inbox, oldest first.
@@ -77,6 +105,11 @@ final class FoundMediaCenter {
             var source: String?
             switch job {
             case .link(let url):
+                // Shared again from another app (the inbox), or pasted twice before the first finished.
+                if FoundLibrary.existing(for: url, in: context) != nil {
+                    noteAlready()
+                    return
+                }
                 source = url.absoluteString
                 working = "Opening that link…"
                 switch try await FoundMediaFetch.resolve(url) {
