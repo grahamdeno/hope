@@ -528,6 +528,10 @@ final class ModelStore {
     /// fetch the small standard model quietly and switch to it when it's ready.
     func imageRenderFailed(_ reason: String) -> Bool {
         consecutiveImageFailures += 1
+        // His private model and her character model are never switched away from, and their files are
+        // never deleted, because a picture failed or was slow. A slow load is usually iOS preparing the
+        // model again after an app or iOS update. The photo shows Try again instead.
+        if imageKind.isPrivateRelease { return false }
         if let old = fallbackKind, old != imageKind, Self.imageFilesPresent(ImageModelCatalog.spec(old)) {
             let failed = imageKind
             imageKind = old

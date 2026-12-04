@@ -77,6 +77,17 @@ enum SpecializationRecord {
         return !recorded.keys.contains { FileManager.default.fileExists(atPath: caches.appending(path: $0).path) }
     }
 
+    /// Whether a picture of `folder` finished on this app build and iOS version and its recorded
+    /// prepared copies are still there. False means its next load may be the long prepare.
+    static func isPrepared(folder: URL) -> Bool {
+        guard let relative = SpecializationLedger.relative(folder, to: home) else { return false }
+        lock.lock(); defer { lock.unlock() }
+        let stamps = UserDefaults.standard.dictionary(forKey: stampKey) as? [String: String] ?? [:]
+        guard stamps[relative] == currentStamp else { return false }
+        let recorded = load().entries[relative] ?? [:]
+        return recorded.keys.contains { FileManager.default.fileExists(atPath: caches.appending(path: $0).path) }
+    }
+
     /// Night mode tried to prepare `folder` on this build, so it doesn't try again every minute if it fails.
     static func notePrepareAttempt(folder: URL) {
         guard let relative = SpecializationLedger.relative(folder, to: home) else { return }

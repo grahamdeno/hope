@@ -175,6 +175,18 @@ final class ChatController {
         picturePhase.map { PictureProgress.text($0, elapsed: Date().timeIntervalSince(pictureChangedAt), firstLoad: pictureFirstLoad) }
     }
 
+    /// Whether the next load of `kind` may be iOS's long prepare, so it gets the longer time limit.
+    /// True until a picture of it has finished, and again after an app or iOS update or when a
+    /// prepared copy is gone, for any of its installed shapes (each TestFlight install drops them,
+    /// and the old flag alone stayed set, so a 5 to 7 minute reload was called stuck at 5 minutes).
+    func isFirstLoad(_ kind: ImageModelSpec.Kind, modelStore: ModelStore) -> Bool {
+        if !UserDefaults.standard.bool(forKey: "imageLoaded.\(kind.rawValue)") { return true }
+        let base = ModelStore.imageFolder(kind)
+        return modelStore.shapes.usable(kind, baseFolder: base)
+            .compactMap { modelStore.shapes.folder(kind, $0, baseFolder: base) }
+            .contains { !SpecializationRecord.isPrepared(folder: $0) }
+    }
+
     // MARK: Prepare the photo model for this phone (Night mode, change 2)
 
     /// The current photo model's folder (square, or an installed shape pack) that likely needs iOS's
@@ -1347,7 +1359,7 @@ final class ChatController {
         let id = message.id
         let generation = acquireRender(message, context: context, isGIF: false)
         let kind = modelStore.imageKind
-        let firstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(kind.rawValue)")
+        let firstLoad = isFirstLoad(kind, modelStore: modelStore)
         renderProgress[id] = 0
         renderInfo = RenderInfo(messageID: id, firstLoad: firstLoad)
         renderSeed = seed
@@ -1887,7 +1899,7 @@ final class ChatController {
         await engine.unload()
         try await waitForCoolerPhone()
         let steps = spec.stepCount
-        pictureFirstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)")
+        pictureFirstLoad = isFirstLoad(spec.kind, modelStore: modelStore)
         notePicture(.loading)
         let inBackground = Self.inBackground
         let faceDetail = !comic && (UserDefaults.standard.object(forKey: "faceDetail") as? Bool ?? true)
@@ -3666,7 +3678,7 @@ extension ChatController {
         let id = message.id
         let generation = acquireRender(message, context: context, isGIF: true)
         renderProgress[id] = 0
-        renderInfo = RenderInfo(messageID: id, firstLoad: !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)"))
+        renderInfo = RenderInfo(messageID: id, firstLoad: isFirstLoad(spec.kind, modelStore: modelStore))
         message.imageNote = nil
         renderSeed = nil
         startBackground(id, isGIF: true, seed: nil)
