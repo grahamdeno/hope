@@ -18,7 +18,6 @@ struct SettingsView: View {
                     NavigationLink("Rooms") { RoomsView() }
                 }
                 Section("What she makes") {
-                    NavigationLink("Chat") { ChatSettingsView() }
                     NavigationLink("Photos") { PhotoSettingsView() }
                     NavigationLink("Studio") { StudioSettingsView() }
                 }
@@ -33,7 +32,7 @@ struct SettingsView: View {
                     NavigationLink("Jobs") { JobsView() }
                     NavigationLink("Storage") { StorageView() }
                     NavigationLink("Backup") { BackupView() }
-                    NavigationLink("Privacy and Night mode") { PhonePrivacySettingsView() }
+                    NavigationLink("Privacy") { PhonePrivacySettingsView() }
                 }
             }
             .navigationTitle("Settings")
@@ -72,57 +71,49 @@ private struct ModelsRowLabel: View {
     }
 }
 
-/// Settings > Chat.
-struct ChatSettingsView: View {
+/// Temperature, in Settings > Models > Advanced (it used to be Settings > Chat).
+struct TemperatureSection: View {
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
         @Bindable var settings = settings
-        Form {
-            Section {
-                VStack(alignment: .leading) {
-                    Slider(value: $settings.temperature, in: 0.1...1.5, step: 0.05)
-                    Text(String(format: "%.2f (starts at 0.80)", settings.temperature))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Temperature")
-            } footer: {
-                Text("Higher is looser and more surprising; lower is steadier. The consistency check lives in Persona.")
+        Section {
+            VStack(alignment: .leading) {
+                Slider(value: $settings.temperature, in: 0.1...1.5, step: 0.05)
+                Text(String(format: "%.2f (starts at 0.80)", settings.temperature))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
+        } header: {
+            Text("Temperature")
+        } footer: {
+            Text("Higher is looser and more surprising; lower is steadier. The consistency check lives in Persona.")
         }
-        .navigationTitle("Chat")
     }
 }
 
 /// Settings > Photos: how her photos look and behave. Which model draws them is in Models.
 struct PhotoSettingsView: View {
+    @Environment(ModelStore.self) private var modelStore
     @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
     @AppStorage("faceTouchUp") private var faceTouchUp = true
     @AppStorage("showPose") private var showPose = true
-    @AppStorage(FeatureFlags.chatPhotoFix) private var chatPhotoFix = true
-    @AppStorage(FeatureFlags.seeCheckedPhoto) private var seeCheckedPhoto = true
 
     var body: some View {
         Form {
             Section {
-                Picker("Photo style", selection: $imageStyle) {
-                    ForEach(ImagePrompt.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                // Illustrated models (his own model, her character model, WAI-Illustrious) draw in
+                // their own style and ignore this.
+                if !modelStore.imageSpec.illustrated {
+                    Picker("Photo style", selection: $imageStyle) {
+                        ForEach(ImagePrompt.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                    }
                 }
-                Toggle("Face touch-up and film grain", isOn: $faceTouchUp)
+                Toggle(modelStore.imageSpec.illustrated ? "Face touch-up" : "Face touch-up and film grain", isOn: $faceTouchUp)
                 Toggle("Show her pose as a photo", isOn: $showPose)
                 NavigationLink("Intimate reference") { PrivateReferenceView() }
             } footer: {
                 Text("Show her pose as a photo: when she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos). Photos are rendered on this phone and stay inside Hope.")
-            }
-            Section {
-                Toggle("Chat photos: only her, or her and you", isOn: $chatPhotoFix)
-                Toggle("See a chat photo while it's checked", isOn: $seeCheckedPhoto)
-            } header: {
-                Text("Chat photos")
-            } footer: {
-                Text("Only her, or her and you: on, a chat photo is only her, or her and an adult man when the photo is of the two of you. If the picture shows another woman or a broken body, it is drawn once more and the worse one is dropped. Off uses the previous chat photos. See a chat photo while it's checked: on, that picture stays on screen during the check, with Keep and Let it go. Keep holds it even when the check would drop it for another woman or a broken body. Let it go, or no tap, leaves the check to decide. A picture that may show anyone under 18 is dropped, and Keep is not offered for it. Off leaves the picture hidden until the check is done.")
             }
             PhotoShapeSection()
         }
@@ -132,17 +123,10 @@ struct PhotoSettingsView: View {
 
 /// Settings > Studio: the tools outside the chat, and what she brings back from the Found gallery.
 struct StudioSettingsView: View {
-    @AppStorage(FeatureFlags.eroticLiterature) private var eroticLiterature = true
     @AppStorage(FoundLibrary.frequencyKey) private var foundFrequency = FoundFrequency.default.rawValue
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Erotic literature", isOn: $eroticLiterature)
-            } footer: {
-                Text("Shows Erotic literature in the Studio. She writes an original story of about a five-minute read on this phone. Everyone in it is a fictional adult, never a real person. Off hides the tool. Stories already on this phone stay on this phone.")
-            }
-            StudioPhotoSection()
             GIFMotionSection()
             Section {
                 NavigationLink("Nightly comic") { NightlyComicSettingsView() }
@@ -159,7 +143,7 @@ struct StudioSettingsView: View {
     }
 }
 
-/// Settings > Privacy and Night mode.
+/// Settings > Privacy. Night mode starts from Jobs.
 struct PhonePrivacySettingsView: View {
     @Environment(AppSettings.self) private var settings
 
@@ -176,24 +160,8 @@ struct PhonePrivacySettingsView: View {
             } footer: {
                 Text("Hope makes no network calls once the model is checked, except the model downloads and update checks you start in Models. It never sends notifications.")
             }
-            NightModeStartSection(showsFooter: true)
         }
-        .navigationTitle("Privacy and Night mode")
-    }
-}
-
-/// Zip import and picking photos to caption. Both default on. Off only hides the control.
-private struct StudioPhotoSection: View {
-    @AppStorage(FeatureFlags.zipPhotoImport) private var zipPhotoImport = true
-    @AppStorage(FeatureFlags.galleryCaptionPick) private var galleryCaptionPick = true
-
-    var body: some View {
-        Section {
-            Toggle("Zip import", isOn: $zipPhotoImport)
-            Toggle("Select photos to caption", isOn: $galleryCaptionPick)
-        } footer: {
-            Text("Zip import shows From a zip in Studio > Captioned photos. A zip's photos are added there after you confirm anyone in them is an adult, and they stay inside Hope. Select photos to caption shows Select on Captioned photos and on Her photos. Make captions opens the caption editor for the ones you picked. On Her photos, Send to Captions copies them into Captioned photos and opens that same editor. Off hides the control. Photos already on this phone stay.")
-        }
+        .navigationTitle("Privacy")
     }
 }
 
@@ -417,7 +385,7 @@ struct ModelSettingsView: View {
             Section {
                 NavigationLink("Advanced") { AdvancedModelSettingsView() }
             } footer: {
-                Text("Your GitHub token and repository, importing a chat model from Files, replacing the chat model, and the photo prompt log.")
+                Text("Temperature, your GitHub token, importing a chat model from Files, replacing the chat model, and the photo prompt log.")
             }
         }
         .navigationTitle("Models")
@@ -511,28 +479,10 @@ struct ModelSettingsView: View {
             if let note = modelStore.imageFallbackNote {
                 Text(note).font(.footnote).foregroundStyle(.secondary)
             }
-            if modelStore.canUseSDXL {
-                DisclosureGroup("Other photo models") {
-                    Picker("Photo model", selection: imageKind) {
-                        Text("Standard (SD 1.5)").tag(ImageModelSpec.Kind.sd15)
-                        Text("SDXL (larger, slower)").tag(ImageModelSpec.Kind.sdxl)
-                        Text("WAI-Illustrious (illustrated, 4.3 GB)").tag(ImageModelSpec.Kind.wai17)
-                        if modelStore.imageKind == .privateModel || ModelStore.imageFilesPresent(ImageModelCatalog.privateModel) {
-                            Text(modelStore.privateModelName ?? "Private model").tag(ImageModelSpec.Kind.privateModel)
-                        }
-                        Text("Her character model (illustrated, \(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))")
-                            .tag(ImageModelSpec.Kind.character)
-                    }
-                    .disabled(isWorking)
-                    if modelStore.imageKind != .character {
-                        CharacterModelRow()
-                    }
-                }
-            }
         } header: {
             Text("Photo model")
         } footer: {
-            Text("Only one photo model is ever loaded. The one you switch away from stays on the phone so Switch back needs no download; remove it to free the space. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download.")
+            Text("Shows the photo model in use and the one before it. Only one is ever loaded. The one you switch away from stays on the phone so Switch back needs no download; remove it to free the space. Your own model downloads and updates from Advanced.")
         }
     }
 
@@ -696,6 +646,7 @@ struct AdvancedModelSettingsView: View {
 
     var body: some View {
         Form {
+            TemperatureSection()
             if modelStore.canUseSDXL {
                 PrivateModelSection()
             }
@@ -746,10 +697,8 @@ struct PrivateModelSection: View {
 
     var body: some View {
         Section {
-            TextField("owner/repository", text: $repo)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .onSubmit { modelStore.privateRepo = repo }
+            // The repository field was removed (2026-12-04): the default is his model repository,
+            // and a repository saved on this phone before still applies.
             if saved {
                 LabeledContent("GitHub token", value: "Saved in Keychain")
                 Button("Remove token", role: .destructive) {

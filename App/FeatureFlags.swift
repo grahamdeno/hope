@@ -21,10 +21,12 @@ enum FeatureFlags {
         UserDefaults.standard.object(forKey: key) as? Bool ?? true
     }
 
-    static var chatPhotoFixOn: Bool { on(chatPhotoFix) }
+    // These used to be switches in Settings. They're always on now (Graham, 2026-12-04), whatever
+    // an old stored value says.
+    static var chatPhotoFixOn: Bool { true }
     static var autoModelPrepOn: Bool { on(autoModelPrep) }
-    static var seeCheckedPhotoOn: Bool { on(seeCheckedPhoto) }
-    static var eroticLiteratureOn: Bool { on(eroticLiterature) }
-    static var zipPhotoImportOn: Bool { on(zipPhotoImport) }
-    static var galleryCaptionPickOn: Bool { on(galleryCaptionPick) }
+    static var seeCheckedPhotoOn: Bool { true }
+    static var eroticLiteratureOn: Bool { true }
+    static var zipPhotoImportOn: Bool { true }
+    static var galleryCaptionPickOn: Bool { true }
 }

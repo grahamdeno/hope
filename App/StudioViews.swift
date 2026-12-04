@@ -8,7 +8,7 @@ import HopeCore
 
 /// Things made with her outside the chat. Everything stays inside Hope: no export, no Photos.
 struct StudioView: View {
-    @AppStorage(FeatureFlags.eroticLiterature) private var eroticLiterature = true
+    private let eroticLiterature = FeatureFlags.eroticLiteratureOn
 
     var body: some View {
         NavigationStack {
@@ -42,8 +42,8 @@ struct CaptionedPhotosView: View {
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
     @Environment(ModelStore.self) private var modelStore
-    @AppStorage(FeatureFlags.zipPhotoImport) private var zipPhotoImport = true
-    @AppStorage(FeatureFlags.galleryCaptionPick) private var galleryCaptionPick = true
+    private let zipPhotoImport = FeatureFlags.zipPhotoImportOn
+    private let galleryCaptionPick = FeatureFlags.galleryCaptionPickOn
     @State private var makingGIF = false
     @State private var linkingGIF = false
     @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var photos: [CaptionedPhoto]

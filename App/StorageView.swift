@@ -14,15 +14,9 @@ struct StorageView: View {
     @State private var measureID = UUID()
     @State private var confirmClear = false
     @State private var clearFailures: [CacheClearFailure] = []
-    @AppStorage(DuplicateCacheCleanup.key) private var removeDuplicates = true
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Remove duplicate model caches", isOn: $removeDuplicates)
-            } footer: {
-                Text("On, Hope keeps the newest specialized copy of a model and removes older copies of that same size, and removes download files left in temporary storage. Off, those stay until you tap Clear caches. Installed models are not touched.")
-            }
             if report != nil {
                 Section {
                     Button("Clear caches", role: .destructive) { confirmClear = true }
@@ -80,10 +74,6 @@ struct StorageView: View {
             Text("This deletes \(Self.format(clearableBytes)) from Library/Caches and temporary files. Application Support (models, images, clips and the conversation store), Documents, the share inbox and restore folders stay.")
         }
         .task { await measure() }
-        .onChange(of: removeDuplicates) { _, on in
-            guard on else { return }
-            Task { await pruneThenMeasure() }
-        }
     }
 
     private func pruneThenMeasure() async {

@@ -1450,17 +1450,10 @@ final class ModelStore {
             let wait = await waitWhile { self.imageTask != nil }
             if wait == .later { return .later }
             return privateModelNeedsUpdate ? .failed : .done
-        case .warmPhoto:
-            // `.later` stops this pass without writing the warmed flag, so turning
-            // `warmupOnLaunch` back on tries the load again. It does not load the model.
-            guard ModelAutoFetch.warmupOnLaunch else { return .later }
-            return await warmActivePhoto()
-        case .warmChat:
-            guard ModelAutoFetch.warmupOnLaunch else { return .later }
-            return await warmChatModel()
-        case .warmVision:
-            guard ModelAutoFetch.warmupOnLaunch else { return .later }
-            return await warmVisionModel()
+        case .warmPhoto, .warmChat, .warmVision:
+            // Hope never warms a model just because it opened (the warm-up code was removed
+            // 2026-12-04). A model loads when it is used. `.later` ends this pass.
+            return .later
         }
     }
 
@@ -1481,54 +1474,6 @@ final class ModelStore {
         case .downloading, .checking: true
         default: false
         }
-    }
-
-    private func warmActivePhoto() async -> PrepResult {
-        guard UIApplication.shared.applicationState == .active else { return .later }
-        guard imageState == .ready else { return .done }
-        guard !chatIsActive() else { return .later }
-        warmingNow = "the picture model"
-        defer { warmingNow = nil }
-        await unloadEngines()
-        let kind = imageKind
-        let extras = [ImageShape.portrait, .landscape].filter { ShapePackStore.isInstalled(kind, $0) }
-        let folders = [imageFolder] + extras.compactMap { shapes.folder(kind, $0, baseFolder: imageFolder) }
-        for folder in folders {
-            guard UIApplication.shared.applicationState == .active, !chatIsActive() else { return .later }
-            do {
-                try await ImageEngine.shared.warmUp(spec: imageSpec, folder: folder)
-            } catch {
-                return .failed
-            }
-        }
-        UserDefaults.standard.set(true, forKey: "modelWarmed.photo.\(kind.rawValue)")
-        return .done
-    }
-
-    private func warmChatModel() async -> PrepResult {
-        guard UIApplication.shared.applicationState == .active else { return .later }
-        guard let url = modelURL else { return .done }
-        guard !chatIsActive() else { return .later }
-        warmingNow = "her chat model"
-        defer { warmingNow = nil }
-        await unloadEngines()
-        guard UIApplication.shared.applicationState == .active, !chatIsActive() else { return .later }
-        await LLMEngine.shared.warmUp(modelURL: url, sizeBytes: modelBytes)
-        UserDefaults.standard.set(true, forKey: "modelWarmed.chat.\(url.lastPathComponent)")
-        return .done
-    }
-
-    private func warmVisionModel() async -> PrepResult {
-        guard UIApplication.shared.applicationState == .active else { return .later }
-        guard let urls = visionURLs else { return .done }
-        guard !chatIsActive() else { return .later }
-        warmingNow = "the vision model"
-        defer { warmingNow = nil }
-        await unloadEngines()
-        guard UIApplication.shared.applicationState == .active, !chatIsActive() else { return .later }
-        await VisionEngine.shared.warmUp(model: urls.model, projector: urls.projector)
-        UserDefaults.standard.set(true, forKey: "modelWarmed.vision.\(visionSpec.model.fileName)")
-        return .done
     }
 
     private func unloadEngines() async {
