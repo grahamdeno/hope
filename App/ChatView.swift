@@ -143,6 +143,11 @@ struct ChatView: View {
     }
 
     var body: some View {
+        // Split in two so the compiler can type-check the long modifier chain in time.
+        lifecycle(screen)
+    }
+
+    private var screen: some View {
         Group {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
@@ -627,6 +632,12 @@ struct ChatView: View {
                 }
                 .presentationDetents([.medium, .large])
             }
+        }
+    }
+
+    /// Start-up work, her timed posts, and what happens when Hope comes back or goes away.
+    private func lifecycle(_ content: some View) -> some View {
+        content
             .task {
                 _ = await chat.ensureLoaded(modelStore: modelStore, settings: settings)
             }
@@ -679,7 +690,6 @@ struct ChatView: View {
                 }
             }
             .onChange(of: draft) { chat.stopBackgroundWork() }
-        }
     }
 
     /// While her photo model is still downloading (chat opens before it), a small line says how far
