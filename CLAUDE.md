@@ -102,7 +102,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
   private photo model, portrait and landscape shape packs, the two hosted chat models and the draft model) through
-  `App/PrivateModel.swift` (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he
+  `App/PrivateModel.swift` (plus Settings > Models > Check for updates, which reads only the latest release's name,
+  only when he taps it) (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he
   taps Download); and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
   post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
   GIF on the phone in `App/VideoGIF.swift`); and, only when he shares a link to Hope (Share > Hope, or a link he
@@ -124,6 +125,14 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   load settings, setup interview steps, image prompt rules and the image model file lists, the director sheet
   (`DirectorSheet.swift`) and the comic judge (`ComicJudge.swift`).
 - `scripts/privacy_guard.py`: the CI guard.
+
+## Model updates
+
+- Settings > Models has one card per model (chat, photo, vision) and one Updates switch (`ModelUpdates.Mode`).
+- While a working photo model is on the phone, an update downloads beside it, then prepares (compiles) only while
+  charging and cool, or after Prepare now, and never on a hot phone (`ModelUpdates.prepareGate`). Nothing is loaded
+  just to prepare it. The swap waits for any picture still drawing. The previous model stays for Switch back until
+  he removes it.
 
 ## Version
 
