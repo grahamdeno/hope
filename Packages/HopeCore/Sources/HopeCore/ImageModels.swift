@@ -189,7 +189,7 @@ public enum ImageModelCatalog {
     /// Its files come from the release's manifest and are compiled on the phone, so none are listed here.
     public static let privateModel = ImageModelSpec(
         kind: .privateModel,
-        displayName: "Private model (from your GitHub release)",
+        displayName: "Your GitHub model (latest release)",
         repo: "",
         remoteFolder: "",
         files: [],
@@ -332,5 +332,49 @@ public enum CharacterModel {
     /// words could fight what the model learned).
     public static func appearance(for kind: ImageModelSpec.Kind, saved: String) -> String {
         kind == .character ? look : saved
+    }
+}
+
+/// Whether his GitHub "latest" release was trained on her. The private model is whatever release is
+/// marked Latest in his models repo, which can be a plain base model with no training of her; her
+/// character model (`CharacterModel.tag`) is the one with her likeness. A release counts as hers when
+/// its tag, name or notes carry her trigger word.
+public enum PrivateModelLikeness {
+    public static func hasHer(tag: String, name: String?, notes: String?) -> Bool {
+        [tag, name ?? "", notes ?? ""].contains { $0.range(of: CharacterModel.trigger, options: .caseInsensitive) != nil }
+    }
+
+    /// True when photos on `kind` won't look like her: every model but her character model, and his
+    /// GitHub model unless its release is known to carry her training.
+    public static func isUntrained(_ kind: ImageModelSpec.Kind, hasHer: Bool?) -> Bool {
+        switch kind {
+        case .character: false
+        case .privateModel: hasHer != true
+        default: true
+        }
+    }
+
+    /// The confirmation before switching to (or downloading) a model that isn't trained on her.
+    public static let confirmTitle = "Switch to an untrained photo model?"
+    public static let confirmMessage = "You're switching to an image model that isn't trained on her. Her face and body won't match your training."
+    public static let confirmButton = "Switch anyway"
+
+    /// Shown under the photo model when photos use his GitHub model. `hasHer` nil means not checked yet.
+    public static func cardWarning(hasHer: Bool?) -> String? {
+        switch hasHer {
+        case true?: nil
+        case false?: "Not trained on her: her face and body come from the words alone, not your training. Her character model is the one trained on her."
+        case nil: "This may be a plain base model, not trained on her. Her character model is the one trained on her. Check for updates to find out."
+        }
+    }
+
+    /// The footer of the one-time download of his GitHub model.
+    public static func downloadNote(hasHer: Bool?) -> String {
+        let base = "Downloads the release marked Latest in your models repo (about 3 GB; keep Hope open), checks every file and prepares it on this phone. The model in use now stays for Switch back."
+        switch hasHer {
+        case true?: return base + " That release includes her training."
+        case false?: return base + " That release has no training of her, so photos won't look like her. For her likeness keep Her character model."
+        case nil: return base + " Unless that release was trained on her, photos won't look like her. For her likeness keep Her character model."
+        }
     }
 }

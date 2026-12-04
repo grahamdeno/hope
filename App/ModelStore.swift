@@ -699,6 +699,10 @@ final class ModelStore {
     private var updateModeVersion = 0
 
     /// The newest private release tag seen by the last check. Nil before any check.
+    /// Whether his latest GitHub release was trained on her (nil until a check or install reads it).
+    private(set) var privateLatestHasHer: Bool? = UserDefaults.standard.object(forKey: "privateLatestHasHer") as? Bool {
+        didSet { UserDefaults.standard.set(privateLatestHasHer, forKey: "privateLatestHasHer") }
+    }
     private(set) var privateLatestTag: String? = UserDefaults.standard.string(forKey: "privateLatestTag") {
         didSet { UserDefaults.standard.set(privateLatestTag, forKey: "privateLatestTag") }
     }
@@ -738,8 +742,9 @@ final class ModelStore {
             guard let self else { return }
             defer { self.checkingForUpdates = false }
             do {
-                let (tag, _) = try await installer.latestAssets()
+                let (tag, _, hasHer) = try await installer.latestAssets()
                 self.privateLatestTag = tag
+                self.privateLatestHasHer = hasHer
                 self.privateCheckedAt = .now
                 if self.photoUpdateReady || self.characterModelNeedsUpdate {
                     self.updateCheckNote = "A newer model is ready to download."
@@ -876,7 +881,8 @@ final class ModelStore {
     }
 
     private func runPrivateInstall(_ installer: PrivateModelInstaller) async throws {
-        let (tag, assets) = try await installer.latestAssets()
+        let (tag, assets, hasHer) = try await installer.latestAssets()
+        privateLatestHasHer = hasHer
         guard !PrivateModelRelease.broken.contains(tag) else {
             throw PrivateModelInstaller.InstallError.badManifest("release \(tag) is the old one that made textured photos; a fixed release is needed")
         }
