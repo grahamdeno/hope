@@ -104,37 +104,94 @@ struct ChatTitle: View {
 
     var body: some View {
         Button { navigation.path.append(.details) } label: {
-            VStack(spacing: 1) {
-                HerAvatar(size: 28)
-                HStack(spacing: 2) {
-                    Text(HerName.of(relationships))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.primary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-            }
+            HerAvatar(size: 40)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(HerName.of(relationships) + ". Opens her details.")
     }
 }
 
-/// The small line under her name with the room he picked. Hidden when none is picked.
-struct ChatRoomLine: View {
+/// Under her picture, Messages-style: her name with a chevron in a rounded glass pill, and the room
+/// he picked on a second line. Tapping it opens her details page. The chat scrolls under it.
+struct ChatNamePill: View {
+    @Environment(AppNavigation.self) private var navigation
     @Environment(ChatController.self) private var chat
+    @Environment(\.modelContext) private var context
+    @State private var editingMood: Room?
+    @Query private var relationships: [Relationship]
     @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
 
     var body: some View {
-        if let room = PickedRoom.of(rooms, id: chat.selectedRoomID) {
-            Text(room.name)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 4)
-                .accessibilityLabel("Room: " + room.name)
+        let room = PickedRoom.of(rooms, id: chat.selectedRoomID)
+        Button { navigation.path.append(.details) } label: {
+            VStack(spacing: 1) {
+                HStack(spacing: 3) {
+                    Text(HerName.of(relationships))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                if let room {
+                    Text(room.name)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .modifier(PillBackground())
         }
+        .buttonStyle(.plain)
+        // Long-press: set the current room's mood in one tap, or open the mood sheet.
+        .contextMenu {
+            if let room {
+                Section("Mood in the \(room.name.lowercased())") {
+                    ForEach(MoodChip.all) { chip in
+                        Button(chip.label, systemImage: Rooms.cleanMood(room.mood) == chip.text ? "checkmark" : "circle") {
+                            chat.setRoomMood(room, to: chip.text, context: context)
+                        }
+                    }
+                }
+                Button("Edit mood…", systemImage: "slider.horizontal.3") { editingMood = room }
+                if !room.mood.isEmpty {
+                    Button("Clear mood", systemImage: "xmark", role: .destructive) {
+                        chat.setRoomMood(room, to: "", context: context)
+                    }
+                }
+            }
+        }
+        .sheet(item: $editingMood) { room in RoomMoodSheet(room: room) }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 4)
+        .accessibilityLabel(HerName.of(relationships) + (room.map { ", " + $0.name } ?? "") + ". Opens her details.")
+        .accessibilityHint("Touch and hold to set the room's mood.")
+    }
+}
+
+/// Liquid Glass on iOS 26, a material capsule before it.
+private struct PillBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: .capsule)
+        } else {
+            content.background(.ultraThinMaterial, in: .capsule)
+        }
+    }
+}
+
+/// With the chat's own back button (so the chevron shows alone), iOS turns off the edge swipe
+/// back; this turns it on again for every navigation stack in the app.
+extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+    }
+
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        viewControllers.count > 1
     }
 }
 
@@ -225,56 +282,129 @@ private struct RoomListRow: View {
 
 /// Behind her name, like a Messages contact page: who she is, then everything already made.
 /// Browsing here never loads a model; new things start from the + by the text box.
+/// Her details, laid out like a contact in Messages: a round back button, Edit (her persona) top
+/// right, her large avatar and name, then a row of tabs over rounded cards. Each card opens the
+/// screen it names.
 struct HerDetailsView: View {
     @Environment(ChatController.self) private var chat
     @Environment(AppNavigation.self) private var navigation
+    @Environment(\.dismiss) private var dismiss
     @Query private var relationships: [Relationship]
     @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
+    @State private var tab: DetailsTab = .info
+    @State private var editing = false
     private let eroticLiterature = FeatureFlags.eroticLiteratureOn
+
+    enum DetailsTab: String, CaseIterable, Identifiable {
+        case info = "Info", photos = "Photos", found = "Found", made = "Made", rooms = "Rooms"
+        var id: String { rawValue }
+    }
 
     private var herName: String { HerName.of(relationships) }
 
     var body: some View {
-        List {
-            Section {
-                VStack(spacing: 8) {
-                    HerAvatar(size: 96)
-                    Text(herName).font(.title2.bold())
-                    if let room = PickedRoom.of(rooms, id: chat.selectedRoomID) {
-                        Label(room.name, systemImage: "house").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .listRowBackground(Color.clear)
+        VStack(spacing: 0) {
+            header
+            tabRow
+            List { cards }
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(14)
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel("Back")
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Edit") { editing = true }
+            }
+        }
+        .navigationDestination(isPresented: $editing) { PersonaEditor() }
+    }
+
+    private var header: some View {
+        VStack(spacing: 8) {
+            HerAvatar(size: 96)
+            Text(herName).font(.title2.bold())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 10)
+    }
+
+    private var tabRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(DetailsTab.allCases) { item in
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { tab = item }
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.body.weight(tab == item ? .semibold : .regular))
+                            .foregroundStyle(tab == item ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background {
+                                if tab == item { Capsule().fill(Color(.tertiarySystemFill)) }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(tab == item ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.bottom, 6)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    @ViewBuilder private var cards: some View {
+        switch tab {
+        case .info:
             Section {
                 NavigationLink { PersonaEditor() } label: { Label("Persona", systemImage: "person.text.rectangle") }
+            }
+            Section {
                 NavigationLink { MemoryView() } label: { Label("Memory", systemImage: "brain") }
             }
-            Section("Made together") {
+            Section {
+                NavigationLink { JobsView() } label: { jobsLabel }
+            }
+        case .photos:
+            Section {
                 NavigationLink {
                     ChatGalleryView(showsDone: false) { id in navigation.showInChat(id) }
                 } label: { Label("Her photos", systemImage: "photo.on.rectangle") }
+            }
+            Section {
                 NavigationLink { CaptionedPhotosView(shelf: .stills) } label: { Label("Captioned", systemImage: "text.below.photo") }
                 NavigationLink { CaptionedPhotosView(shelf: .gifs) } label: { Label("GIFs", systemImage: "square.stack.3d.forward.dottedline") }
             }
+        case .found:
             Section {
                 NavigationLink {
                     FoundGalleryView(herName: herName, onShared: { navigation.showInChat(nil) }, showsDone: false)
                 } label: { Label("Found", systemImage: "tray.and.arrow.down") }
+            }
+        case .made:
+            Section {
                 NavigationLink { ComicsListView() } label: { Label("Comics", systemImage: "rectangle.split.2x2") }
-                if eroticLiterature {
+            }
+            if eroticLiterature {
+                Section {
                     NavigationLink { LiteratureLibraryView() } label: { Label("Stories", systemImage: "text.book.closed") }
                 }
-                NavigationLink { JobsView() } label: { jobsLabel }
             }
+        case .rooms:
             Section {
+                if let room = PickedRoom.of(rooms, id: chat.selectedRoomID) {
+                    LabeledContent("Current room", value: room.name)
+                }
                 NavigationLink { RoomsView() } label: { Label("Rooms", systemImage: "house") }
             }
         }
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// Jobs, with the running job's line under it while one runs or waits.

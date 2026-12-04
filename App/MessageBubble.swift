@@ -29,24 +29,27 @@ enum ChatColors {
 struct ChatTimeLabel: View {
     let date: Date
 
-    private var label: String {
+    /// The day part (bold in Messages) and the time.
+    private var parts: (day: String, time: String) {
         let calendar = Calendar.current
         let time = date.formatted(date: .omitted, time: .shortened)
-        if calendar.isDateInToday(date) { return "Today " + time }
-        if calendar.isDateInYesterday(date) { return "Yesterday " + time }
+        if calendar.isDateInToday(date) { return ("Today", time) }
+        if calendar.isDateInYesterday(date) { return ("Yesterday", time) }
         if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: .now)).day,
            days < 7 {
-            return date.formatted(.dateTime.weekday(.wide)) + " " + time
+            return (date.formatted(.dateTime.weekday(.wide)), time)
         }
-        return date.formatted(.dateTime.month(.abbreviated).day()) + " at " + time
+        return (date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()), "at " + time)
     }
 
     var body: some View {
-        Text(label)
-            .font(.caption2.weight(.medium))
+        let parts = parts
+        (Text(parts.day).fontWeight(.semibold) + Text(" " + parts.time))
+            .font(.caption)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
-            .padding(.top, 6)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
     }
 }
 
@@ -183,7 +186,10 @@ struct PhotoBubble: View {
         let image = message.imageIsAnimated ? nil : shownURL.flatMap { UIImage(contentsOfFile: $0.path) }
         // A finished photo stands on its own, without a bubble behind it, like Messages.
         let bare = image != nil && review == nil && progress == nil
-        let size = image.map { bare ? bareSize($0) : CGSize(width: 240, height: 240) } ?? CGSize(width: 240, height: 240)
+        // Before there is any picture, a small placeholder bubble (Messages-like), not a big card.
+        let placeholder = CGSize(width: 220, height: 132)
+        let size = image.map { bare ? bareSize($0) : CGSize(width: 240, height: 240) }
+            ?? (message.imageIsAnimated ? CGSize(width: 240, height: 240) : placeholder)
         HStack {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack {
@@ -210,7 +216,7 @@ struct PhotoBubble: View {
                             .accessibilityLabel(review == nil ? "Photo" : "Photo being checked")
                     }
                     if review == nil, let progress {
-                        RenderProgressCard(progress: info?.fraction ?? progress, info: info)
+                        RenderProgressCard(progress: info?.fraction ?? progress, info: info, compact: image == nil)
                     } else if review == nil, message.imageFileName == nil {
                         VStack(spacing: 10) {
                             Text(message.imageNote ?? "Photo")
@@ -290,12 +296,13 @@ private struct PhotoReviewBar: View {
 
 struct ProgressRing: View {
     let fraction: Double
+    var lineWidth: CGFloat = 5
     var body: some View {
         ZStack {
-            Circle().stroke(Color.white.opacity(0.2), lineWidth: 5)
+            Circle().stroke(Color.white.opacity(0.2), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: max(0.02, fraction))
-                .stroke(Color.pink, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .stroke(Color.pink, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.linear(duration: 0.2), value: fraction)
         }
@@ -308,6 +315,8 @@ struct ProgressRing: View {
 struct RenderProgressCard: View {
     let progress: Double
     let info: ChatController.RenderInfo?
+    /// In the small placeholder bubble: a smaller ring and one line of status.
+    var compact = false
     @Environment(ChatController.self) private var chat
     /// "Drawing 7/24", "Loading picture model… 1:20", or what it's waiting for (this photo's only).
     private var status: String? { info == nil ? nil : chat.pictureStatus }
@@ -332,22 +341,23 @@ struct RenderProgressCard: View {
     var body: some View {
         // Redrawn every few seconds so the time left keeps counting down between steps.
         TimelineView(.periodic(from: .now, by: 5)) { _ in
-            VStack(spacing: 10) {
+            VStack(spacing: compact ? 6 : 10) {
                 ZStack {
-                    ProgressRing(fraction: loading ? 0 : progress)
+                    ProgressRing(fraction: loading ? 0 : progress, lineWidth: compact ? 3.5 : 5)
                     if loading {
                         ProgressView().controlSize(.small)
                     } else {
                         Text("\(Int((progress * 100).rounded()))%")
-                            .font(.callout.monospacedDigit().bold())
+                            .font((compact ? Font.caption2 : Font.callout).monospacedDigit().bold())
                             .foregroundStyle(.white)
                     }
                 }
-                .frame(width: 72, height: 72)
+                .frame(width: compact ? 44 : 72, height: compact ? 44 : 72)
                 Text(detail)
-                    .font(.caption)
+                    .font(compact ? .caption2 : .caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                    .lineLimit(compact ? 2 : nil)
                     .padding(.horizontal, 12)
             }
         }

@@ -109,6 +109,7 @@ struct Composer: View {
     private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
     @State private var showCreate = false
+    @Environment(\.colorScheme) private var scheme
 
     /// The Create sheet's tiles: a photo for her to see first (when he can attach one now), then
     /// the things to make.
@@ -206,10 +207,10 @@ struct Composer: View {
                     dictation.start(prefix: text) { heard in text = heard }
                 }
             } label: {
-                Image(systemName: dictation.isListening ? "waveform.circle.fill" : "mic")
+                Image(systemName: dictation.isListening ? "waveform.circle.fill" : "waveform")
                     .font(.system(size: dictation.isListening ? 28 : 19))
                     .symbolEffect(.pulse, isActive: dictation.isListening)
-                    .foregroundStyle(dictation.isListening ? Color.pink : Color.secondary)
+                    .foregroundStyle(dictation.isListening ? ChatColors.outgoing(scheme) : Color.secondary)
                     .frame(width: 28, height: 28)
             }
             .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
@@ -221,11 +222,12 @@ struct Composer: View {
             if !create.isEmpty {
                 Button { showCreate = true } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 34, height: 34)
-                        .background(Color(white: 0.14), in: Circle())
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 38, height: 38)
+                        .background(Color(.tertiarySystemFill), in: Circle())
                 }
-                .padding(.bottom, 2)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Add")
             } else if let attach, allowsQueue || !isGenerating {
                 Button { attachTapped(attach) } label: {
@@ -246,10 +248,10 @@ struct Composer: View {
                     .padding(.bottom, 4)
             }
             .frame(minHeight: 38)
-            .background(Color(white: 0.08), in: .rect(cornerRadius: 19))
-            .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Color(white: 0.28), lineWidth: 1))
+            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 19))
+            .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Color(.separator), lineWidth: 0.5))
         }
-        .tint(.pink)
+        .tint(ChatColors.outgoing(scheme))
         .padding(.horizontal)
         .padding(.vertical, 8)
     }

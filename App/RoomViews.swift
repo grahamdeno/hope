@@ -95,6 +95,7 @@ struct RoomDetailView: View {
             Section {
                 TextField("Mood", text: $mood, axis: .vertical)
                     .lineLimit(1...4)
+                MoodChipsRow(mood: $mood)
             } header: {
                 Text("Mood")
             } footer: {
