@@ -4,7 +4,8 @@ import AVFoundation
 import HopeCore
 
 /// Full-screen video with press-and-hold seek on the sides (right to go forward, left to go back),
-/// a short tap to show or hide the controls, and swipe down to close. Pinch zooms from 1x to 4x
+/// a short tap to pause or play (a play or pause mark flashes in the middle; the controls show while
+/// paused), and swipe down to close. Pinch zooms from 1x to 4x
 /// under the fingers, a one-finger drag pans while zoomed, and a double-tap toggles 1x and 2x at
 /// the tapped point. At 1x a drag or hold seeks as before. The 10-second jump stays on the
 /// accessibility actions. No share, save, AirPlay or sound effects. Used by every full-screen
@@ -44,12 +45,15 @@ private final class VideoSeekController: ObservableObject {
     @Published var indicator: String?
     @Published var dismissDrag: CGFloat = 0
     @Published var showControls = true
+    /// The play or pause mark that flashes in the middle after a tap.
+    @Published var flash: String?
 
     private var wasPlaying = false
     nonisolated(unsafe) private var observer: Any?
     nonisolated(unsafe) private var endToken: NSObjectProtocol?
     nonisolated(unsafe) private var holdTask: Task<Void, Never>?
     nonisolated(unsafe) private var hideTask: Task<Void, Never>?
+    nonisolated(unsafe) private var flashTask: Task<Void, Never>?
     private var seekInFlight = false
     private var pendingSeek: TimeInterval?
     nonisolated(unsafe) private var stopped = false
@@ -85,6 +89,7 @@ private final class VideoSeekController: ObservableObject {
         stopped = true
         holdTask?.cancel()
         hideTask?.cancel()
+        flashTask?.cancel()
         if let observer { player.removeTimeObserver(observer) }
         if let endToken { NotificationCenter.default.removeObserver(endToken) }
     }
@@ -158,6 +163,19 @@ private final class VideoSeekController: ObservableObject {
             player.play()
             isPlaying = true
             scheduleHideControls()
+        }
+    }
+
+    /// A short tap on the video: pause or play, with a brief mark in the middle.
+    func tapToggle() {
+        guard hold == nil else { return }
+        togglePlay()
+        flash = isPlaying ? "play.fill" : "pause.fill"
+        flashTask?.cancel()
+        flashTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.easeOut(duration: 0.25)) { self.flash = nil }
         }
     }
 
@@ -265,13 +283,23 @@ private struct SeekableVideoPlayerBody: View {
             SeekTouchView(
                 onHoldStart: { controller.startHold($0) },
                 onHoldEnd: { controller.endHold() },
-                onTap: { controller.toggleControls() },
+                onTap: { controller.tapToggle() },
                 onZoom: { transform, animated in setZoom(transform, animated: animated) },
                 zoom: { zoom },
                 onDismissChanged: { controller.updateDismiss($0) },
                 onDismissEnded: { drag, predicted in controller.finishDismiss(drag: drag, predicted: predicted) }
             )
             .ignoresSafeArea()
+            if let mark = controller.flash {
+                Image(systemName: mark)
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 76, height: 76)
+                    .background(.black.opacity(0.45), in: Circle())
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             if let label = controller.indicator {
                 seekBadge(label)
                     .offset(y: controller.dismissDrag)
