@@ -81,6 +81,23 @@ final class ShapePackStore {
         FileManager.default.fileExists(atPath: packFolder(kind, shape).appending(path: PrivateModelInstall.readyMarker).path)
     }
 
+    /// Which release an installed pack came from. Packs installed before this was written are shapes-v1.
+    nonisolated static let releaseMarker = ".release"
+    nonisolated static func installedRelease(_ kind: ImageModelSpec.Kind, _ shape: ImageShape) -> String {
+        let file = packFolder(kind, shape).appending(path: releaseMarker)
+        let text = (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text?.isEmpty == false ? text : nil) ?? PrivateReleases.shapesTag
+    }
+    /// Installed from the release this build expects for `kind`. An older pack keeps drawing until
+    /// its replacement has been downloaded and prepared, then it is swapped in.
+    nonisolated static func isCurrent(_ kind: ImageModelSpec.Kind, _ shape: ImageShape) -> Bool {
+        isInstalled(kind, shape) && installedRelease(kind, shape) == PrivateReleases.shapesTag(for: kind)
+    }
+    /// Installed packs for `kind` that a newer release replaces.
+    nonisolated static func needsUpdate(_ kind: ImageModelSpec.Kind) -> Bool {
+        [ImageShape.portrait, .landscape].contains { isInstalled(kind, $0) && !isCurrent(kind, $0) }
+    }
+
     func state(_ kind: ImageModelSpec.Kind, _ shape: ImageShape) -> State { states[Self.key(kind, shape)] ?? .missing }
 
     /// The shapes that can be drawn with `kind` right now (square always).
@@ -153,6 +170,7 @@ final class ShapePackStore {
     /// A pack not published yet (or a failed list) is looked for again on the next launch, not given up on.
     nonisolated static func tryAgainNextLaunch(_ kind: ImageModelSpec.Kind) {
         UserDefaults.standard.removeObject(forKey: "shapePacksTried.\(kind.rawValue)")
+        UserDefaults.standard.removeObject(forKey: "shapePacksUpdate.\(kind.rawValue).\(PrivateReleases.shapesTag(for: kind))")
     }
 
     func cancel() { task?.cancel() }
@@ -173,7 +191,7 @@ final class ShapePackStore {
         let manifest: ShapePackManifest
         let assets: [PrivateModelInstaller.Asset]
         do {
-            assets = try await installer.assets(tag: PrivateReleases.shapesTag)
+            assets = try await installer.assets(tag: PrivateReleases.shapesTag(for: kind))
             manifest = try await installer.json(ShapePackManifest.self, asset: PrivateReleases.shapesManifest, in: assets)
         } catch {
             for shape in [ImageShape.portrait, .landscape] { states[Self.key(kind, shape)] = .failed(error.localizedDescription) }
@@ -182,7 +200,7 @@ final class ShapePackStore {
         }
         for shape in [ImageShape.portrait, .landscape] {
             let key = Self.key(kind, shape)
-            if Self.isInstalled(kind, shape) { states[key] = .ready; continue }
+            if Self.isCurrent(kind, shape) { states[key] = .ready; continue }
             guard let pack = manifest.pack(kind, shape) else {
                 states[key] = .failed("No \(shape.label.lowercased()) pack for this photo model yet.")
                 Self.tryAgainNextLaunch(kind)
@@ -235,7 +253,15 @@ final class ShapePackStore {
             try await PrivateModelInstaller.compile(package: package, in: staging, to: building)
         }
         try? FileManager.default.removeItem(at: staging)
+        try Data(PrivateReleases.shapesTag(for: kind).utf8).write(to: building.appending(path: Self.releaseMarker))
         try Data().write(to: building.appending(path: PrivateModelInstall.readyMarker))
+        // Replacing an older pack: never while a picture may be drawing from it.
+        if Self.isInstalled(kind, shape) {
+            states[key] = .working("Waiting for the picture model to be free…", 1)
+            while ImageEngine.shared.activity.isBusy || ImageEngine.shared.activity.isUnloading {
+                try await Task.sleep(for: .seconds(2))
+            }
+        }
         let final = Self.packFolder(kind, shape)
         try? FileManager.default.removeItem(at: final)
         try FileManager.default.moveItem(at: building, to: final)
