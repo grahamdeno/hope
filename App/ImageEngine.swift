@@ -159,6 +159,8 @@ actor ImageEngine {
         let existingKind = loadedKind
         let existingFolder = loadedFolder
         let units = Self.computeUnits
+        // Which prepared copies this folder makes, so the cache cleanup keeps them (SpecializationRecord).
+        let specializedBefore = SpecializationRecord.snapshot()
         let outcome = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<DrawOutcome, Never>) in
                 Self.pipelineQueue.async {
@@ -175,6 +177,7 @@ actor ImageEngine {
         } onCancel: {
             stop.stop()
         }
+        SpecializationRecord.record(folder: folder, before: specializedBefore)
         pipeline = outcome.pipeline
         loadedKind = outcome.pipeline == nil ? nil : spec.kind
         loadedFolder = outcome.pipeline == nil ? nil : folder

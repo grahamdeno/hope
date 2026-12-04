@@ -1609,6 +1609,10 @@ final class ChatController {
     }
 
     /// His own look for photos of the two of them (Settings > Photos > Your look). Typed on the phone only.
+    /// True only after he taps "Keep this look". A seed saved on its own by older builds is not used.
+    static let lookKeptKey = "lookSeedKept"
+    static var lookKept: Bool { UserDefaults.standard.bool(forKey: lookKeptKey) }
+
     static var hisLook: String {
         UserDefaults.standard.string(forKey: "hisLook") ?? ""
     }
@@ -1662,10 +1666,6 @@ final class ChatController {
         let photoPlan = fixedChatPhoto ? ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: extraParts, hisLook: Self.hisLook) : nil
         let shot = photoPlan?.framing ?? ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
         let hearted = Self.heartedRecipes(in: context)
-        // A request much like one whose photo he hearted reuses that photo's seed, so it comes out alike.
-        let similar = request.flatMap { asked in
-            hearted.filter { $0.seed != 0 }.map { ($0, MemoryRanking.similarity($0.request, asked)) }.filter { $0.1 >= 0.6 }.max { $0.1 < $1.1 }?.0
-        }
         // A follow-on photo keeps the last one's seed (and shape), so it comes out as the same moment.
         let previousState = comic ? nil : continueFrom.flatMap { $0.sceneState ?? Self.fallbackState($0) }
         let useSeed: UInt32
@@ -1677,13 +1677,13 @@ final class ChatController {
         } else if let previousState, previousState.seed != 0 {
             // A follow-on is a new picture in the same seed family, not a near copy of the last one.
             useSeed = PhotoContinuity.followOnSeed(previousState.seed)
-        } else if let similar {
-            useSeed = similar.seed
-        } else if let saved = relationship.lookSeed {
+        } else if Self.lookKept, let saved = relationship.lookSeed {
+            // Only after he taps "Keep this look". Her character model carries her likeness, so a new photo
+            // otherwise gets a new seed: one saved seed for every photo drew the same composition each time,
+            // and so did reusing a hearted photo's seed for a similar request (hearts still steer the words).
             useSeed = UInt32(truncatingIfNeeded: saved)
         } else {
             useSeed = UInt32.random(in: 1...UInt32.max)
-            relationship.lookSeed = Int(useSeed)
         }
         // A room wins over her look photo: its photo is the starting image, kept mostly as it is, and
         // she is added into it. Without a room photo (or a model that can start from one) the room's
@@ -2415,6 +2415,7 @@ final class ChatController {
     func keepLook(_ message: ChatMessage, context: ModelContext) {
         guard let seed = message.imageSeed else { return }
         Relationship.current(in: context).lookSeed = seed
+        UserDefaults.standard.set(true, forKey: Self.lookKeptKey)
         try? context.save()
     }
 
@@ -3846,6 +3847,8 @@ extension ChatController {
         let since = history.count - 1 - (history.lastIndex { $0.id == last.id } ?? 0)
         guard since <= PhotoContinuity.messageWindow || minutes < 360 else { return nil }
         let intent = message.role == .user ? PhotoContinuity.intent(message.text, hasLastPhoto: true) : .none
+        // Only when he points at it; otherwise the last photo's description pulled every new one toward it.
+        guard intent == .aboutLast || intent == .edit else { return nil }
         return PhotoContinuity.contextLine(state, minutesAgo: max(0, minutes), intent: intent)
     }
 
