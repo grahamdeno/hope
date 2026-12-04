@@ -8,6 +8,8 @@ import HopeCore
 
 /// Things made with her outside the chat. Everything stays inside Hope: no export, no Photos.
 struct StudioView: View {
+    @AppStorage(FeatureFlags.eroticLiterature) private var eroticLiterature = true
+
     var body: some View {
         NavigationStack {
             List {
@@ -21,6 +23,13 @@ struct StudioView: View {
                 } label: {
                     Label("Comics", systemImage: "rectangle.split.2x2")
                 }
+                if eroticLiterature {
+                    NavigationLink {
+                        LiteratureLibraryView()
+                    } label: {
+                        Label("Erotic literature", systemImage: "text.book.closed")
+                    }
+                }
             }
             .navigationTitle("Studio")
         }
@@ -28,11 +37,13 @@ struct StudioView: View {
 }
 
 /// The gallery of captioned photos: ones made here, and his own photos brought in from Photos,
-/// Files or the clipboard (kept inside Hope only, never saved back to Photos).
+/// Files, a zip or the clipboard (kept inside Hope only, never saved back to Photos).
 struct CaptionedPhotosView: View {
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
     @Environment(ModelStore.self) private var modelStore
+    @AppStorage(FeatureFlags.zipPhotoImport) private var zipPhotoImport = true
+    @AppStorage(FeatureFlags.galleryCaptionPick) private var galleryCaptionPick = true
     @State private var makingGIF = false
     @State private var linkingGIF = false
     @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var photos: [CaptionedPhoto]
@@ -41,10 +52,18 @@ struct CaptionedPhotosView: View {
     @State private var picking = false
     @State private var items: [PhotosPickerItem] = []
     @State private var importingFiles = false
+    @State private var importingZip = false
     @State private var pending: [Data] = []
     @State private var pendingGIF: Data?
+    @State private var pendingZip: Data?
+    @State private var pendingZipItems: [ZipPhotoImport.Item] = []
+    @State private var pendingZipTruncated = 0
+    @State private var addingZip = false
     @State private var confirmAdult = false
     @State private var status: String?
+    @State private var selecting = false
+    @State private var selected: Set<UUID> = []
+    @State private var captioning: CaptionSession?
 
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 6)]
 
@@ -60,7 +79,13 @@ struct CaptionedPhotosView: View {
             }
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(photos) { photo in
-                    Button { editing = photo } label: {
+                    Button {
+                        if selecting {
+                            if selected.contains(photo.id) { selected.remove(photo.id) } else { selected.insert(photo.id) }
+                        } else {
+                            editing = photo
+                        }
+                    } label: {
                         StudioThumb(fileName: photo.fileName ?? photo.plainFileName)
                             .overlay(alignment: .topLeading) {
                                 if photo.isAnimated {
@@ -73,8 +98,19 @@ struct CaptionedPhotosView: View {
                                     Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).padding(6)
                                 }
                             }
+                            .overlay(alignment: .topTrailing) {
+                                if selecting {
+                                    Image(systemName: selected.contains(photo.id) ? "checkmark.circle.fill" : "circle")
+                                        .font(.title3)
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(selected.contains(photo.id) ? Color.black : Color.white, Color.white.opacity(0.92))
+                                        .shadow(radius: 1)
+                                        .padding(6)
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(selecting && selected.contains(photo.id) ? .isSelected : [])
                     .contextMenu {
                         Button(photo.hearted ? "Remove heart" : "Heart", systemImage: photo.hearted ? "heart.slash" : "heart") {
                             chat.toggleHeart(photo, context: context, modelStore: modelStore)
@@ -86,20 +122,50 @@ struct CaptionedPhotosView: View {
         }
         .navigationTitle("Captioned photos")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Make a photo of her", systemImage: "sparkles") { creating = true }
-                    Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true }
-                    Button("GIF from a link", systemImage: "link") { linkingGIF = true }
-                    Button("From Photos", systemImage: "photo.on.rectangle") { picking = true }
-                    Button("From Files", systemImage: "folder") { importingFiles = true }
-                    Button("Paste", systemImage: "doc.on.clipboard") { paste() }
-                        .disabled(!UIPasteboard.general.hasImages && !UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
-                } label: {
-                    Image(systemName: "plus")
+            ToolbarItemGroup(placement: .primaryAction) {
+                if galleryCaptionPick, !photos.isEmpty {
+                    Button(selecting ? "Cancel" : "Select") {
+                        selecting.toggle()
+                        if !selecting { selected = [] }
+                    }
+                    .disabled(addingZip)
                 }
-                .accessibilityLabel("New captioned photo")
+                if !selecting {
+                    Menu {
+                        Button("Make a photo of her", systemImage: "sparkles") { creating = true }
+                        Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true }
+                        Button("GIF from a link", systemImage: "link") { linkingGIF = true }
+                        Button("From Photos", systemImage: "photo.on.rectangle") { picking = true }
+                        Button("From Files", systemImage: "folder") { importingFiles = true }
+                        if zipPhotoImport {
+                            Button("From a zip", systemImage: "archivebox") { importingZip = true }
+                                .disabled(addingZip)
+                        }
+                        Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+                            .disabled(!UIPasteboard.general.hasImages && !UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("New captioned photo")
+                }
             }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                GallerySelectionBar(
+                    count: selected.count,
+                    total: photos.count,
+                    actionTitle: "Make captions",
+                    actionHint: "Opens the caption editor for the photos you picked",
+                    onToggleAll: {
+                        if selected.count == photos.count { selected = [] } else { selected = Set(photos.map(\.id)) }
+                    },
+                    onAction: makeCaptions
+                )
+            }
+        }
+        .onChange(of: galleryCaptionPick) {
+            if !galleryCaptionPick { selecting = false; selected = [] }
         }
         .photosPicker(isPresented: $picking, selection: $items, maxSelectionCount: 10, matching: .images)
         .onChange(of: items) {
@@ -124,12 +190,21 @@ struct CaptionedPhotosView: View {
             }
             ask(loaded)
         }
-        .confirmationDialog(pending.count > 1 ? "Add these \(pending.count) photos?" : "Add this photo?",
+        .fileImporter(isPresented: $importingZip, allowedContentTypes: [.zip]) { result in
+            guard case .success(let url) = result else { return }
+            readZip(url)
+        }
+        .confirmationDialog(askCount > 1 ? "Add these \(askCount) photos?" : "Add this photo?",
                             isPresented: $confirmAdult, titleVisibility: .visible) {
-            Button(pending.count > 1 ? "Yes, anyone in them is an adult (18+)" : "Yes, anyone in it is an adult (18+)") { save() }
-            Button("Cancel", role: .cancel) { pending = []; pendingGIF = nil }
+            Button(askCount > 1 ? "Yes, anyone in them is an adult (18+)" : "Yes, anyone in it is an adult (18+)") { save() }
+            Button("Cancel", role: .cancel) { clearPending() }
         } message: {
             Text("Only photos where everyone is an adult. They stay inside Hope and are never saved to Photos.")
+        }
+        .sheet(item: $captioning) { session in
+            NavigationStack {
+                CaptionQueueView(photos: session.photos) { captioning = nil }
+            }
         }
         .navigationDestination(isPresented: $creating) { CaptionEditor(photo: nil) }
         .navigationDestination(isPresented: $makingGIF) { GIFMakerView { made in makingGIF = false; open(made) } }
@@ -148,6 +223,20 @@ struct CaptionedPhotosView: View {
 }
 
 extension CaptionedPhotosView {
+    private var askCount: Int {
+        if !pendingZipItems.isEmpty { return pendingZipItems.count }
+        if pendingGIF != nil { return 1 }
+        return pending.count
+    }
+
+    private func clearPending() {
+        pending = []
+        pendingGIF = nil
+        pendingZip = nil
+        pendingZipItems = []
+        pendingZipTruncated = 0
+    }
+
     /// Opens a new item once the screen that made it has closed.
     private func open(_ photo: CaptionedPhoto) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { editing = photo }
@@ -170,11 +259,68 @@ extension CaptionedPhotosView {
 
     private func ask(_ loaded: [Data]) {
         guard !loaded.isEmpty else { return }
+        pendingZip = nil
+        pendingZipItems = []
+        pendingZipTruncated = 0
         pending = loaded
         confirmAdult = true
     }
 
+    private func makeCaptions() {
+        let chosen = photos.filter { selected.contains($0.id) }
+        selected = []
+        selecting = false
+        guard !chosen.isEmpty else { return }
+        captioning = CaptionSession(photos: chosen)
+    }
+
+    /// Reads the zip off the main thread, then asks him to confirm before any photo is kept.
+    private func readZip(_ url: URL) {
+        guard zipPhotoImport, !addingZip else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        Task {
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let loaded: (tooBig: Bool, data: Data?) = await Task.detached { () -> (tooBig: Bool, data: Data?) in
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                if size > ZipPhotoImport.maxArchiveBytes { return (tooBig: true, data: nil) }
+                return (tooBig: false, data: try? Data(contentsOf: url))
+            }.value
+            guard zipPhotoImport else { return }
+            if loaded.tooBig {
+                status = "That zip is too big to bring in at once."
+            } else if let data = loaded.data {
+                askZip(data)
+            } else {
+                status = "That zip couldn't be read."
+            }
+        }
+    }
+
+    private func askZip(_ data: Data) {
+        guard zipPhotoImport, !addingZip else { return }
+        do {
+            let listing = try ZipPhotoImport.list(data)
+            guard !listing.photos.isEmpty else {
+                status = listing.oversized > 0 ? "Those photos are too big to bring in." : "That zip has no photos."
+                return
+            }
+            pending = []
+            pendingGIF = nil
+            pendingZip = data
+            pendingZipItems = listing.photos
+            pendingZipTruncated = listing.truncated
+            confirmAdult = true
+        } catch ZipPhotoImport.Problem.tooBig {
+            status = "That zip is too big to bring in at once."
+        } catch ZipPhotoImport.Problem.notAZip {
+            status = "That isn't a zip of photos."
+        } catch {
+            status = "That zip couldn't be read."
+        }
+    }
+
     private func save() {
+        if pendingZip != nil { saveZip(); return }
         if let gif = pendingGIF {
             pendingGIF = nil
             guard let name = try? GIFTools.write(gif) else {
@@ -205,6 +351,130 @@ extension CaptionedPhotosView {
         status = added.count == batch.count ? nil : "Some photos couldn't be read."
         // One photo opens straight away for its caption.
         if added.count == 1 { editing = added[0] }
+    }
+
+    /// Every image in the zip, one at a time, after he has confirmed they are of adults.
+    private func saveZip() {
+        guard zipPhotoImport else {
+            clearPending()
+            status = "Zip import is off. Turn it on in Settings."
+            return
+        }
+        guard let data = pendingZip else { return }
+        let items = pendingZipItems
+        let truncated = pendingZipTruncated
+        pendingZip = nil
+        pendingZipItems = []
+        pendingZipTruncated = 0
+        addingZip = true
+        Task { @MainActor in
+            var added: [CaptionedPhoto] = []
+            var skipped = 0
+            let now = Date()
+            for (index, item) in items.enumerated() {
+                status = "Adding \(index + 1) of \(items.count)…"
+                await Task.yield()
+                guard let bytes = ZipPhotoImport.bytes(item, in: data) else { skipped += 1; continue }
+                let photo = CaptionedPhoto(request: "", caption: "", position: .bottom)
+                photo.imported = true
+                photo.createdAt = now.addingTimeInterval(TimeInterval(items.count - index))
+                if ImageImport.kind(bytes) == .gif {
+                    guard let name = try? GIFTools.write(bytes) else { skipped += 1; continue }
+                    photo.isAnimated = true
+                    photo.plainFileName = name
+                } else {
+                    guard let name = try? ChatController.importStudioPhoto(bytes) else { skipped += 1; continue }
+                    photo.plainFileName = name
+                }
+                context.insert(photo)
+                added.append(photo)
+            }
+            try? context.save()
+            addingZip = false
+            let leftOut = skipped + truncated
+            if added.isEmpty {
+                status = "Those photos couldn't be read."
+            } else if leftOut > 0 {
+                status = "Added \(added.count). \(leftOut) \(leftOut == 1 ? "was" : "were") left out."
+            } else if added.count == 1 {
+                status = nil
+                editing = added[0]
+            } else {
+                status = galleryCaptionPick
+                    ? "Added \(added.count) photos. Select the ones to caption."
+                    : "Added \(added.count) photos."
+            }
+        }
+    }
+}
+
+/// The photos he picked, opened in the same caption editor the chat uses after Send to Captions.
+struct CaptionSession: Identifiable {
+    let id = UUID()
+    let photos: [CaptionedPhoto]
+}
+
+struct CaptionQueueView: View {
+    let photos: [CaptionedPhoto]
+    var onClose: () -> Void
+    @State private var index = 0
+
+    var body: some View {
+        Group {
+            if photos.indices.contains(index) {
+                CaptionEditor(photo: photos[index])
+                    .id(photos[index].id)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Done", action: onClose)
+            }
+            if photos.count > 1 {
+                ToolbarItem(placement: .bottomBar) {
+                    HStack {
+                        Button("Previous") { index = max(0, index - 1) }
+                            .disabled(index == 0)
+                        Spacer()
+                        Text("\(index + 1) of \(photos.count)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Photo \(index + 1) of \(photos.count)")
+                        Spacer()
+                        Button("Next") { index = min(photos.count - 1, index + 1) }
+                            .disabled(index + 1 >= photos.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The bar under a gallery while photos are picked.
+struct GallerySelectionBar: View {
+    let count: Int
+    let total: Int
+    let actionTitle: String
+    var actionHint: String
+    let onToggleAll: () -> Void
+    let onAction: () -> Void
+
+    var body: some View {
+        HStack {
+            Button(count == total && total > 0 ? "Select none" : "Select all", action: onToggleAll)
+            Spacer()
+            Text("\(count) selected")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button(actionTitle, action: onAction)
+                .disabled(count == 0)
+                .accessibilityHint(actionHint)
+        }
+        .font(.footnote.bold())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.bar)
     }
 }
 

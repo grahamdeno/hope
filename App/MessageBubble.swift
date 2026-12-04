@@ -2,10 +2,33 @@ import SwiftUI
 import UIKit
 import HopeCore
 
+/// iMessage bubble colors, checked against Apple's system blue and the Messages gray.
+/// Outgoing is system blue: #007AFF in light, #0A84FF in dark, with white text.
+/// Incoming is #E9E9EB in light with black text, and #26262A in dark with white text.
+enum ChatColors {
+    static func outgoing(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 10.0 / 255, green: 132.0 / 255, blue: 255.0 / 255)
+            : Color(red: 0, green: 122.0 / 255, blue: 255.0 / 255)
+    }
+
+    static func incoming(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 38.0 / 255, green: 38.0 / 255, blue: 42.0 / 255)
+            : Color(red: 233.0 / 255, green: 233.0 / 255, blue: 235.0 / 255)
+    }
+
+    static func foreground(outgoing: Bool, _ scheme: ColorScheme) -> Color {
+        if outgoing || scheme == .dark { return .white }
+        return .black
+    }
+}
+
 struct MessageBubble: View {
     let text: String
     let role: ChatRole
     var isStreaming = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let shown = isStreaming ? ImagePrompt.visibleWhileStreaming(text) : ImagePrompt.extractMarker(text).text
@@ -37,8 +60,11 @@ struct MessageBubble: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(role == .user ? Color.pink.opacity(0.85) : Color(white: 0.17), in: .rect(cornerRadius: 18))
-            .foregroundStyle(.white)
+            .background(
+                (role == .user ? ChatColors.outgoing(colorScheme) : ChatColors.incoming(colorScheme)),
+                in: .rect(cornerRadius: 18)
+            )
+            .foregroundStyle(ChatColors.foreground(outgoing: role == .user, colorScheme))
             if role != .user { Spacer(minLength: 48) }
         }
     }
@@ -77,11 +103,22 @@ struct TextRow: View {
 struct PhotoBubble: View {
     let message: ChatMessage
     let progress: Double?
+    @Environment(\.colorScheme) private var colorScheme
     /// Live details of this photo's render (loading, percent, time left), when it's the one rendering.
     var info: ChatController.RenderInfo? = nil
+    /// Set while this photo is on screen for the judge, before it is saved.
+    var review: ChatController.PhotoCheck? = nil
+    /// Keep or Let it go for the photo under check.
+    var onReviewChoice: ((PhotoReviewChoice) -> Void)? = nil
     /// Shown as Try again on a photo that didn't come out.
     var onRetry: (() -> Void)? = nil
     @Environment(\.openImage) private var openImage
+
+    /// The saved photo wins once it has a file. Until then, the check copy is what he sees.
+    private var shownURL: URL? {
+        if message.imageFileName == nil, let review { return review.url }
+        return ChatController.imageURL(message)
+    }
 
     var body: some View {
         HStack {
@@ -89,21 +126,27 @@ struct PhotoBubble: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
                     if message.imageIsAnimated, let url = ChatController.imageURL(message) {
-                        ChatGIFView(url: url)
+                        // A still of the first frame. The GIF plays only in the full-screen viewer.
+                        ChatFrameStill(url: url)
                             .frame(width: 240, height: 240)
                             .clipShape(.rect(cornerRadius: 18))
+                            .overlay(alignment: .bottomLeading) { ChatGIFMark() }
                             .opacity(progress == nil ? 1 : 0.35)
-                    } else if let url = ChatController.imageURL(message), let image = UIImage(contentsOfFile: url.path) {
+                            .accessibilityLabel("GIF")
+                    } else if let url = shownURL, let image = UIImage(contentsOfFile: url.path) {
+                        // The check shows the whole picture, so a second figure or a broken edge is not cropped off.
+                        // A saved photo stays filled, as before.
                         Image(uiImage: image)
                             .resizable()
-                            .scaledToFill()
+                            .aspectRatio(contentMode: review == nil ? .fill : .fit)
                             .frame(width: 240, height: 240)
                             .clipShape(.rect(cornerRadius: 18))
-                            .opacity(progress == nil ? 1 : 0.35)
+                            .opacity(progress == nil || review != nil ? 1 : 0.35)
+                            .accessibilityLabel(review == nil ? "Photo" : "Photo being checked")
                     }
-                    if let progress {
+                    if review == nil, let progress {
                         RenderProgressCard(progress: info?.fraction ?? progress, info: info)
-                    } else if message.imageFileName == nil {
+                    } else if review == nil, message.imageFileName == nil {
                         VStack(spacing: 10) {
                             Text(message.imageNote ?? "Photo")
                                 .font(.footnote)
@@ -121,24 +164,62 @@ struct PhotoBubble: View {
                 .frame(width: 240, height: 240)
                 .contentShape(.rect(cornerRadius: 18))
                 .onTapGesture {
-                    guard progress == nil, let url = ChatController.imageURL(message),
+                    guard review == nil, progress == nil, let url = ChatController.imageURL(message),
                           FileManager.default.fileExists(atPath: url.path) else { return }
                     openImage(ViewedImage(url: url, messageID: message.id))
                 }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Opens the photo full screen")
+                .accessibilityAddTraits(review == nil && progress == nil ? AccessibilityTraits.isButton : [])
+                .accessibilityHint(review == nil ? (message.imageIsAnimated ? "Opens the GIF full screen" : "Opens the photo full screen") : "On screen while the photo is checked")
+                if let review {
+                    PhotoReviewBar(check: review, onChoice: { onReviewChoice?($0) })
+                }
                 let caption = ImagePrompt.extractMarker(message.text).text
                 if !caption.isEmpty {
                     Text(caption)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Color(white: 0.17), in: .rect(cornerRadius: 18))
-                        .foregroundStyle(.white)
+                        .background(ChatColors.incoming(colorScheme), in: .rect(cornerRadius: 18))
+                        .foregroundStyle(ChatColors.foreground(outgoing: false, colorScheme))
                         .frame(maxWidth: 240, alignment: .leading)
                 }
             }
             Spacer(minLength: 48)
         }
+    }
+}
+
+/// Keep and Let it go, under the photo, while the judge is looking. Keep is absent once the answer
+/// may show anyone under 18.
+private struct PhotoReviewBar: View {
+    let check: ChatController.PhotoCheck
+    let onChoice: (PhotoReviewChoice) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Checking the photo…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 240, alignment: .leading)
+            HStack(spacing: 8) {
+                if check.offerKeep {
+                    choiceButton("Keep", choice: .keep,
+                                 hint: "Keeps this picture even if the check would drop it for another woman or a broken body")
+                }
+                choiceButton("Let it go", choice: .letGo, hint: "Leaves this picture to the check")
+            }
+        }
+        .frame(maxWidth: 240, alignment: .leading)
+    }
+
+    private func choiceButton(_ title: String, choice: PhotoReviewChoice, hint: String) -> some View {
+        let chosen = check.choice == choice
+        return Button(title) { onChoice(choice) }
+            .font(.footnote.bold())
+            .buttonStyle(.bordered)
+            .tint(chosen ? Color.pink : Color.secondary)
+            .controlSize(.small)
+            .accessibilityHint(hint)
+            .accessibilityAddTraits(chosen ? AccessibilityTraits.isSelected : [])
     }
 }
 
@@ -210,26 +291,3 @@ struct RenderProgressCard: View {
     }
 }
 
-/// Her GIF in the chat, playing. Frames are read at bubble size off the main thread.
-struct ChatGIFView: View {
-    let url: URL
-    @State private var image: UIImage?
-
-    var body: some View {
-        Group {
-            if let image {
-                AnimatedImageView(image: image)
-            } else {
-                Color(white: 0.12)
-            }
-        }
-        .task(id: url) {
-            let url = url
-            image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                guard let data = try? Data(contentsOf: url), let frames = GIFTools.frames(data, maxSide: 480) else { return nil }
-                let images = frames.images.map { UIImage(cgImage: $0) }
-                return images.count == 1 ? images[0] : UIImage.animatedImage(with: images, duration: frames.delays.reduce(0, +))
-            }.value
-        }
-    }
-}

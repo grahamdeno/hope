@@ -43,6 +43,25 @@ final class Comic {
     var fileNames: [String] { [coverFileName].compactMap { $0 } + pages.flatMap { $0.panels.compactMap(\.fileName) } }
 }
 
+/// A prose story written in the Studio. Kept in the on-device store, like a comic. Never exported.
+@Model
+final class LiteratureStory {
+    var id: UUID = UUID()
+    var createdAt: Date = Date()
+    var title: String = ""
+    /// What he asked for, typed on this phone.
+    var request: String = ""
+    var body: String = ""
+    var wordCount: Int = 0
+
+    init(title: String, request: String, body: String) {
+        self.title = title
+        self.request = request
+        self.body = body
+        self.wordCount = EroticLiterature.wordCount(body)
+    }
+}
+
 /// A captioned photo made in the Studio. Never part of the chat.
 @Model
 final class CaptionedPhoto {
@@ -504,7 +523,7 @@ enum Storage {
 
     static func makeContainer() -> ModelContainer {
         let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self,
-                             PendingMessage.self, RejectedPhoto.self, DatedMemory.self, FoundItem.self])
+                             PendingMessage.self, RejectedPhoto.self, DatedMemory.self, FoundItem.self, LiteratureStory.self])
         let storeURL = directory.appending(path: "Hope.store")
         let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
         do {

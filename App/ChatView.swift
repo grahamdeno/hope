@@ -49,6 +49,7 @@ struct ChatView: View {
 
     /// Which status is showing (not its live percentage), so the chat scrolls once per change.
     private var statusPhase: String {
+        if chat.photoCheck != nil { return "check" }
         if chat.isRendering { return chat.renderInfo?.loading == false ? "steps" : "render" }
         return statusText ?? ""
     }
@@ -142,6 +143,8 @@ struct ChatView: View {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
                                         PhotoBubble(message: message, progress: chat.renderProgress[message.id],
                                                     info: chat.renderInfo?.messageID == message.id ? chat.renderInfo : nil,
+                                                    review: chat.photoCheck?.messageID == message.id ? chat.photoCheck : nil,
+                                                    onReviewChoice: { chat.sayOnCheckedPhoto($0) },
                                                     onRetry: chat.isBusy ? nil : { chat.retryPhoto(message, context: context, modelStore: modelStore) })
                                             .contextMenu {
                                                 if message.imageFileName != nil {
@@ -464,7 +467,9 @@ struct ChatView: View {
                     return GalleryItem(id: message.id, fileName: name, date: message.createdAt, hearted: message.hearted,
                                        animated: message.imageIsAnimated, canKeepLook: message.imageSeed != nil)
                 }
-                let pages = gallery.isEmpty
+                // A photo that was just deleted is gone from the chat, so it must not come back as a
+                // blank page. The one-photo fallback is only for a file that is still there.
+                let pages = gallery.isEmpty && FileManager.default.fileExists(atPath: item.url.path)
                     ? [GalleryItem(id: item.messageID ?? UUID(), fileName: item.url.lastPathComponent, date: .now, canKeepLook: item.messageID != nil)]
                     : gallery
                 let start = pages.firstIndex { $0.id == item.messageID || Storage.imagesDirectory.appending(path: $0.fileName).path == item.url.path } ?? 0
@@ -476,6 +481,12 @@ struct ChatView: View {
                              onKeepLook: { id in
                                  if let message = messages.first(where: { $0.id == id }) { chat.keepLook(message, context: context) }
                              },
+                             onDelete: item.messageID == nil ? nil : { id in
+                                 // Her photo and its caption are one message, so this is the chat's delete.
+                                 if let message = messages.first(where: { $0.id == id }) { chat.delete(message, context: context) }
+                             },
+                             onUndo: { withAnimation { chat.undoDelete(context: context) } },
+                             showsUndo: item.messageID != nil && chat.undoable != nil,
                              onClose: { viewing = nil })
             }
             .fullScreenCover(item: $viewingFound) { message in
@@ -616,7 +627,7 @@ struct ChatView: View {
     }
 }
 
-/// Three dots pulsing in turn inside a gray bubble, on her side of the chat.
+/// Three dots pulsing in turn inside her gray bubble, on her side of the chat.
 /// "Reading the conversation… 2,048 of 5,400 · 0:42", shown under the typing dots after a few seconds.
 struct ChatStageLine: View {
     let stage: ChatStage
@@ -640,22 +651,25 @@ struct ChatStageLine: View {
 }
 
 struct TypingBubble: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
+            let ink = ChatColors.foreground(outgoing: false, colorScheme)
             HStack(spacing: 5) {
                 ForEach(0..<3, id: \.self) { index in
                     let phase = (t * 2.4 - Double(index) * 0.35).truncatingRemainder(dividingBy: 2.4)
                     let pulse = max(0, sin(min(phase, .pi)))
                     Circle()
-                        .fill(Color.white.opacity(0.35 + 0.5 * pulse))
+                        .fill(ink.opacity(0.35 + 0.5 * pulse))
                         .frame(width: 8, height: 8)
                         .scaleEffect(0.8 + 0.25 * pulse)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(Color(white: 0.17), in: .rect(cornerRadius: 18))
+            .background(ChatColors.incoming(colorScheme), in: .rect(cornerRadius: 18))
         }
         .accessibilityElement(children: .ignore)
     }

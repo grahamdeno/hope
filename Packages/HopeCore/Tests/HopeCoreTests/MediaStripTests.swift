@@ -24,6 +24,25 @@ final class MediaStripTests: XCTestCase {
         XCTAssertEqual(MediaStrip.label(index: 40, count: 12), "12 of 12")
     }
 
+    func testDeletingThePhotoOnScreenShowsTheNextOne() {
+        let ids = ["a", "b", "c"]
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(previous: ids, showing: 1, next: ["a", "c"]), 1)
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(previous: ids, showing: 0, next: ["b", "c"]), 0)
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(previous: ids, showing: 2, next: ["a", "b"]), 1)
+        XCTAssertNil(MediaStrip.indexAfterRemoval(previous: ["a"], showing: 0, next: [String]()))
+    }
+
+    func testDeletingAnotherPhotoStaysOnTheSameOne() {
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(previous: ["a", "b", "c"], showing: 2, next: ["b", "c"]), 1)
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(previous: ["a", "b", "c"], showing: 0, next: ["a", "b"]), 0)
+    }
+
+    func testUndoShowsThePhotoThatCameBack() {
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(previous: ["a", "c"], showing: 1, next: ["a", "b", "c"], prefer: "b"), 1)
+        // Still gone: stay with the photo that took its place.
+        XCTAssertEqual(MediaStrip.indexAfterRemoval(previous: ["a", "b", "c"], showing: 1, next: ["a", "c"], prefer: "b"), 1)
+    }
+
     func testASidewaysDragTurnsThePageAndASeekOrZoomDoesNot() {
         XCTAssertTrue(MediaStrip.turnsPage(dx: -40, dy: 8, zoomed: false))
         XCTAssertTrue(MediaStrip.turnsPage(dx: 30, dy: 10, zoomed: false))

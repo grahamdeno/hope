@@ -4,7 +4,7 @@ import CryptoKit
 import CommonCrypto
 
 /// One encrypted file holding a whole Hope store (the SwiftData store files, images, captions, comics,
-/// reference photos), for his own backup through the Files sheet.
+/// stories, reference photos), for his own backup through the Files sheet.
 ///
 /// Layout: "HOPEBAK1", version, KDF id, PBKDF2-HMAC-SHA256 iterations and a 16-byte salt, the chunk size,
 /// then the content as AES-256-GCM chunks (each `[UInt32 length][nonce | ciphertext | tag]`). Every

@@ -5,6 +5,7 @@ import HopeCore
 
 struct SettingsView: View {
     @AppStorage("showPose") private var showPose = true
+    @AppStorage(FeatureFlags.eroticLiterature) private var eroticLiterature = true
     @AppStorage(FoundLibrary.frequencyKey) private var foundFrequency = FoundFrequency.default.rawValue
     @Environment(\.dismiss) private var dismiss
     @Environment(AppSettings.self) private var settings
@@ -37,6 +38,12 @@ struct SettingsView: View {
                     NavigationLink("Backup") { BackupView() }
                     NavigationLink("Storage") { StorageView() }
                 }
+                Section {
+                    Toggle("Erotic literature", isOn: $eroticLiterature)
+                } footer: {
+                    Text("Shows Erotic literature in the Studio. She writes an original story of about a five-minute read on this phone. Everyone in it is a fictional adult, never a real person. Off hides the tool. Stories already on this phone stay on this phone.")
+                }
+                StudioPhotoSection()
                 NightModeStartSection(showsFooter: true)
                 Section {
                     Toggle("Show her pose as a photo", isOn: $showPose)
@@ -74,6 +81,21 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+        }
+    }
+}
+
+/// Zip import and picking photos to caption. Both default on. Off only hides the control.
+private struct StudioPhotoSection: View {
+    @AppStorage(FeatureFlags.zipPhotoImport) private var zipPhotoImport = true
+    @AppStorage(FeatureFlags.galleryCaptionPick) private var galleryCaptionPick = true
+
+    var body: some View {
+        Section {
+            Toggle("Zip import", isOn: $zipPhotoImport)
+            Toggle("Select photos to caption", isOn: $galleryCaptionPick)
+        } footer: {
+            Text("Zip import shows From a zip in Studio > Captioned photos. A zip's photos are added there after you confirm anyone in them is an adult, and they stay inside Hope. Select photos to caption shows Select on Captioned photos and on Her photos. Make captions opens the caption editor for the ones you picked. On Her photos, Send to Captions copies them into Captioned photos and opens that same editor. Off hides the control. Photos already on this phone stay.")
         }
     }
 }
@@ -281,6 +303,7 @@ struct ModelSettingsView: View {
     @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
     @AppStorage("faceTouchUp") private var faceTouchUp = true
     @AppStorage(FeatureFlags.chatPhotoFix) private var chatPhotoFix = true
+    @AppStorage(FeatureFlags.seeCheckedPhoto) private var seeCheckedPhoto = true
     @AppStorage(FeatureFlags.autoModelPrep) private var autoModelPrep = true
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("loadedContextTokens") private var loadedContext = 0
@@ -344,6 +367,7 @@ struct ModelSettingsView: View {
                 }
                 Toggle("Face touch-up and film grain", isOn: $faceTouchUp)
                 Toggle("Chat photos: only her, or her and you", isOn: $chatPhotoFix)
+                Toggle("See a chat photo while it's checked", isOn: $seeCheckedPhoto)
                 NavigationLink("Intimate reference") { PrivateReferenceView() }
                 NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
                 if let note = modelStore.imageFallbackNote {
@@ -356,7 +380,7 @@ struct ModelSettingsView: View {
             } header: {
                 Text("Photos")
             } footer: {
-                Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download. Chat photos: only her, or her and you. On, a chat photo is only her, or her and an adult man when the photo is of the two of you. If the picture shows another woman or a broken body, it is drawn once more and the worse one is dropped. Off uses the previous chat photos.")
+                Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download. Chat photos: only her, or her and you. On, a chat photo is only her, or her and an adult man when the photo is of the two of you. If the picture shows another woman or a broken body, it is drawn once more and the worse one is dropped. Off uses the previous chat photos. See a chat photo while it's checked. On, that picture stays on screen during the check, with Keep and Let it go. Keep holds it even when the check would drop it for another woman or a broken body. Let it go, or no tap, leaves the check to decide. A picture that may show anyone under 18 is dropped, and Keep is not offered for it. Off leaves the picture hidden until the check is done.")
             }
             PhotoShapeSection()
             GIFMotionSection()

@@ -80,7 +80,7 @@ enum UITestHarness {
 
     static func makeContainer(for screen: Screen) -> ModelContainer {
         let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self,
-                             PendingMessage.self, RejectedPhoto.self, DatedMemory.self, FoundItem.self])
+                             PendingMessage.self, RejectedPhoto.self, DatedMemory.self, FoundItem.self, LiteratureStory.self])
         let container = try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         let count = Int(argument("-HopeUITestPhotos") ?? "") ?? 24
         let side = Int(argument("-HopeUITestSide") ?? "") ?? 1024

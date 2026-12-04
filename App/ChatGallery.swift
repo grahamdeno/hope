@@ -7,14 +7,21 @@ import HopeCore
 /// Every photo she has sent in the chat, newest first, in a grid. Cells load small ImageIO
 /// thumbnails only when they scroll into view (StudioThumbCache: never the full picture, and a
 /// capped cache), so a long history doesn't decode hundreds of full-size photos at once.
+/// Delete asks first, then removes that photo and its chat message together; Undo puts them back
+/// for a few seconds.
 struct ChatGalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
+    @AppStorage(FeatureFlags.galleryCaptionPick) private var galleryCaptionPick = true
     @Query private var photos: [ChatMessage]
     /// Closes the gallery and scrolls the chat to that message.
     let onJump: (UUID) -> Void
     @State private var opened: GalleryStart?
+    @State private var pendingDelete: ChatMessage?
+    @State private var selecting = false
+    @State private var selected: Set<UUID> = []
+    @State private var captioning: CaptionSession?
 
     init(onJump: @escaping (UUID) -> Void) {
         self.onJump = onJump
@@ -35,12 +42,29 @@ struct ChatGalleryView: View {
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(Array(photos.enumerated()), id: \.element.id) { index, message in
                             if let name = message.imageFileName {
-                                Button { opened = GalleryStart(index: index) } label: {
-                                    GalleryCell(fileName: name, animated: message.imageIsAnimated, hearted: message.hearted)
+                                Button {
+                                    if selecting {
+                                        guard canCaption(message) else { return }
+                                        if selected.contains(message.id) { selected.remove(message.id) } else { selected.insert(message.id) }
+                                    } else {
+                                        opened = GalleryStart(index: index)
+                                    }
+                                } label: {
+                                    GalleryCell(fileName: name, animated: message.imageIsAnimated, hearted: message.hearted,
+                                                choosing: selecting, picked: selecting && selected.contains(message.id))
                                 }
+                                .accessibilityAddTraits(selecting && selected.contains(message.id) ? .isSelected : [])
                                 .contextMenu {
                                     Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
                                         chat.toggleHeart(message, context: context)
+                                    }
+                                    if galleryCaptionPick, canCaption(message) {
+                                        Button("Send to Captions", systemImage: "text.below.photo") {
+                                            sendToCaptions([message])
+                                        }
+                                    }
+                                    Button("Delete", systemImage: "trash", role: .destructive) {
+                                        pendingDelete = message
                                     }
                                 }
                                 .buttonStyle(.plain)
@@ -55,6 +79,40 @@ struct ChatGalleryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            if galleryCaptionPick, !captionable.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(selecting ? "Cancel" : "Select") {
+                        selecting.toggle()
+                        if !selecting { selected = [] }
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                GallerySelectionBar(
+                    count: selected.count,
+                    total: captionable.count,
+                    actionTitle: "Send to Captions",
+                    actionHint: "Copies the photos you picked into Captioned photos and opens the caption editor",
+                    onToggleAll: {
+                        if selected.count == captionable.count {
+                            selected = []
+                        } else {
+                            selected = Set(captionable.map(\.id))
+                        }
+                    },
+                    onAction: { sendToCaptions(photos.filter { selected.contains($0.id) }) }
+                )
+            }
+        }
+        .onChange(of: galleryCaptionPick) {
+            if !galleryCaptionPick { selecting = false; selected = [] }
+        }
+        .sheet(item: $captioning) { session in
+            NavigationStack {
+                CaptionQueueView(photos: session.photos) { captioning = nil }
+            }
         }
         .fullScreenCover(item: $opened) { start in
             GalleryPager(items: photos.compactMap { m in
@@ -68,7 +126,30 @@ struct ChatGalleryView: View {
                          onHeart: { id in
                              if let message = photos.first(where: { $0.id == id }) { chat.toggleHeart(message, context: context) }
                          },
+                         onDelete: { id in
+                             if let message = photos.first(where: { $0.id == id }) { chat.delete(message, context: context) }
+                         },
+                         onUndo: { withAnimation { chat.undoDelete(context: context) } },
+                         showsUndo: chat.undoable != nil,
                          onClose: { opened = nil })
+        }
+        .confirmationDialog(GalleryDelete.title, isPresented: Binding(
+            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
+        ), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let message = pendingDelete { chat.delete(message, context: context) }
+                pendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text(GalleryDelete.note)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if chat.undoable != nil {
+                MessageDeletedBar { withAnimation { chat.undoDelete(context: context) } }
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         #if DEBUG
         .task {
@@ -83,6 +164,30 @@ struct ChatGalleryView: View {
             }
         }
         #endif
+    }
+
+    /// Still photos only, matching Send to Captions on her chat photos. A GIF stays as it is.
+    private var captionable: [ChatMessage] {
+        photos.filter { canCaption($0) }
+    }
+
+    private func canCaption(_ message: ChatMessage) -> Bool {
+        message.imageFileName != nil && !message.imageIsAnimated
+    }
+
+    /// The chat's Send to Captions: a separate copy in Captioned photos, then the same editor.
+    private func sendToCaptions(_ messages: [ChatMessage]) {
+        var made: [CaptionedPhoto] = []
+        for message in messages where canCaption(message) {
+            guard let url = ChatController.imageURL(message),
+                  let photo = ChatController.sendToCaptions(
+                    url, request: message.imageRequest ?? "", recipeData: message.recipeData, context: context
+                  ) else { continue }
+            made.append(photo)
+        }
+        selected = []
+        selecting = false
+        if !made.isEmpty { captioning = CaptionSession(photos: made) }
     }
 }
 
@@ -105,6 +210,8 @@ private struct GalleryCell: View {
     let fileName: String
     let animated: Bool
     var hearted: Bool = false
+    var choosing: Bool = false
+    var picked: Bool = false
     @State private var image: UIImage?
 
     var body: some View {
@@ -128,6 +235,16 @@ private struct GalleryCell: View {
                 }
                 .padding(4)
             }
+            .overlay(alignment: .topTrailing) {
+                if choosing, !animated {
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(picked ? Color.black : Color.white, Color.white)
+                        .shadow(radius: 1)
+                        .padding(6)
+                }
+            }
             .contentShape(Rectangle())
             // Loaded when the cell appears, dropped when it scrolls away (the cache keeps recent ones).
             .task(id: fileName) { image = await StudioThumbCache.thumbnail(fileName) }
@@ -137,19 +254,26 @@ private struct GalleryCell: View {
 
 /// Full screen, swipe between her photos. Each page decodes its photo at screen size when it
 /// shows and lets go of it when it leaves, so only a few are ever in memory. A sideways swipe
-/// turns the page; while zoomed that drag pans instead.
+/// turns the page; while zoomed that drag pans instead. Delete (in More) asks first.
 struct GalleryPager: View {
     let items: [GalleryItem]
     @State var index: Int
     let onJump: (UUID) -> Void
     var onHeart: ((UUID) -> Void)? = nil
     var onKeepLook: ((UUID) -> Void)? = nil
+    /// Confirmed delete. Nil hides Delete, so his own photos opened from the chat stay as they were.
+    var onDelete: ((UUID) -> Void)? = nil
+    var onUndo: (() -> Void)? = nil
+    var showsUndo: Bool = false
     let onClose: () -> Void
     @State private var sharing: URL?
     @State private var saving: URL?
     @State private var hearted: Set<UUID> = []
     @State private var zoomed = false
     @State private var dismissDrag: CGFloat = 0
+    @State private var confirmDelete = false
+    /// The photo just deleted from this pager, so Undo can put it back on screen.
+    @State private var restoring: UUID?
 
     #if DEBUG
     static let debugAdvance = Notification.Name("GalleryPager.debugAdvance")
@@ -174,8 +298,28 @@ struct GalleryPager: View {
         .scrollDisabled(zoomed)
         .background(Color.black.opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag))).ignoresSafeArea())
         .offset(y: dismissDrag)
-        .onAppear { hearted = Set(items.filter(\.hearted).map(\.id)) }
+        .onAppear {
+            hearted = Set(items.filter(\.hearted).map(\.id))
+            if items.isEmpty { onClose() }
+        }
         .onChange(of: index) { _, _ in zoomed = false; dismissDrag = 0 }
+        .onChange(of: items.map(\.id)) { previous, next in
+            hearted = Set(items.filter(\.hearted).map(\.id))
+            let showingID = previous.indices.contains(index) ? previous[index] : nil
+            guard let landed = MediaStrip.indexAfterRemoval(previous: previous, showing: index, next: next, prefer: restoring) else {
+                onClose()
+                return
+            }
+            if let restoring, !previous.contains(restoring), next.contains(restoring) { self.restoring = nil }
+            // The next photo can slide into the same index. The zoom lock belongs to the photo
+            // that left, so drop it even when the index number does not change.
+            let pageChanged = !next.indices.contains(landed) || next[landed] != showingID
+            if landed != index { index = landed }
+            if pageChanged {
+                zoomed = false
+                dismissDrag = 0
+            }
+        }
         .ignoresSafeArea()
         .overlay(alignment: .top) {
             HStack {
@@ -211,6 +355,10 @@ struct GalleryPager: View {
                         Button("Show in chat", systemImage: "text.bubble") { onJump(item.id) }
                         Button("Share…", systemImage: "square.and.arrow.up") { sharing = url(item) }
                         Button("Save to Files…", systemImage: "folder") { saving = url(item) }
+                        if onDelete != nil {
+                            Divider()
+                            Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis").font(.title3.bold()).padding(12).background(.black.opacity(0.5), in: .circle)
@@ -222,23 +370,40 @@ struct GalleryPager: View {
             .padding(.top, 50)
         }
         .overlay(alignment: .bottom) {
-            if let item = current {
-                Button { onJump(item.id) } label: {
-                    Label(item.date.formatted(date: .abbreviated, time: .shortened), systemImage: "text.bubble")
-                        .font(.footnote.bold())
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.black.opacity(0.55), in: .capsule)
+            VStack(spacing: 12) {
+                if showsUndo, let onUndo {
+                    MessageDeletedBar(onUndo: onUndo)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .foregroundStyle(.white)
-                .padding(.bottom, 40)
-                .accessibilityLabel("Show in chat")
+                if let item = current {
+                    Button { onJump(item.id) } label: {
+                        Label(item.date.formatted(date: .abbreviated, time: .shortened), systemImage: "text.bubble")
+                            .font(.footnote.bold())
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.black.opacity(0.55), in: .capsule)
+                    }
+                    .foregroundStyle(.white)
+                    .accessibilityLabel("Show in chat")
+                }
             }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 40)
         }
         .sheet(item: Binding(get: { sharing.map(SheetURL.init) }, set: { sharing = $0?.url })) { sheet in
             ShareSheet(url: sheet.url)
         }
         .sheet(item: Binding(get: { saving.map(SheetURL.init) }, set: { saving = $0?.url })) { sheet in
             SaveToFiles(url: sheet.url)
+        }
+        .confirmationDialog(GalleryDelete.title, isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                guard let item = current else { return }
+                restoring = item.id
+                onDelete?(item.id)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(GalleryDelete.note)
         }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: Self.debugAdvance)) { note in
@@ -327,4 +492,28 @@ private struct SaveToFiles: UIViewControllerRepresentable {
         UIDocumentPickerViewController(forExporting: [url], asCopy: true)
     }
     func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+}
+
+/// The question both the grid and the full-screen photo ask before a delete.
+private enum GalleryDelete {
+    static let title = "Delete this photo?"
+    static let note = "It's removed from Her photos and from the chat. The caption goes with it. You can undo for a few seconds."
+}
+
+/// The same short undo the chat shows after a message is deleted. The gallery and the pager each
+/// draw one, because each covers the bar underneath it.
+private struct MessageDeletedBar: View {
+    let onUndo: () -> Void
+
+    var body: some View {
+        HStack {
+            Text("Message deleted").font(.footnote)
+            Spacer()
+            Button("Undo", action: onUndo).font(.footnote.bold())
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color(white: 0.16), in: .capsule)
+        .padding(.horizontal)
+    }
 }

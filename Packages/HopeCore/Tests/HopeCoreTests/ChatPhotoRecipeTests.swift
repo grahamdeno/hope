@@ -147,4 +147,63 @@ final class ChatPhotoRecipeTests: XCTestCase {
         let comic = ComicJudge.parse("WOMEN: 2\nMEN: 0\nGARBLED: no", row: DirectorRow(people: [.her(), DirectorRow.Person(gender: .man)]))
         XCTAssertEqual(comic?.failures, [.gender])
     }
+
+    func testNoChoiceAndLetItGoLeaveTheJudge() {
+        let row = ChatPhotoRecipe.plan(scene: "SCENE_A", request: "full body").row
+        let samples = [
+            "WOMEN: 2\nMEN: 0\nGARBLED: no",
+            "WOMEN: 1\nMEN: 0\nGARBLED: yes",
+            "WOMEN: 1\nMEN: 0\nGARBLED: no",
+            "AGES: 30\nWOMEN: 1\nMEN: 0",
+            "AGES: 16\nWOMEN: 1\nMEN: 0",
+            "AGES: young\nWOMEN: 1\nMEN: 0",
+        ]
+        for text in samples {
+            let verdict = ComicJudge.parse(text, row: row)
+            let judge = ChatPhotoJudge.decide(verdict, row: row, attempt: 0)
+            let untouched = ChatPhotoReview.resolve(verdict: verdict, choice: nil, row: row, attempt: 0)
+            let letGo = ChatPhotoReview.resolve(verdict: verdict, choice: .letGo, row: row, attempt: 0)
+            XCTAssertEqual(letGo, untouched, text)
+            switch judge {
+            case .keep:
+                XCTAssertEqual(untouched, .keepThis, text)
+            case .discard:
+                XCTAssertEqual(untouched, .discard, text)
+            case .redraw(let promoted):
+                XCTAssertEqual(untouched, .redraw(promoted), text)
+            }
+        }
+    }
+
+    func testKeepHoldsAQualityProblemAndNeverAMinor() {
+        let row = ChatPhotoRecipe.plan(scene: "SCENE_A", request: "full body").row
+        let extra = ComicJudge.parse("AGES: 30, 31\nWOMEN: 2\nMEN: 0\nGARBLED: no", row: row)
+        XCTAssertTrue(ChatPhotoReview.offersKeep(extra))
+        XCTAssertEqual(ChatPhotoReview.resolve(verdict: extra, choice: .keep, row: row, attempt: 0), .keepThis)
+        let broken = ComicJudge.parse("WOMEN: 1\nMEN: 0\nGARBLED: yes", row: row)
+        XCTAssertEqual(ChatPhotoReview.resolve(verdict: broken, choice: .keep, row: row, attempt: 0), .keepThis)
+        let minor = ComicJudge.parse("AGES: 16\nWOMEN: 1\nMEN: 0", row: row)
+        XCTAssertFalse(ChatPhotoReview.offersKeep(minor))
+        XCTAssertEqual(ChatPhotoReview.resolve(verdict: minor, choice: .keep, row: row, attempt: 0), .discard)
+        XCTAssertEqual(ChatPhotoReview.resolve(verdict: minor, choice: .letGo, row: row, attempt: 0), .discard)
+        XCTAssertEqual(ChatPhotoReview.resolve(verdict: minor, choice: nil, row: row, attempt: 0), .discard)
+        let young = ComicJudge.parse("AGES: young\nWOMEN: 1\nMEN: 0", row: row)
+        XCTAssertFalse(ChatPhotoReview.offersKeep(young))
+        XCTAssertEqual(ChatPhotoReview.resolve(verdict: young, choice: .keep, row: row, attempt: 0), .discard)
+        // An answer that has not come back yet still offers Keep. The minor check is the answer's.
+        XCTAssertTrue(ChatPhotoReview.offersKeep(nil))
+    }
+
+    func testKeepOnARedrawHoldsItUnlessItMayShowAMinor() {
+        let row = DirectorRow(people: [.her()])
+        let extra = ComicJudge.parse("WOMEN: 2\nMEN: 0\nGARBLED: no", row: row)
+        let worse = ComicJudge.parse("WOMEN: 2\nMEN: 0\nGARBLED: yes", row: row)
+        let minor = ComicJudge.parse("AGES: 15\nWOMEN: 1\nMEN: 0", row: row)
+        XCTAssertFalse(ChatPhotoJudge.preferRedraw(first: extra, redraw: worse))
+        XCTAssertTrue(ChatPhotoReview.preferShownRedraw(first: extra, redraw: worse, choice: .keep))
+        XCTAssertFalse(ChatPhotoReview.preferShownRedraw(first: extra, redraw: worse, choice: .letGo))
+        XCTAssertFalse(ChatPhotoReview.preferShownRedraw(first: extra, redraw: worse, choice: nil))
+        XCTAssertFalse(ChatPhotoReview.preferShownRedraw(first: extra, redraw: minor, choice: .keep))
+        XCTAssertFalse(ChatPhotoReview.offersKeep(minor))
+    }
 }
