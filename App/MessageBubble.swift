@@ -79,9 +79,19 @@ struct PhotoBubble: View {
     let progress: Double?
     /// Live details of this photo's render (loading, percent, time left), when it's the one rendering.
     var info: ChatController.RenderInfo? = nil
+    /// Set while this photo is on screen for the judge, before it is saved.
+    var review: ChatController.PhotoCheck? = nil
+    /// Keep or Let it go for the photo under check.
+    var onReviewChoice: ((PhotoReviewChoice) -> Void)? = nil
     /// Shown as Try again on a photo that didn't come out.
     var onRetry: (() -> Void)? = nil
     @Environment(\.openImage) private var openImage
+
+    /// The saved photo wins once it has a file. Until then, the check copy is what he sees.
+    private var shownURL: URL? {
+        if message.imageFileName == nil, let review { return review.url }
+        return ChatController.imageURL(message)
+    }
 
     var body: some View {
         HStack {
@@ -93,17 +103,20 @@ struct PhotoBubble: View {
                             .frame(width: 240, height: 240)
                             .clipShape(.rect(cornerRadius: 18))
                             .opacity(progress == nil ? 1 : 0.35)
-                    } else if let url = ChatController.imageURL(message), let image = UIImage(contentsOfFile: url.path) {
+                    } else if let url = shownURL, let image = UIImage(contentsOfFile: url.path) {
+                        // The check shows the whole picture, so a second figure or a broken edge is not cropped off.
+                        // A saved photo stays filled, as before.
                         Image(uiImage: image)
                             .resizable()
-                            .scaledToFill()
+                            .aspectRatio(contentMode: review == nil ? .fill : .fit)
                             .frame(width: 240, height: 240)
                             .clipShape(.rect(cornerRadius: 18))
-                            .opacity(progress == nil ? 1 : 0.35)
+                            .opacity(progress == nil || review != nil ? 1 : 0.35)
+                            .accessibilityLabel(review == nil ? "Photo" : "Photo being checked")
                     }
-                    if let progress {
+                    if review == nil, let progress {
                         RenderProgressCard(progress: info?.fraction ?? progress, info: info)
-                    } else if message.imageFileName == nil {
+                    } else if review == nil, message.imageFileName == nil {
                         VStack(spacing: 10) {
                             Text(message.imageNote ?? "Photo")
                                 .font(.footnote)
@@ -121,12 +134,15 @@ struct PhotoBubble: View {
                 .frame(width: 240, height: 240)
                 .contentShape(.rect(cornerRadius: 18))
                 .onTapGesture {
-                    guard progress == nil, let url = ChatController.imageURL(message),
+                    guard review == nil, progress == nil, let url = ChatController.imageURL(message),
                           FileManager.default.fileExists(atPath: url.path) else { return }
                     openImage(ViewedImage(url: url, messageID: message.id))
                 }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Opens the photo full screen")
+                .accessibilityAddTraits(review == nil && progress == nil ? AccessibilityTraits.isButton : [])
+                .accessibilityHint(review == nil ? "Opens the photo full screen" : "On screen while the photo is checked")
+                if let review {
+                    PhotoReviewBar(check: review, onChoice: { onReviewChoice?($0) })
+                }
                 let caption = ImagePrompt.extractMarker(message.text).text
                 if !caption.isEmpty {
                     Text(caption)
@@ -139,6 +155,41 @@ struct PhotoBubble: View {
             }
             Spacer(minLength: 48)
         }
+    }
+}
+
+/// Keep and Let it go, under the photo, while the judge is looking. Keep is absent once the answer
+/// may show anyone under 18.
+private struct PhotoReviewBar: View {
+    let check: ChatController.PhotoCheck
+    let onChoice: (PhotoReviewChoice) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Checking the photo…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 240, alignment: .leading)
+            HStack(spacing: 8) {
+                if check.offerKeep {
+                    choiceButton("Keep", choice: .keep,
+                                 hint: "Keeps this picture even if the check would drop it for another woman or a broken body")
+                }
+                choiceButton("Let it go", choice: .letGo, hint: "Leaves this picture to the check")
+            }
+        }
+        .frame(maxWidth: 240, alignment: .leading)
+    }
+
+    private func choiceButton(_ title: String, choice: PhotoReviewChoice, hint: String) -> some View {
+        let chosen = check.choice == choice
+        return Button(title) { onChoice(choice) }
+            .font(.footnote.bold())
+            .buttonStyle(.bordered)
+            .tint(chosen ? Color.pink : Color.secondary)
+            .controlSize(.small)
+            .accessibilityHint(hint)
+            .accessibilityAddTraits(chosen ? AccessibilityTraits.isSelected : [])
     }
 }
 

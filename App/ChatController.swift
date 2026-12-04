@@ -51,6 +51,8 @@ final class ChatController {
     private let vision = VisionEngine.shared
     /// Render progress (0...1) by message id, for the progress ring.
     private(set) var renderProgress: [UUID: Double] = [:]
+    /// The chat photo on screen while the judge checks it. Nil when that check is off or finished.
+    private(set) var photoCheck: PhotoCheck?
     private var renderTask: Task<Void, Never>?
     /// The seed the current render was asked for (nil = her saved look), so a paused one resumes alike.
     private var renderSeed: UInt32?
@@ -107,6 +109,25 @@ final class ChatController {
     static let cancelGrace: Double = 15
     /// Longest wait for her background work or memory upkeep to let go before a picture starts.
     static let waitLimit: Double = 170
+
+    /// A finished chat photo shown while the judge checks it. The file is the judge's copy, not the saved photo.
+    struct PhotoCheck: Equatable {
+        var messageID: UUID
+        var fileName: String
+        var choice: PhotoReviewChoice?
+        /// False once the judge's answer may show anyone under 18. Keep is not offered then.
+        var offerKeep: Bool
+        var url: URL { Storage.imagesDirectory.appending(path: fileName) }
+    }
+
+    /// Keep holds this picture unless the judge flags anyone under 18. Let it go leaves the judge's decision.
+    /// A second tap replaces the first until the check ends.
+    func sayOnCheckedPhoto(_ choice: PhotoReviewChoice) {
+        guard var check = photoCheck else { return }
+        if choice == .keep, !check.offerKeep { return }
+        check.choice = choice
+        photoCheck = check
+    }
 
     struct RenderInfo: Equatable {
         var messageID: UUID
@@ -1295,7 +1316,9 @@ final class ChatController {
                                 self.renderProgress[id] = fraction
                                 JobCenter.shared.progress(id, fraction, detail: self.pictureStatus)
                             }
-                        }
+                        },
+                        reviewMessage: id,
+                        generation: generation
                     ) else {
                         guard self.renderSlot.isCurrent(generation) else { return }
                         message.imageNote = "She can't send that photo."
@@ -1444,6 +1467,7 @@ final class ChatController {
         renderRef = nil
         isRendering = false
         renderTask = nil
+        if photoCheck?.messageID == id { dropPhotoReview() }
     }
 
     /// Why a running chat picture counts as stuck, if it does: no change for longer than its phase's
@@ -1727,24 +1751,55 @@ final class ChatController {
     /// woman, or a doubled or broken body, is drawn once more and the worse picture is dropped.
     /// A picture that may show anyone under 18 is not returned. Without the vision model the picture
     /// is kept, since there is nothing to check it with. Comics do not call this.
+    ///
+    /// With "See a chat photo while it's checked" on, `reviewMessage` is the chat photo shown during
+    /// the check, with Keep and Let it go. Keep holds that picture when the judge would drop it for
+    /// a quality reason. No tap, or Let it go, leaves the judge's decision. A minor flag is never
+    /// kept, and Keep is withdrawn as soon as the answer says so. A photo prepared off the chat
+    /// (no `reviewMessage`) is still judged as before, with no choice on screen.
     private func reviewedChatPhoto(
         image: CGImage, seed: UInt32, scene: String, request: String?, roomID: UUID?,
         continueFrom: ChatMessage?, edit: Bool, startFrom: ChatMessage?,
         context: ModelContext, modelStore: ModelStore,
-        progress: @escaping @Sendable (Double) -> Void
+        progress: @escaping @Sendable (Double) -> Void,
+        reviewMessage: UUID? = nil,
+        generation: Int? = nil
     ) async throws -> (CGImage, UInt32)? {
         guard modelStore.visionURLs != nil else { return (image, seed) }
         let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords)
         guard let firstName = stash(image) else { return (image, seed) }
-        defer { removeStash(firstName) }
+        var stashed = [firstName]
+        // A picture left on screen (he may be keeping it) stays until the render ends. Every other
+        // copy is removed here, including when this attempt was replaced.
+        defer {
+            for name in stashed where photoCheck?.fileName != name { removeStash(name) }
+        }
+        guard reviewIsCurrent(generation) else { throw CancellationError() }
+        beginPhotoReview(fileName: firstName, messageID: reviewMessage, generation: generation)
         let firstAnswer = await lookAtChatPhoto(firstName, modelStore: modelStore)
+        guard reviewIsCurrent(generation) else {
+            closeReview(of: firstName)
+            throw CancellationError()
+        }
         let firstVerdict = firstAnswer.flatMap { ComicJudge.parse($0, row: plan.row) }
-        switch ChatPhotoJudge.decide(firstVerdict, row: plan.row, attempt: 0) {
-        case .keep:
+        switch settledReview(verdict: firstVerdict, fileName: firstName, row: plan.row, attempt: 0) {
+        case .keepThis:
             return (image, seed)
         case .discard:
+            closeReview(of: firstName)
             return nil
         case .redraw(let promoted):
+            closeReview(of: firstName)
+            if let reviewMessage {
+                renderProgress[reviewMessage] = 0
+                if var info = renderInfo, info.messageID == reviewMessage {
+                    info.fraction = 0
+                    info.stepsStartedAt = nil
+                    info.firstFraction = 0
+                    renderInfo = info
+                }
+                notePicture(.loading)
+            }
             let again: CGImage
             let againSeed: UInt32
             do {
@@ -1760,19 +1815,78 @@ final class ChatController {
                 // The redraw did not finish. The first picture is the one to keep.
                 return (image, seed)
             }
+            guard reviewIsCurrent(generation) else { throw CancellationError() }
             guard let secondName = stash(again) else { return (again, againSeed) }
+            stashed.append(secondName)
+            beginPhotoReview(fileName: secondName, messageID: reviewMessage, generation: generation)
             let secondAnswer = await lookAtChatPhoto(secondName, modelStore: modelStore)
-            removeStash(secondName)
+            guard reviewIsCurrent(generation) else {
+                closeReview(of: secondName)
+                throw CancellationError()
+            }
             let secondVerdict = secondAnswer.flatMap { ComicJudge.parse($0, row: promoted) }
-            if secondVerdict?.minor == true { return (image, seed) }
-            if ChatPhotoJudge.preferRedraw(first: firstVerdict, redraw: secondVerdict) {
+            // A redraw that may show anyone under 18 is not kept, even if he tapped Keep. The first
+            // picture (already checked, and not a minor) is the one that remains.
+            if !ChatPhotoReview.offersKeep(secondVerdict) {
+                withdrawKeepOffer()
+                closeReview(of: secondName)
+                return (image, seed)
+            }
+            let choice = reviewChoice(for: secondName)
+            if ChatPhotoReview.preferShownRedraw(first: firstVerdict, redraw: secondVerdict, choice: choice) {
                 return (again, againSeed)
             }
+            closeReview(of: secondName)
             return (image, seed)
         }
     }
 
-    /// A picture the judge can open. Removed as soon as the check is done; it is never the photo he sees.
+    /// True when this render still owns the picture slot. A photo prepared off the chat has no slot.
+    private func reviewIsCurrent(_ generation: Int?) -> Bool {
+        guard let generation else { return true }
+        return renderSlot.isCurrent(generation)
+    }
+
+    /// Puts the finished picture on screen for the check. Off, or with no chat message, does nothing:
+    /// the judge still runs and he sees the picture only if it is kept.
+    private func beginPhotoReview(fileName: String, messageID: UUID?, generation: Int?) {
+        guard FeatureFlags.seeCheckedPhotoOn, !Self.inBackground, let messageID, reviewIsCurrent(generation) else { return }
+        photoCheck = PhotoCheck(messageID: messageID, fileName: fileName, choice: nil, offerKeep: true)
+    }
+
+    private func reviewChoice(for fileName: String) -> PhotoReviewChoice? {
+        guard photoCheck?.fileName == fileName else { return nil }
+        return photoCheck?.choice
+    }
+
+    /// The judge's answer may show anyone under 18. Keep is taken off this check.
+    private func withdrawKeepOffer() {
+        guard var check = photoCheck else { return }
+        check.offerKeep = false
+        if check.choice == .keep { check.choice = nil }
+        photoCheck = check
+    }
+
+    /// Drops one check copy. The saved photo is a different file and is left alone.
+    private func closeReview(of fileName: String) {
+        if photoCheck?.fileName == fileName { photoCheck = nil }
+        removeStash(fileName)
+    }
+
+    /// The render ended. The check copy is not the saved photo.
+    private func dropPhotoReview() {
+        if let name = photoCheck?.fileName { removeStash(name) }
+        photoCheck = nil
+    }
+
+    private func settledReview(verdict: ComicJudge.Verdict?, fileName: String, row: DirectorRow, attempt: Int) -> ChatPhotoReview.Outcome {
+        let choice = reviewChoice(for: fileName)
+        if !ChatPhotoReview.offersKeep(verdict) { withdrawKeepOffer() }
+        return ChatPhotoReview.resolve(verdict: verdict, choice: choice, row: row, attempt: attempt)
+    }
+
+    /// A picture file the judge can open. With the review switch on, the chat shows it during the
+    /// check. Removed when that check ends. It is not the saved photo.
     private func stash(_ image: CGImage) -> String? {
         guard let data = UIImage(cgImage: image).pngData() else { return nil }
         let name = "check-\(UUID().uuidString).png"
@@ -1782,6 +1896,7 @@ final class ChatController {
     }
 
     private func removeStash(_ name: String) {
+        guard name.hasPrefix("check-") else { return }
         try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name))
     }
 
