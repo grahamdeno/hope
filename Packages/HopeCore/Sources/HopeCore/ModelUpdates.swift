@@ -122,6 +122,16 @@ public enum ModelUpdates {
         }
     }
 
+    /// The photo model card's status line. `checked` is false only for his private release when no
+    /// check has run yet, so "up to date" is never claimed without one.
+    public static func photoHeadline(_ status: CardStatus, checked: Bool) -> String {
+        switch status {
+        case .ready: checked ? "Installed, up to date" : "Installed"
+        case .updateReady: "Update available"
+        default: status.words
+        }
+    }
+
     /// The one button a card shows for its status.
     public enum Action: Equatable, Sendable {
         case download, update, stop, prepareNow, retry, none

@@ -400,7 +400,7 @@ struct ModelSettingsView: View {
             Section {
                 NavigationLink("Advanced") { AdvancedModelSettingsView() }
             } footer: {
-                Text("Temperature, your GitHub token, importing a chat model from Files, replacing the chat model, and the photo prompt log.")
+                Text("Temperature, importing a chat model from Files, replacing the chat model, and the photo prompt log.")
             }
         }
         .navigationTitle("Models")
@@ -422,18 +422,6 @@ struct ModelSettingsView: View {
         Section {
             Picker("Updates", selection: Binding(get: { modelStore.updateMode }, set: { modelStore.updateMode = $0 })) {
                 ForEach(ModelUpdates.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            Button {
-                modelStore.checkForUpdates()
-            } label: {
-                HStack {
-                    Text(modelStore.checkingForUpdates ? "Checking…" : "Check for updates")
-                    if modelStore.checkingForUpdates { Spacer(); ProgressView() }
-                }
-            }
-            .disabled(modelStore.checkingForUpdates)
-            if let note = modelStore.updateCheckNote {
-                Text(note).font(.footnote).foregroundStyle(.secondary)
             }
         } footer: {
             Text("Downloading is light. Preparing a new model for this phone is the heavy step, so with \"while charging\" it waits for the charger and a cool phone, and pauses if the phone gets hot. Photos keep using the current model the whole time. Nothing is loaded just to prepare it: your next photo does the one warm-up it needs.")
@@ -464,7 +452,10 @@ struct ModelSettingsView: View {
         let status = photoStatus
         return Section {
             LabeledContent("Model", value: photoName)
-            LabeledContent("Status", value: status.words)
+            LabeledContent("Status") {
+                Text(ModelUpdates.photoHeadline(status, checked: photoChecked))
+                    .foregroundStyle(status == .ready ? Color.green : (ModelUpdates.primaryAction(status) == .update ? Color.pink : Color.secondary))
+            }
             if photoBytes > 0 {
                 LabeledContent("On this phone", value: ByteCountFormatter.string(fromByteCount: photoBytes, countStyle: .file))
             }
@@ -474,9 +465,28 @@ struct ModelSettingsView: View {
                     if fraction < 1 { ProgressView(value: fraction) }
                 }
             }
+            // One button for what's needed now: Update shows only when something newer is out.
             primaryButton(for: status)
             if status != .ready, ModelUpdates.primaryAction(status) == .prepareNow {
                 Button("Stop", role: .destructive) { stopPhotoWork() }
+            }
+            // His own model from his private release: the update check lives here, on its card.
+            if modelStore.imageKind == .privateModel, !isWorking {
+                Button {
+                    modelStore.checkForUpdates()
+                } label: {
+                    HStack {
+                        Text(modelStore.checkingForUpdates ? "Checking…" : "Check for updates")
+                        if modelStore.checkingForUpdates { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(modelStore.checkingForUpdates)
+                if let note = modelStore.updateCheckNote {
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                } else if let checked = modelStore.privateCheckedAt {
+                    Text("Last checked \(checked.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if let old = modelStore.previousPhotoModel {
                 Button("Switch back to \(ImageModelCatalog.spec(old).displayName)") {
@@ -494,11 +504,25 @@ struct ModelSettingsView: View {
             if let note = modelStore.imageFallbackNote {
                 Text(note).font(.footnote).foregroundStyle(.secondary)
             }
+            if modelStore.canUseSDXL {
+                NavigationLink {
+                    PrivateModelTokenView()
+                } label: {
+                    LabeledContent("GitHub token", value: PrivateModelToken.isSaved ? "Saved" : "Not set")
+                        .font(.subheadline)
+                }
+            }
         } header: {
             Text("Photo model")
         } footer: {
-            Text("Shows the photo model in use and the one before it. Only one is ever loaded. The one you switch away from stays on the phone so Switch back needs no download; remove it to free the space. Your own model downloads and updates from Advanced.")
+            Text("Nothing to do while it says up to date. Update appears here only when a newer model is out. Only one model is ever loaded; the one you switch away from stays for Switch back until you remove it.")
         }
+    }
+
+    /// False only for his private release before any update check, so the card never claims
+    /// "up to date" without having looked.
+    private var photoChecked: Bool {
+        modelStore.imageKind != .privateModel || modelStore.privateCheckedAt != nil || modelStore.privateLatestTag != nil
     }
 
     /// The private or character install that belongs to the photo model in use (or is replacing it).
@@ -662,9 +686,6 @@ struct AdvancedModelSettingsView: View {
     var body: some View {
         Form {
             TemperatureSection()
-            if modelStore.canUseSDXL {
-                PrivateModelSection()
-            }
             Section {
                 LabeledContent("This phone gets", value: modelStore.recommended.displayName)
                 if let installed = modelStore.installed {
@@ -702,69 +723,73 @@ struct AdvancedModelSettingsView: View {
     }
 }
 
-/// His own private model from his private GitHub repository's latest release. The token is pasted
-/// once and kept only in this phone's Keychain; it's used only to download the release files.
-struct PrivateModelSection: View {
+/// Settings > Models > Photo model > GitHub token: the read-only token for his private model
+/// releases, kept only in this phone's Keychain and used only to check and download them. Removing
+/// it never touches the photo model on the phone.
+struct PrivateModelTokenView: View {
     @Environment(ModelStore.self) private var modelStore
-    @State private var repo = ""
     @State private var token = ""
     @State private var saved = PrivateModelToken.isSaved
     @State private var saveFailed = false
 
     var body: some View {
-        Section {
-            // The repository field was removed (2026-12-04): the default is his model repository,
-            // and a repository saved on this phone before still applies.
-            if saved {
-                LabeledContent("GitHub token", value: "Saved in Keychain")
-                Button("Remove token", role: .destructive) {
-                    PrivateModelToken.remove()
-                    // A built-in token isn't put back after he removes it.
-                    UserDefaults.standard.set(true, forKey: "privateTokenRemovedByHim")
-                    saved = false
+        Form {
+            Section {
+                // The repository field was removed (2026-12-04): the default is his model repository,
+                // and a repository saved on this phone before still applies.
+                if saved {
+                    LabeledContent("GitHub token", value: "Saved in Keychain")
+                    Button("Remove token", role: .destructive) {
+                        PrivateModelToken.remove()
+                        // A built-in token isn't put back after he removes it.
+                        UserDefaults.standard.set(true, forKey: "privateTokenRemovedByHim")
+                        saved = false
+                    }
+                } else {
+                    SecureField("Paste a fine-grained read-only token", text: $token)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Save token") {
+                        saved = PrivateModelToken.save(token)
+                        if saved { UserDefaults.standard.set(false, forKey: "privateTokenRemovedByHim") }
+                        saveFailed = !saved
+                        token = ""
+                    }
+                    .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if saveFailed { Text("Couldn't save the token.").font(.footnote).foregroundStyle(.red) }
                 }
-            } else {
-                SecureField("Paste a fine-grained read-only token", text: $token)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Save token") {
-                    saved = PrivateModelToken.save(token)
-                    if saved { UserDefaults.standard.set(false, forKey: "privateTokenRemovedByHim") }
-                    saveFailed = !saved
-                    token = ""
-                }
-                .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if saveFailed { Text("Couldn't save the token.").font(.footnote).foregroundStyle(.red) }
+            } footer: {
+                Text("Used only to check for and download your own photo model from your private GitHub releases. It stays in this phone's Keychain. Removing it leaves the model on the phone.")
             }
-            switch modelStore.privateInstall {
-            case .working(let what, let fraction):
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(what).font(.footnote)
-                    ProgressView(value: fraction)
+            // Only when photos aren't on his own model already: the one-time switch to it.
+            if modelStore.imageKind != .privateModel {
+                Section {
+                    switch modelStore.privateInstall {
+                    case .working(let what, let fraction):
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(what).font(.footnote)
+                            ProgressView(value: fraction)
+                        }
+                        Button("Stop", role: .destructive) { modelStore.cancelPrivateInstall() }
+                    case .failed(let why):
+                        Text(why).font(.footnote).foregroundStyle(.red)
+                        installButton(title: "Try again")
+                    case .installed:
+                        Text("Installed. Photos now use it.").font(.footnote)
+                    case nil:
+                        installButton(title: "Download your private model and use it")
+                    }
+                } footer: {
+                    Text("Downloads the latest release of your private model (about 3 GB; keep Hope open), checks every file and prepares it on this phone. The model in use now stays for Switch back.")
                 }
-                Button("Stop", role: .destructive) { modelStore.cancelPrivateInstall() }
-            case .failed(let why):
-                Text(why).font(.footnote).foregroundStyle(.red)
-                installButton(title: "Try again")
-            case .installed:
-                Text("Installed. Photos now use it.").font(.footnote)
-            case nil:
-                installButton(title: modelStore.imageKind == .privateModel ? "Download the latest release now" : "Download and use")
             }
-        } header: {
-            Text("Private model")
-        } footer: {
-            Text("Downloads the model from the latest release of your private GitHub repository (about 3 GB; keep Hope open), checks every file, and prepares it on this phone. The token stays in this phone's Keychain only and is used only for this download.")
         }
-        .onAppear { repo = modelStore.privateRepo }
+        .navigationTitle("GitHub token")
     }
 
     private func installButton(title: String) -> some View {
-        Button(title) {
-            modelStore.privateRepo = repo
-            modelStore.installPrivateModel()
-        }
-        .disabled(!saved || !PrivateModelManifest.isValidRepo(repo.trimmingCharacters(in: .whitespacesAndNewlines)))
+        Button(title) { modelStore.installPrivateModel() }
+            .disabled(!saved || !PrivateModelManifest.isValidRepo(modelStore.privateRepo))
     }
 }
 
