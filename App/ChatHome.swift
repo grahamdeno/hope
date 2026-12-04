@@ -116,6 +116,8 @@ struct ChatTitle: View {
 struct ChatNamePill: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(ChatController.self) private var chat
+    @Environment(\.modelContext) private var context
+    @State private var editingMood: Room?
     @Query private var relationships: [Relationship]
     @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
 
@@ -143,9 +145,29 @@ struct ChatNamePill: View {
             .modifier(PillBackground())
         }
         .buttonStyle(.plain)
+        // Long-press: set the current room's mood in one tap, or open the mood sheet.
+        .contextMenu {
+            if let room {
+                Section("Mood in the \(room.name.lowercased())") {
+                    ForEach(MoodChip.all) { chip in
+                        Button(chip.label, systemImage: Rooms.cleanMood(room.mood) == chip.text ? "checkmark" : "circle") {
+                            chat.setRoomMood(room, to: chip.text, context: context)
+                        }
+                    }
+                }
+                Button("Edit mood…", systemImage: "slider.horizontal.3") { editingMood = room }
+                if !room.mood.isEmpty {
+                    Button("Clear mood", systemImage: "xmark", role: .destructive) {
+                        chat.setRoomMood(room, to: "", context: context)
+                    }
+                }
+            }
+        }
+        .sheet(item: $editingMood) { room in RoomMoodSheet(room: room) }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 4)
         .accessibilityLabel(HerName.of(relationships) + (room.map { ", " + $0.name } ?? "") + ". Opens her details.")
+        .accessibilityHint("Touch and hold to set the room's mood.")
     }
 }
 
