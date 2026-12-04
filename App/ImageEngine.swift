@@ -81,6 +81,8 @@ actor ImageEngine {
         loadedKind = nil
         loadedFolder = nil
         guard let previous else { return }
+        activity.beginUnload()
+        defer { activity.endUnload() }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             Self.pipelineQueue.async {
                 previous.unloadResources()
@@ -136,11 +138,16 @@ actor ImageEngine {
         latentsFinite: (@Sendable (Bool) -> Void)? = nil,
         keepLoaded: Bool = false,
         owner: UUID? = nil,
-        label: String = "an earlier picture"
+        label: String = "an earlier picture",
+        attempt: Int? = nil
     ) async throws -> CGImage {
+        if pipelineBusy { EngineLog.add("\(label) waits for the engine to be free" + EngineLog.tag(owner, attempt)) }
         try await claimPipeline()
         defer { pipelineBusy = false }
-        activity.begin(owner: owner, label: label)
+        activity.begin(owner: owner, label: label, attempt: attempt)
+        if pipeline != nil, loadedKind == spec.kind, loadedFolder == folder {
+            EngineLog.add("reusing the photo model already in memory")
+        }
         defer { activity.end() }
         try Task.checkCancellation()
         renders += 1
@@ -150,6 +157,14 @@ actor ImageEngine {
         let existingKind = loadedKind
         let existingFolder = loadedFolder
         let units = Self.computeUnits
+        // Which prepared copies this folder makes, so the cache cleanup keeps them (SpecializationRecord).
+        let specializedBefore = SpecializationRecord.snapshot()
+        let drawStarted = Date()
+        let firstStep = FirstStepClock()
+        let timedProgress: @Sendable (Double) -> Void = { fraction in
+            firstStep.mark()
+            progress(fraction)
+        }
         let outcome = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<DrawOutcome, Never>) in
                 Self.pipelineQueue.async {
@@ -157,7 +172,7 @@ actor ImageEngine {
                         existing: existing, existingKind: existingKind, existingFolder: existingFolder,
                         spec: spec, folder: folder, prompt: prompt, negative: negative, seed: seed,
                         reference: reference, strength: strength, keepLoaded: keepLoaded, computeUnits: units,
-                        stop: stop, lettingGo: { lettingGo.isLettingGo }, progress: progress, latentsFinite: latentsFinite
+                        stop: stop, lettingGo: { lettingGo.isLettingGo }, progress: timedProgress, latentsFinite: latentsFinite
                     )
                     continuation.resume(returning: value)
                 }
@@ -165,6 +180,15 @@ actor ImageEngine {
         } onCancel: {
             stop.stop()
         }
+        let freshCopies = SpecializationRecord.record(folder: folder, before: specializedBefore)
+        if !outcome.cancelled, outcome.error == nil, outcome.image != nil { SpecializationRecord.markPrepared(folder: folder) }
+        EngineLog.add(PhotoLoadReport.line(
+            readySeconds: firstStep.firstStep.map { $0.timeIntervalSince(drawStarted) },
+            totalSeconds: Date().timeIntervalSince(drawStarted),
+            freshCopies: freshCopies,
+            reusedLoaded: existing != nil && existingKind == spec.kind && existingFolder == folder,
+            outcome: outcome.cancelled ? .stopped : (outcome.error != nil || outcome.image == nil) ? .failed : .done
+        ))
         pipeline = outcome.pipeline
         loadedKind = outcome.pipeline == nil ? nil : spec.kind
         loadedFolder = outcome.pipeline == nil ? nil : folder
@@ -301,15 +325,61 @@ final class EngineActivity: @unchecked Sendable {
     private let lock = NSLock()
     private var current: PictureEngineHolder?
 
+    /// When the engine began unloading the model (not a picture, but it holds the engine too).
+    private var unloading: Date?
+
     /// Build 33: who has the engine and what it is, so a picture waiting for it can say so.
-    func begin(owner: UUID? = nil, label: String = "an earlier picture") {
-        lock.withLock { current = PictureEngineHolder(owner: owner, label: label) }
+    /// `attempt` is the chat photo's try, so a retry can tell its own new try from an older load.
+    func begin(owner: UUID? = nil, label: String = "an earlier picture", attempt: Int? = nil) {
+        lock.withLock { current = PictureEngineHolder(owner: owner, label: label, attempt: attempt) }
+        EngineLog.add("engine starts \(label)" + EngineLog.tag(owner, attempt))
     }
-    func end() { lock.withLock { current = nil } }
+    func end() {
+        let ended = lock.withLock { () -> PictureEngineHolder? in
+            let was = current
+            current = nil
+            return was
+        }
+        if let ended {
+            let seconds = Int(Date().timeIntervalSince(ended.since))
+            EngineLog.add("engine done with \(ended.label)" + EngineLog.tag(ended.owner, ended.attempt)
+                          + " after \(seconds)s" + (ended.abandoned ? ", it had been stopped" : ""))
+        }
+    }
     /// A stopped picture whose model load is still finishing.
-    func abandon() { lock.withLock { current?.abandoned = true } }
+    func abandon() {
+        let label = lock.withLock { () -> String? in
+            guard current != nil, current?.abandoned == false else { return nil }
+            current?.abandoned = true
+            return current?.label
+        }
+        if let label { EngineLog.add("stopped \(label); its model call finishes first (it can't be interrupted)") }
+    }
+    func beginUnload() {
+        lock.withLock { unloading = Date() }
+        EngineLog.add("engine unloads the photo model")
+    }
+    func endUnload() { lock.withLock { unloading = nil } }
     var holder: PictureEngineHolder? { lock.withLock { current } }
-    var busySince: Date? { lock.withLock { current?.since } }
+    var busySince: Date? { lock.withLock { current?.since ?? unloading } }
     var isLettingGo: Bool { lock.withLock { current?.abandoned == true } }
     var isBusy: Bool { lock.withLock { current != nil } }
+    var isUnloading: Bool { lock.withLock { unloading != nil } }
+
+    /// One line for the Jobs screen, or nil when the engine is free.
+    func statusLine(now: Date = Date()) -> String? {
+        let (held, unloadSince) = lock.withLock { (current, unloading) }
+        func clock(_ since: Date) -> String {
+            let s = max(0, Int(now.timeIntervalSince(since)))
+            return String(format: "%d:%02d", s / 60, s % 60)
+        }
+        if let held {
+            if held.abandoned {
+                return "Finishing a model call for \(held.label) that was stopped (\(clock(held.since))). A load can't be stopped part-way; a retry of that photo picks it up."
+            }
+            return "Working on \(held.label) (\(clock(held.since)))."
+        }
+        if let unloadSince { return "Unloading (\(clock(unloadSince)))." }
+        return nil
+    }
 }

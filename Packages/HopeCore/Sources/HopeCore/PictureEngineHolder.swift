@@ -14,12 +14,23 @@ public struct PictureEngineHolder: Equatable, Sendable {
     public var since: Date
     /// Its task was stopped, replaced or released; the engine lets go as soon as the call returns.
     public var abandoned: Bool
+    /// Which try of that photo made the call (the chat's render slot generation). A retry has the
+    /// same `owner` as the try it replaced, so this is what tells "your new try" from "the old load".
+    public var attempt: Int?
 
-    public init(owner: UUID?, label: String, since: Date = Date(), abandoned: Bool = false) {
+    public init(owner: UUID?, label: String, since: Date = Date(), abandoned: Bool = false, attempt: Int? = nil) {
         self.owner = owner
         self.label = label
         self.since = since
         self.abandoned = abandoned
+        self.attempt = attempt
+    }
+
+    /// True when this call is an earlier try of `photo` than `attempt`: same photo, a different
+    /// (older) try. Without attempts on both sides it can't be told, so it is not.
+    public func isEarlierTry(of photo: UUID?, attempt current: Int?) -> Bool {
+        guard let photo, owner == photo, let mine = attempt, let current else { return false }
+        return mine != current
     }
 }
 
@@ -34,6 +45,9 @@ public enum PictureEngineWait {
         case other(String)
         /// Something else, whose task is gone, still has it (it can't be interrupted part-way).
         case lettingGo(String)
+        /// An earlier try of this same photo is still inside a model load that can't be stopped.
+        /// The new try waits for it, visibly, and then draws with what that load left in memory.
+        case ownEarlierTry
     }
 
     /// What a picture for `me` is waiting on. `live` is every owner that still has a running task.
@@ -42,7 +56,15 @@ public enum PictureEngineWait {
     /// "letting go" made Retry show "Waiting for the picture model to let go of a chat photo that
     /// was stopped" for the photo he is making, and the new try only waited.
     public static func kind(holder: PictureEngineHolder?, me: UUID?, live: Set<UUID>) -> Kind {
+        kind(holder: holder, me: me, attempt: nil, live: live)
+    }
+
+    /// With `attempt`, an earlier try of the same photo is `ownEarlierTry`: it waits (visibly)
+    /// instead of slipping past the wait into the engine's lock, where it looked like a load
+    /// that never moved and nothing in Jobs said why.
+    public static func kind(holder: PictureEngineHolder?, me: UUID?, attempt: Int?, live: Set<UUID>) -> Kind {
         guard let holder else { return .free }
+        if holder.isEarlierTry(of: me, attempt: attempt) { return .ownEarlierTry }
         if let me, holder.owner == me { return .ownWork }
         if holder.abandoned { return .lettingGo(holder.label) }
         if let owner = holder.owner, !live.contains(owner) { return .lettingGo(holder.label) }
@@ -53,7 +75,7 @@ public enum PictureEngineWait {
     public static func waits(_ kind: Kind) -> Bool {
         switch kind {
         case .free, .ownWork: false
-        case .other, .lettingGo: true
+        case .other, .lettingGo, .ownEarlierTry: true
         }
     }
 
@@ -88,6 +110,7 @@ public enum PictureEngineWait {
         case .free, .ownWork: nil
         case .other(let label): "the picture model to finish \(label)"
         case .lettingGo(let label): "the picture model to let go of \(label) that was stopped"
+        case .ownEarlierTry: "the model load from your last try to finish (a load can't be stopped part-way). This try draws right after it, without loading again"
         }
     }
 
@@ -117,6 +140,13 @@ public enum PictureEngineWait {
         guard let holder else { return false }
         guard let livePhoto else { return true }
         return holder.owner != livePhoto
+    }
+
+    /// Release picture model unloads the model only when no picture he asked for is waiting to use it.
+    /// A retry waiting on its earlier try's load draws with what that load leaves in memory;
+    /// unloading it there threw the load away and the retry started the whole load again.
+    public static func releaseUnloads(livePhoto: UUID?, engineBusy: Bool) -> Bool {
+        livePhoto == nil && !engineBusy
     }
 
     /// He can ask for a different picture while this one is being made. It waits its turn.

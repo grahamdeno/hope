@@ -17,7 +17,7 @@ enum DuplicateCacheCleanup {
         let temporary = FileManager.default.temporaryDirectory
         Task.detached(priority: .utility) {
             guard !ImageEngine.shared.activity.isBusy else { return }
-            _ = CacheHygiene.prune(caches: caches, temporary: temporary)
+            _ = CacheHygiene.prune(caches: caches, temporary: temporary, protected: SpecializationRecord.protectedRoots())
         }
     }
 }

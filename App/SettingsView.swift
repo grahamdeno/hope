@@ -98,6 +98,8 @@ struct PhotoSettingsView: View {
     @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
     @AppStorage("faceTouchUp") private var faceTouchUp = true
     @AppStorage("showPose") private var showPose = true
+    @AppStorage("hisLook") private var hisLook = ""
+    @AppStorage(ChatController.photoCheckKey) private var photoCheck = false
 
     var body: some View {
         Form {
@@ -114,6 +116,18 @@ struct PhotoSettingsView: View {
                 NavigationLink("Intimate reference") { PrivateReferenceView() }
             } footer: {
                 Text("Show her pose as a photo: when she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos). Photos are rendered on this phone and stay inside Hope.")
+            }
+            Section {
+                TextField("Hair, build, facial hair (comma separated)", text: $hisLook, axis: .vertical)
+            } header: {
+                Text("Your look")
+            } footer: {
+                Text("Used for the man when a photo is of the two of you, so he's drawn as you and not as a second her. A few comma-separated words work best. Kept on this phone only.")
+            }
+            Section {
+                Toggle("Check each photo", isOn: $photoCheck)
+            } footer: {
+                Text("On: after each chat photo the vision model looks at it and redraws it once if it's wrong. That's another model load, so it adds heat and waiting. Off: long-press a photo and tap Redraw when you want another.")
             }
             PhotoShapeSection()
         }
@@ -197,6 +211,7 @@ struct PersonaEditor: View {
         .safeAreaInset(edge: .bottom) {
             Button("Reset her photo look") {
                 Relationship.current(in: context).lookSeed = nil
+                UserDefaults.standard.set(false, forKey: ChatController.lookKeptKey)
                 try? context.save()
             }
             .font(.footnote)
@@ -664,6 +679,7 @@ struct AdvancedModelSettingsView: View {
             }
             Section {
                 NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
+                NavigationLink("Picture engine log") { EngineLogView() }
             }
         }
         .navigationTitle("Advanced")

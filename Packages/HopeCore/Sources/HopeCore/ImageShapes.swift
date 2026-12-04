@@ -142,6 +142,15 @@ public struct ShapePackManifest: Codable, Sendable, Equatable {
 public enum PrivateReleases {
     public static let repo = "grahamdeno/hope-models"
     public static let shapesTag = "shapes-v1"
+    /// Her character model's portrait and landscape packs, rebuilt 2026-12-04 from the model the app
+    /// draws with (`CharacterModel.tag`). shapes-v1's character packs held an older LoRA's UNet.
+    public static let characterShapesTag = "shapes-v2"
+
+    /// The release that holds `kind`'s portrait and landscape packs. Every other kind (his private
+    /// model included) stays on shapes-v1, untouched.
+    public static func shapesTag(for kind: ImageModelSpec.Kind) -> String {
+        kind == .character ? characterShapesTag : shapesTag
+    }
     public static let shapesManifest = "shapes.json"
     public static let chatTag = "chat-v1"
     public static let chatManifest = "chat.json"

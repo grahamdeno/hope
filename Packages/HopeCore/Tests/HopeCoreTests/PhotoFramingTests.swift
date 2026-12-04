@@ -1,0 +1,175 @@
+import XCTest
+@testable import HopeCore
+
+/// Chat photo framing judged from his words and her FRAMING/VIEW/PEOPLE lines, and the man drawn as him.
+final class PhotoFramingTests: XCTestCase {
+    // MARK: Slots
+
+    func testSlotsParseFromHerAnswer() {
+        let slots = PhotoSlots.parse(lines: "FRAMING: chest up\nVIEW: from behind\nPEOPLE: me and him\nPHOTO: SCENE_A")
+        XCTAssertEqual(slots.crop, .chestUp)
+        XCTAssertEqual(slots.view, .behind)
+        XCTAssertEqual(slots.withHim, true)
+        let alone = PhotoSlots.parse(lines: "FRAMING: close-up of her hands\nVIEW: front\nPEOPLE: just me")
+        XCTAssertEqual(alone.crop, .part)
+        XCTAssertEqual(alone.part, "hands")
+        XCTAssertEqual(alone.view, .front)
+        XCTAssertEqual(alone.withHim, false)
+        XCTAssertTrue(PhotoSlots.isSlotLine("FRAMING: waist up"))
+        XCTAssertFalse(PhotoSlots.isSlotLine("PHOTO: SCENE_A"))
+    }
+
+    func testSlotsRoundTripThroughTheScene() {
+        let slots = PhotoSlots(crop: .thighsUp, view: .side, withHim: true)
+        let encoded = slots.encode(onto: "SCENE_A")
+        XCTAssertTrue(encoded.hasPrefix("{"), encoded)
+        let decoded = PhotoSlots.decode(encoded)
+        XCTAssertEqual(decoded.slots, slots)
+        XCTAssertEqual(decoded.scene, "SCENE_A")
+        let part = PhotoSlots(crop: .part, part: "hands")
+        XCTAssertEqual(PhotoSlots.decode(part.encode(onto: "SCENE_B")).slots, part)
+    }
+
+    func testNoSlotsLeavesTheSceneAlone() {
+        XCTAssertEqual(PhotoSlots().encode(onto: "SCENE_A"), "SCENE_A")
+        XCTAssertEqual(PhotoSlots.decode("SCENE_A").scene, "SCENE_A")
+        XCTAssertEqual(PhotoSlots.decode("{NAME_A} SCENE_A").scene, "{NAME_A} SCENE_A")
+    }
+
+    func testPhotoReplyCarriesTheSlots() {
+        let parsed = ImagePrompt.parsePhotoReply("FRAMING: waist down\nVIEW: from behind\nPEOPLE: me\nPHOTO: SCENE_A\nTEXT: CAPTION_A")
+        let decoded = PhotoSlots.decode(parsed.scene)
+        XCTAssertEqual(decoded.slots.crop, .waistDown)
+        XCTAssertEqual(decoded.slots.view, .behind)
+        XCTAssertEqual(decoded.slots.withHim, false)
+        XCTAssertTrue(decoded.scene.contains("SCENE_A"), decoded.scene)
+        XCTAssertFalse(decoded.scene.lowercased().contains("framing"), decoded.scene)
+        XCTAssertEqual(parsed.caption, "CAPTION_A")
+    }
+
+    // MARK: Crop precedence
+
+    func testNothingNamedIsThighsUpNeverFullBody() {
+        let plan = ChatPhotoRecipe.plan(scene: "SCENE_A", request: "send me a pic")
+        XCTAssertEqual(plan.shot.crop, .thighsUp)
+        XCTAssertEqual(plan.framing, .waistUp)
+        XCTAssertEqual(plan.shot.view, .front)
+    }
+
+    func testHisWordsBeatHerSlotsBeatHerScene() {
+        let slotted = PhotoSlots(crop: .chestUp).encode(onto: "SCENE_A, full body")
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: slotted, request: "send me a pic").shot.crop, .chestUp)
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: slotted, request: "full body pic").shot.crop, .fullBody)
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "SCENE_A, full body", request: nil).shot.crop, .fullBody)
+    }
+
+    func testHerSceneAloneNeverMakesAHeadshot() {
+        let plan = ChatPhotoRecipe.plan(scene: "SCENE_A, close-up", request: "send me a pic")
+        XCTAssertEqual(plan.shot.crop, .chestUp)
+        let asked = ChatPhotoRecipe.plan(scene: "SCENE_A", request: "a close-up")
+        XCTAssertEqual(asked.shot.crop, .closeUp)
+    }
+
+    func testViewFromHisWordsThenHerSlot() {
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "SCENE_A", request: "from behind").shot.view, .behind)
+        let slotted = PhotoSlots(view: .side).encode(onto: "SCENE_A")
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: slotted, request: "send me a pic").shot.view, .side)
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: slotted, request: "from behind").shot.view, .behind)
+    }
+
+    func testPeopleSlotBringsHimIn() {
+        let slotted = PhotoSlots(withHim: true).encode(onto: "SCENE_A")
+        let plan = ChatPhotoRecipe.plan(scene: slotted, request: "send me a pic")
+        XCTAssertTrue(plan.withHim)
+        XCTAssertEqual(plan.row.people.map(\.gender), [.woman, .man])
+        XCTAssertFalse(ChatPhotoRecipe.plan(scene: "SCENE_A", request: "send me a pic").withHim)
+    }
+
+    // MARK: Prompt
+
+    func testDefaultPromptIsCloseWithWideShotsNegated() {
+        guard case .ok(let prompt, let negative) = ChatPhotoRecipe.outcome(
+            appearance: "LOOK_A", scene: "SCENE_A", request: "send me a pic", enabled: true
+        ) else { return XCTFail("refused") }
+        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix), prompt)
+        XCTAssertTrue(prompt.contains("cowboy shot"), prompt)
+        XCTAssertFalse(prompt.contains("full body"), prompt)
+        XCTAssertFalse(prompt.contains("wide shot"), prompt)
+        XCTAssertTrue(negative.contains("wide shot"), negative)
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(negative), ImagePrompt.clipBudget)
+    }
+
+    func testRearViewTagIsInThePrompt() {
+        guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(
+            appearance: "LOOK_A", scene: "SCENE_A", request: "a pic from behind", enabled: true
+        ) else { return XCTFail("refused") }
+        XCTAssertTrue(prompt.contains("from behind"), prompt)
+    }
+
+    func testHisLookGoesToTheManWithTheCoupleTag() {
+        let plan = ChatPhotoRecipe.plan(scene: "on the couch", request: "you and me", hisLook: "HIS_A, HIS_B")
+        XCTAssertEqual(plan.row.people.last?.look, "HIS_A, HIS_B")
+        guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(
+            appearance: "LOOK_A", scene: "on the couch", request: "you and me", enabled: true,
+            illustrated: true, trigger: "NAME_A", hisLook: "HIS_A, HIS_B"
+        ) else { return XCTFail("refused") }
+        XCTAssertTrue(prompt.contains("HIS_A"), prompt)
+        XCTAssertTrue(prompt.contains("couple"), prompt)
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+        // Alone, his look is never used.
+        guard case .ok(let solo, _) = ChatPhotoRecipe.outcome(
+            appearance: "LOOK_A", scene: "SCENE_A", request: "send me a pic", enabled: true, hisLook: "HIS_A"
+        ) else { return XCTFail("refused") }
+        XCTAssertFalse(solo.contains("HIS_A"), solo)
+    }
+
+    func testHisLookNamingAMinorIsRefused() {
+        let made = ChatPhotoRecipe.outcome(
+            appearance: "LOOK_A", scene: "on the couch", request: "you and me", enabled: true, hisLook: "HIS_A, teen"
+        )
+        XCTAssertEqual(made, .refused)
+    }
+
+    // MARK: Continuity
+
+    func testFollowOnKeepsTheSlotBlockFirst() {
+        let previous = SceneState(scene: "SCENE_A, in a kitchen", request: "", framing: "waist up", style: "",
+                                  seed: 1, width: 768, height: 1024, model: "")
+        let scene = PhotoSlots(crop: .chestUp, view: .behind).encode(onto: "SCENE_B")
+        let merged = PhotoContinuity.merge(previous: previous, scene: scene, request: "another")
+        let decoded = PhotoSlots.decode(merged)
+        XCTAssertEqual(decoded.slots.crop, .chestUp)
+        XCTAssertEqual(decoded.slots.view, .behind)
+        XCTAssertTrue(decoded.scene.hasPrefix("SCENE_B"), decoded.scene)
+    }
+
+    // MARK: Studio text and style room
+
+    func testStudioTextIsUsedOnce() {
+        let text = "SCENE_A, waist up, from behind"
+        let plan = ChatPhotoRecipe.plan(scene: text, request: text)
+        XCTAssertEqual(plan.request, "")
+        XCTAssertTrue(plan.scene.contains("SCENE_A"), plan.scene)
+        XCTAssertEqual(plan.shot.crop, .waistUp)
+        XCTAssertEqual(plan.shot.view, .behind)
+        guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(appearance: "LOOK_A", scene: text, request: text, enabled: true) else {
+            return XCTFail("refused")
+        }
+        XCTAssertEqual(prompt.components(separatedBy: "SCENE_A").count - 1, 1, prompt)
+    }
+
+    func testQualityTagsSurviveALongScene() {
+        let long = (1...40).map { "WORD\($0)" }.joined(separator: " ")
+        for illustrated in [true, false] {
+            guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(
+                appearance: "LOOK_A", scene: long, request: "send me a pic", enabled: true, illustrated: illustrated,
+                trigger: illustrated ? "NAME_A" : nil
+            ) else { return XCTFail("refused") }
+            let style = illustrated ? ImagePrompt.illustratedStyle : ImagePrompt.painterlyStyle
+            XCTAssertTrue(prompt.hasSuffix(style), prompt)
+            XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+            if illustrated { XCTAssertFalse(prompt.contains("semi-realistic"), prompt) }
+        }
+    }
+}

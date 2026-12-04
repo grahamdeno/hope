@@ -29,7 +29,8 @@ public struct SceneState: Codable, Sendable, Equatable {
         self.height = height
         self.model = model
         self.roomID = roomID
-        let pieces = SceneState.pieces(scene)
+        // Her photo line's crop/view/people block (`PhotoSlots`) is not part of what the photo showed.
+        let pieces = SceneState.pieces(PhotoSlots.decode(scene).scene)
         // A pose piece ("sitting on a stool") is a setting only when it names a place.
         setting = pieces.first { SceneState.has($0, SceneState.settingPattern) && !SceneState.has($0, SceneState.outfitPattern)
             && (!SceneState.has($0, SceneState.posePattern) || SceneState.has($0, SceneState.placePattern)) }
@@ -94,7 +95,9 @@ public enum PhotoContinuity {
     }
 
     static let referencePattern = "\\b(that|this|the last|your last|the previous|the same) (photo|pic|picture|selfie|shot|one|image)\\b|\\bin (that|this|it)\\b|\\bthe photo you (just )?sent\\b|\\b(same|that one) (photo|pic|picture|shot|one)?\\s*(again|but)\\b"
-    static let editPattern = "\\b(same|that one|this one|that photo|that pic|it) (but|again but|again with|only|except)\\b|\\bsame (photo|pic|picture|shot|thing|outfit|place|pose)\\b.*\\b(but|with|in|now)\\b|^\\s*(now|again)\\b.*\\b(but|with|in|wearing|change|make)\\b|\\b(change|swap|make) (the|your|it|her) \\w+|\\b(do|take) (it|that|one) again\\b|^\\s*(but|now) (with|in|wearing)\\b"
+    /// Only words that point at the last photo. "Now in the shower" or "change your outfit" is a new photo, not an
+    /// edit of the last one (reading those as edits redrew the same picture in a new style).
+    static let editPattern = "\\b(same|that one|this one|that photo|that pic|it) (but|again but|again with|only|except)\\b|\\bsame (photo|pic|picture|shot|thing|outfit|place|pose)\\b.*\\b(but|with|in|now)\\b|\\b(do|take) (it|that) again\\b|^\\s*(but|now) (with|wearing)\\b|^\\s*but in\\b"
     static let freshPattern = "\\b(something|somewhere|someplace) (new|different|else)\\b|\\b(new|different|another|fresh) (scene|place|setting|location|photo shoot|look|outfit and)\\b|\\b(start over|start fresh|from scratch|change everything|completely different|totally different)\\b|\\bdifferent (photo|pic|picture)\\b"
 
     static func has(_ text: String, _ pattern: String) -> Bool {
@@ -110,15 +113,15 @@ public enum PhotoContinuity {
         return .none
     }
 
-    /// A photo follows on from the last one unless he asked for something new, or the last one is
-    /// too far back (a new day, or many messages ago).
+    /// A photo follows on from the last one only when he points at it ("that one but...", "same photo but...",
+    /// "in that one"). Every other photo is drawn fresh: carrying the last photo over by default gave him the same
+    /// picture again and again.
     public static let window: TimeInterval = 6 * 3600
     public static let messageWindow = 30
 
     public static func followsOn(intent: Intent, lastAt: Date?, now: Date, messagesSince: Int) -> Bool {
-        guard intent != .fresh, let lastAt else { return false }
-        if intent == .edit || intent == .aboutLast { return true }
-        return now.timeIntervalSince(lastAt) <= window && messagesSince <= messageWindow
+        guard lastAt != nil else { return false }
+        return intent == .edit || intent == .aboutLast
     }
 
     /// Image-to-image strength from the chain's first photo, for an edit only (moderate; 0 = same
@@ -160,13 +163,15 @@ public enum PhotoContinuity {
         let fresh = SceneState(scene: scene, request: request, framing: previous.framing, style: previous.style,
                                seed: previous.seed, width: previous.width, height: previous.height, model: previous.model)
         let changed = changed(by: request)
-        var out = scene.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The new photo's own crop/view/people block stays at the front; only the description is merged.
+        let (slots, description) = PhotoSlots.decode(scene)
+        var out = description.trimmingCharacters(in: .whitespacesAndNewlines)
         for slot in [SceneState.Slot.setting, .outfit, .hair, .lighting] where fresh.value(slot) == nil && !changed.contains(slot) {
             if let kept = previous.value(slot), !out.lowercased().contains(kept.lowercased()) {
                 out += (out.isEmpty ? "" : ", ") + kept
             }
         }
-        return out
+        return slots.encode(onto: out)
     }
 
     /// Added to the photo instruction when the photo follows on from the last one.

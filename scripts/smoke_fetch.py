@@ -2,7 +2,7 @@
 """CI only (image smoke test): puts one photo model in a folder the way the app installs it.
 
     smoke_fetch.py <kind> <folder> [release tag]
-    smoke_fetch.py shapes <folder> <kind>     (portrait and landscape packs, private shapes-v1 release)
+    smoke_fetch.py shapes <folder> <kind> [shapes tag]   (portrait and landscape packs, private shapes-v1 release by default)
 
 Public models (sd15, sdxl, wai17) come file by file from Hugging Face, using the app's own catalog
 (printed by ImageSmoke). The private model comes from the latest release of grahamdeno/hope-models
@@ -82,15 +82,15 @@ def private(folder, tag):
     return True
 
 
-def shapes(kind, root):
-    """The portrait and landscape packs for `kind` from the shapes-v1 release, checked against
+def shapes(kind, root, tag="shapes-v1"):
+    """The portrait and landscape packs for `kind` from the shapes release `tag`, checked against
     shapes.json and compiled, one folder per shape under `root`. Prints "shape<TAB>WxH<TAB>folder"."""
     token = os.environ.get("HOPE_MODELS_TOKEN", "")
     if not token:
         print("No HOPE_MODELS_TOKEN: skipping the shape packs.", file=sys.stderr)
         return False
     auth = f"Authorization: Bearer {token}"
-    req = urllib.request.Request(f"{API}/releases/tags/shapes-v1",
+    req = urllib.request.Request(f"{API}/releases/tags/{tag}",
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     assets = {a["name"]: a["id"] for a in json.load(urllib.request.urlopen(req))["assets"]}
 
@@ -121,7 +121,7 @@ if __name__ == "__main__":
     kind, folder = sys.argv[1], sys.argv[2]
     os.makedirs(folder, exist_ok=True)
     if kind == "shapes":
-        shapes(sys.argv[3], folder)
+        shapes(sys.argv[3], folder, sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else "shapes-v1")
     elif kind == "private":
         ok = private(folder, sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else "latest")
         if not ok and "GITHUB_OUTPUT" in os.environ:

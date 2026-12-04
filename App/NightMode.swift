@@ -51,12 +51,16 @@ final class NightModeController {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var window: UIWindow?
 
+    /// Set by the chat screen (it has the models and data): starts the comics saved for tonight.
+    @ObservationIgnored var onStart: (@MainActor () -> Void)?
+
     private init() {}
 
     // MARK: Start / end
 
     func start() {
         guard !isActive else { showWindow(); return }
+        onStart?()
         let now = Date()
         isActive = true
         startedAt = now
@@ -108,9 +112,11 @@ final class NightModeController {
         // The nightly comic: start at midnight, or pick up where it stopped.
         if reason == nil { NightlyComicScheduler.shared.nightModeTick() }
         let center = JobCenter.shared
+        // After an app or iOS update, the photo model is prepared again here, while he sleeps.
+        let preparing = NightlyComicScheduler.shared.prepareTick(allowed: reason == nil && center.running == nil)
         let runnable = center.board.queue.filter {
             $0.kind != .nightly && ($0.status != .paused || pausedByNight.contains($0.id))
-        }.count
+        }.count + (preparing ? 1 : 0)
         let settings = NightlyComicStore.settings
         let state = NightlyComicStore.state
         let pending = NightMode.nightlyPending(settings: settings, state: state, now: now, endsAt: endsAt,

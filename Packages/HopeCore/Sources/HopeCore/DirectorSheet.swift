@@ -230,9 +230,10 @@ public enum DirectorSheet {
         // Illustrated models lean young: mature tags for whoever is there.
         if women > 0 { tags.append(ImagePrompt.illustratedAdultTags) }
         if men > 0 { tags.append("mature male") }
+        // Her and a man: "couple" always, so the second person is drawn as a man and not a second her.
+        if women == 1 && men == 1 { tags.append("couple") }
         if row.emphasis.contains(.people) || row.emphasis.contains(.gender) {
             if women == 0 && men == 1 { tags.append("male focus") }
-            if women == 1 && men == 1 { tags.append("couple") }
         }
         return tags
     }
@@ -369,20 +370,26 @@ public enum DirectorSheet {
         return parts.joined(separator: ", ")
     }
 
-    /// Extra negative terms for a row: wrong sizes, wrong people count, text and crops. They go
-    /// after the minor terms (which always stay first) in `ImagePrompt.negative`. `holdOrdinary`
+    /// Extra negative terms for a row: wrong people count, wrong sizes (with more than one person), text
+    /// and crops. They go after the minor terms (which always stay first) in `ImagePrompt.negative`. `holdOrdinary`
     /// (comic panels) keeps an ordinary scene from being pulled toward a charged one; chat photos
     /// leave that to her own words.
     public static func negativeTerms(_ row: DirectorRow, holdOrdinary: Bool = false) -> [String] {
-        var terms = ["size difference", "giantess", "miniature person", "extra person"]
-        if row.emphasis.contains(.text) { terms.insert(contentsOf: ["text", "speech bubble"], at: 0) }
+        // The count first (for her alone, the terms against a second woman lead), then the scale terms,
+        // which only matter with more than one person in the frame.
+        var terms: [String] = []
+        if row.emphasis.contains(.text) { terms += ["text", "speech bubble"] }
         switch (row.women, row.men) {
-        case (1, 0): terms += ["1boy", "2girls", "multiple girls"]
+        case (1, 0): terms += ["2girls", "multiple girls", "1boy"]
         case (0, 1): terms += ["1girl", "female", "2boys", "multiple boys"]
         case (1, 1): terms += ["2girls", "2boys", "solo"]
         default: break
         }
-        terms += ["cropped", "text", "speech bubble"]
+        terms.append("extra person")
+        if row.people.count > 1 { terms += ["size difference", "giantess", "miniature person"] }
+        terms += ["cropped", "text"]
+        // Speech bubbles only come up in comic panels.
+        if holdOrdinary { terms.append("speech bubble") }
         if holdOrdinary, row.tone.charge == .ordinary { terms.append("suggestive") }
         terms += row.mustNotShow.map(clean).filter { !$0.isEmpty && !ImagePrompt.mentionsMinor($0) }
         return dedupe(terms)

@@ -45,6 +45,26 @@ final class NightlyComicScheduler {
     private var expired = false
     private var starting = false
 
+    // MARK: Prepare the photo model for this phone (change 2 of the loading and heat review)
+
+    private var prepTask: Task<Void, Never>?
+
+    /// Night mode, each tick: when the photo model (or one of its shape packs) needs iOS's long
+    /// prepare again, after an app or iOS update or after its prepared copy was removed, it draws
+    /// one tiny hidden picture so tomorrow's first photo doesn't wait for it. One folder at a time,
+    /// only when `allowed` (charging, cool, no other job running). True while one is pending or
+    /// running, so Night mode doesn't end before it is done.
+    func prepareTick(allowed: Bool) -> Bool {
+        if prepTask != nil { return true }
+        guard let chat, let modelStore, let folder = chat.folderNeedingPrepare(modelStore: modelStore) else { return false }
+        guard allowed, !chat.isBusy, !ImageEngine.shared.activity.isBusy else { return true }
+        prepTask = Task { [weak self] in
+            await chat.prepareForThisPhone(folder: folder, modelStore: modelStore)
+            self?.prepTask = nil
+        }
+        return true
+    }
+
     /// Must run during launch, before the system delivers a task.
     static func register() { shared.registerIfNeeded() }
 

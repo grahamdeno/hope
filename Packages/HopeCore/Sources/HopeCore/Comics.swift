@@ -65,6 +65,13 @@ public enum Comics {
     public static let maxPages = 20
     public static let defaultPageCount = 8
 
+    /// A rough drawing time shown before a comic starts now: about four panels a page plus the
+    /// cover, at about 1.5 minutes a picture on the phone.
+    public static func estimateMinutes(pages: Int) -> Int {
+        let pictures = max(1, pages) * 4 + 1
+        return Int((Double(pictures) * 1.5).rounded())
+    }
+
     /// The locked comic look: one model, one sampler setup and fixed neutral style words, so every
     /// panel of every comic matches.
     public enum Look {
@@ -73,6 +80,10 @@ public enum Comics {
         public static let guidance: Float = 6.0
         public static let styleTags = "anime comic art, crisp clean lineart, soft cel shading, gentle painterly gradients, warm vibrant saturated palette, glossy detailed eyes, bright high-key lighting, clean simple background"
         public static let negative = "photo, photorealistic, 3d render, blurry, sketch, rough lines, monochrome, muddy colors, dark lighting, text, watermark, signature, speech bubble"
+        /// `negative` as terms, for the last slot of `ImagePrompt.negative` (inside CLIP's budget, not after it).
+        public static var negativeTerms: [String] {
+            negative.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
         public static func spec(from base: ImageModelSpec) -> ImageModelSpec {
             var spec = base
             spec.stepCount = stepCount
