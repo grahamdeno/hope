@@ -175,36 +175,74 @@ private struct LiteratureComposeView: View {
     }
 }
 
-/// One saved story, read inside Hope. Nothing is exported.
+/// One saved story, read inside Hope like a book page: a serif title, a quiet byline, comfortable
+/// line length and spacing, real paragraphs and scene breaks. Nothing is exported.
 struct LiteratureReader: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     let story: LiteratureStory
     @State private var confirmDelete = false
+    /// Reading size, kept on this phone: 0 smaller, 1 normal, 2 larger, 3 largest.
+    @AppStorage("storyTextSize") private var textSize = 1
+
+    private var bodySize: CGFloat { [16, 18, 20, 23][min(3, max(0, textSize))] }
+    private var title: String { story.title.isEmpty ? "Story" : story.title }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("\(story.wordCount.formatted()) words · about a \(EroticLiterature.readingMinutes(story.wordCount))-minute read")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                if !story.request.isEmpty {
-                    Text(story.request)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                header
+                    .padding(.bottom, 28)
+                VStack(alignment: .leading, spacing: bodySize * 0.9) {
+                    ForEach(Array(StoryLayout.blocks(story.body, title: story.title).enumerated()), id: \.offset) { _, block in
+                        switch block {
+                        case .paragraph(let text):
+                            Text(text)
+                                .font(.system(size: bodySize, design: .serif))
+                                .lineSpacing(bodySize * 0.42)
+                                .foregroundStyle(Color.primary.opacity(0.9))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        case .sceneBreak:
+                            Text("⁂")
+                                .font(.system(size: bodySize, design: .serif))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .accessibilityLabel("Scene break")
+                        }
+                    }
                 }
-                Text(story.body)
-                    .font(.body)
-                    .textSelection(.enabled)
+                .textSelection(.enabled)
+                Text("The End")
+                    .font(.system(.footnote, design: .serif).smallCaps())
+                    .tracking(2)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 36)
+                    .padding(.bottom, 24)
             }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // A book-like measure: about 60 to 70 characters a line, centered on wide screens.
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            .frame(maxWidth: .infinity)
         }
-        .navigationTitle(story.title.isEmpty ? "Story" : story.title)
+        .background(Color(white: 0.06))
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .destructiveAction) {
-                Button("Delete", role: .destructive) { confirmDelete = true }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Larger text", systemImage: "textformat.size.larger") { textSize = min(3, textSize + 1) }
+                        .disabled(textSize >= 3)
+                    Button("Smaller text", systemImage: "textformat.size.smaller") { textSize = max(0, textSize - 1) }
+                        .disabled(textSize <= 0)
+                    Divider()
+                    Button("Delete story", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                } label: {
+                    Image(systemName: "textformat.size")
+                }
+                .accessibilityLabel("Reading options")
             }
         }
         .confirmationDialog("Delete this story?", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -214,5 +252,32 @@ struct LiteratureReader: View {
                 dismiss()
             }
         }
+    }
+
+    private var header: some View {
+        VStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 30, weight: .semibold, design: .serif))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(story.wordCount.formatted()) words · \(EroticLiterature.readingMinutes(story.wordCount)) min read · \(story.createdAt.formatted(date: .abbreviated, time: .omitted))")
+                .font(.system(.caption, design: .serif))
+                .foregroundStyle(.secondary)
+            Rectangle()
+                .fill(Color.secondary.opacity(0.4))
+                .frame(width: 48, height: 1)
+                .padding(.top, 4)
+            if !story.request.isEmpty {
+                Text(story.request)
+                    .font(.system(.footnote, design: .serif).italic())
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .padding(.horizontal, 12)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
     }
 }
