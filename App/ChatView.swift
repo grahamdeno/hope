@@ -57,6 +57,18 @@ struct ChatView: View {
         return name.isEmpty ? "Hope" : name
     }
 
+    /// Centered time lines (first message, and after a quiet hour) and which bubbles get a tail.
+    private var timelineMarks: (stamped: Set<UUID>, tailed: Set<UUID>) {
+        let stamped = ChatTimeline.stamped(messages.map(\.createdAt))
+        let rows = messages.map { message in
+            ChatTimeline.Row(fromHim: message.role == .user,
+                             isText: message.foundKindRaw == nil && message.imageScene == nil
+                                 && (!message.text.isEmpty || chat.streamingID == message.id))
+        }
+        let tailed = ChatTimeline.tailed(rows, stamped: stamped)
+        return (Set(stamped.map { messages[$0].id }), Set(tailed.map { messages[$0].id }))
+    }
+
     /// Which status is showing (not its live percentage), so the chat scrolls once per change.
     private var statusPhase: String {
         if chat.photoCheck != nil { return "check" }
@@ -133,7 +145,11 @@ struct ChatView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 10) {
+                            let marks = timelineMarks
                             ForEach(messages) { message in
+                                if marks.stamped.contains(message.id) {
+                                    ChatTimeLabel(date: message.createdAt)
+                                }
                                 Group {
                                     if message.foundKindRaw != nil {
                                         SwipeRow(onRegenerate: nil, onDelete: { chat.delete(message, context: context) }) {
@@ -220,7 +236,8 @@ struct ChatView: View {
                                         }
                                     } else {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
-                                        TextRow(message: message, isStreaming: chat.streamingID == message.id, live: chat.live) {
+                                        TextRow(message: message, isStreaming: chat.streamingID == message.id, live: chat.live,
+                                                tail: marks.tailed.contains(message.id)) {
                                             guard nearBottom else { return }
                                             var quiet = Transaction()
                                             quiet.disablesAnimations = true
@@ -436,7 +453,7 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions)
+                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true)
             }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {
@@ -467,8 +484,6 @@ struct ChatView: View {
                 // Her picture and name, centered. Tapping opens her details page.
                 ToolbarItem(placement: .principal) { ChatTitle() }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { linkPrefill = ""; showLinkSheet = true } label: { Image(systemName: "link") }
-                        .accessibilityLabel("Share a link")
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
@@ -705,6 +720,7 @@ struct ChatView: View {
             actions.append(ComposerAction(title: "Story", systemImage: "text.book.closed") { creatingStory = true })
         }
         actions.append(ComposerAction(title: "GIF", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true })
+        actions.append(ComposerAction(title: "Share a link", systemImage: "link") { linkPrefill = ""; showLinkSheet = true })
         return actions
     }
 

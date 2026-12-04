@@ -61,6 +61,9 @@ struct Composer: View {
     var allowsQueue = false
     /// The main chat's + menu: "Photo for her to see", then these. Empty shows the paperclip.
     var create: [ComposerAction] = []
+    /// The mic inside the text box when it's empty: speech to text on this phone only.
+    var allowsDictation = false
+    private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
     @State private var askVision = false
 
@@ -89,8 +92,12 @@ struct Composer: View {
                     AttachTray(pendingPhoto: attach.pendingPhoto) { showTray = false }
                 }
             }
+            if allowsDictation, let problem = dictation.problem {
+                Text(problem).font(.footnote).foregroundStyle(.orange).padding(.horizontal).padding(.top, 6)
+            }
             row
         }
+        .onDisappear { dictation.stop() }
         .confirmationDialog("Let her see your photos?", isPresented: $askVision, titleVisibility: .visible) {
             Button("Download (\(attach?.visionSizeText ?? ""), Wi-Fi)") { attach?.onNeedVision() }
         } message: {
@@ -109,6 +116,40 @@ struct Composer: View {
     private func isDownloading(_ state: ModelStore.State) -> Bool {
         if case .downloading = state { return true }
         return false
+    }
+
+    @ViewBuilder
+    private var trailingButton: some View {
+        if isGenerating && !(allowsQueue && canSend) {
+            Button(action: onStop) {
+                Image(systemName: "stop.circle.fill").font(.system(size: 28))
+            }
+            .accessibilityLabel("Stop")
+        } else if canSend || !allowsDictation {
+            Button {
+                dictation.stop()
+                onSend()
+            } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+            }
+            .disabled(!canSend)
+            .accessibilityLabel("Send")
+        } else {
+            Button {
+                if dictation.isListening {
+                    dictation.stop()
+                } else {
+                    dictation.start(prefix: text) { heard in text = heard }
+                }
+            } label: {
+                Image(systemName: dictation.isListening ? "waveform.circle.fill" : "mic")
+                    .font(.system(size: dictation.isListening ? 28 : 19))
+                    .symbolEffect(.pulse, isActive: dictation.isListening)
+                    .foregroundStyle(dictation.isListening ? Color.pink : Color.secondary)
+                    .frame(width: 28, height: 28)
+            }
+            .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
+        }
     }
 
     private var row: some View {
@@ -138,24 +179,20 @@ struct Composer: View {
                 .padding(.bottom, 6)
                 .accessibilityLabel("Attach a photo")
             }
-            TextField("Message", text: $text, axis: .vertical)
-                .lineLimit(1...6)
-                .focused(focused)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Color(white: 0.14), in: .rect(cornerRadius: 20))
-            if isGenerating && !(allowsQueue && canSend) {
-                Button(action: onStop) {
-                    Image(systemName: "stop.circle.fill").font(.system(size: 32))
-                }
-                .accessibilityLabel("Stop")
-            } else {
-                Button(action: onSend) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
-                }
-                .disabled(!canSend)
-                .accessibilityLabel("Send")
+            // The pill, Messages-style: the send arrow (or the mic, or Stop) sits inside it.
+            HStack(alignment: .bottom, spacing: 4) {
+                TextField("Message", text: $text, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused(focused)
+                    .padding(.leading, 14)
+                    .padding(.vertical, 8)
+                trailingButton
+                    .padding(.trailing, 4)
+                    .padding(.bottom, 4)
             }
+            .frame(minHeight: 38)
+            .background(Color(white: 0.08), in: .rect(cornerRadius: 19))
+            .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Color(white: 0.28), lineWidth: 1))
         }
         .tint(.pink)
         .padding(.horizontal)
