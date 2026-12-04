@@ -535,7 +535,7 @@ final class ComicJobs {
         guard let index = all.firstIndex(where: { $0.id == panelID }) else {
             return (DirectorRow(), nil)
         }
-        let rows = DirectorSheet.panelRows(Array(all[...index]), others: others, herName: herName)
+        let rows = DirectorSheet.panelRows(Array(all[...index]), others: others, herName: herName, hisLook: ChatController.hisLook)
         let previous = index > 0 ? all[index - 1].fileName : nil
         return (rows.last ?? DirectorRow(), previous)
     }

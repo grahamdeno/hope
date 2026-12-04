@@ -435,7 +435,7 @@ public enum DirectorSheet {
     /// defaults: her on the left, others on the right, same scale, eye level. She stars in every comic,
     /// so every panel has her in it, even when the script's PEOPLE leaves her out.
     public static func panelRow(_ panel: Comics.Panel, others: [Comics.Character], herName: String,
-                                herLook: String = "", previous: DirectorRow? = nil) -> DirectorRow {
+                                herLook: String = "", previous: DirectorRow? = nil, hisLook: String = "") -> DirectorRow {
         let d = panel.direction?.current(for: panel.scene) ?? Comics.PanelDirection()
         let present = Comics.present(in: panel, others: others)
             + others.filter { c in !c.name.isEmpty && d.people.localizedCaseInsensitiveContains(c.name) }
@@ -445,6 +445,13 @@ public enum DirectorSheet {
         var people: [DirectorRow.Person] = [.her(look: herLook)]
         for c in cast.prefix(2) {
             people.append(DirectorRow.Person(gender: c.gender ?? Comics.inferGender(c.look), look: c.look))
+        }
+        // He isn't one of the cast, but the script names him: he is an adult man in the frame (with his own look
+        // from Settings), not a word the image model draws as an object.
+        let hisName = ImagePrompt.hisName
+        let namesHim = [panel.scene, panel.speaker, d.people, d.action].contains { $0.range(of: "\\b\(hisName)\\b", options: [.regularExpression, .caseInsensitive]) != nil }
+        if namesHim, people.count < 3, !cast.contains(where: { $0.name.caseInsensitiveCompare(hisName) == .orderedSame }) {
+            people.append(DirectorRow.Person(gender: .man, look: hisLook))
         }
         placePeople(&people, placement: d.placement, others: cast, herName: herName)
 
@@ -469,11 +476,11 @@ public enum DirectorSheet {
 
     /// Rows for a run of panels in reading order, each knowing the one before it.
     public static func panelRows(_ panels: [Comics.Panel], others: [Comics.Character], herName: String, herLook: String = "",
-                                 before: DirectorRow? = nil) -> [DirectorRow] {
+                                 before: DirectorRow? = nil, hisLook: String = "") -> [DirectorRow] {
         var rows: [DirectorRow] = []
         var last = before
         for panel in panels {
-            let row = panelRow(panel, others: others, herName: herName, herLook: herLook, previous: last)
+            let row = panelRow(panel, others: others, herName: herName, herLook: herLook, previous: last, hisLook: hisLook)
             rows.append(row)
             last = row
         }
