@@ -1,9 +1,9 @@
 import XCTest
 @testable import HopeCore
 
-/// Her character model is prompted in the words her training captions used: her trained age tag in
-/// place of "mature female", and "photorealistic, slim body, light freckles" in place of the anime
-/// quality tags. The adult marker, the minor checks and the negative's minor terms are unchanged.
+/// Her character model gets her trained age tag in place of "mature female" (which pulls the base
+/// toward a heavier build). Quality tags stay the base's own. The adult marker, the minor checks and
+/// the negative's minor terms are unchanged.
 /// Placeholder tokens only.
 final class CharacterPromptTests: XCTestCase {
     private let minorPrefix = "child, children, kid, teen, teenager, minor, underage"
@@ -24,8 +24,7 @@ final class CharacterPromptTests: XCTestCase {
             let (prompt, negative) = chatPhoto(trigger: CharacterModel.trigger, style: style)
             XCTAssertTrue(prompt.hasPrefix("hopechar, 1girl, solo, adult woman, mid 30s"), prompt)
             XCTAssertFalse(prompt.contains("mature female"), prompt)
-            XCTAssertFalse(prompt.contains("masterpiece"), prompt)
-            XCTAssertTrue(prompt.hasSuffix(CharacterModel.style), prompt)
+            XCTAssertTrue(prompt.contains("masterpiece"), prompt)
             XCTAssertEqual(prompt.components(separatedBy: "mid 30s").count - 1, 1, prompt)
             XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
             // The negative still leads with the minor and youth terms.
@@ -38,7 +37,6 @@ final class CharacterPromptTests: XCTestCase {
         let (prompt, _) = chatPhoto(trigger: nil)
         XCTAssertTrue(prompt.contains(ImagePrompt.illustratedAdultTags), prompt)
         XCTAssertTrue(prompt.hasSuffix(ImagePrompt.illustratedStyle), prompt)
-        XCTAssertFalse(prompt.contains("photorealistic"), prompt)
     }
 
     func testCastOpeningsKeepAnAdultMarker() {
@@ -56,7 +54,7 @@ final class CharacterPromptTests: XCTestCase {
                                                           styleOverride: style, sceneFirst: true, director: row,
                                                           trigger: CharacterModel.trigger) else { return XCTFail("refused") }
         XCTAssertTrue(prompt.contains("masterpiece"), prompt)
-        XCTAssertFalse(prompt.contains("photorealistic"), prompt)
+        XCTAssertTrue(prompt.contains(CharacterModel.ageTag), prompt)
     }
 
     func testAMinorIsStillRefused() {
