@@ -54,6 +54,8 @@ final class ShapePackStore {
     /// Settings > Photo shape > Try again.
     func tryPackAgain(_ kind: ImageModelSpec.Kind, _ shape: ImageShape) { health.reset(kind, shape) }
     private var task: Task<Void, Never>?
+    /// The kind `task` is installing, so discarding a public model does not cancel her character packs.
+    private var installingKind: ImageModelSpec.Kind?
 
     var preference: Preference {
         didSet { UserDefaults.standard.set(preference.rawValue, forKey: "photoShape") }
@@ -142,9 +144,12 @@ final class ShapePackStore {
             for shape in [ImageShape.portrait, .landscape] { states[Self.key(kind, shape)] = .failed("The private model token is missing from this build.") }
             return
         }
+        installingKind = kind
         task = Task { [weak self] in
             await self?.run(kind, token: token)
-            self?.task = nil
+            guard let self, self.installingKind == kind else { return }
+            self.installingKind = nil
+            self.task = nil
         }
     }
 
@@ -159,10 +164,28 @@ final class ShapePackStore {
 
     func remove(_ kind: ImageModelSpec.Kind) {
         task?.cancel()
+        discardFiles(kind)
+    }
+
+    /// Deletes this kind's packs, including a half-finished download. Cancels the installer only when
+    /// it is this kind, so another model's packs can keep downloading.
+    func discard(_ kind: ImageModelSpec.Kind) {
+        if installingKind == kind {
+            task?.cancel()
+            task = nil
+            installingKind = nil
+        }
+        discardFiles(kind)
+    }
+
+    private func discardFiles(_ kind: ImageModelSpec.Kind) {
         for shape in [ImageShape.portrait, .landscape] {
+            let key = Self.key(kind, shape)
             try? FileManager.default.removeItem(at: Self.packFolder(kind, shape))
             try? FileManager.default.removeItem(at: Self.viewFolder(kind, shape))
-            states[Self.key(kind, shape)] = .missing
+            try? FileManager.default.removeItem(at: Self.root.appending(path: "staging-" + key, directoryHint: .isDirectory))
+            try? FileManager.default.removeItem(at: Self.root.appending(path: "building-" + key, directoryHint: .isDirectory))
+            states[key] = .missing
         }
     }
 

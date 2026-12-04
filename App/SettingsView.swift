@@ -23,11 +23,10 @@ struct SettingsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Model")
-                            if let progress = modelStore.defaultImageProgress {
-                                // The background photo-model download, visible without opening the page.
-                                Text("Getting the photo model: \(progress.formatted(.percent.precision(.fractionLength(0))))")
+                            if case .working(let what, let fraction) = modelStore.privateInstall {
+                                Text(what)
                                     .font(.caption).foregroundStyle(.secondary)
-                                ProgressView(value: progress)
+                                ProgressView(value: fraction)
                             }
                         }
                     }
@@ -315,7 +314,7 @@ struct ModelSettingsView: View {
             Section {
                 Toggle("Download and prepare new models", isOn: $autoModelPrep)
             } footer: {
-                Text("When a build adds a model that is not on this phone yet, Hope downloads it while the app is open. That is the chat model, the photo model you are using, her character model, the portrait and landscape packs, and the vision model. It does not load those into memory just to prepare them, and it does not change which photo model is in use. A model loads when you use it: a reply, a photo, or a picture you attach. Off leaves downloads as they are now.")
+                Text("When a build adds a model that is not on this phone yet, Hope downloads it while the app is open. That is the chat model, the photo model, her character model, the portrait and landscape packs, and the vision model. It does not load those into memory just to prepare them. A public photo model is replaced by your private model. Her character model is downloaded beside it and does not replace it unless you choose it. A model loads when you use it: a reply, a photo, or a picture you attach. Off leaves downloads as they are now.")
             }
             .onChange(of: autoModelPrep) { _, _ in
                 modelStore.kickModelPrep(isBusy: false, becameActive: true)
@@ -340,24 +339,14 @@ struct ModelSettingsView: View {
             }
             Section {
                 LabeledContent("State", value: text(for: modelStore.imageState))
-                LabeledContent("Model", value: modelStore.imageSpec.displayName)
-                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.imageSpec.sizeBytes, countStyle: .file))
-                if modelStore.canUseSDXL {
-                    Picker("Photo model", selection: imageKind) {
-                        Text("Standard (SD 1.5)").tag(ImageModelSpec.Kind.sd15)
-                        Text("SDXL (larger, slower)").tag(ImageModelSpec.Kind.sdxl)
-                        Text("WAI-Illustrious (illustrated, 4.3 GB)").tag(ImageModelSpec.Kind.wai17)
-                        if modelStore.imageKind == .privateModel || ModelStore.imageFilesPresent(ImageModelCatalog.privateModel) {
-                            Text(modelStore.privateModelName ?? "Private model").tag(ImageModelSpec.Kind.privateModel)
-                        }
-                        Text("Her character model (illustrated, \(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))")
-                            .tag(ImageModelSpec.Kind.character)
-                    }
-                    .disabled(isImageBusy)
-                    CharacterModelRow()
+                LabeledContent("Model", value: photoModelName)
+                if modelStore.imageKind == .character {
+                    LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file))
+                } else if modelStore.imageSpec.sizeBytes > 0 {
+                    LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.imageSpec.sizeBytes, countStyle: .file))
                 }
-                if let progress = modelStore.defaultImageProgress {
-                    LabeledContent("Getting the photo model in the background", value: progress.formatted(.percent.precision(.fractionLength(0))))
+                if modelStore.canUseSDXL {
+                    CharacterModelRow()
                 }
                 if case .failed = modelStore.imageState {
                     Button("Try the photo download again") { modelStore.retryImage() }
@@ -380,7 +369,7 @@ struct ModelSettingsView: View {
             } header: {
                 Text("Photos")
             } footer: {
-                Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download. Chat photos: only her, or her and you. On, a chat photo is only her, or her and an adult man when the photo is of the two of you. If the picture shows another woman or a broken body, it is drawn once more and the worse one is dropped. Off uses the previous chat photos. See a chat photo while it's checked. On, that picture stays on screen during the check, with Keep and Let it go. Keep holds it even when the check would drop it for another woman or a broken body. Let it go, or no tap, leaves the check to decide. A picture that may show anyone under 18 is dropped, and Keep is not offered for it. Off leaves the picture hidden until the check is done.")
+                Text(photoFooter)
             }
             PhotoShapeSection()
             GIFMotionSection()
@@ -432,26 +421,25 @@ struct ModelSettingsView: View {
         }
     }
 
-    private var imageKind: Binding<ImageModelSpec.Kind> {
-        // While her character model downloads, the picker shows it chosen (it only becomes the photo
-        // model once it is installed), and tapping it again doesn't restart the download.
-        Binding(get: {
-            if case .working = modelStore.characterInstall { return .character }
-            return modelStore.imageKind
-        }, set: { kind in
-            if kind == .character, case .working = modelStore.characterInstall { return }
-            Task {
-                await ImageEngine.shared.unload()
-                modelStore.useImageModel(kind)
-            }
-        })
+    private var photoModelName: String {
+        if modelStore.imageKind == .privateModel {
+            return modelStore.privateModelName ?? "Your private model"
+        }
+        return modelStore.imageSpec.displayName
     }
 
-    private var isImageBusy: Bool {
-        switch modelStore.imageState {
-        case .downloading, .checking: true
-        default: false
+    /// The photo-model note, then the chat-photo switches that already live on this screen.
+    private var photoFooter: String {
+        let model: String
+        if !modelStore.canUseSDXL {
+            model = "Photos are rendered on this phone and stay inside Hope."
+        } else if modelStore.imageKind == .character {
+            model = "Photos use her character model. They're rendered on this phone and stay inside Hope. SD 1.5, SDXL and the public illustrated download are removed from this phone. The private model stays available."
+        } else {
+            model = "Photos use your private model. They're rendered on this phone and stay inside Hope. SD 1.5, SDXL and the public illustrated download are removed from this phone once that model is installed. Her character model stays on this phone."
         }
+        let chat = "Chat photos: only her, or her and you. On, a chat photo is only her, or her and an adult man when the photo is of the two of you. If the picture shows another woman or a broken body, it is drawn once more and the worse one is dropped. Off uses the previous chat photos. See a chat photo while it's checked. On, that picture stays on screen during the check, with Keep and Let it go. Keep holds it even when the check would drop it for another woman or a broken body. Let it go, or no tap, leaves the check to decide. A picture that may show anyone under 18 is dropped, and Keep is not offered for it. Off leaves the picture hidden until the check is done."
+        return model + " " + chat
     }
 
     private func text(for state: ModelStore.State) -> String {
@@ -620,7 +608,13 @@ struct CharacterModelRow: View {
                     modelStore.installCharacterModel()
                 }
             } else {
-                Text("Her character model is on this phone. Photos stay on the model you picked.").font(.footnote).foregroundStyle(.secondary)
+                Text("Her character model is on this phone.").font(.footnote).foregroundStyle(.secondary)
+                Button("Use her character model for photos") {
+                    Task {
+                        await ImageEngine.shared.unload()
+                        modelStore.useImageModel(.character)
+                    }
+                }
             }
         }
     }

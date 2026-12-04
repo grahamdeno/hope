@@ -132,10 +132,10 @@ public enum ImageModelCatalog {
     )
 
     /// WAI-Illustrious SDXL v17, LocalMuse's Core ML conversion for iOS: 1024 x 1024, two 6-bit UNet
-    /// chunks, VAE encoder included (so her look photos work), about 4.3 GB. Illustrated style.
-    /// Downloaded only when picked in Settings; the other image model is then removed, and only one
-    /// image model is ever loaded. License: Fair AI Public License 1.0-SD (shipped in the repo as
-    /// LICENSE.md and downloaded with the model).
+    /// chunks, VAE encoder included, about 4.3 GB. Illustrated style. Not downloaded to a phone that
+    /// can run the private model: that model is the photo model there. The file list stays so the
+    /// image smoke check can still fetch this build on a Mac. License: Fair AI Public License 1.0-SD
+    /// (shipped in the repo as LICENSE.md).
     public static let wai17 = ImageModelSpec(
         kind: .wai17,
         displayName: "WAI-Illustrious SDXL v17 (6-bit, 1024 x 1024)",
@@ -185,8 +185,11 @@ public enum ImageModelCatalog {
 
     public static let all = [sd15, sdxl, wai17]
 
-    /// A private SDXL-family model from his own private GitHub release (see `PrivateModelManifest`).
-    /// Its files come from the release's manifest and are compiled on the phone, so none are listed here.
+    /// The photo model on a phone that can run an SDXL-family model, when her character model is not
+    /// already the one in use: his private release (see `PrivateModelManifest`). Its files come from
+    /// the release's manifest and are compiled on the phone, so none are listed here. A later release
+    /// installs the same way. Her character model (`CharacterModel.tag`) is a separate private release
+    /// and is not one of the public models retired below.
     public static let privateModel = ImageModelSpec(
         kind: .privateModel,
         displayName: "Private model (from your GitHub release)",
@@ -224,9 +227,19 @@ public enum ImageModelCatalog {
         }
     }
 
-    /// SDXL models (Apple's and WAI-Illustrious) are offered only on phones that get the 8B chat model.
+    /// SDXL-family models need the same phones that get the 8B chat model.
     public static func canUseSDXL(physicalMemory: UInt64) -> Bool {
         physicalMemory >= ModelCatalog.eightGBThreshold
+    }
+
+    /// Public photo models (SD 1.5, Apple's SDXL build, the public WAI-Illustrious download).
+    /// On a phone that uses a private photo model they are not offered, not downloaded, and not kept.
+    /// Her character model and the private release are not in this list.
+    public static let retiredFromPhone: [ImageModelSpec.Kind] = [.sd15, .sdxl, .wai17]
+
+    /// True when the phone can run a private photo model, so `retiredFromPhone` stays off the phone.
+    public static func usesPrivatePhotoModel(physicalMemory: UInt64) -> Bool {
+        canUseSDXL(physicalMemory: physicalMemory)
     }
 }
 
