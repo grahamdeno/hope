@@ -185,6 +185,7 @@ struct FoundMediaViewer: View {
     @State private var order: [UUID] = []
     @State private var index = 0
     @State private var trimming: FoundItem?
+    @Environment(\.modelContext) private var modelContext
     /// Bumped after a trim so the page loads the trimmed file.
     @State private var trimCount = 0
     @State private var zoomed = false
@@ -263,6 +264,19 @@ struct FoundMediaViewer: View {
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(.white.opacity(0.85))
                 Spacer()
+                if let item = pages[safe: index], item.kind == .video {
+                    Button {
+                        item.muted.toggle()
+                        try? modelContext.save()
+                    } label: {
+                        Image(systemName: item.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.white.opacity(0.15), in: .circle)
+                    }
+                    .accessibilityLabel(item.muted ? "Turn sound on" : "Mute")
+                }
                 if let item = pages[safe: index], FoundTrim.canTrim(item) {
                     Menu {
                         Button("Trim", systemImage: "scissors") { trimming = item }
@@ -363,6 +377,7 @@ private struct FoundStripPage: View {
                 }
             }
         }
+        .onChange(of: item.muted) { player?.isMuted = item.muted }
         .task(id: "\(loaded)-\(playing)") {
             if !playing {
                 player?.pause()
@@ -378,6 +393,7 @@ private struct FoundStripPage: View {
                 guard playing else { return }
                 let next = AVPlayer(url: item.url)
                 next.allowsExternalPlayback = false
+                next.isMuted = item.muted
                 player = next
                 next.play()
                 if autoAdvance, let current = next.currentItem {
