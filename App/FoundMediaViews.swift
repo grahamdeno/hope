@@ -412,114 +412,81 @@ private struct FoundStripPage: View {
     }
 }
 
-/// Chat > link button: he pastes a link to a Reddit or X post, a page, or a GIF, picture or video
-/// file, and she fetches it on the phone and keeps it quietly (the Found gallery); she shows it to
-/// him later, on her own timing.
-///
-/// One tap (his request): Paste, or a tap on the empty field, pastes the link and saves it at once,
-/// with no Send button and no pop-up. The sheet says, right beside Paste, that pasting confirms
-/// everyone in it is an adult (18+); that line is his confirmation and is never removed. A typed link
-/// is saved with Return. Nothing is fetched before he pastes or presses Return.
-struct LinkGrabSheet: View {
-    var herName: String
-    var initialLink: String = ""
-    var onSend: (URL) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var link = ""
-    @State private var status: String?
-    @FocusState private var fieldFocused: Bool
+/// One tap adds a link (his request): no sheet. The link on the clipboard is saved at once and
+/// she fetches it on the phone and keeps it quietly in Found; she shares it later, on her own timing.
+/// The first time, he confirms once that he only pastes links where everyone is an adult (18+); that
+/// answer is kept (`linkAdultConfirmed`) and shown again in the toast. Nothing is fetched before that.
+/// A view sets `pasted` to the clipboard text (or to a system PasteButton's text, which never makes
+/// iOS ask "Allow Paste"); this modifier does the rest and shows a short note.
+struct QuickLinkGrab: ViewModifier {
+    @Binding var pasted: String?
+    let herName: String
+    let onLink: (URL) -> Void
+    @AppStorage("linkAdultConfirmed") private var confirmed = false
+    @State private var pending: URL?
+    @State private var note: String?
 
-    private var parsed: URL? { FoundMedia.firstLink(in: link) }
+    /// The clipboard's text or link. `hasURLs`/`hasStrings` don't read it, so iOS only asks when
+    /// there is something there (and never when Hope's Paste from Other Apps is set to Allow).
+    @MainActor static func clipboardText() -> String {
+        let board = UIPasteboard.general
+        guard board.hasURLs || board.hasStrings else { return "" }
+        return board.url?.absoluteString ?? board.string ?? ""
+    }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField(fieldFocused ? "https://…" : "Tap to paste a link", text: $link)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .onSubmit(save)
-                        .focused($fieldFocused)
-                        .overlay {
-                            // Empty and not being typed in: a tap pastes instead of opening the keyboard.
-                            if link.isEmpty && !fieldFocused {
-                                Color.clear
-                                    .contentShape(Rectangle())
-                                    .onTapGesture(perform: tapEmptyField)
-                                    .accessibilityElement()
-                                    .accessibilityLabel("Link")
-                                    .accessibilityValue("Empty")
-                                    .accessibilityHint("Pastes the link on the clipboard, or opens the keyboard when there isn't one")
-                                    .accessibilityAddTraits(.isButton)
-                            }
-                        }
-                    HStack {
-                        // The system Paste button: pastes in one tap without iOS asking first.
-                        PasteButton(payloadType: String.self) { strings in
-                            guard let text = strings.first else { return }
-                            Task { @MainActor in
-                                apply(pasted: text, replacing: true)
-                                save()
-                            }
-                        }
-                        .labelStyle(.titleAndIcon)
-                        Spacer()
-                    }
-                    .buttonStyle(.borderless)
-                    Text("Pasting saves it right away and confirms everyone in it is an adult (18+).")
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: pasted) {
+                guard let text = pasted else { return }
+                pasted = nil
+                guard let url = FoundMedia.firstLink(in: text) else {
+                    show("There's no link on the clipboard. Copy one first.")
+                    return
+                }
+                if confirmed { save(url) } else { pending = url }
+            }
+            .confirmationDialog("Only links where everyone is an adult?", isPresented: Binding(
+                get: { pending != nil }, set: { if !$0 { pending = nil } }
+            ), titleVisibility: .visible) {
+                Button("Yes, everyone in them is 18+") {
+                    confirmed = true
+                    if let url = pending { save(url) }
+                    pending = nil
+                }
+                Button("Cancel", role: .cancel) { pending = nil }
+            } message: {
+                Text("After this, one tap saves the link on your clipboard. Only paste links where everyone in them is an adult.")
+            }
+            .overlay(alignment: .top) {
+                if let note {
+                    Text(note)
                         .font(.footnote.weight(.semibold))
-                    if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
-                } footer: {
-                    Text("A Reddit or X post, a page, or a direct link to a GIF, picture or video. It's fetched on this phone only when you paste it, kept inside Hope only (never Photos, iCloud or Files). \(herName) saves it quietly: you'll see it in the Found gallery, and she shares it with you later. You can also use Share > Hope from Safari, Reddit or X.")
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.regularMaterial, in: .capsule)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .allowsHitTesting(false)
                 }
             }
-            .navigationTitle("Share a link")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .onAppear { if link.isEmpty { link = initialLink } }
-        }
-        .presentationDetents([.medium, .large])
+            .animation(.easeInOut(duration: 0.2), value: note)
     }
 
-    /// A tap on the empty field: the link on the clipboard if there is one, otherwise the keyboard.
-    /// `hasURLs` and `hasStrings` don't read the clipboard, so iOS only asks (when it asks at all)
-    /// once there is something to paste.
-    private func tapEmptyField() {
-        let board = UIPasteboard.general
-        guard board.hasURLs || board.hasStrings else {
-            fieldFocused = true
-            return
-        }
-        let text = board.url?.absoluteString ?? board.string
-        if let text, FoundMedia.firstLink(in: text) != nil {
-            apply(pasted: text, replacing: false)
-            save()
-        } else {
-            status = text == nil ? nil : "There's no link on the clipboard. Type or paste one."
-            fieldFocused = true
-        }
+    private func save(_ url: URL) {
+        onLink(url)
+        show("Saved for \(herName). It's in Found (18+ only).")
     }
 
-    /// Saves the link in the field (pasting is his 18+ confirmation, as the sheet says) and closes.
-    private func save() {
-        guard let url = parsed else { return }
-        onSend(url)
-        dismiss()
-    }
-
-    /// Puts what he pasted in the field: the link alone when the text has one. With `replacing` off
-    /// (a tap on the field), text already in the field is never replaced.
-    private func apply(pasted text: String, replacing: Bool) {
-        guard replacing || link.isEmpty else { return }
-        if let url = FoundMedia.firstLink(in: text) {
-            link = url.absoluteString
-            status = nil
-            fieldFocused = false
-        } else {
-            link = text
-            status = "That doesn't look like an https link."
+    private func show(_ text: String) {
+        note = text
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            if note == text { note = nil }
         }
+    }
+}
+
+extension View {
+    func quickLinkGrab(pasted: Binding<String?>, herName: String, onLink: @escaping (URL) -> Void) -> some View {
+        modifier(QuickLinkGrab(pasted: pasted, herName: herName, onLink: onLink))
     }
 }

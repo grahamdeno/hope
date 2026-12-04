@@ -41,6 +41,57 @@ struct SetupView: View {
     }
 }
 
+/// One entry in the composer's + menu.
+struct ComposerAction: Identifiable {
+    let title: String
+    let systemImage: String
+    var subtitle: String = ""
+    let action: () -> Void
+    var id: String { title }
+}
+
+/// The + by the text box: one sheet of large tiles for everything you can make or send, grouped
+/// by what it makes. Picking one closes the sheet first, then starts it.
+struct CreateSheet: View {
+    let items: [ComposerAction]
+    let onPick: (ComposerAction) -> Void
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(items) { item in
+                        Button { onPick(item) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Image(systemName: item.systemImage)
+                                    .font(.title2)
+                                    .foregroundStyle(.pink)
+                                    .frame(height: 30)
+                                Text(item.title).font(.headline).foregroundStyle(.primary)
+                                if !item.subtitle.isEmpty {
+                                    Text(item.subtitle).font(.caption).foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+                            .padding(14)
+                            .background(Color(white: 0.14), in: .rect(cornerRadius: 16))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Create")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
 struct Composer: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
@@ -51,7 +102,26 @@ struct Composer: View {
     var attach: AttachControls? = nil
     /// The main chat never locks the composer: what he sends while she's busy is queued.
     var allowsQueue = false
+    /// The main chat's + menu: "Photo for her to see", then these. Empty shows the paperclip.
+    var create: [ComposerAction] = []
+    /// The mic inside the text box when it's empty: speech to text on this phone only.
+    var allowsDictation = false
+    private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
+    @State private var showCreate = false
+
+    /// The Create sheet's tiles: a photo for her to see first (when he can attach one now), then
+    /// the things to make.
+    private var createTiles: [ComposerAction] {
+        var tiles: [ComposerAction] = []
+        if let attach, allowsQueue || !isGenerating,
+           attach.visionState != .checking, !isDownloading(attach.visionState) {
+            tiles.append(ComposerAction(title: "Photo for her", systemImage: "photo", subtitle: "Show her one of yours") {
+                attachTapped(attach)
+            })
+        }
+        return tiles + create
+    }
     @State private var askVision = false
 
     private var hasPhoto: Bool { attach?.pendingPhoto.wrappedValue != nil }
@@ -79,7 +149,18 @@ struct Composer: View {
                     AttachTray(pendingPhoto: attach.pendingPhoto) { showTray = false }
                 }
             }
+            if allowsDictation, let problem = dictation.problem {
+                Text(problem).font(.footnote).foregroundStyle(.orange).padding(.horizontal).padding(.top, 6)
+            }
             row
+        }
+        .onDisappear { dictation.stop() }
+        .sheet(isPresented: $showCreate) {
+            CreateSheet(items: createTiles) { item in
+                showCreate = false
+                // After the sheet has gone, so whatever it opens (another sheet or a page) can show.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { item.action() }
+            }
         }
         .confirmationDialog("Let her see your photos?", isPresented: $askVision, titleVisibility: .visible) {
             Button("Download (\(attach?.visionSizeText ?? ""), Wi-Fi)") { attach?.onNeedVision() }
@@ -88,39 +169,85 @@ struct Composer: View {
         }
     }
 
+    private func attachTapped(_ attach: AttachControls) {
+        switch attach.visionState {
+        case .ready: showTray.toggle()
+        case .missing, .failed: askVision = true
+        case .downloading, .checking: break
+        }
+    }
+
+    private func isDownloading(_ state: ModelStore.State) -> Bool {
+        if case .downloading = state { return true }
+        return false
+    }
+
+    @ViewBuilder
+    private var trailingButton: some View {
+        if isGenerating && !(allowsQueue && canSend) {
+            Button(action: onStop) {
+                Image(systemName: "stop.circle.fill").font(.system(size: 28))
+            }
+            .accessibilityLabel("Stop")
+        } else if canSend || !allowsDictation {
+            Button {
+                dictation.stop()
+                onSend()
+            } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+            }
+            .disabled(!canSend)
+            .accessibilityLabel("Send")
+        } else {
+            Button {
+                if dictation.isListening {
+                    dictation.stop()
+                } else {
+                    dictation.start(prefix: text) { heard in text = heard }
+                }
+            } label: {
+                Image(systemName: dictation.isListening ? "waveform.circle.fill" : "mic")
+                    .font(.system(size: dictation.isListening ? 28 : 19))
+                    .symbolEffect(.pulse, isActive: dictation.isListening)
+                    .foregroundStyle(dictation.isListening ? Color.pink : Color.secondary)
+                    .frame(width: 28, height: 28)
+            }
+            .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
+        }
+    }
+
     private var row: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            if let attach, allowsQueue || !isGenerating {
-                Button {
-                    switch attach.visionState {
-                    case .ready: showTray.toggle()
-                    case .missing, .failed: askVision = true
-                    case .downloading, .checking: break
-                    }
-                } label: {
+            if !create.isEmpty {
+                Button { showCreate = true } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 34, height: 34)
+                        .background(Color(white: 0.14), in: Circle())
+                }
+                .padding(.bottom, 2)
+                .accessibilityLabel("Add")
+            } else if let attach, allowsQueue || !isGenerating {
+                Button { attachTapped(attach) } label: {
                     Image(systemName: "paperclip").font(.system(size: 20))
                 }
                 .padding(.bottom, 6)
                 .accessibilityLabel("Attach a photo")
             }
-            TextField("Message", text: $text, axis: .vertical)
-                .lineLimit(1...6)
-                .focused(focused)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Color(white: 0.14), in: .rect(cornerRadius: 20))
-            if isGenerating && !(allowsQueue && canSend) {
-                Button(action: onStop) {
-                    Image(systemName: "stop.circle.fill").font(.system(size: 32))
-                }
-                .accessibilityLabel("Stop")
-            } else {
-                Button(action: onSend) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
-                }
-                .disabled(!canSend)
-                .accessibilityLabel("Send")
+            // The pill, Messages-style: the send arrow (or the mic, or Stop) sits inside it.
+            HStack(alignment: .bottom, spacing: 4) {
+                TextField("Message", text: $text, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused(focused)
+                    .padding(.leading, 14)
+                    .padding(.vertical, 8)
+                trailingButton
+                    .padding(.trailing, 4)
+                    .padding(.bottom, 4)
             }
+            .frame(minHeight: 38)
+            .background(Color(white: 0.08), in: .rect(cornerRadius: 19))
+            .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Color(white: 0.28), lineWidth: 1))
         }
         .tint(.pink)
         .padding(.horizontal)

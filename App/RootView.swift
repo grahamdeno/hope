@@ -91,11 +91,9 @@ struct RootView: View {
         } else if !setupComplete {
             SetupView()
         } else {
-            TabView(selection: $navigation.tab) {
-                Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: AppTab.chat) { ChatView() }
-                Tab("Library", systemImage: "square.grid.2x2", value: AppTab.library) { LibraryView() }
-                Tab("Studio", systemImage: "paintpalette", value: AppTab.studio) { StudioView() }
-            }
+            // Messages-style: the chat, with the rooms behind its back chevron and her details page
+            // behind her name. New things start from the + by the text box.
+            ChatHome()
         }
     }
 

@@ -18,13 +18,15 @@ struct FoundGalleryView: View {
     let herName: String
     /// Called after "Show me one now" posted something, so the chat can be shown.
     let onShared: () -> Void
-    /// Off inside the Library tab, where there is nothing to dismiss.
+    /// Off on her details page, where there is nothing to dismiss.
     var showsDone = true
 
     @State private var opened: FoundOpen?
     @State private var trimming: FoundItem?
     /// Bumped after a trim so the grid shows the new first frame.
     @State private var trimmedAt = Date()
+    /// The system Paste button's text: one tap saves the link (no sheet, no "Allow Paste").
+    @State private var pastedLink: String?
     /// On every time he comes in: tapping one plays the whole gallery through, shuffled.
     @State private var shuffle = true
     @State private var pendingDelete: FoundItem?
@@ -68,12 +70,23 @@ struct FoundGalleryView: View {
             if showsDone {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                PasteButton(payloadType: String.self) { strings in
+                    Task { @MainActor in pastedLink = strings.first ?? "" }
+                }
+                .labelStyle(.iconOnly)
+                .buttonBorderShape(.circle)
+                .accessibilityHint("Saves the link you copied to Found")
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Show me one now") { showOne() }
                     .disabled(items.isEmpty || showing)
             }
         }
         .safeAreaInset(edge: .bottom) { bottomBar }
+        .quickLinkGrab(pasted: $pastedLink, herName: herName) { url in
+            FoundMediaCenter.shared.grab(url, context: context)
+        }
         .fullScreenCover(item: $opened) { open in
             FoundMediaViewer(item: open.item, ids: items.map(\.id), playback: open.playback) { opened = nil }
                 // Clear, so swiping a video or GIF down shows this page coming back underneath.

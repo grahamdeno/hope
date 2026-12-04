@@ -1,0 +1,295 @@
+import SwiftUI
+import SwiftData
+import UIKit
+import HopeCore
+
+/// Where the one navigation stack can go: the chat, and her details page behind her name.
+enum AppRoute: Hashable {
+    case chat, details
+}
+
+/// The app's one navigation stack, Messages-style: the room list underneath, the chat on top of
+/// it, and her details page above the chat. Also a chat message to scroll to after "Show in chat".
+@MainActor
+@Observable
+final class AppNavigation {
+    /// Opens straight into the chat; the back chevron goes down to the room list.
+    var path: [AppRoute] = [.chat]
+    /// The chat scrolls to this message once, then clears it.
+    var jumpTo: UUID?
+
+    /// Back to the chat (closing her details page and anything opened from it), scrolled to `id`.
+    func showInChat(_ id: UUID?) {
+        jumpTo = id
+        path = [.chat]
+    }
+}
+
+/// The root: the room list, with the chat pushed on top of it.
+struct ChatHome: View {
+    @Environment(AppNavigation.self) private var navigation
+
+    var body: some View {
+        @Bindable var navigation = navigation
+        NavigationStack(path: $navigation.path) {
+            RoomListView()
+                .navigationDestination(for: AppRoute.self) { route in
+                    switch route {
+                    case .chat: ChatView()
+                    case .details: HerDetailsView()
+                    }
+                }
+        }
+    }
+}
+
+/// Her name as he set it, else "Hope".
+struct HerName {
+    static func of(_ relationships: [Relationship]) -> String {
+        let name = relationships.first?.profile.herName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "Hope" : name
+    }
+}
+
+/// Her round picture: the first of her reference photos, else her initials, like a contact.
+struct HerAvatar: View {
+    @Query private var relationships: [Relationship]
+    let size: CGFloat
+    @State private var image: UIImage?
+
+    private var fileName: String? { relationships.first?.lookRefs.first?.fileName }
+
+    private var initials: String {
+        let words = HerName.of(relationships).split(separator: " ").prefix(2)
+        return words.compactMap(\.first).map(String.init).joined().uppercased()
+    }
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                LinearGradient(colors: [Color(white: 0.62), Color(white: 0.42)], startPoint: .top, endPoint: .bottom)
+                Text(initials)
+                    .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+        .task(id: fileName) {
+            guard let fileName else { image = nil; return }
+            let url = Storage.imagesDirectory.appending(path: fileName)
+            let side = size * 3
+            image = await Task.detached(priority: .userInitiated) {
+                UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: side, height: side))
+            }.value
+        }
+    }
+}
+
+/// The room he picked, if it still exists.
+struct PickedRoom {
+    static func of(_ rooms: [Room], id: UUID?) -> Room? {
+        guard let id else { return nil }
+        return rooms.first { $0.id == id }
+    }
+}
+
+/// The chat's title: her picture and name, centered. Tapping opens her details page.
+struct ChatTitle: View {
+    @Environment(AppNavigation.self) private var navigation
+    @Query private var relationships: [Relationship]
+
+    var body: some View {
+        Button { navigation.path.append(.details) } label: {
+            VStack(spacing: 1) {
+                HerAvatar(size: 28)
+                HStack(spacing: 2) {
+                    Text(HerName.of(relationships))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(HerName.of(relationships) + ". Opens her details.")
+    }
+}
+
+/// The small line under her name with the room he picked. Hidden when none is picked.
+struct ChatRoomLine: View {
+    @Environment(ChatController.self) private var chat
+    @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
+
+    var body: some View {
+        if let room = PickedRoom.of(rooms, id: chat.selectedRoomID) {
+            Text(room.name)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 4)
+                .accessibilityLabel("Room: " + room.name)
+        }
+    }
+}
+
+/// Behind the chat's back chevron: the rooms, Messages-style. Tapping one sets the scene for the
+/// conversation and her photos, then goes back to the chat. It is one conversation and one memory.
+struct RoomListView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @Environment(AppNavigation.self) private var navigation
+    @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
+
+    var body: some View {
+        List {
+            Button { pick(nil) } label: {
+                RoomListRow(title: "No room", subtitle: "Wherever your message says", photo: nil,
+                            picked: chat.selectedRoomID == nil, systemImage: "bubble.left.and.bubble.right")
+            }
+            ForEach(rooms) { room in
+                Button { pick(room.id) } label: {
+                    RoomListRow(title: room.name, subtitle: subtitle(room), photo: room.photos.first,
+                                picked: chat.selectedRoomID == room.id, systemImage: "house")
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle("Rooms")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { RoomsView() } label: { Text("Edit") }
+            }
+        }
+        .onAppear { ChatController.seedRoomsIfNeeded(context: context) }
+    }
+
+    private func subtitle(_ room: Room) -> String {
+        let mood = room.mood.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !mood.isEmpty { return mood }
+        return room.photos.isEmpty ? "No photos yet" : "\(room.photos.count) photo\(room.photos.count == 1 ? "" : "s")"
+    }
+
+    private func pick(_ id: UUID?) {
+        chat.selectedRoomID = id
+        navigation.path = [.chat]
+    }
+}
+
+private struct RoomListRow: View {
+    let title: String
+    let subtitle: String
+    let photo: String?
+    let picked: Bool
+    let systemImage: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    LinearGradient(colors: [Color(white: 0.5), Color(white: 0.32)], startPoint: .top, endPoint: .bottom)
+                    Image(systemName: systemImage).font(.title3).foregroundStyle(.white)
+                }
+            }
+            .frame(width: 52, height: 52)
+            .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).foregroundStyle(.primary)
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            if picked {
+                Image(systemName: "checkmark").font(.body.bold()).foregroundStyle(.pink)
+                    .accessibilityLabel("Current room")
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(.rect)
+        .task(id: photo) {
+            guard let photo else { image = nil; return }
+            let url = ChatController.roomPhotoURL(photo)
+            image = await Task.detached(priority: .userInitiated) {
+                UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 156, height: 156))
+            }.value
+        }
+    }
+}
+
+/// Behind her name, like a Messages contact page: who she is, then everything already made.
+/// Browsing here never loads a model; new things start from the + by the text box.
+struct HerDetailsView: View {
+    @Environment(ChatController.self) private var chat
+    @Environment(AppNavigation.self) private var navigation
+    @Query private var relationships: [Relationship]
+    @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
+    private let eroticLiterature = FeatureFlags.eroticLiteratureOn
+
+    private var herName: String { HerName.of(relationships) }
+
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 8) {
+                    HerAvatar(size: 96)
+                    Text(herName).font(.title2.bold())
+                    if let room = PickedRoom.of(rooms, id: chat.selectedRoomID) {
+                        Label(room.name, systemImage: "house").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .listRowBackground(Color.clear)
+            }
+            Section {
+                NavigationLink { PersonaEditor() } label: { Label("Persona", systemImage: "person.text.rectangle") }
+                NavigationLink { MemoryView() } label: { Label("Memory", systemImage: "brain") }
+            }
+            Section("Made together") {
+                NavigationLink {
+                    ChatGalleryView(showsDone: false) { id in navigation.showInChat(id) }
+                } label: { Label("Her photos", systemImage: "photo.on.rectangle") }
+                NavigationLink { CaptionedPhotosView(shelf: .stills) } label: { Label("Captioned", systemImage: "text.below.photo") }
+                NavigationLink { CaptionedPhotosView(shelf: .gifs) } label: { Label("GIFs", systemImage: "square.stack.3d.forward.dottedline") }
+            }
+            Section {
+                NavigationLink {
+                    FoundGalleryView(herName: herName, onShared: { navigation.showInChat(nil) }, showsDone: false)
+                } label: { Label("Found", systemImage: "tray.and.arrow.down") }
+                NavigationLink { ComicsListView() } label: { Label("Comics", systemImage: "rectangle.split.2x2") }
+                if eroticLiterature {
+                    NavigationLink { LiteratureLibraryView() } label: { Label("Stories", systemImage: "text.book.closed") }
+                }
+                NavigationLink { JobsView() } label: { jobsLabel }
+            }
+            Section {
+                NavigationLink { RoomsView() } label: { Label("Rooms", systemImage: "house") }
+            }
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Jobs, with the running job's line under it while one runs or waits.
+    private var jobsLabel: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Jobs")
+                    if !JobCenter.shared.board.queue.isEmpty, let line = JobCenter.shared.board.capsuleLine {
+                        Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+            } icon: {
+                Image(systemName: "paintbrush.pointed")
+            }
+        }
+    }
+}

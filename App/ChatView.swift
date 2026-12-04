@@ -32,13 +32,25 @@ struct ChatView: View {
     @State private var viewing: ViewedImage?
     @FocusState private var focused: Bool
     @Environment(\.scenePhase) private var scenePhase
+    /// The + menu's create actions (captioned photo, comic, story, GIF), and what they open after.
+    @State private var creatingCaption = false
+    @State private var makingGIF = false
+    @State private var creatingComic = false
+    @State private var creatingStory = false
+    /// GIF from the Create sheet: from her photos, from a link, or his GIFs gallery.
+    @State private var askGIF = false
+    @State private var linkingGIF = false
+    @State private var showGIFs = false
+    @State private var openedCaption: CaptionedPhoto?
+    @State private var openedComic: Comic?
+    @State private var openedStory: LiteratureStory?
+    private let eroticLiterature = FeatureFlags.eroticLiteratureOn
     /// A chat image just copied into Studio > Captioned photos, open in the caption editor.
     @State private var captioning: CaptionedPhoto?
     /// Something he shared that she posted, open full screen.
     @State private var viewingFound: ChatMessage?
-    /// The Share a link sheet, and the link it starts with (a message that was only a link).
-    @State private var showLinkSheet = false
-    @State private var linkPrefill = ""
+    /// Paste a link: the clipboard text, handled by `quickLinkGrab` (one tap, no sheet).
+    @State private var pastedLink: String?
     /// He typed a message that's only a link to a post or media file: offer to have her grab it.
     @State private var offeredLink: URL?
     private var found: FoundMediaCenter { FoundMediaCenter.shared }
@@ -46,6 +58,18 @@ struct ChatView: View {
     private var herName: String {
         let name = relationships.first?.profile.herName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty ? "Hope" : name
+    }
+
+    /// Centered time lines (first message, and after a quiet hour) and which bubbles get a tail.
+    private var timelineMarks: (stamped: Set<UUID>, tailed: Set<UUID>) {
+        let stamped = ChatTimeline.stamped(messages.map(\.createdAt))
+        let rows = messages.map { message in
+            ChatTimeline.Row(fromHim: message.role == .user,
+                             isText: message.foundKindRaw == nil && message.imageScene == nil
+                                 && (!message.text.isEmpty || chat.streamingID == message.id))
+        }
+        let tailed = ChatTimeline.tailed(rows, stamped: stamped)
+        return (Set(stamped.map { messages[$0].id }), Set(tailed.map { messages[$0].id }))
     }
 
     /// Which status is showing (not its live percentage), so the chat scrolls once per change.
@@ -119,12 +143,16 @@ struct ChatView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 10) {
+                            let marks = timelineMarks
                             ForEach(messages) { message in
+                                if marks.stamped.contains(message.id) {
+                                    ChatTimeLabel(date: message.createdAt)
+                                }
                                 Group {
                                     if message.foundKindRaw != nil {
                                         SwipeRow(onRegenerate: nil, onDelete: { chat.delete(message, context: context) }) {
@@ -211,7 +239,8 @@ struct ChatView: View {
                                         }
                                     } else {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
-                                        TextRow(message: message, isStreaming: chat.streamingID == message.id, live: chat.live) {
+                                        TextRow(message: message, isStreaming: chat.streamingID == message.id, live: chat.live,
+                                                tail: marks.tailed.contains(message.id)) {
                                             guard nearBottom else { return }
                                             var quiet = Transaction()
                                             quiet.disablesAnimations = true
@@ -427,7 +456,7 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true)
+                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true)
             }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {
@@ -436,7 +465,7 @@ struct ChatView: View {
                 }
             }
             .onAppear(perform: setUpJobRetry)
-            // "Show in chat" from the Library tab.
+            // "Show in chat" from her details page.
             .onChange(of: navigation.jumpTo, initial: true) {
                 guard let id = navigation.jumpTo else { return }
                 navigation.jumpTo = nil
@@ -451,19 +480,55 @@ struct ChatView: View {
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
+            // The back chevron alone (no "Rooms" beside it), like Messages.
+            .toolbarRole(.editor)
+            .safeAreaInset(edge: .top, spacing: 0) { ChatRoomLine() }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if modelStore.imageState == .ready { RoomPicker() }
-                }
+                // Her picture and name, centered. Tapping opens her details page.
+                ToolbarItem(placement: .principal) { ChatTitle() }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { linkPrefill = ""; showLinkSheet = true } label: { Image(systemName: "link") }
-                        .accessibilityLabel("Share a link")
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+            }
+            // The + by the text box: what used to start in Studio.
+            .navigationDestination(isPresented: $creatingCaption) { CaptionEditor(photo: nil) }
+            .navigationDestination(isPresented: $makingGIF) {
+                GIFMakerView { made in
+                    makingGIF = false
+                    openedCaption = made
+                }
+            }
+            .navigationDestination(item: $openedCaption) { CaptionEditor(photo: $0) }
+            .navigationDestination(isPresented: $linkingGIF) {
+                GIFFromLinkView { made in
+                    linkingGIF = false
+                    openedCaption = made
+                }
+            }
+            .navigationDestination(isPresented: $showGIFs) { CaptionedPhotosView(shelf: .gifs) }
+            .confirmationDialog("Make a GIF", isPresented: $askGIF, titleVisibility: .visible) {
+                Button("From her photos") { makingGIF = true }
+                Button("From a link") { linkingGIF = true }
+                Button("Your GIFs") { showGIFs = true }
+                Button("Cancel", role: .cancel) {}
+            }
+            .navigationDestination(item: $openedComic) { ComicEditor(comic: $0) }
+            .navigationDestination(item: $openedStory) { LiteratureReader(story: $0) }
+            .sheet(isPresented: $creatingComic) {
+                NewComicSheet { comic in
+                    creatingComic = false
+                    openedComic = comic
+                }
+            }
+            .sheet(isPresented: $creatingStory) {
+                LiteratureComposeView { story in
+                    creatingStory = false
+                    openedStory = story
+                }
             }
             .sheet(isPresented: $showFound) {
                 NavigationStack {
@@ -516,10 +581,8 @@ struct ChatView: View {
                     // Clear, so swiping a video or GIF down shows this page coming back underneath.
                     .presentationBackground(.clear)
             }
-            .sheet(isPresented: $showLinkSheet) {
-                LinkGrabSheet(herName: herName, initialLink: linkPrefill) { url in
-                    found.grab(url, context: context)
-                }
+            .quickLinkGrab(pasted: $pastedLink, herName: herName) { url in
+                found.grab(url, context: context)
             }
             .confirmationDialog("Have \(herName) save what's in this link?", isPresented: Binding(
                 get: { offeredLink != nil }, set: { if !$0 { offeredLink = nil } }
@@ -659,6 +722,20 @@ struct ChatView: View {
         guard let id = item.messageID, let message = messages.first(where: { $0.id == id }),
               message.imageSeed != nil else { return nil }
         return { chat.keepLook(message, context: context) }
+    }
+
+    /// The + menu by the text box, under "Photo for her to see": things made outside the chat.
+    private var createActions: [ComposerAction] {
+        var actions = [
+            ComposerAction(title: "Captioned photo", systemImage: "text.below.photo", subtitle: "A photo of her with your words") { creatingCaption = true },
+            ComposerAction(title: "GIF", systemImage: "square.stack.3d.forward.dottedline", subtitle: "From her photos or a link") { askGIF = true },
+            ComposerAction(title: "Comic", systemImage: "rectangle.split.2x2", subtitle: "A story in panels") { creatingComic = true },
+        ]
+        if eroticLiterature {
+            actions.append(ComposerAction(title: "Story", systemImage: "text.book.closed", subtitle: "About a five-minute read") { creatingStory = true })
+        }
+        actions.append(ComposerAction(title: "Paste a link", systemImage: "link", subtitle: "One tap saves the copied link") { pastedLink = QuickLinkGrab.clipboardText() })
+        return actions
     }
 
     private var attachControls: AttachControls {

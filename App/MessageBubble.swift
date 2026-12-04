@@ -24,10 +24,62 @@ enum ChatColors {
     }
 }
 
+/// A centered time line between messages, Messages-style: "Today 3:42 PM", "Yesterday 9:10 PM",
+/// the weekday within a week, else the date.
+struct ChatTimeLabel: View {
+    let date: Date
+
+    private var label: String {
+        let calendar = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return "Today " + time }
+        if calendar.isDateInYesterday(date) { return "Yesterday " + time }
+        if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: .now)).day,
+           days < 7 {
+            return date.formatted(.dateTime.weekday(.wide)) + " " + time
+        }
+        return date.formatted(.dateTime.month(.abbreviated).day()) + " at " + time
+    }
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 6)
+    }
+}
+
+/// The bubble outline: a rounded rectangle, with the Messages tail at the bottom corner on the
+/// sender's side when it is the last bubble of a run.
+struct ChatBubbleShape: Shape {
+    let outgoing: Bool
+    let tail: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let body = Path(roundedRect: rect, cornerRadius: 18, style: .continuous)
+        guard tail else { return body }
+        // Drawn for his side (bottom right), mirrored for hers.
+        var hook = Path()
+        let x = rect.maxX, y = rect.maxY
+        hook.move(to: CGPoint(x: x - 14, y: y - 12))
+        hook.addLine(to: CGPoint(x: x - 2, y: y - 14))
+        hook.addQuadCurve(to: CGPoint(x: x + 5, y: y), control: CGPoint(x: x - 1, y: y - 3))
+        hook.addQuadCurve(to: CGPoint(x: x - 16, y: y - 1), control: CGPoint(x: x - 6, y: y + 1))
+        hook.closeSubpath()
+        if !outgoing {
+            hook = hook.applying(CGAffineTransform(translationX: rect.minX + rect.maxX, y: 0).scaledBy(x: -1, y: 1))
+        }
+        return body.union(hook)
+    }
+}
+
 struct MessageBubble: View {
     let text: String
     let role: ChatRole
     var isStreaming = false
+    /// The last bubble of a run from the same person gets the Messages tail.
+    var tail = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -62,7 +114,7 @@ struct MessageBubble: View {
             .padding(.vertical, 10)
             .background(
                 (role == .user ? ChatColors.outgoing(colorScheme) : ChatColors.incoming(colorScheme)),
-                in: .rect(cornerRadius: 18)
+                in: ChatBubbleShape(outgoing: role == .user, tail: tail)
             )
             .foregroundStyle(ChatColors.foreground(outgoing: role == .user, colorScheme))
             if role != .user { Spacer(minLength: 48) }
@@ -77,6 +129,7 @@ struct TextRow: View {
     let message: ChatMessage
     let isStreaming: Bool
     let live: LiveReply
+    var tail = false
     var onGrow: () -> Void = {}
 
     var body: some View {
@@ -91,7 +144,7 @@ struct TextRow: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             if isStreaming || !message.text.isEmpty {
-                MessageBubble(text: isStreaming ? live.text : message.text, role: message.role, isStreaming: isStreaming)
+                MessageBubble(text: isStreaming ? live.text : message.text, role: message.role, isStreaming: isStreaming, tail: tail)
             }
         }
         .onChange(of: isStreaming ? live.text.count : -1) { onGrow() }
@@ -120,11 +173,23 @@ struct PhotoBubble: View {
         return ChatController.imageURL(message)
     }
 
+    /// A finished photo's frame: 240 wide at its own shape, between 160 and 320 tall.
+    private func bareSize(_ image: UIImage) -> CGSize {
+        guard image.size.width > 0 else { return CGSize(width: 240, height: 240) }
+        return CGSize(width: 240, height: min(320, max(160, 240 * image.size.height / image.size.width)))
+    }
+
     var body: some View {
+        let image = message.imageIsAnimated ? nil : shownURL.flatMap { UIImage(contentsOfFile: $0.path) }
+        // A finished photo stands on its own, without a bubble behind it, like Messages.
+        let bare = image != nil && review == nil && progress == nil
+        let size = image.map { bare ? bareSize($0) : CGSize(width: 240, height: 240) } ?? CGSize(width: 240, height: 240)
         HStack {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
+                    if !bare {
+                        RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
+                    }
                     if message.imageIsAnimated, let url = ChatController.imageURL(message) {
                         // A still of the first frame. The GIF plays only in the full-screen viewer.
                         ChatFrameStill(url: url)
@@ -133,13 +198,13 @@ struct PhotoBubble: View {
                             .overlay(alignment: .bottomLeading) { ChatGIFMark() }
                             .opacity(progress == nil ? 1 : 0.35)
                             .accessibilityLabel("GIF")
-                    } else if let url = shownURL, let image = UIImage(contentsOfFile: url.path) {
+                    } else if let image {
                         // The check shows the whole picture, so a second figure or a broken edge is not cropped off.
-                        // A saved photo stays filled, as before.
+                        // A saved photo fills its own-shaped frame.
                         Image(uiImage: image)
                             .resizable()
                             .aspectRatio(contentMode: review == nil ? .fill : .fit)
-                            .frame(width: 240, height: 240)
+                            .frame(width: size.width, height: size.height)
                             .clipShape(.rect(cornerRadius: 18))
                             .opacity(progress == nil || review != nil ? 1 : 0.35)
                             .accessibilityLabel(review == nil ? "Photo" : "Photo being checked")
@@ -161,7 +226,7 @@ struct PhotoBubble: View {
                         .padding()
                     }
                 }
-                .frame(width: 240, height: 240)
+                .frame(width: size.width, height: size.height)
                 .contentShape(.rect(cornerRadius: 18))
                 .onTapGesture {
                     guard review == nil, progress == nil, let url = ChatController.imageURL(message),
@@ -178,7 +243,7 @@ struct PhotoBubble: View {
                     Text(caption)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(ChatColors.incoming(colorScheme), in: .rect(cornerRadius: 18))
+                        .background(ChatColors.incoming(colorScheme), in: ChatBubbleShape(outgoing: false, tail: true))
                         .foregroundStyle(ChatColors.foreground(outgoing: false, colorScheme))
                         .frame(maxWidth: 240, alignment: .leading)
                 }
