@@ -199,12 +199,13 @@ struct PhonePrivacySettingsView: View {
 
 struct PersonaEditor: View {
     @Environment(\.modelContext) private var context
+    @Environment(ModelStore.self) private var modelStore
     @State private var profile = PersonaProfile()
     @State private var loaded = false
 
     private let labels: [(PersonaProfile.Field, String)] = [
         (.herName, "Her name"),
-        (.appearance, "Her look (used for every photo)"),
+        (.appearance, "Her look (short tags work best)"),
         (.personality, "Her personality"),
         (.howSheTalks, "How she talks"),
         (.sharedHistory, "Your shared history"),
@@ -214,9 +215,16 @@ struct PersonaEditor: View {
         (.explicitness, "How explicit she gets"),
     ]
 
+    /// Her look and her reference photos only matter on a model that isn't trained on her: her character model
+    /// (or his GitHub model when its release carries her training) draws her from the training, so both are
+    /// hidden then. Nothing stored is removed; they come back if he switches to an untrained model.
+    private var trainedOnHer: Bool {
+        !PrivateModelLikeness.isUntrained(modelStore.imageKind, hasHer: modelStore.privateLatestHasHer)
+    }
+
     var body: some View {
         Form {
-            ForEach(labels, id: \.0) { field, label in
+            ForEach(labels.filter { $0.0 != .appearance || !trainedOnHer }, id: \.0) { field, label in
                 Section(label) {
                     TextField(label, text: binding(field), axis: .vertical)
                         .lineLimit(1...10)

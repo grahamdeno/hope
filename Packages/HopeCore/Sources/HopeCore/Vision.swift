@@ -56,9 +56,10 @@ public enum VisionPrompt {
     /// For "Her look from a photo": a short appearance description he can edit.
     public static let appearanceInstruction = """
     Describe the appearance of the main person in this photo so an artist could draw her. First line, exactly: \
-    "AGES: " followed by her apparent age in years, or "AGES: none" if there is no person. Then one short \
-    paragraph under 60 words: hair (colour, length, style), eyes, face, skin tone, build and usual style of \
-    clothing. Only what is visible. No names.
+    "AGES: " followed by her apparent age in years, or "AGES: none" if there is no person. Then one line of \
+    6 to 10 short comma-separated tags, no sentences, for example "dark wavy shoulder-length hair, green eyes": \
+    hair (colour, length, style), eye colour, skin tone, build, one face detail, usual style of clothing. \
+    Only what is visible. No names and no ages in the tags.
     """
 
     public enum Outcome: Equatable, Sendable {
@@ -188,9 +189,10 @@ extension VisionPrompt {
         guard count > 1 else { return appearanceInstruction }
         return """
         These \(count) photos all show the same woman. First line, exactly: "AGES: " followed by her apparent \
-        age in years in each photo, separated by commas, or "AGES: none" if there is no person. Then one short \
-        paragraph under 60 words describing her so an artist could draw her: hair (colour, length, style), \
-        eyes, face, skin tone, build and usual style of clothing. Only what the photos agree on. No names.
+        age in years in each photo, separated by commas, or "AGES: none" if there is no person. Then one line \
+        of 6 to 10 short comma-separated tags, no sentences, so an artist could draw her: hair (colour, length, \
+        style), eye colour, skin tone, build, one face detail, usual style of clothing. Only what the photos \
+        agree on. No names and no ages in the tags.
         """
     }
 }
