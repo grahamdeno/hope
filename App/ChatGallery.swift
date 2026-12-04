@@ -17,7 +17,7 @@ struct ChatGalleryView: View {
     @Query private var photos: [ChatMessage]
     /// Closes the gallery and scrolls the chat to that message.
     let onJump: (UUID) -> Void
-    /// Off inside the Library tab, where there is nothing to dismiss.
+    /// Off on her details page, where there is nothing to dismiss.
     let showsDone: Bool
     @State private var opened: GalleryStart?
     @State private var pendingDelete: ChatMessage?
