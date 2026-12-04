@@ -97,6 +97,11 @@ struct PhotoSettingsView: View {
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
     @AppStorage("faceTouchUp") private var faceTouchUp = true
+    @AppStorage("faceDetail") private var faceDetail = true
+    @AppStorage("photoUpscale") private var photoUpscale = true
+    @AppStorage("handDetail") private var handDetail = true
+    @AppStorage("photoMoreSteps") private var photoMoreSteps = true
+    @State private var upscaler = UpscalerModel.shared
     @AppStorage("showPose") private var showPose = true
     @AppStorage("hisLook") private var hisLook = ""
     @AppStorage(ChatController.photoCheckKey) private var photoCheck = false
@@ -111,11 +116,24 @@ struct PhotoSettingsView: View {
                         ForEach(ImagePrompt.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                     }
                 }
+                Toggle("More detail (28 steps)", isOn: $photoMoreSteps)
+                Toggle("Face detail pass", isOn: $faceDetail)
+                Toggle("Hand detail pass", isOn: $handDetail)
+                Toggle("Sharper photos (upscaler)", isOn: $photoUpscale)
+                if photoUpscale {
+                    HStack {
+                        Text(upscaler.statusText).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        if !UpscalerModel.isInstalled, !upscaler.isWorking {
+                            Button("Download") { upscaler.download() }.buttonStyle(.borderless).font(.caption)
+                        }
+                    }
+                }
                 Toggle(modelStore.imageSpec.illustrated ? "Face touch-up" : "Face touch-up and film grain", isOn: $faceTouchUp)
                 Toggle("Show her pose as a photo", isOn: $showPose)
                 NavigationLink("Intimate reference") { PrivateReferenceView() }
             } footer: {
-                Text("Show her pose as a photo: when she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos). Photos are rendered on this phone and stay inside Hope.")
+                Text("Face detail pass: after a photo is drawn, the face is redrawn larger with the same model and blended back in. Sharper eyes and features; about 40% longer per photo, no extra model load. Skipped when the face is already large or none is found. Hand detail pass: the same for the largest hand, when one is found.\n\n" + "More detail: 28 drawing steps instead of 20 for finer detail, about 40% longer per photo.\n\n" + "Sharper photos: after the photo model is done, an upscaler redraws the photo at twice the size with cleaner lines (about 9 MB, once). Adds 10 to 30 seconds; skipped while the phone is hot.\n\n" + "Show her pose as a photo: when she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos). Photos are rendered on this phone and stay inside Hope.")
             }
             Section {
                 TextField("Hair, build, facial hair (comma separated)", text: $hisLook, axis: .vertical)

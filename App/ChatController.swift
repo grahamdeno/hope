@@ -1763,6 +1763,10 @@ final class ChatController {
                 folder = ModelStore.imageFolder(Comics.Look.modelKind)
             }
             spec = Comics.Look.spec(from: spec)
+        } else {
+            // More detail (Settings > Photos, on by default): 28 steps on SDXL-family models.
+            spec.stepCount = PhotoQuality.steps(base: spec.stepCount, xl: spec.isXL,
+                                                enabled: UserDefaults.standard.object(forKey: "photoMoreSteps") as? Bool ?? true)
         }
         // Portrait or landscape when that shape's pack is installed: his pick in Settings (or the
         // automatic one from the framing and his words), or the comic panel's own shape.
@@ -1886,6 +1890,7 @@ final class ChatController {
         pictureFirstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)")
         notePicture(.loading)
         let inBackground = Self.inBackground
+        let faceDetail = !comic && (UserDefaults.standard.object(forKey: "faceDetail") as? Bool ?? true)
         let image = try await images.render(
             spec: spec, folder: folder, prompt: prompt, negative: negativeUsed, seed: useSeed,
             reference: reference, strength: strength, progress: { [weak self] fraction in
@@ -1895,13 +1900,38 @@ final class ChatController {
                     self?.notePicture(PictureProgress.phase(fraction: fraction, of: steps))
                 }
             },
-            owner: owner, label: ownerLabel, attempt: attempt
+            owner: owner, label: ownerLabel, attempt: attempt,
+            // The face detail pass (Settings > Photos, on by default): the face is redrawn by the
+            // model already loaded, a few steps more, before the model is let go.
+            faceDetail: faceDetail,
+            handDetail: !comic && (UserDefaults.standard.object(forKey: "handDetail") as? Bool ?? true),
+            detailProgress: { [weak self] step, total in
+                guard !inBackground else { return }
+                Task { @MainActor [weak self] in
+                    self?.notePicture(.detailing(step: step, of: total))
+                }
+            }
         )
         UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
         // The decoder finished: this shape's pack has made a picture on this phone (build 30).
         modelStore.shapes.pictureFinished(spec.kind, shape)
+        // The upscaler (Settings > Photos > Sharper photos), with the photo model already let go and
+        // the chat model not yet back: one model in memory at a time. Comics keep their panel size.
+        var finished = image
+        if !comic {
+            let stop = UpscaleStop()
+            finished = await withTaskCancellationHandler {
+                await UpscalerModel.sharpen(image, shouldStop: { stop.isStopped }, progress: { [weak self] tile, total in
+                    guard !inBackground else { return }
+                    Task { @MainActor [weak self] in self?.notePicture(.sharpening(tile: tile, of: total)) }
+                })
+            } onCancel: {
+                stop.stop()
+            }
+            try Task.checkCancellation()
+        }
         let touchUp = !comic && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
-        return (touchUp ? PhotoFinish.apply(image, grain: !spec.illustrated) : image, useSeed)
+        return (touchUp ? PhotoFinish.apply(finished, grain: !spec.illustrated) : finished, useSeed)
     }
 
     /// With the chat-photo switch on, the vision judge looks at the finished picture. More than one
