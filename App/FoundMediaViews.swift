@@ -148,30 +148,38 @@ struct LoopingVideoView: UIViewRepresentable {
     }
 }
 
+/// What to open in the Found viewer. A value of its own, not the gallery row or the chat message,
+/// so deleting that row does not dismiss the viewer before the next item can be shown.
+struct FoundViewerRequest: Identifiable {
+    let id = UUID()
+    var startID: UUID?
+    var startURL: URL?
+}
+
 /// Full screen: a picture with zoom (the chat's viewer), a GIF playing (pinch, pan and double-tap
 /// zoom, the same limits as a video), or the video with its controls and sound (press and hold a
-/// side to go forward or back, swipe down or X to close).
-/// No share sheet, no Save, no AirPlay: it stays in Hope. Opened from her post in the chat or
-/// from the Found gallery.
+/// side to go forward or back, swipe down or X to close). While a video is on screen, Delete is the
+/// trash button at the top right. It asks first. No share sheet, no Save, no AirPlay: it stays in
+/// Hope. Opened from her post in the chat or from the Found gallery.
 struct FoundMediaViewer: View {
     let startID: UUID?
     let startURL: URL?
     let onClose: () -> Void
+    @Environment(\.modelContext) private var context
     @Query(sort: \FoundItem.savedAt, order: .reverse) private var items: [FoundItem]
     @State private var index = 0
     @State private var zoomed = false
     /// Swipe-down-to-close progress (points pulled down); the close button fades with it.
     @State private var dismissDrag: CGFloat = 0
+    @State private var confirmDelete = false
+    /// Set before the dialog dismisses on Delete, so that dismiss does not start playback again.
+    @State private var deleting = false
+    @State private var deleteTrigger = VideoDeleteTrigger()
+    private var library: FoundLibrary { FoundLibrary.shared }
 
-    init(message: ChatMessage, onClose: @escaping () -> Void) {
-        self.startID = nil
-        self.startURL = ChatController.foundURL(message)
-        self.onClose = onClose
-    }
-
-    init(item: FoundItem, onClose: @escaping () -> Void) {
-        self.startID = item.id
-        self.startURL = item.url
+    init(startID: UUID? = nil, startURL: URL? = nil, onClose: @escaping () -> Void) {
+        self.startID = startID
+        self.startURL = startURL
         self.onClose = onClose
     }
 
@@ -182,7 +190,8 @@ struct FoundMediaViewer: View {
                 FoundStripPage(item: item, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
                                playing: offset == index, resetZoom: offset != index, onClose: onClose,
                                onZoomed: { if offset == index { zoomed = $0 } },
-                               onDismissDrag: { if offset == index { dismissDrag = $0 } })
+                               onDismissDrag: { if offset == index { dismissDrag = $0 } },
+                               deleteTrigger: offset == index && item.kind == .video ? deleteTrigger : nil)
                     .tag(offset)
             }
         }
@@ -191,25 +200,73 @@ struct FoundMediaViewer: View {
         .background(Color.black.opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag))).ignoresSafeArea())
         .ignoresSafeArea()
         .overlay(alignment: .top) {
-            HStack {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(12)
-                        .background(.white.opacity(0.15), in: .circle)
+            VStack(spacing: 8) {
+                HStack {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(12)
+                            .background(.white.opacity(0.15), in: .circle)
+                    }
+                    .accessibilityLabel("Close")
+                    Spacer()
+                    Text(MediaStrip.label(index: index, count: pages.count))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.85))
+                        .allowsHitTesting(false)
+                    Spacer()
+                    if pages.indices.contains(index), pages[index].kind == .video {
+                        Button {
+                            deleteTrigger.pause()
+                            confirmDelete = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(12)
+                                .background(.white.opacity(0.15), in: .circle)
+                        }
+                        .accessibilityLabel("Delete video")
+                        .accessibilityHint("Asks before removing it from Hope")
+                        .opacity(dismissDrag > 0 ? 0 : 1)
+                    } else {
+                        Color.clear.frame(width: 44, height: 44)
+                            .allowsHitTesting(false)
+                    }
                 }
-                .accessibilityLabel("Close")
-                Spacer()
-                Text(MediaStrip.label(index: index, count: pages.count))
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.85))
-                Spacer()
-                Color.clear.frame(width: 44, height: 44)
+                if library.removed != nil {
+                    HStack {
+                        Text("Deleted").font(.footnote)
+                        Spacer()
+                        Button("Undo") { library.undoDelete(context: context) }.font(.footnote.bold())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color(white: 0.16), in: .capsule)
+                    .padding(.horizontal)
+                }
             }
             .padding(.horizontal)
             .padding(.top, 12)
             .opacity(dismissDrag > 0 ? 0 : 1)
+            .allowsHitTesting(dismissDrag == 0)
+        }
+        .confirmationDialog("Delete this video?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                deleting = true
+                deleteTrigger.release()
+                deleteCurrentVideo()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It's removed from Hope, including any time it was shown in the chat. You can undo for a few seconds.")
+        }
+        .onChange(of: confirmDelete) { _, showing in
+            if !showing {
+                if !deleting { deleteTrigger.resume() }
+                deleting = false
+            }
         }
         .onAppear {
             if pages.isEmpty { onClose(); return }
@@ -227,7 +284,39 @@ struct FoundMediaViewer: View {
             zoomed = false
             dismissDrag = 0
         }
+        .onChange(of: pages.map(\.id)) { _, ids in
+            if ids.isEmpty {
+                if library.removed == nil { onClose() }
+            } else if index >= ids.count {
+                index = ids.count - 1
+            }
+        }
+        .onChange(of: library.removed?.fileName) { _, name in
+            // The undo window ended, or Undo put it back. Close only once nothing is left to show.
+            // Read the store again so an Undo that just saved is not missed.
+            guard name == nil else { return }
+            let context = context
+            Task { @MainActor in
+                let left = FoundLibrary.all(in: context).filter { FileManager.default.fileExists(atPath: $0.url.path) }
+                if left.isEmpty { onClose() }
+            }
+        }
         .statusBarHidden()
+    }
+
+    /// The video on screen, through the gallery's delete (file, record, and her posts of it).
+    /// The same place then shows the next item. When it was the only one, the viewer stays up
+    /// long enough for Undo, then closes. The player has already let go of the file.
+    private func deleteCurrentVideo() {
+        let pages = items.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+        guard pages.indices.contains(index), pages[index].kind == .video else { return }
+        let item = pages[index]
+        if let next = MediaStrip.indexAfterRemoval(of: index, count: pages.count) {
+            library.delete(item, context: context)
+            index = next
+        } else {
+            library.delete(item, context: context)
+        }
     }
 
 }
@@ -242,6 +331,7 @@ private struct FoundStripPage: View {
     var onClose: () -> Void
     var onZoomed: (Bool) -> Void
     var onDismissDrag: (CGFloat) -> Void
+    var deleteTrigger: VideoDeleteTrigger?
     @State private var player: AVPlayer?
     @State private var gif: UIImage?
     @State private var still: UIImage?
@@ -253,7 +343,7 @@ private struct FoundStripPage: View {
                 switch item.kind {
                 case .video:
                     if playing, let player {
-                        SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: onDismissDrag, onZoomed: onZoomed)
+                        SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: onDismissDrag, onZoomed: onZoomed, deleteTrigger: deleteTrigger)
                     }
                 case .gif:
                     if let gif {

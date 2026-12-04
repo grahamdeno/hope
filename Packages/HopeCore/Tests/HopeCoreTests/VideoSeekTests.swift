@@ -118,6 +118,13 @@ final class VideoSwipeDownTests: XCTestCase {
         XCTAssertFalse(VideoSeek.holdBecomesDismiss(dx: 0, dy: .infinity))
     }
 
+    func testPlaybackLoopsUntilHePausesOrAHoldStopsOnTheEnd() {
+        XCTAssertTrue(VideoSeek.loopsWhenPlaybackEnds(paused: false, holding: false, heldToEnd: false))
+        XCTAssertFalse(VideoSeek.loopsWhenPlaybackEnds(paused: true, holding: false, heldToEnd: false))
+        XCTAssertFalse(VideoSeek.loopsWhenPlaybackEnds(paused: false, holding: true, heldToEnd: false))
+        XCTAssertFalse(VideoSeek.loopsWhenPlaybackEnds(paused: false, holding: false, heldToEnd: true))
+    }
+
     func testBackdropFadesWithTheDrag() {
         XCTAssertEqual(VideoSeek.dismissBackdropOpacity(drag: 0), 1)
         XCTAssertEqual(VideoSeek.dismissBackdropOpacity(drag: -20), 1)

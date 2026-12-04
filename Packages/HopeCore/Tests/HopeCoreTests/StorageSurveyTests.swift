@@ -383,6 +383,11 @@ final class StorageSurveyTests: XCTestCase {
         XCTAssertFalse(StorageSurvey.cacheClearMayDelete(caches, root: caches))
         XCTAssertFalse(StorageSurvey.cacheClearMayDelete(model, root: caches))
         XCTAssertFalse(StorageSurvey.cacheClearMayDelete(escaped, root: caches))
+        // A directory listing can spell the same file /private/var while the folder is /var.
+        let resolvedFile = URL(fileURLWithPath: cacheFile.resolvingSymlinksInPath().path)
+        let resolvedCaches = URL(fileURLWithPath: caches.resolvingSymlinksInPath().path)
+        XCTAssertTrue(StorageSurvey.cacheClearMayDelete(resolvedFile, root: caches))
+        XCTAssertTrue(StorageSurvey.cacheClearMayDelete(cacheFile, root: resolvedCaches))
     }
 
     private func write(_ url: URL, count: Int) throws -> URL {

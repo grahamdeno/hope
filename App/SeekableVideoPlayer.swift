@@ -7,7 +7,9 @@ import HopeCore
 /// a short tap to show or hide the controls, and swipe down to close. Pinch zooms from 1x to 4x
 /// under the fingers, a one-finger drag pans while zoomed, and a double-tap toggles 1x and 2x at
 /// the tapped point. At 1x a drag or hold seeks as before. The 10-second jump stays on the
-/// accessibility actions. No share, save, AirPlay or sound effects. Used by every full-screen
+/// accessibility actions. Playback that reaches the end on its own starts again at the beginning
+/// until he pauses or leaves. Delete is the viewer's top-right button: it asks first, then this
+/// player lets go of the file. No share, save, AirPlay or sound effects. Used by every full-screen
 /// video viewer; inline looping videos in the chat are a different view and stay unchanged.
 struct SeekableVideoPlayer: View {
     let player: AVPlayer
@@ -17,21 +19,54 @@ struct SeekableVideoPlayer: View {
     var onDismissDrag: (CGFloat) -> Void
     /// True while pinched in, so a gallery pager stops turning pages.
     var onZoomed: (Bool) -> Void
+    /// The viewer's Delete button calls this. The player on screen registers pause, resume and release.
+    var deleteTrigger: VideoDeleteTrigger?
     @StateObject private var controller: VideoSeekController
 
     init(player: AVPlayer, onClose: @escaping () -> Void, onDismissDrag: @escaping (CGFloat) -> Void = { _ in },
-         onZoomed: @escaping (Bool) -> Void = { _ in }) {
+         onZoomed: @escaping (Bool) -> Void = { _ in }, deleteTrigger: VideoDeleteTrigger? = nil) {
         self.player = player
         self.onClose = onClose
         self.onDismissDrag = onDismissDrag
         self.onZoomed = onZoomed
+        self.deleteTrigger = deleteTrigger
         _controller = StateObject(wrappedValue: VideoSeekController(player: player))
     }
 
     var body: some View {
-        SeekableVideoPlayerBody(controller: controller, onClose: onClose, onZoomed: onZoomed)
+        SeekableVideoPlayerBody(controller: controller, onClose: onClose, onZoomed: onZoomed, deleteTrigger: deleteTrigger)
             .onChange(of: controller.dismissDrag) { _, drag in onDismissDrag(drag) }
     }
+}
+
+/// Lets the Delete button in the viewer's top bar drive the video that is actually playing.
+/// A later page replacing an earlier one does not get cleared by the page that left.
+@MainActor
+final class VideoDeleteTrigger {
+    private var generation = 0
+    private var pauseHook: () -> Void = {}
+    private var resumeHook: () -> Void = {}
+    private var releaseHook: () -> Void = {}
+
+    func claim(pause: @escaping () -> Void, resume: @escaping () -> Void, release: @escaping () -> Void) -> Int {
+        generation += 1
+        pauseHook = pause
+        resumeHook = resume
+        releaseHook = release
+        return generation
+    }
+
+    func resign(_ token: Int) {
+        guard token == generation else { return }
+        generation += 1
+        pauseHook = {}
+        resumeHook = {}
+        releaseHook = {}
+    }
+
+    func pause() { pauseHook() }
+    func resume() { resumeHook() }
+    func release() { releaseHook() }
 }
 
 @MainActor
@@ -46,6 +81,15 @@ private final class VideoSeekController: ObservableObject {
     @Published var showControls = true
 
     private var wasPlaying = false
+    /// He tapped pause, or a hold stopped on the end. Reaching the end while this is set does not loop.
+    private var pausedByUser = false
+    /// A hold reached the end and was released there. The playhead stays; playback does not loop.
+    private var heldToEnd = false
+    /// A restart-from-the-start seek is in flight, so a zero rate during it is not a pause.
+    private var looping = false
+    /// The delete confirmation is up. Remembers whether playback should continue if he cancels.
+    private var promptActive = false
+    private var promptWasPaused = false
     nonisolated(unsafe) private var observer: Any?
     nonisolated(unsafe) private var endToken: NSObjectProtocol?
     nonisolated(unsafe) private var holdTask: Task<Void, Never>?
@@ -66,7 +110,7 @@ private final class VideoSeekController: ObservableObject {
                 guard let self, !self.stopped else { return }
                 self.time = seconds
                 if dur > 0 { self.duration = dur }
-                if self.hold == nil { self.isPlaying = playing }
+                if self.hold == nil, !self.looping, !self.promptActive { self.isPlaying = playing }
             }
         }
         if let item = player.currentItem {
@@ -74,7 +118,7 @@ private final class VideoSeekController: ObservableObject {
                 forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in
-                    self?.isPlaying = false
+                    self?.playbackReachedEnd()
                 }
             }
         }
@@ -129,13 +173,91 @@ private final class VideoSeekController: ObservableObject {
         player.rate = 1
         let atEnd = duration > 0 && time >= duration - 0.05
         if resume && !atEnd {
+            heldToEnd = false
             player.play()
             isPlaying = true
             scheduleHideControls()
         } else {
             isPlaying = false
+            heldToEnd = atEnd
+            if atEnd { pausedByUser = true }
             showControls = true
         }
+    }
+
+    /// The item played to the end. Keep going from the start unless he paused or a hold stopped there.
+    private func playbackReachedEnd() {
+        guard !stopped else { return }
+        guard VideoSeek.loopsWhenPlaybackEnds(paused: pausedByUser, holding: hold != nil, heldToEnd: heldToEnd) else {
+            isPlaying = false
+            return
+        }
+        restartFromStart()
+    }
+
+    private func restartFromStart() {
+        guard !stopped, !looping else { return }
+        looping = true
+        pendingSeek = nil
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor in
+                guard let self else { return }
+                let keepGoing = VideoSeek.loopsWhenPlaybackEnds(
+                    paused: self.pausedByUser, holding: self.hold != nil, heldToEnd: self.heldToEnd
+                )
+                self.looping = false
+                guard !self.stopped, finished, keepGoing, self.player.currentItem != nil else { return }
+                self.time = 0
+                self.player.play()
+                self.isPlaying = true
+            }
+        }
+    }
+
+    /// Stops the picture and sound while the delete confirmation is up.
+    func pauseForPrompt() {
+        guard !promptActive else { return }
+        promptActive = true
+        let playing = player.rate != 0 || isPlaying || looping
+        promptWasPaused = !playing
+        pausedByUser = true
+        if playing {
+            player.pause()
+            isPlaying = false
+        }
+    }
+
+    /// Cancel leaves playback as it was. Delete drops the resume so the file can be released.
+    func endPrompt(resume: Bool) {
+        guard promptActive else { return }
+        promptActive = false
+        guard resume, !promptWasPaused, player.currentItem != nil else {
+            pausedByUser = true
+            return
+        }
+        pausedByUser = false
+        heldToEnd = false
+        if duration > 0 && time >= duration - 0.05 {
+            seek(to: 0)
+            time = 0
+        }
+        player.play()
+        isPlaying = true
+        scheduleHideControls()
+    }
+
+    /// Lets go of the file so it can be moved out of the gallery. Playback does not restart.
+    func prepareForDeletion() {
+        endPrompt(resume: false)
+        pausedByUser = true
+        heldToEnd = true
+        looping = false
+        holdTask?.cancel()
+        holdTask = nil
+        hold = nil
+        indicator = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
     }
 
     func jump(_ direction: VideoSeek.Direction) {
@@ -145,12 +267,15 @@ private final class VideoSeekController: ObservableObject {
     }
 
     func togglePlay() {
+        heldToEnd = false
         if player.rate != 0 || isPlaying {
             player.pause()
             isPlaying = false
+            pausedByUser = true
             hideTask?.cancel()
             showControls = true
         } else {
+            pausedByUser = false
             if duration > 0 && time >= duration - 0.05 {
                 seek(to: 0)
                 time = 0
@@ -249,7 +374,9 @@ private struct SeekableVideoPlayerBody: View {
     @ObservedObject var controller: VideoSeekController
     var onClose: () -> Void
     var onZoomed: (Bool) -> Void
+    var deleteTrigger: VideoDeleteTrigger?
     @State private var zoom = VideoZoom.Transform.identity
+    @State private var releaseToken = 0
 
     var body: some View {
         ZStack {
@@ -283,8 +410,12 @@ private struct SeekableVideoPlayerBody: View {
             bottomChrome.opacity(controller.dismissDrag > 0 ? 0 : 1)
         }
         .statusBarHidden()
-        .onAppear { controller.onCloseIfNeeded = onClose }
+        .onAppear {
+            controller.onCloseIfNeeded = onClose
+            claimDelete()
+        }
         .onDisappear {
+            deleteTrigger?.resign(releaseToken)
             controller.endHoldIfNeeded()
             controller.onCloseIfNeeded = {}
             zoom = .identity
@@ -348,6 +479,18 @@ private struct SeekableVideoPlayerBody: View {
             .padding(.horizontal, 28)
             .padding(.bottom, 80)
             .accessibilityHidden(true)
+    }
+
+    private func claimDelete() {
+        guard let deleteTrigger else { return }
+        releaseToken = deleteTrigger.claim(
+            pause: { [controller] in controller.pauseForPrompt() },
+            resume: { [controller] in controller.endPrompt(resume: true) },
+            release: { [controller] in
+                controller.endPrompt(resume: false)
+                controller.prepareForDeletion()
+            }
+        )
     }
 
     private func setZoom(_ transform: VideoZoom.Transform, animated: Bool) {

@@ -19,7 +19,7 @@ struct FoundGalleryView: View {
     /// Called after "Show me one now" posted something, so the chat can be shown.
     let onShared: () -> Void
 
-    @State private var opened: FoundItem?
+    @State private var opened: FoundViewerRequest?
     @State private var pendingDelete: FoundItem?
     @State private var message: String?
     @State private var showing = false
@@ -36,7 +36,9 @@ struct FoundGalleryView: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(items) { item in
-                            Button { opened = item } label: { FoundCell(item: item) }
+                            Button {
+                                opened = FoundViewerRequest(startID: item.id, startURL: item.url)
+                            } label: { FoundCell(item: item) }
                                 .buttonStyle(.plain)
                                 .contextMenu {
                                     if let source = item.sourceURL {
@@ -61,8 +63,8 @@ struct FoundGalleryView: View {
             }
         }
         .safeAreaInset(edge: .bottom) { bottomBar }
-        .fullScreenCover(item: $opened) { item in
-            FoundMediaViewer(item: item) { opened = nil }
+        .fullScreenCover(item: $opened) { request in
+            FoundMediaViewer(startID: request.startID, startURL: request.startURL) { opened = nil }
                 // Clear, so swiping a video or GIF down shows this page coming back underneath.
                 .presentationBackground(.clear)
         }
