@@ -73,6 +73,8 @@ def check(root):
         if rel.startswith("Packages/HopeCore/Tests/"):
             continue
         text = open(path, encoding="utf-8").read()
+        if "SFSpeech" in text and "RecognitionRequest" in text and "requiresOnDeviceRecognition = true" not in text:
+            problems.append(f"{rel}: speech recognition must set requiresOnDeviceRecognition = true")
         if NETWORK.search(text) and rel not in NETWORK_ALLOWED:
             problems.append(f"{rel}: network API outside the model download")
         for host in WEB_URL.findall(text):
@@ -180,7 +182,11 @@ def self_test():
         open(os.path.join(tmp, "App", "Bad.swift"), "w").write(
             'import UserNotifications\nlet s = URLSession.shared\nlet u = "https://example.com"\n'
         )
+        open(os.path.join(tmp, "App", "Mic.swift"), "w").write(
+            "import Speech\nlet r = SFSpeechAudioBufferRecognitionRequest()\n"
+        )
         problems = check(tmp)
+        assert any("requiresOnDeviceRecognition" in p for p in problems), problems
         assert any("network API" in p for p in problems), problems
         assert any("web URL" in p for p in problems), problems
         assert any("banned import" in p for p in problems), problems

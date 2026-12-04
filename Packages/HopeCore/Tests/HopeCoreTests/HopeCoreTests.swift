@@ -715,6 +715,12 @@ final class RoomsTests: XCTestCase {
     func testDefaultRooms() {
         XCTAssertEqual(Rooms.defaultNames, ["Bedroom", "Kitchen", "Living Room"])
         XCTAssertEqual(Rooms.maxPhotos, 5)
+        XCTAssertNil(Rooms.noteLine(name: nil, mood: "FACT_A"))
+        XCTAssertNil(Rooms.noteLine(name: "  ", mood: "FACT_A"))
+        XCTAssertEqual(Rooms.noteLine(name: "Kitchen", mood: ""), "Right now you are both in the kitchen.")
+        XCTAssertEqual(Rooms.noteLine(name: "Kitchen", mood: " FACT_A\nFACT_B "),
+                       "Right now you are both in the kitchen. The mood in this room: FACT_A FACT_B.")
+        XCTAssertEqual(Rooms.cleanMood(String(repeating: "a", count: 300)).count, 160)
         XCTAssertTrue((Rooms.strongest...Rooms.loosest).contains(Rooms.defaultStrength))
         XCTAssertGreaterThanOrEqual(Rooms.strongest, 0.55)
         XCTAssertLessThanOrEqual(Rooms.loosest, 0.70)

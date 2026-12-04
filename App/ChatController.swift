@@ -48,8 +48,11 @@ final class ChatController {
     private(set) var isLooking = false
     /// Writing the hidden description and caption for a photo he asked for.
     private(set) var isPickingPhoto = false
-    /// The room he picked in the chat for her photos; nil means "the room his message names, if any".
-    var selectedRoomID: UUID?
+    /// The room he picked in the chat: the scene for the conversation and her photos. Nil means
+    /// "the room his message names, if any". Kept across launches.
+    var selectedRoomID: UUID? = UserDefaults.standard.string(forKey: "selectedRoomID").flatMap(UUID.init(uuidString:)) {
+        didSet { UserDefaults.standard.set(selectedRoomID?.uuidString, forKey: "selectedRoomID") }
+    }
     /// The last reply failed; ChatView offers Retry.
     private(set) var canRetry = false
     private let vision = VisionEngine.shared
@@ -2896,6 +2899,13 @@ extension ChatController {
         try? context.save()
     }
 
+    func setRoomMood(_ room: Room, to raw: String, context: ModelContext) {
+        let mood = Rooms.cleanMood(raw)
+        guard room.mood != mood else { return }
+        room.mood = mood
+        try? context.save()
+    }
+
     func deleteRoom(_ room: Room, context: ModelContext) {
         for name in room.photos { try? FileManager.default.removeItem(at: Self.roomPhotoURL(name)) }
         if selectedRoomID == room.id { selectedRoomID = nil }
@@ -3130,7 +3140,10 @@ extension ChatController {
         let (datedLines, raised) = DatedMemories.noteLines(dated.map(\.item), message: message.text, now: message.createdAt)
         Self.markRaised(raised, in: dated, at: message.createdAt, context: context)
         let photoLine = Self.lastPhotoLine(history: history, message: message).map { "\n" + $0 } ?? ""
-        return TurnNote.build(time: time + "\n" + moodLine + photoLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
+        // The room he picked at the top of the chat: she knows where they are, and its mood.
+        let picked = selectedRoomID.flatMap { Self.room(id: $0, context: context) }
+        let roomLine = Rooms.noteLine(name: picked?.name, mood: picked?.mood ?? "").map { "\n" + $0 } ?? ""
+        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 
     /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.

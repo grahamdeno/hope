@@ -56,6 +56,23 @@ public enum Rooms {
         return String(trimmed.prefix(40))
     }
 
+    /// A room's mood, as he typed it: trimmed, spaces folded to one line, at most 160 characters.
+    public static func cleanMood(_ raw: String) -> String {
+        let line = raw.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .split(separator: " ").joined(separator: " ")
+        return String(line.prefix(160))
+    }
+
+    /// The chat's turn note line for the room he picked: where they both are, and its mood when he
+    /// gave one. Nil when no room is picked.
+    public static func noteLine(name: String?, mood: String) -> String? {
+        guard let name, let clean = cleanName(name) else { return nil }
+        var line = "Right now you are both in the \(clean.lowercased())."
+        let tone = cleanMood(mood)
+        if !tone.isEmpty { line += " The mood in this room: \(tone)." }
+        return line
+    }
+
     /// For the vision model: are there people in the room photo? Rooms must be empty, so no one
     /// (and never a minor) can be carried into a generated picture.
     public static let peopleInstruction = """
