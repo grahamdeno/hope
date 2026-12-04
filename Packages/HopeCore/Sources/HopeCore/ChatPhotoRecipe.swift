@@ -57,6 +57,12 @@ public enum ChatPhotoRecipe {
                 part = hit.1
             }
         }
+        // Full body only when his own words ask for it: her FRAMING line or her scene saying "full body"
+        // (she often does, whatever the instruction says) gave him wide, low-detail shots.
+        if crop == .fullBody, requestCrop(askedNoView, extraParts: extraParts)?.0 != .fullBody {
+            crop = .thighsUp
+            part = nil
+        }
         crop = crop.zoomed(zoom)
         let shot = PhotoShot(crop: crop, part: part, view: view, zoom: zoom)
         let text = asked + " " + scene

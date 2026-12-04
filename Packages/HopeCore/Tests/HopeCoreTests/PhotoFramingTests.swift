@@ -60,7 +60,12 @@ final class PhotoFramingTests: XCTestCase {
         let slotted = PhotoSlots(crop: .chestUp).encode(onto: "SCENE_A, full body")
         XCTAssertEqual(ChatPhotoRecipe.plan(scene: slotted, request: "send me a pic").shot.crop, .chestUp)
         XCTAssertEqual(ChatPhotoRecipe.plan(scene: slotted, request: "full body pic").shot.crop, .fullBody)
-        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "SCENE_A, full body", request: nil).shot.crop, .fullBody)
+        // Her scene or her FRAMING line alone never makes a full-body shot; only his words do.
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "SCENE_A, full body", request: nil).shot.crop, .thighsUp)
+        let herFull = PhotoSlots(crop: .fullBody).encode(onto: "SCENE_A")
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: herFull, request: "send me a pic").shot.crop, .thighsUp)
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: herFull, request: "a full body pic").shot.crop, .fullBody)
+        XCTAssertEqual(ImageShape.automatic(request: nil, scene: "SCENE_A", framing: .waistUp), .square)
     }
 
     func testHerSceneAloneNeverMakesAHeadshot() {
