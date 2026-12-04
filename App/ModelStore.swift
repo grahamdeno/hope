@@ -119,16 +119,52 @@ final class ModelStore {
             if model.source == "huggingface", let target = ModelCatalog.upgrade(from: model.fileName) {
                 startUpgrade(to: target)
             }
+        } else if hosted.chosenURL != nil {
+            // The setup model was removed (Settings > Models > Advanced) and her hosted model is
+            // downloaded and checked: she runs on it alone, with no setup download.
+            state = .ready
         } else if UserDefaults.standard.bool(forKey: "downloadStarted") {
             // A background download may still be running from a previous launch; reattach.
             startDownload()
         }
     }
 
-    /// The chat model file to load: his pick in Settings when it's downloaded, else the installed one.
+    /// The chat model file to load: his pick in Settings when it's downloaded, else the setup one.
+    /// The hosted model needs nothing else on the phone; the setup model is only the fallback.
     var modelURL: URL? {
-        guard installed != nil else { return nil }
-        return hosted.chosenURL ?? installed.flatMap(Self.fileURL(for:))
+        hosted.chosenURL ?? installed.flatMap(Self.fileURL(for:))
+    }
+
+    /// The model she actually runs on, in words (Settings > Models > Advanced).
+    var runningChatModelName: String? {
+        if hosted.chosenURL != nil, let model = hosted.choice.hosted { return model.displayName }
+        return installed?.displayName
+    }
+
+    /// The setup model can go only while her hosted model is downloaded, checked and chosen, so
+    /// removing it never leaves her without a chat model.
+    var canRemoveSetupModel: Bool { installed != nil && hosted.chosenURL != nil }
+
+    /// Removes the setup chat model (the first-setup download) to free space. Only while her hosted
+    /// model can stand alone; chat stays ready and no download screen comes back.
+    func removeSetupModel() {
+        guard canRemoveSetupModel else { return }
+        upgradeTask?.cancel()
+        upgradeTask = nil
+        upgradeProgress = nil
+        downloadTask?.cancel()
+        downloadTask = nil
+        if let installed { remove(installed) }
+        try? FileManager.default.removeItem(at: Self.markerURL)
+        UserDefaults.standard.set(false, forKey: "downloadStarted")
+        installed = nil
+        state = .ready
+    }
+
+    /// True when the setup chat model's marker is on the phone (read by the hosted store before it
+    /// lets the chosen hosted model be removed).
+    static var setupModelOnPhone: Bool {
+        FileManager.default.fileExists(atPath: markerURL.path)
     }
 
     /// Size of the file `modelURL` points at.
@@ -342,7 +378,7 @@ final class ModelStore {
     }
     /// Her chat model (Lexi, or the hosted one he chose) is on the phone. A hosted model that's
     /// downloaded but not chosen changes nothing here.
-    var chatReady: Bool { state == .ready && installed != nil }
+    var chatReady: Bool { state == .ready && modelURL != nil }
 
     /// True when both models are on the phone.
     var everythingReady: Bool { state == .ready && imageState == .ready }

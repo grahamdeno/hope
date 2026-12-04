@@ -194,7 +194,14 @@ final class HostedModelStore {
         tasks[model.id]?.cancel()
     }
 
+    /// False for the model she runs on once the setup model is gone: removing it would leave her
+    /// with no chat model. Remove-buttons hide (or disable) when this is false.
+    func canRemove(_ model: HostedModel) -> Bool {
+        !(choice.hosted == model && Self.isReady(model) && !ModelStore.setupModelOnPhone)
+    }
+
     func remove(_ model: HostedModel) {
+        guard canRemove(model) else { return }
         tasks[model.id]?.cancel()
         pending.remove(model.id)
         for part in model.parts {
