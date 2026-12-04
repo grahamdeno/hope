@@ -1,4 +1,4 @@
-#include "include/hope_inflate.h"
+#include "hope_inflate.h"
 
 #include <string.h>
 #include <zlib.h>

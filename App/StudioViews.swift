@@ -280,10 +280,10 @@ extension CaptionedPhotosView {
         let scoped = url.startAccessingSecurityScopedResource()
         Task {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let loaded: (tooBig: Bool, data: Data?) = await Task.detached {
+            let loaded: (tooBig: Bool, data: Data?) = await Task.detached { () -> (tooBig: Bool, data: Data?) in
                 let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-                if size > ZipPhotoImport.maxArchiveBytes { return (true, nil) }
-                return (false, try? Data(contentsOf: url))
+                if size > ZipPhotoImport.maxArchiveBytes { return (tooBig: true, data: nil) }
+                return (tooBig: false, data: try? Data(contentsOf: url))
             }.value
             guard zipPhotoImport else { return }
             if loaded.tooBig {

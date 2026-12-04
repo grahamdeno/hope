@@ -17,7 +17,11 @@ let package = Package(
             publicHeadersPath: "include",
             linkerSettings: [.linkedLibrary("z")]
         ),
-        .target(name: "HopeCore", dependencies: ["HopeInflate"]),
+        .target(
+            name: "HopeCore",
+            dependencies: ["HopeInflate"],
+            linkerSettings: [.linkedLibrary("z")]
+        ),
         .testTarget(name: "HopeCoreTests", dependencies: ["HopeCore"]),
     ]
 )
