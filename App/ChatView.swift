@@ -87,6 +87,10 @@ struct ChatView: View {
     /// Retry from the Jobs screen's history (it needs this screen's models and data).
     private func setUpJobRetry() {
         let context = context, chat = chat, modelStore = modelStore, settings = settings, herName = herName
+        // Comics saved with "Draw tonight" start when Night mode does.
+        NightModeController.shared.onStart = {
+            TonightComics.startAll(herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
+        }
         JobCenter.shared.retry = { entry in
             switch entry.kind {
             case .chatPhoto:

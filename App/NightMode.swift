@@ -51,12 +51,16 @@ final class NightModeController {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var window: UIWindow?
 
+    /// Set by the chat screen (it has the models and data): starts the comics saved for tonight.
+    @ObservationIgnored var onStart: (@MainActor () -> Void)?
+
     private init() {}
 
     // MARK: Start / end
 
     func start() {
         guard !isActive else { showWindow(); return }
+        onStart?()
         let now = Date()
         isActive = true
         startedAt = now

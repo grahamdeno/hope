@@ -65,6 +65,13 @@ public enum Comics {
     public static let maxPages = 20
     public static let defaultPageCount = 8
 
+    /// A rough drawing time shown before a comic starts now: about four panels a page plus the
+    /// cover, at about 1.5 minutes a picture on the phone.
+    public static func estimateMinutes(pages: Int) -> Int {
+        let pictures = max(1, pages) * 4 + 1
+        return Int((Double(pictures) * 1.5).rounded())
+    }
+
     /// The locked comic look: one model, one sampler setup and fixed neutral style words, so every
     /// panel of every comic matches.
     public enum Look {
