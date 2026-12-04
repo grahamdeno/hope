@@ -173,12 +173,16 @@ struct ChatGIFMark: View {
 /// zoom, the same limits as a video), or the video with its controls and sound (press and hold a
 /// side to go forward or back, swipe down or X to close).
 /// No share sheet, no Save, no AirPlay: it stays in Hope. Opened from her post in the chat or
-/// from the Found gallery.
+/// from the Found gallery. From the gallery it can play straight through (shuffled or in order):
+/// each item plays once, then the next opens, and it closes after the last.
 struct FoundMediaViewer: View {
     let startID: UUID?
     let startURL: URL?
     let onClose: () -> Void
+    var playback: FoundPlayback = .browse
     @Query(sort: \FoundItem.savedAt, order: .reverse) private var items: [FoundItem]
+    /// The play order (empty: newest first, as the gallery shows them).
+    @State private var order: [UUID] = []
     @State private var index = 0
     @State private var zoomed = false
     /// Swipe-down-to-close progress (points pulled down); the close button fades with it.
@@ -190,20 +194,42 @@ struct FoundMediaViewer: View {
         self.onClose = onClose
     }
 
-    init(item: FoundItem, onClose: @escaping () -> Void) {
-        self.startID = item.id
-        self.startURL = item.url
+    /// `ids` is the gallery's order (newest first); playback other than browse plays them through.
+    init(item: FoundItem?, ids: [UUID] = [], playback: FoundPlayback = .browse, onClose: @escaping () -> Void) {
+        self.startID = item?.id
+        self.startURL = item?.url
         self.onClose = onClose
+        self.playback = playback
+        _order = State(initialValue: playback == .browse ? [] : FoundPlayback.order(ids, start: item?.id, mode: playback))
+    }
+
+    private var pages: [FoundItem] {
+        let present = items.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+        guard !order.isEmpty else { return present }
+        let byID = Dictionary(present.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return order.compactMap { byID[$0] }
+    }
+
+    /// Playing through: the next item, or close after the last. Not while he has zoomed in.
+    private func next(after finished: Int, count: Int) {
+        guard playback != .browse, finished == index, !zoomed else { return }
+        if index + 1 < count {
+            withAnimation { index += 1 }
+        } else {
+            onClose()
+        }
     }
 
     var body: some View {
-        let pages = items.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+        let pages = pages
         TabView(selection: $index) {
             ForEach(Array(pages.enumerated()), id: \.element.id) { offset, item in
                 FoundStripPage(item: item, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
                                playing: offset == index, resetZoom: offset != index, onClose: onClose,
                                onZoomed: { if offset == index { zoomed = $0 } },
-                               onDismissDrag: { if offset == index { dismissDrag = $0 } })
+                               onDismissDrag: { if offset == index { dismissDrag = $0 } },
+                               autoAdvance: playback != .browse,
+                               onFinished: { next(after: offset, count: pages.count) })
                     .tag(offset)
             }
         }
@@ -222,9 +248,16 @@ struct FoundMediaViewer: View {
                 }
                 .accessibilityLabel("Close")
                 Spacer()
-                Text(MediaStrip.label(index: index, count: pages.count))
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.85))
+                HStack(spacing: 6) {
+                    if playback == .shuffle {
+                        Image(systemName: "shuffle").accessibilityLabel("Shuffle")
+                    } else if playback == .inOrder {
+                        Image(systemName: "play.fill").accessibilityLabel("Playing in order")
+                    }
+                    Text(MediaStrip.label(index: index, count: pages.count))
+                }
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.white.opacity(0.85))
                 Spacer()
                 Color.clear.frame(width: 44, height: 44)
             }
@@ -235,7 +268,9 @@ struct FoundMediaViewer: View {
         .onAppear {
             if pages.isEmpty { onClose(); return }
             try? AVAudioSession.sharedInstance().setCategory(.playback)
-            if let startID, let found = pages.firstIndex(where: { $0.id == startID }) {
+            if playback != .browse {
+                index = 0
+            } else if let startID, let found = pages.firstIndex(where: { $0.id == startID }) {
                 index = found
             } else if let startURL, let found = pages.firstIndex(where: { $0.url == startURL }) {
                 index = found
@@ -263,6 +298,10 @@ private struct FoundStripPage: View {
     var onClose: () -> Void
     var onZoomed: (Bool) -> Void
     var onDismissDrag: (CGFloat) -> Void
+    /// Playing through: once this page has played (a video to its end, a GIF once, a picture for a
+    /// few seconds) it calls `onFinished`.
+    var autoAdvance = false
+    var onFinished: () -> Void = {}
     @State private var player: AVPlayer?
     @State private var gif: UIImage?
     @State private var still: UIImage?
@@ -318,14 +357,28 @@ private struct FoundStripPage: View {
                 next.allowsExternalPlayback = false
                 player = next
                 next.play()
+                if autoAdvance, let current = next.currentItem {
+                    for await _ in NotificationCenter.default.notifications(named: .AVPlayerItemDidPlayToEndTime, object: current) {
+                        onFinished()
+                        break
+                    }
+                }
             case .gif:
                 let url = item.url
                 gif = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                     guard let data = try? Data(contentsOf: url) else { return nil }
                     return GIFTools.animatedImage(data)
                 }.value
+                if autoAdvance, playing, let gif {
+                    try? await Task.sleep(for: .seconds(FoundPlayback.gifSeconds(duration: gif.duration)))
+                    if !Task.isCancelled { onFinished() }
+                }
             case .image:
                 still = UIImage(contentsOfFile: item.url.path)
+                if autoAdvance, playing {
+                    try? await Task.sleep(for: .seconds(FoundPlayback.pictureSeconds))
+                    if !Task.isCancelled { onFinished() }
+                }
             }
         }
         .onDisappear {
@@ -336,22 +389,20 @@ private struct FoundStripPage: View {
     }
 }
 
-/// Chat > link button (or a message that's only a link): he pastes a link to a Reddit or X post, a
-/// page, or a GIF, picture or video file, confirms anyone in it is an adult, and she fetches it on
-/// the phone and keeps it quietly (the Found gallery); she shows it to him later, on her own timing.
-/// Nothing is fetched before he taps Send to her.
+/// Chat > link button: he pastes a link to a Reddit or X post, a page, or a GIF, picture or video
+/// file, and she fetches it on the phone and keeps it quietly (the Found gallery); she shows it to
+/// him later, on her own timing.
 ///
-/// Pasting is one tap: a tap on the empty field pastes the link on the clipboard (iOS may ask
-/// "Allow Paste" for that, unless Hope's Paste from Other Apps is set to Allow), and the system
-/// Paste button beside Send pastes without asking. A tap on the field once it has text edits it as
-/// usual, and a tap on the empty field with no link on the clipboard opens the keyboard to type one.
+/// One tap (his request): Paste, or a tap on the empty field, pastes the link and saves it at once,
+/// with no Send button and no pop-up. The sheet says, right beside Paste, that pasting confirms
+/// everyone in it is an adult (18+); that line is his confirmation and is never removed. A typed link
+/// is saved with Return. Nothing is fetched before he pastes or presses Return.
 struct LinkGrabSheet: View {
     var herName: String
     var initialLink: String = ""
     var onSend: (URL) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var link = ""
-    @State private var confirmAdult = false
     @State private var status: String?
     @FocusState private var fieldFocused: Bool
 
@@ -361,10 +412,12 @@ struct LinkGrabSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField(fieldFocused ? "https://…" : "Tap to paste a link", text: $link, axis: .vertical)
+                    TextField(fieldFocused ? "https://…" : "Tap to paste a link", text: $link)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit(save)
                         .focused($fieldFocused)
                         .overlay {
                             // Empty and not being typed in: a tap pastes instead of opening the keyboard.
@@ -383,33 +436,25 @@ struct LinkGrabSheet: View {
                         // The system Paste button: pastes in one tap without iOS asking first.
                         PasteButton(payloadType: String.self) { strings in
                             guard let text = strings.first else { return }
-                            Task { @MainActor in apply(pasted: text, replacing: true) }
+                            Task { @MainActor in
+                                apply(pasted: text, replacing: true)
+                                save()
+                            }
                         }
                         .labelStyle(.titleAndIcon)
                         Spacer()
-                        Button("Send to \(herName)") { confirmAdult = true }
-                            .bold()
-                            .disabled(parsed == nil)
                     }
                     .buttonStyle(.borderless)
+                    Text("Pasting saves it right away and confirms everyone in it is an adult (18+).")
+                        .font(.footnote.weight(.semibold))
                     if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
                 } footer: {
-                    Text("A Reddit or X post, a page, or a direct link to a GIF, picture or video. It's fetched on this phone only when you tap Send, kept inside Hope only (never Photos, iCloud or Files). \(herName) saves it quietly: you'll see it in the Found gallery, and she shares it with you later. You can also use Share > Hope from Safari, Reddit or X.")
+                    Text("A Reddit or X post, a page, or a direct link to a GIF, picture or video. It's fetched on this phone only when you paste it, kept inside Hope only (never Photos, iCloud or Files). \(herName) saves it quietly: you'll see it in the Found gallery, and she shares it with you later. You can also use Share > Hope from Safari, Reddit or X.")
                 }
             }
             .navigationTitle("Share a link")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .confirmationDialog("Send this to \(herName)?", isPresented: $confirmAdult, titleVisibility: .visible) {
-                Button("Yes, anyone in it is an adult (18+)") {
-                    guard let url = parsed else { return }
-                    onSend(url)
-                    dismiss()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Only media where everyone is an adult.")
-            }
             .onAppear { if link.isEmpty { link = initialLink } }
         }
         .presentationDetents([.medium, .large])
@@ -427,10 +472,18 @@ struct LinkGrabSheet: View {
         let text = board.url?.absoluteString ?? board.string
         if let text, FoundMedia.firstLink(in: text) != nil {
             apply(pasted: text, replacing: false)
+            save()
         } else {
             status = text == nil ? nil : "There's no link on the clipboard. Type or paste one."
             fieldFocused = true
         }
+    }
+
+    /// Saves the link in the field (pasting is his 18+ confirmation, as the sheet says) and closes.
+    private func save() {
+        guard let url = parsed else { return }
+        onSend(url)
+        dismiss()
     }
 
     /// Puts what he pasted in the field: the link alone when the text has one. With `replacing` off

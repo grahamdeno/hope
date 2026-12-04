@@ -107,7 +107,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   taps Download); and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
   post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
   GIF on the phone in `App/VideoGIF.swift`); and, only when he shares a link to Hope (Share > Hope, or a link he
-  pastes in the chat and confirms 18+), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post (and, when
+  pastes in the chat and confirms 18+, or pastes in the link sheet, whose Paste line says pasting confirms everyone in it is 18+), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post (and, when
   Reddit only has a still of a link post, the page it links to), an X post's public embed answer, a RedGIFs clip
   through RedGIFs' public API with a guest token (no account), or a page's shared image or video tags or a direct
   file; ephemeral session, https only, size-capped). The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the

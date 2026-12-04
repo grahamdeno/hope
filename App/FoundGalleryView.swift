@@ -21,7 +21,9 @@ struct FoundGalleryView: View {
     /// Off inside the Library tab, where there is nothing to dismiss.
     var showsDone = true
 
-    @State private var opened: FoundItem?
+    @State private var opened: FoundOpen?
+    /// On every time he comes in: tapping one plays the whole gallery through, shuffled.
+    @State private var shuffle = true
     @State private var pendingDelete: FoundItem?
     @State private var message: String?
     @State private var showing = false
@@ -36,9 +38,10 @@ struct FoundGalleryView: View {
                                        description: Text("Links and files you share with \(herName), and photos you send her in the chat, are kept here."))
             } else {
                 ScrollView {
+                    playBar
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(items) { item in
-                            Button { opened = item } label: { FoundCell(item: item) }
+                            Button { open(item) } label: { FoundCell(item: item) }
                                 .buttonStyle(.plain)
                                 .contextMenu {
                                     if let source = item.sourceURL {
@@ -47,7 +50,7 @@ struct FoundGalleryView: View {
                                     Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item }
                                 }
                                 .accessibilityLabel(label(item))
-                                .accessibilityHint("Opens it full screen")
+                                .accessibilityHint(shuffle ? "Plays the whole gallery full screen, shuffled, starting here" : "Opens it full screen")
                         }
                     }
                 }
@@ -65,8 +68,8 @@ struct FoundGalleryView: View {
             }
         }
         .safeAreaInset(edge: .bottom) { bottomBar }
-        .fullScreenCover(item: $opened) { item in
-            FoundMediaViewer(item: item) { opened = nil }
+        .fullScreenCover(item: $opened) { open in
+            FoundMediaViewer(item: open.item, ids: items.map(\.id), playback: open.playback) { opened = nil }
                 // Clear, so swiping a video or GIF down shows this page coming back underneath.
                 .presentationBackground(.clear)
         }
@@ -83,6 +86,32 @@ struct FoundGalleryView: View {
         }
         .task { FoundLibrary.migrateAll(context: context) }
         .onDisappear { library.finishRemoval() }
+    }
+
+    /// Shuffle (on each time he comes in) and Play straight through, above the grid. Only the item
+    /// on screen plays; the grid stays still frames.
+    private var playBar: some View {
+        HStack(spacing: 12) {
+            Toggle(isOn: $shuffle) {
+                Label("Shuffle", systemImage: "shuffle")
+            }
+            .fixedSize()
+            Spacer()
+            Button {
+                opened = FoundOpen(item: items.first, playback: .inOrder)
+            } label: {
+                Label("Play straight through", systemImage: "play.fill")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityHint("Plays every item full screen in the order shown, newest first")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func open(_ item: FoundItem) {
+        opened = FoundOpen(item: item, playback: shuffle ? .shuffle : .browse)
     }
 
     /// The Undo bar after a delete, or a short answer to "Show me one now".
@@ -251,4 +280,11 @@ private struct FoundGridVideoFrame: View {
             image = frame
         }
     }
+}
+
+/// What the full-screen viewer opens with: the item, and whether it plays through on its own.
+private struct FoundOpen: Identifiable {
+    let id = UUID()
+    let item: FoundItem?
+    let playback: FoundPlayback
 }
