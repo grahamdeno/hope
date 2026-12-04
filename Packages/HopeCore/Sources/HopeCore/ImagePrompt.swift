@@ -421,7 +421,7 @@ public enum ImagePrompt {
                             styleNegative: styleNegative)
         }
         let opening = director.map { DirectorSheet.castTags($0, illustrated: illustrated, trigger: trigger) }
-        var parts = opening.map { [$0.joined(separator: ", ")] } ?? (illustrated ? [adultPrefix, illustratedAdultTags] : [adultPrefix])
+        var parts = opening.map { [$0.joined(separator: ", ")] } ?? (illustrated ? [adultPrefix, trigger == nil ? illustratedAdultTags : CharacterModel.ageTag] : [adultPrefix])
         let directorNegative = director.map { DirectorSheet.negativeTerms($0) } ?? []
         func used() -> Int { clipCount(parts.joined(separator: ", ")) }
         func add(_ text: String, cap: Int) {
@@ -442,6 +442,7 @@ public enum ImagePrompt {
             add(favored.filter { !mentionsMinor($0) }.joined(separator: ", "), cap: 6)
             var style = styleOverride ?? (illustrated ? illustratedStyle : painterlyStyle)
             if styleOverride == nil, !illustrated { style = artStyle == .realistic ? photoStyle : painterlyStyle }
+            if styleOverride == nil, trigger != nil { style = CharacterModel.style }
             let styleTerms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             let styleFit = fit(styleTerms, budget: clipBudget - used() - 1)
             if !styleFit.isEmpty { parts.append(styleFit) }
@@ -471,6 +472,8 @@ public enum ImagePrompt {
         case (false, .painterly): style = hasReference ? referenceStyle : painterlyStyle
         case (false, .realistic): style = hasReference ? referenceStyle : photoStyle
         }
+        // Her character model: the words her training captions used, not the anime quality tags.
+        if trigger != nil { style = CharacterModel.style }
         if let styleOverride { style = styleOverride }
         let styleRoom = clipCount(style) + 1
         func room(_ cap: Int) -> Int { min(cap, clipBudget - used() - styleRoom) }
@@ -515,6 +518,7 @@ public enum ImagePrompt {
         for i in row.people.indices where row.people[i].isHer && row.people[i].look.isEmpty { row.people[i].look = appearance }
         var style = styleOverride ?? (illustrated ? illustratedStyle : painterlyStyle)
         if styleOverride == nil, !illustrated { style = artStyle == .realistic ? photoStyle : painterlyStyle }
+        if styleOverride == nil, trigger != nil { style = CharacterModel.style }
         // What he hearted, lightly, ahead of the style (the style is what CLIP's cut falls on).
         let liked = clipWords(favored.filter { !mentionsMinor($0) }.joined(separator: ", "), budget: 6)
             .trimmingCharacters(in: CharacterSet(charactersIn: " ,"))

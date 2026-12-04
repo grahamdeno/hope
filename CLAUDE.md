@@ -54,7 +54,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   weaken it. No sample images or image descriptions in the repo; the guard allows only the app icon as an image.
   With a director row (`DirectorSheet`, every comic panel, cover, caption picture and chat photo) the opening says
   who is in the frame: her trigger word when her character model draws her, the count and gender tags, and always
-  an adult marker (plus the mature tags on illustrated models), all before anything else that describes the
+  an adult marker (plus the mature tags on illustrated models; with her character model her trained age tag
+  `CharacterModel.ageTag`, "mid 30s", stands in for "mature female"), all before anything else that describes the
   picture. The row's text goes through the same minor check, and the minor terms stay first in the negative.
   The comic judge (`ComicJudge`) throws a panel away when its AGES line indicates anyone under 18.
 - **Her vision check is hard-coded.** `VisionPrompt.check` refuses any description of his photo that gives an age

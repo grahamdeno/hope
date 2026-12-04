@@ -166,7 +166,8 @@ final class PhotoFramingTests: XCTestCase {
                 appearance: "LOOK_A", scene: long, request: "send me a pic", enabled: true, illustrated: illustrated,
                 trigger: illustrated ? "NAME_A" : nil
             ) else { return XCTFail("refused") }
-            let style = illustrated ? ImagePrompt.illustratedStyle : ImagePrompt.painterlyStyle
+            // With her trigger (her character model) the style is her training captions' words.
+            let style = illustrated ? CharacterModel.style : ImagePrompt.painterlyStyle
             XCTAssertTrue(prompt.hasSuffix(style), prompt)
             XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
             if illustrated { XCTAssertFalse(prompt.contains("semi-realistic"), prompt) }

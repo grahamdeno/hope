@@ -310,6 +310,14 @@ public enum CharacterModel {
     public static let installedTagKey = "characterModelTag"
     /// The short look from her training captions (no tags that name an age group other than adult).
     public static let look = "hopechar, adult woman, mid 30s, long dark-brown wavy hair, brown eyes"
+    /// Her age tag from the training captions. With her character model it stands in for the
+    /// illustrated "mature female" tag, which the captions never used and which pulls the base model
+    /// toward a heavier build. The adult marker ("adult woman") and every adult check stay.
+    public static let ageTag = "mid 30s"
+    /// The style for her character model: the words her training captions used (they are photos
+    /// captioned "photorealistic", "slim body", "light freckles"), in place of the anime quality tags,
+    /// so the prompt calls up what the model learned of her.
+    public static let style = "photorealistic, slim body, light freckles"
 
     /// True when the character model already on the phone is not `tag`. `installedTag` is the
     /// value stored at `installedTagKey`. A missing or blank tag is an install from before the
