@@ -157,6 +157,15 @@ final class FoundLibrary {
         (try? context.fetch(FetchDescriptor<FoundItem>(sortBy: [SortDescriptor(\.savedAt)]))) ?? []
     }
 
+    /// The item already saved from this link (same post or file, whatever tracking bits or host
+    /// form the link has), if any.
+    static func existing(for link: URL, in context: ModelContext) -> FoundItem? {
+        let key = FoundLinkKey.key(link)
+        return all(in: context).last { item in
+            item.sourceURL.flatMap(FoundLinkKey.key) == key
+        }
+    }
+
     /// Keeps what was just fetched. It stays quiet: no message in the chat and no notification.
     func add(_ saved: [FoundMediaFetch.Saved], source: String?, context: ModelContext) {
         Self.migrateAll(context: context)
@@ -208,6 +217,44 @@ final class FoundLibrary {
     }
 
     // MARK: Deleting from the gallery
+
+    /// Removes newer saves of a link already in Found (same `FoundLinkKey`), keeping the oldest.
+    /// Only the duplicate rows and their files go. Her chat posts of a duplicate are pointed at the
+    /// kept copy, and what she has shown carries over, so nothing in the chat breaks. Returns how many.
+    @discardableResult
+    func removeDuplicates(context: ModelContext) -> Int {
+        finishRemoval()
+        let items = Self.all(in: context)
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let pairs = FoundLinkKey.duplicates(items.map { .init(id: $0.id, source: $0.sourceURL, savedAt: $0.savedAt) })
+        guard !pairs.isEmpty else { return 0 }
+        let posts = (try? context.fetch(FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.foundKindRaw != nil }))) ?? []
+        var count = 0
+        for pair in pairs {
+            guard let gone = byID[pair.remove], let kept = byID[pair.keep], gone.fileName != kept.fileName else { continue }
+            for post in posts where post.foundFileName == gone.fileName {
+                post.foundFileName = kept.fileName
+                post.foundKindRaw = kept.kind.rawValue
+                post.foundHasAudio = kept.hasAudio
+            }
+            kept.shownCount += gone.shownCount
+            kept.shownInCycle = max(kept.shownInCycle, gone.shownInCycle)
+            if let last = gone.lastShownAt, last > (kept.lastShownAt ?? .distantPast) { kept.lastShownAt = last }
+            try? FileManager.default.removeItem(at: gone.url)
+            context.delete(gone)
+            count += 1
+        }
+        try? context.save()
+        return count
+    }
+
+    /// Once, on the first launch of the build that added duplicate checks.
+    func removeDuplicatesOnce(context: ModelContext) -> Int {
+        let flag = "foundDuplicatesCleaned1"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return 0 }
+        UserDefaults.standard.set(true, forKey: flag)
+        return removeDuplicates(context: context)
+    }
 
     /// Deletes the item, its file and her posts of it. Undo works for about five seconds.
     func delete(_ item: FoundItem, context: ModelContext) {

@@ -37,6 +37,10 @@ struct ChatView: View {
     @State private var makingGIF = false
     @State private var creatingComic = false
     @State private var creatingStory = false
+    /// GIF from the Create sheet: from her photos, from a link, or his GIFs gallery.
+    @State private var askGIF = false
+    @State private var linkingGIF = false
+    @State private var showGIFs = false
     @State private var openedCaption: CaptionedPhoto?
     @State private var openedComic: Comic?
     @State private var openedStory: LiteratureStory?
@@ -45,9 +49,8 @@ struct ChatView: View {
     @State private var captioning: CaptionedPhoto?
     /// Something he shared that she posted, open full screen.
     @State private var viewingFound: ChatMessage?
-    /// The Share a link sheet, and the link it starts with (a message that was only a link).
-    @State private var showLinkSheet = false
-    @State private var linkPrefill = ""
+    /// Paste a link: the clipboard text, handled by `quickLinkGrab` (one tap, no sheet).
+    @State private var pastedLink: String?
     /// He typed a message that's only a link to a post or media file: offer to have her grab it.
     @State private var offeredLink: URL?
     private var found: FoundMediaCenter { FoundMediaCenter.shared }
@@ -144,6 +147,11 @@ struct ChatView: View {
     }
 
     var body: some View {
+        // Split in two so the compiler can type-check the long modifier chain in time.
+        lifecycle(viewers(creation(screen)))
+    }
+
+    private var screen: some View {
         Group {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
@@ -496,6 +504,12 @@ struct ChatView: View {
                 SettingsView()
             }
             // The + by the text box: what used to start in Studio.
+        }
+    }
+
+    /// Everything he can make from the + sheet, and her galleries.
+    private func creation(_ content: some View) -> some View {
+        content
             .navigationDestination(isPresented: $creatingCaption) { CaptionEditor(photo: nil) }
             .navigationDestination(isPresented: $makingGIF) {
                 GIFMakerView { made in
@@ -504,6 +518,19 @@ struct ChatView: View {
                 }
             }
             .navigationDestination(item: $openedCaption) { CaptionEditor(photo: $0) }
+            .navigationDestination(isPresented: $linkingGIF) {
+                GIFFromLinkView { made in
+                    linkingGIF = false
+                    openedCaption = made
+                }
+            }
+            .navigationDestination(isPresented: $showGIFs) { CaptionedPhotosView(shelf: .gifs) }
+            .confirmationDialog("Make a GIF", isPresented: $askGIF, titleVisibility: .visible) {
+                Button("From her photos") { makingGIF = true }
+                Button("From a link") { linkingGIF = true }
+                Button("Your GIFs") { showGIFs = true }
+                Button("Cancel", role: .cancel) {}
+            }
             .navigationDestination(item: $openedComic) { ComicEditor(comic: $0) }
             .navigationDestination(item: $openedStory) { LiteratureReader(story: $0) }
             .sheet(isPresented: $creatingComic) {
@@ -531,6 +558,11 @@ struct ChatView: View {
                     }
                 }
             }
+    }
+
+    /// Full-screen viewers, the link paste, and the edit sheets.
+    private func viewers(_ content: some View) -> some View {
+        content
             .environment(\.openImage) { viewing = $0 }
             .fullScreenCover(item: $viewing) { item in
                 let hers = messages.filter { $0.role == .assistant && $0.imageFileName != nil }.reversed()
@@ -569,10 +601,8 @@ struct ChatView: View {
                     // Clear, so swiping a video or GIF down shows this page coming back underneath.
                     .presentationBackground(.clear)
             }
-            .sheet(isPresented: $showLinkSheet) {
-                LinkGrabSheet(herName: herName, initialLink: linkPrefill) { url in
-                    found.grab(url, context: context)
-                }
+            .quickLinkGrab(pasted: $pastedLink, herName: herName) { url in
+                found.grab(url, context: context)
             }
             .confirmationDialog("Have \(herName) save what's in this link?", isPresented: Binding(
                 get: { offeredLink != nil }, set: { if !$0 { offeredLink = nil } }
@@ -617,12 +647,20 @@ struct ChatView: View {
                 }
                 .presentationDetents([.medium, .large])
             }
+    }
+
+    /// Start-up work, her timed posts, and what happens when Hope comes back or goes away.
+    private func lifecycle(_ content: some View) -> some View {
+        content
             .task {
                 _ = await chat.ensureLoaded(modelStore: modelStore, settings: settings)
             }
             .task {
                 // Anything he sent with Share > Hope while the app was closed (kept quietly).
                 FoundLibrary.migrateAll(context: context)
+                // Once: newer saves of a link already in Found go (his request); the oldest stays.
+                let removed = FoundLibrary.shared.removeDuplicatesOnce(context: context)
+                if removed > 0 { found.note("Removed \(removed) duplicate\(removed == 1 ? "" : "s") from Found") }
                 found.checkInbox(context: context)
             }
             .task {
@@ -666,7 +704,6 @@ struct ChatView: View {
                 }
             }
             .onChange(of: draft) { chat.stopBackgroundWork() }
-        }
     }
 
     /// While her photo model is still downloading (chat opens before it), a small line says how far
@@ -717,14 +754,14 @@ struct ChatView: View {
     /// The + menu by the text box, under "Photo for her to see": things made outside the chat.
     private var createActions: [ComposerAction] {
         var actions = [
-            ComposerAction(title: "Captioned photo", systemImage: "text.below.photo") { creatingCaption = true },
-            ComposerAction(title: "Comic", systemImage: "rectangle.split.2x2") { creatingComic = true },
+            ComposerAction(title: "Captioned photo", systemImage: "text.below.photo", subtitle: "A photo of her with your words") { creatingCaption = true },
+            ComposerAction(title: "GIF", systemImage: "square.stack.3d.forward.dottedline", subtitle: "From her photos or a link") { askGIF = true },
+            ComposerAction(title: "Comic", systemImage: "rectangle.split.2x2", subtitle: "A story in panels") { creatingComic = true },
         ]
         if eroticLiterature {
-            actions.append(ComposerAction(title: "Story", systemImage: "text.book.closed") { creatingStory = true })
+            actions.append(ComposerAction(title: "Story", systemImage: "text.book.closed", subtitle: "About a five-minute read") { creatingStory = true })
         }
-        actions.append(ComposerAction(title: "GIF", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true })
-        actions.append(ComposerAction(title: "Share a link", systemImage: "link") { linkPrefill = ""; showLinkSheet = true })
+        actions.append(ComposerAction(title: "Paste a link", systemImage: "link", subtitle: "One tap saves the copied link") { pastedLink = QuickLinkGrab.clipboardText() })
         return actions
     }
 

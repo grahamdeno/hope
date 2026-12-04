@@ -17,6 +17,9 @@ struct CaptionedPhotosView: View {
     @State private var makingGIF = false
     @State private var linkingGIF = false
     @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var photos: [CaptionedPhoto]
+    /// Which shelf this gallery shows: captioned stills, GIFs, or both.
+    var shelf: CaptionShelf = .all
+    private var shown: [CaptionedPhoto] { photos.filter { shelf.includes($0) } }
     @State private var editing: CaptionedPhoto?
     @State private var creating = false
     @State private var picking = false
@@ -46,13 +49,19 @@ struct CaptionedPhotosView: View {
             if let status {
                 Text(status).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
             }
-            if photos.isEmpty {
-                ContentUnavailableView("No captioned photos yet", systemImage: "text.below.photo",
-                                       description: Text("Describe a photo of her and the words to put on it, or bring in one of yours with +."))
-                    .padding(.top, 80)
+            if shown.isEmpty {
+                if shelf == .gifs {
+                    ContentUnavailableView("No GIFs yet", systemImage: "square.stack.3d.forward.dottedline",
+                                           description: Text("Make one from her photos or from a link with +."))
+                        .padding(.top, 80)
+                } else {
+                    ContentUnavailableView("No captioned photos yet", systemImage: "text.below.photo",
+                                           description: Text("Describe a photo of her and the words to put on it, or bring in one of yours with +."))
+                        .padding(.top, 80)
+                }
             }
             LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(photos) { photo in
+                ForEach(shown) { photo in
                     Button {
                         if selecting {
                             if selected.contains(photo.id) { selected.remove(photo.id) } else { selected.insert(photo.id) }
@@ -92,17 +101,21 @@ struct CaptionedPhotosView: View {
                         Button(photo.hearted ? "Remove heart" : "Heart", systemImage: photo.hearted ? "heart.slash" : "heart") {
                             chat.toggleHeart(photo, context: context, modelStore: modelStore)
                         }
-                        Button("Edit", systemImage: "slider.horizontal.3") { editing = photo }
+                        if photo.isAnimated {
+                            Button(photo.caption.isEmpty ? "Add words" : "Edit words", systemImage: "textformat") { editing = photo }
+                        } else {
+                            Button("Edit", systemImage: "slider.horizontal.3") { editing = photo }
+                        }
                         Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [photo.id] }
                     }
                 }
             }
             .padding(6)
         }
-        .navigationTitle("Captioned photos")
+        .navigationTitle(shelf.title)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if !photos.isEmpty {
+                if !shown.isEmpty {
                     Button(selecting ? "Cancel" : "Select") {
                         selecting.toggle()
                         if !selecting { selected = [] }
@@ -111,21 +124,29 @@ struct CaptionedPhotosView: View {
                 }
                 if !selecting {
                     Menu {
-                        Button("Make a photo of her", systemImage: "sparkles") { creating = true }
-                        Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true }
-                        Button("GIF from a link", systemImage: "link") { linkingGIF = true }
-                        Button("From Photos", systemImage: "photo.on.rectangle") { picking = true }
-                        Button("From Files", systemImage: "folder") { importingFiles = true }
-                        if zipPhotoImport {
-                            Button("From a zip", systemImage: "archivebox") { importingZip = true }
-                                .disabled(addingZip)
+                        if shelf != .gifs {
+                            Button("Make a photo of her", systemImage: "sparkles") { creating = true }
+                            Menu("Bring in your own", systemImage: "square.and.arrow.down") {
+                                Button("From Photos", systemImage: "photo.on.rectangle") { picking = true }
+                                Button("From Files", systemImage: "folder") { importingFiles = true }
+                                if zipPhotoImport {
+                                    Button("From a zip", systemImage: "archivebox") { importingZip = true }
+                                        .disabled(addingZip)
+                                }
+                                Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+                                    .disabled(!UIPasteboard.general.hasImages && !UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
+                            }
                         }
-                        Button("Paste", systemImage: "doc.on.clipboard") { paste() }
-                            .disabled(!UIPasteboard.general.hasImages && !UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
+                        if shelf != .stills {
+                            Button("GIF from her photos", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true }
+                            Button("GIF from a link", systemImage: "link") { linkingGIF = true }
+                            Button("Paste a GIF", systemImage: "doc.on.clipboard") { paste() }
+                                .disabled(!UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
+                        }
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("New captioned photo")
+                    .accessibilityLabel(shelf == .gifs ? "New GIF" : "New captioned photo")
                 }
             }
         }
@@ -133,11 +154,11 @@ struct CaptionedPhotosView: View {
             if selecting {
                 GallerySelectionBar(
                     count: selected.count,
-                    total: photos.count,
+                    total: shown.count,
                     actionTitle: galleryCaptionPick ? "Make captions" : nil,
                     actionHint: "Opens the caption editor for the photos you picked",
                     onToggleAll: {
-                        if selected.count == photos.count { selected = [] } else { selected = Set(photos.map(\.id)) }
+                        if selected.count == shown.count { selected = [] } else { selected = Set(shown.map(\.id)) }
                     },
                     onAction: makeCaptions,
                     onDelete: { pendingDelete = selected }
@@ -148,7 +169,7 @@ struct CaptionedPhotosView: View {
                             isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
                             titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
-                for photo in photos where pendingDelete.contains(photo.id) {
+                for photo in shown where pendingDelete.contains(photo.id) {
                     CaptionedPhotoFiles.delete(photo, context: context)
                 }
                 selected.subtract(pendingDelete)
@@ -160,7 +181,7 @@ struct CaptionedPhotosView: View {
             Text("They're removed from this phone.")
         }
         .fullScreenCover(item: $viewing) { start in
-            CaptionPhotoPager(startID: start.id, allowsEditing: true) { viewing = nil }
+            CaptionPhotoPager(startID: start.id, allowsEditing: true, shelf: shelf) { viewing = nil }
         }
         .photosPicker(isPresented: $picking, selection: $items, maxSelectionCount: 10, matching: .images)
         .onChange(of: items) {
@@ -262,7 +283,7 @@ extension CaptionedPhotosView {
     }
 
     private func makeCaptions() {
-        let chosen = photos.filter { selected.contains($0.id) }
+        let chosen = shown.filter { selected.contains($0.id) }
         selected = []
         selecting = false
         guard !chosen.isEmpty else { return }
@@ -517,6 +538,11 @@ enum StudioThumbCache {
         return cache
     }()
 
+    /// A file changed in place (a trimmed GIF): its next thumbnail is made again.
+    static func forget(_ fileName: String) {
+        cache.removeObject(forKey: fileName as NSString)
+    }
+
     static func thumbnail(_ fileName: String) async -> UIImage? {
         let url = Storage.imagesDirectory.appending(path: fileName)
         #if DEBUG
@@ -557,6 +583,26 @@ enum StudioThumbCache {
     }
 }
 
+/// The captioned-photo store holds stills and GIFs; each has its own gallery.
+enum CaptionShelf {
+    case all, stills, gifs
+
+    func includes(_ photo: CaptionedPhoto) -> Bool {
+        switch self {
+        case .all: true
+        case .stills: !photo.isAnimated
+        case .gifs: photo.isAnimated
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .all, .stills: "Captioned photos"
+        case .gifs: "GIFs"
+        }
+    }
+}
+
 /// Which photo the full-screen viewer opens on.
 struct CaptionViewerStart: Identifiable {
     let id: UUID
@@ -580,6 +626,8 @@ enum CaptionedPhotoFiles {
 struct CaptionPhotoPager: View {
     let startID: UUID
     var allowsEditing = false
+    /// Swipes only through the shelf it was opened from (captioned stills or GIFs).
+    var shelf: CaptionShelf = .all
     let onClose: () -> Void
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
@@ -592,7 +640,7 @@ struct CaptionPhotoPager: View {
     @State private var confirmDelete = false
 
     private var pages: [CaptionedPhoto] {
-        photos.filter { ($0.fileName ?? $0.plainFileName) != nil }
+        photos.filter { ($0.fileName ?? $0.plainFileName) != nil && shelf.includes($0) }
     }
 
     private var current: CaptionedPhoto? {
@@ -645,7 +693,8 @@ struct CaptionPhotoPager: View {
                     .accessibilityLabel(photo.hearted ? "Remove heart" : "Heart")
                     Spacer()
                     Button { editing = photo } label: {
-                        Label("Edit", systemImage: "slider.horizontal.3")
+                        Label(photo.isAnimated && photo.caption.isEmpty ? "Add words" : "Edit",
+                              systemImage: photo.isAnimated ? "textformat" : "slider.horizontal.3")
                             .font(.body.weight(.semibold))
                             .padding(.horizontal, 18).padding(.vertical, 10)
                             .background(.white.opacity(0.15), in: .capsule)
@@ -767,9 +816,10 @@ struct CaptionEditor: View {
     @State private var step = 1
     /// Where the words would land while he drags on the photo.
     @State private var dragSpot: CaptionSpot?
-    /// For GIFs: the plain GIF and the playable captioned one.
+    /// For GIFs: the plain GIF. The editor shows one still frame with the words live; they go on
+    /// every frame once, when he leaves or taps Play (no looping preview, no re-encode per keystroke).
     @State private var gifData: Data?
-    @State private var animated: UIImage?
+    @State private var burning = false
     @Environment(\.scenePhase) private var scenePhase
     /// The picture job running now (kept so the background expiry can stop it).
     @State private var job: Task<Void, Never>?
@@ -843,8 +893,9 @@ struct CaptionEditor: View {
                 editorSections
             }
         }
-        .navigationTitle(compact ? "Edit" : (photo == nil ? "New captioned photo" : "Captioned photo"))
+        .navigationTitle(compact ? "Edit" : (photo == nil ? "New captioned photo" : (photo?.isAnimated == true ? "GIF" : "Captioned photo")))
         .onChange(of: scenePhase) {
+            if scenePhase == .background { burnGIF() }
             if scenePhase == .active, let seed = resumeSeed {
                 resumeSeed = nil
                 generate(seed: seed)
@@ -852,6 +903,7 @@ struct CaptionEditor: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
+        .onDisappear { burnGIF() }
         .toolbar {
             if let photo, !compact {
                 ToolbarItem(placement: .primaryAction) {
@@ -867,16 +919,6 @@ struct CaptionEditor: View {
         .fullScreenCover(isPresented: $viewing) {
             if let id = photo?.id {
                 CaptionPhotoPager(startID: id) { viewing = false }
-            } else if let animated {
-                ZStack(alignment: .topTrailing) {
-                    Color.black.ignoresSafeArea()
-                    AnimatedImageView(image: animated).ignoresSafeArea()
-                    Button { viewing = false } label: {
-                        Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white.opacity(0.8))
-                    }
-                    .padding()
-                    .accessibilityLabel("Close")
-                }
             } else if let baked {
                 ImageViewer(image: baked, onKeepLook: nil) { viewing = false }
             }
@@ -979,9 +1021,18 @@ struct CaptionEditor: View {
             Section {
                 preview
             } footer: {
-                if plain != nil, photo?.isAnimated != true, progress == nil {
+                if photo?.isAnimated == true {
+                    Text("Drag up or down to move the words. They go on every frame when you close this or tap Play.")
+                } else if plain != nil, progress == nil {
                     Text("Drag up or down on the photo to move the words.")
                 }
+            }
+        } else if photo?.isAnimated == true {
+            // The GIF plays above the sheet only after the words are put on, so show them here live.
+            Section {
+                preview.frame(maxHeight: 220)
+            } footer: {
+                Text("Drag up or down to move the words. They go on every frame when you tap Done.")
             }
         } else if progress != nil {
             // The photo above is the old one until the new picture is made.
@@ -1049,16 +1100,11 @@ struct CaptionEditor: View {
     @ViewBuilder private var preview: some View {
         ZStack {
             Color(white: 0.1)
-            if let animated {
-                AnimatedImageView(image: animated)
-                    .onTapGesture { viewing = true }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("Opens the GIF full screen")
-            } else if let baked {
+            if let baked {
                 GeometryReader { geo in
                     Image(uiImage: baked).resizable().scaledToFit()
                         .frame(width: geo.size.width, height: geo.size.height)
-                        .onTapGesture { viewing = true }
+                        .onTapGesture { openFullScreen() }
                         // Drag the words into place: top, middle or bottom, or past an edge for a band.
                         .gesture(DragGesture(minimumDistance: 10)
                             .onChanged { value in
@@ -1087,6 +1133,22 @@ struct CaptionEditor: View {
                 .accessibilityHint("Opens the photo full screen. Drag up or down to move the words.")
             } else {
                 Image(systemName: "text.below.photo").font(.largeTitle).foregroundStyle(.secondary)
+            }
+            if photo?.isAnimated == true, !compact {
+                Button { openFullScreen() } label: {
+                    HStack(spacing: 5) {
+                        if burning { ProgressView().controlSize(.mini).tint(.white) } else { Image(systemName: "play.fill") }
+                        Text("Play")
+                    }
+                    .font(.footnote.bold())
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.black.opacity(0.6), in: .capsule)
+                    .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .disabled(burning)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .padding(10)
             }
             if progress != nil {
                 VStack(spacing: 6) {
@@ -1125,11 +1187,10 @@ struct CaptionEditor: View {
             band = photo.band
         }
         if photo.isAnimated {
+            // Only the first frame is decoded here; the GIF itself plays only full screen.
             gifData = photo.plainFileName.flatMap { try? Data(contentsOf: url($0)) }
-            let shown = photo.fileName.flatMap { try? Data(contentsOf: url($0)) } ?? gifData
-            animated = shown.flatMap(GIFTools.animatedImage)
             plain = gifData.flatMap { GIFTools.frames($0, maxSide: 1024)?.images.first }.map { UIImage(cgImage: $0) }
-            baked = plain
+            baked = plain.map { stillWithWords($0) }
             return
         }
         plain = photo.plainFileName.flatMap { UIImage(contentsOfFile: url($0).path) }
@@ -1263,7 +1324,8 @@ struct CaptionEditor: View {
     /// Redraws the caption on the plain picture; with `save`, replaces the saved captioned file.
     private func rebake(save: Bool) {
         if photo?.isAnimated == true {
-            rebakeGIF()
+            // Live on the still frame only; burnGIF puts it on every frame later.
+            if let plain { baked = stillWithWords(plain) }
             return
         }
         guard let plain else { return }
@@ -1283,32 +1345,60 @@ struct CaptionEditor: View {
         try? context.save()
     }
 
-    /// GIFs: the caption goes on every frame (off the main thread), then the captioned GIF replaces
-    /// the saved one. Typing quickly only keeps the last result.
-    private func rebakeGIF() {
-        guard let gifData, let photo else { return }
+    /// The words on one still frame, as they will look on every frame of the GIF.
+    private func stillWithWords(_ frame: UIImage) -> UIImage {
+        let words = CaptionOverlay.verbatim(caption)
+        guard !words.isEmpty else { return frame }
+        return CaptionRenderer.bake(frame, text: words, position: position, style: style, placement: placement, band: band)
+    }
+
+    /// Full screen plays the GIF, so the words go on every frame first.
+    private func openFullScreen() {
+        if photo?.isAnimated == true {
+            burnGIF { viewing = true }
+        } else {
+            viewing = true
+        }
+    }
+
+    /// GIFs: puts the words on every frame (off the main thread, once) and replaces the saved
+    /// captioned GIF. Skipped when nothing changed since the last time. The newest burn wins.
+    private func burnGIF(then done: (() -> Void)? = nil) {
+        guard let photo, photo.isAnimated, let gifData else { done?(); return }
         let words = CaptionOverlay.verbatim(caption)
         let position = position, style = style, placement = placement, band = band
+        let nothingOn = words.isEmpty && photo.caption.isEmpty && photo.fileName == nil
+        let same = words == photo.caption && position == photo.position && style == photo.style
+            && placement == photo.placement && band == photo.band && (words.isEmpty == (photo.fileName == nil))
+        guard !nothingOn, !same else { done?(); return }
         photo.caption = words
         photo.position = position
         photo.style = style
         photo.placement = placement
         photo.band = band
-        Task {
-            let made = await Task.detached(priority: .userInitiated) {
+        let context = context
+        try? context.save()
+        let token = UUID()
+        GIFCaptionBurn.latest[photo.id] = token
+        burning = true
+        Task { @MainActor in
+            let made: Data? = words.isEmpty ? nil : await Task.detached(priority: .userInitiated) {
                 GIFTools.captioned(gifData, text: words, position: position, style: style, placement: placement, band: band)
             }.value
-            guard let made, CaptionOverlay.verbatim(caption) == words, position == self.position, style == self.style,
-                  placement == self.placement, band == self.band else { return }
-            animated = GIFTools.animatedImage(made)
+            guard GIFCaptionBurn.latest[photo.id] == token else { return }
+            GIFCaptionBurn.latest[photo.id] = nil
+            let old = photo.fileName
             if words.isEmpty {
-                if let old = photo.fileName { try? FileManager.default.removeItem(at: url(old)) }
                 photo.fileName = nil
-            } else if let name = try? GIFTools.write(made) {
-                if let old = photo.fileName { try? FileManager.default.removeItem(at: url(old)) }
+            } else if let made, let name = try? GIFTools.write(made) {
                 photo.fileName = name
             }
+            if let old, old != photo.fileName {
+                try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: old))
+            }
             try? context.save()
+            burning = false
+            done?()
         }
     }
 
@@ -1335,3 +1425,8 @@ struct CaptionEditor: View {
 
 /// Set when the background time ran out, so the job knows it was stopped rather than failed.
 @MainActor final class StopFlag { var value = false }
+
+/// The newest caption burn for each GIF, so an older one finishing late never replaces it.
+@MainActor enum GIFCaptionBurn {
+    static var latest: [UUID: UUID] = [:]
+}

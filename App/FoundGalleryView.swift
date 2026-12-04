@@ -21,7 +21,16 @@ struct FoundGalleryView: View {
     /// Off on her details page, where there is nothing to dismiss.
     var showsDone = true
 
-    @State private var opened: FoundItem?
+    @State private var opened: FoundOpen?
+    @State private var trimming: FoundItem?
+    /// Bumped after a trim so the grid shows the new first frame.
+    @State private var trimmedAt = Date()
+    /// The system Paste button's text: one tap saves the link (no sheet, no "Allow Paste").
+    @State private var pastedLink: String?
+    /// The item a duplicate paste points at, outlined for a moment.
+    @State private var highlighted: UUID?
+    /// On every time he comes in: tapping one plays the whole gallery through, shuffled.
+    @State private var shuffle = true
     @State private var pendingDelete: FoundItem?
     @State private var message: String?
     @State private var showing = false
@@ -35,21 +44,41 @@ struct FoundGalleryView: View {
                 ContentUnavailableView("Nothing here yet", systemImage: "tray",
                                        description: Text("Links and files you share with \(herName), and photos you send her in the chat, are kept here."))
             } else {
+                ScrollViewReader { proxy in
                 ScrollView {
+                    playBar
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(items) { item in
-                            Button { opened = item } label: { FoundCell(item: item) }
+                            Button { open(item) } label: { FoundCell(item: item).id("\(item.id)-\(trimmedAt.timeIntervalSince1970)") }
                                 .buttonStyle(.plain)
+                                .overlay {
+                                    if highlighted == item.id {
+                                        Rectangle().strokeBorder(Color.accentColor, lineWidth: 4).allowsHitTesting(false)
+                                    }
+                                }
+                                .id(item.id)
                                 .contextMenu {
                                     if let source = item.sourceURL {
                                         Button("Copy link", systemImage: "link") { UIPasteboard.general.string = source }
                                     }
+                                    if FoundTrim.canTrim(item) {
+                                        Button("Trim", systemImage: "scissors") { trimming = item }
+                                    }
                                     Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item }
                                 }
                                 .accessibilityLabel(label(item))
-                                .accessibilityHint("Opens it full screen")
+                                .accessibilityHint(shuffle ? "Plays the whole gallery full screen, shuffled, starting here" : "Opens it full screen")
                         }
                     }
+                }
+                .onChange(of: highlighted) {
+                    guard let id = highlighted else { return }
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(2.5))
+                        if highlighted == id { withAnimation { highlighted = nil } }
+                    }
+                }
                 }
             }
         }
@@ -59,16 +88,45 @@ struct FoundGalleryView: View {
             if showsDone {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Remove duplicates", systemImage: "square.on.square.dashed") {
+                        let removed = library.removeDuplicates(context: context)
+                        message = removed == 0 ? "No duplicates in Found."
+                            : "Removed \(removed) duplicate\(removed == 1 ? "" : "s") from Found."
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("More")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                PasteButton(payloadType: String.self) { strings in
+                    Task { @MainActor in pastedLink = strings.first ?? "" }
+                }
+                .labelStyle(.iconOnly)
+                .buttonBorderShape(.circle)
+                .accessibilityHint("Saves the link you copied to Found")
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Show me one now") { showOne() }
                     .disabled(items.isEmpty || showing)
             }
         }
         .safeAreaInset(edge: .bottom) { bottomBar }
-        .fullScreenCover(item: $opened) { item in
-            FoundMediaViewer(item: item) { opened = nil }
+        .quickLinkGrab(pasted: $pastedLink, herName: herName, onLink: { url in
+            FoundMediaCenter.shared.grab(url, context: context)
+        }, onAlready: { item in highlighted = item.id })
+        .fullScreenCover(item: $opened) { open in
+            FoundMediaViewer(item: open.item, ids: items.map(\.id), playback: open.playback) { opened = nil }
                 // Clear, so swiping a video or GIF down shows this page coming back underneath.
                 .presentationBackground(.clear)
+        }
+        .fullScreenCover(item: $trimming) { item in
+            FoundTrimSheet(item: item) {
+                trimming = nil
+                trimmedAt = Date()
+            }
         }
         .confirmationDialog("Delete this?", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
@@ -83,6 +141,32 @@ struct FoundGalleryView: View {
         }
         .task { FoundLibrary.migrateAll(context: context) }
         .onDisappear { library.finishRemoval() }
+    }
+
+    /// Shuffle (on each time he comes in) and Play straight through, above the grid. Only the item
+    /// on screen plays; the grid stays still frames.
+    private var playBar: some View {
+        HStack(spacing: 12) {
+            Toggle(isOn: $shuffle) {
+                Label("Shuffle", systemImage: "shuffle")
+            }
+            .fixedSize()
+            Spacer()
+            Button {
+                opened = FoundOpen(item: items.first, playback: .inOrder)
+            } label: {
+                Label("Play straight through", systemImage: "play.fill")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityHint("Plays every item full screen in the order shown, newest first")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func open(_ item: FoundItem) {
+        opened = FoundOpen(item: item, playback: shuffle ? .shuffle : .browse)
     }
 
     /// The Undo bar after a delete, or a short answer to "Show me one now".
@@ -240,7 +324,9 @@ private struct FoundGridVideoFrame: View {
             }
         }
         .task(id: url) {
-            let key = url.lastPathComponent as NSString
+            // Keyed by the file's date too, so a trimmed video shows its new first frame.
+            let changed = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            let key = "\(url.lastPathComponent)-\(changed)" as NSString
             if let hit = Self.cache.object(forKey: key) { image = hit; return }
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true
@@ -251,4 +337,11 @@ private struct FoundGridVideoFrame: View {
             image = frame
         }
     }
+}
+
+/// What the full-screen viewer opens with: the item, and whether it plays through on its own.
+private struct FoundOpen: Identifiable {
+    let id = UUID()
+    let item: FoundItem?
+    let playback: FoundPlayback
 }

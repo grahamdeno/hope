@@ -77,7 +77,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   her adult check passes). Saving posts nothing in the chat. The Found gallery (`App/FoundGalleryView.swift`) lists all
   of it, shared or not; she shows one at a time as her own message (`ChatMessage.found*`, shuffled so nothing repeats
   until all have been shown, paced by the "Show me what I've sent her" setting, only while Hope is open). No share,
-  save or export button, no AirPlay, never in her photo gallery. The App Group container is only the hand-off
+  save or export button, no AirPlay, never in her photo gallery. Trim (videos and GIFs, `App/FoundTrim.swift`) works on a
+  temporary file inside the app and replaces the original under the same name only after he confirms. The App Group container is only the hand-off
   between the extension and the app.
   The chat's photo gallery (`App/ChatGallery.swift`, his request) has Share and Save to Files for one of her photos at a
   time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.
@@ -109,7 +110,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   taps Download); and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
   post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
   GIF on the phone in `App/VideoGIF.swift`); and, only when he shares a link to Hope (Share > Hope, or a link he
-  pastes in the chat and confirms 18+), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post (and, when
+  pastes in the chat and confirms 18+, or taps Paste a link / Found's Paste button after confirming once (kept as `linkAdultConfirmed`) that he only pastes links where everyone is 18+), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post (and, when
   Reddit only has a still of a link post, the page it links to), an X post's public embed answer, a RedGIFs clip
   through RedGIFs' public API with a guest token (no account), or a page's shared image or video tags or a direct
   file; ephemeral session, https only, size-capped). The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
