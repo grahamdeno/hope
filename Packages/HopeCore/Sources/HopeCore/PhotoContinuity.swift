@@ -29,7 +29,8 @@ public struct SceneState: Codable, Sendable, Equatable {
         self.height = height
         self.model = model
         self.roomID = roomID
-        let pieces = SceneState.pieces(scene)
+        // Her photo line's crop/view/people block (`PhotoSlots`) is not part of what the photo showed.
+        let pieces = SceneState.pieces(PhotoSlots.decode(scene).scene)
         // A pose piece ("sitting on a stool") is a setting only when it names a place.
         setting = pieces.first { SceneState.has($0, SceneState.settingPattern) && !SceneState.has($0, SceneState.outfitPattern)
             && (!SceneState.has($0, SceneState.posePattern) || SceneState.has($0, SceneState.placePattern)) }
@@ -160,13 +161,15 @@ public enum PhotoContinuity {
         let fresh = SceneState(scene: scene, request: request, framing: previous.framing, style: previous.style,
                                seed: previous.seed, width: previous.width, height: previous.height, model: previous.model)
         let changed = changed(by: request)
-        var out = scene.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The new photo's own crop/view/people block stays at the front; only the description is merged.
+        let (slots, description) = PhotoSlots.decode(scene)
+        var out = description.trimmingCharacters(in: .whitespacesAndNewlines)
         for slot in [SceneState.Slot.setting, .outfit, .hair, .lighting] where fresh.value(slot) == nil && !changed.contains(slot) {
             if let kept = previous.value(slot), !out.lowercased().contains(kept.lowercased()) {
                 out += (out.isEmpty ? "" : ", ") + kept
             }
         }
-        return out
+        return slots.encode(onto: out)
     }
 
     /// Added to the photo instruction when the photo follows on from the last one.
