@@ -144,7 +144,7 @@ struct ChatView: View {
 
     var body: some View {
         // Split in two so the compiler can type-check the long modifier chain in time.
-        lifecycle(screen)
+        lifecycle(viewers(creation(screen)))
     }
 
     private var screen: some View {
@@ -500,6 +500,12 @@ struct ChatView: View {
                 SettingsView()
             }
             // The + by the text box: what used to start in Studio.
+        }
+    }
+
+    /// Everything he can make from the + sheet, and her galleries.
+    private func creation(_ content: some View) -> some View {
+        content
             .navigationDestination(isPresented: $creatingCaption) { CaptionEditor(photo: nil) }
             .navigationDestination(isPresented: $makingGIF) {
                 GIFMakerView { made in
@@ -548,6 +554,11 @@ struct ChatView: View {
                     }
                 }
             }
+    }
+
+    /// Full-screen viewers, the link paste, and the edit sheets.
+    private func viewers(_ content: some View) -> some View {
+        content
             .environment(\.openImage) { viewing = $0 }
             .fullScreenCover(item: $viewing) { item in
                 let hers = messages.filter { $0.role == .assistant && $0.imageFileName != nil }.reversed()
@@ -632,7 +643,6 @@ struct ChatView: View {
                 }
                 .presentationDetents([.medium, .large])
             }
-        }
     }
 
     /// Start-up work, her timed posts, and what happens when Hope comes back or goes away.
