@@ -34,6 +34,10 @@ struct CaptionedPhotosView: View {
     @State private var selecting = false
     @State private var selected: Set<UUID> = []
     @State private var captioning: CaptionSession?
+    /// Photos waiting for the delete confirmation (one from long-press, or the picked ones).
+    @State private var pendingDelete: Set<UUID> = []
+    /// The full-screen viewer, opened on this photo.
+    @State private var viewing: CaptionViewerStart?
 
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 6)]
 
@@ -52,6 +56,9 @@ struct CaptionedPhotosView: View {
                     Button {
                         if selecting {
                             if selected.contains(photo.id) { selected.remove(photo.id) } else { selected.insert(photo.id) }
+                        } else if (photo.fileName ?? photo.plainFileName) != nil {
+                            // Photo first: full screen, swipe through all of them; Edit is a sheet there.
+                            viewing = CaptionViewerStart(id: photo.id)
                         } else {
                             editing = photo
                         }
@@ -85,6 +92,8 @@ struct CaptionedPhotosView: View {
                         Button(photo.hearted ? "Remove heart" : "Heart", systemImage: photo.hearted ? "heart.slash" : "heart") {
                             chat.toggleHeart(photo, context: context, modelStore: modelStore)
                         }
+                        Button("Edit", systemImage: "slider.horizontal.3") { editing = photo }
+                        Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [photo.id] }
                     }
                 }
             }
@@ -93,7 +102,7 @@ struct CaptionedPhotosView: View {
         .navigationTitle("Captioned photos")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if galleryCaptionPick, !photos.isEmpty {
+                if !photos.isEmpty {
                     Button(selecting ? "Cancel" : "Select") {
                         selecting.toggle()
                         if !selecting { selected = [] }
@@ -125,17 +134,33 @@ struct CaptionedPhotosView: View {
                 GallerySelectionBar(
                     count: selected.count,
                     total: photos.count,
-                    actionTitle: "Make captions",
+                    actionTitle: galleryCaptionPick ? "Make captions" : nil,
                     actionHint: "Opens the caption editor for the photos you picked",
                     onToggleAll: {
                         if selected.count == photos.count { selected = [] } else { selected = Set(photos.map(\.id)) }
                     },
-                    onAction: makeCaptions
+                    onAction: makeCaptions,
+                    onDelete: { pendingDelete = selected }
                 )
             }
         }
-        .onChange(of: galleryCaptionPick) {
-            if !galleryCaptionPick { selecting = false; selected = [] }
+        .confirmationDialog(pendingDelete.count > 1 ? "Delete \(pendingDelete.count) captioned photos?" : "Delete this captioned photo?",
+                            isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
+                            titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                for photo in photos where pendingDelete.contains(photo.id) {
+                    CaptionedPhotoFiles.delete(photo, context: context)
+                }
+                selected.subtract(pendingDelete)
+                pendingDelete = []
+                if selected.isEmpty { selecting = false }
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = [] }
+        } message: {
+            Text("They're removed from this phone.")
+        }
+        .fullScreenCover(item: $viewing) { start in
+            CaptionPhotoPager(startID: start.id, allowsEditing: true) { viewing = nil }
         }
         .photosPicker(isPresented: $picking, selection: $items, maxSelectionCount: 10, matching: .images)
         .onChange(of: items) {
@@ -424,10 +449,12 @@ struct CaptionQueueView: View {
 struct GallerySelectionBar: View {
     let count: Int
     let total: Int
-    let actionTitle: String
+    let actionTitle: String?
     var actionHint: String
     let onToggleAll: () -> Void
     let onAction: () -> Void
+    /// Set where the picked photos can be deleted (it asks first).
+    var onDelete: (() -> Void)? = nil
 
     var body: some View {
         HStack {
@@ -437,9 +464,17 @@ struct GallerySelectionBar: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Spacer()
-            Button(actionTitle, action: onAction)
-                .disabled(count == 0)
-                .accessibilityHint(actionHint)
+            if let onDelete {
+                Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }
+                    .disabled(count == 0)
+                    .accessibilityLabel("Delete the picked photos")
+                    .padding(.trailing, actionTitle == nil ? 0 : 12)
+            }
+            if let actionTitle {
+                Button(actionTitle, action: onAction)
+                    .disabled(count == 0)
+                    .accessibilityHint(actionHint)
+            }
         }
         .font(.footnote.bold())
         .padding(.horizontal, 16)
@@ -522,16 +557,46 @@ enum StudioThumbCache {
     }
 }
 
-/// Full screen across the captioned-photo gallery. A sideways swipe at 1x opens the next file.
-private struct StudioStrip: View {
+/// Which photo the full-screen viewer opens on.
+struct CaptionViewerStart: Identifiable {
+    let id: UUID
+}
+
+/// Deleting a captioned photo: both of its files, then the record.
+enum CaptionedPhotoFiles {
+    @MainActor
+    static func delete(_ photo: CaptionedPhoto, context: ModelContext) {
+        for name in [photo.plainFileName, photo.fileName].compactMap({ $0 }) {
+            try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name))
+        }
+        context.delete(photo)
+        try? context.save()
+    }
+}
+
+/// Full screen across the captioned-photo gallery, photo first: swipe sideways through all of them
+/// ("3 of 24"), tap to hide the buttons, swipe down to close. Edit pulls up a sheet over the photo;
+/// caption changes redraw only the words, so the photo above updates without a new render.
+struct CaptionPhotoPager: View {
     let startID: UUID
+    var allowsEditing = false
     let onClose: () -> Void
+    @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @Environment(ModelStore.self) private var modelStore
     @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var photos: [CaptionedPhoto]
     @State private var index = 0
     @State private var zoomed = false
+    @State private var chrome = true
+    @State private var editing: CaptionedPhoto?
+    @State private var confirmDelete = false
 
     private var pages: [CaptionedPhoto] {
         photos.filter { ($0.fileName ?? $0.plainFileName) != nil }
+    }
+
+    private var current: CaptionedPhoto? {
+        pages.indices.contains(index) ? pages[index] : nil
     }
 
     var body: some View {
@@ -539,28 +604,85 @@ private struct StudioStrip: View {
             ForEach(Array(pages.enumerated()), id: \.element.id) { offset, photo in
                 StudioStripPage(photo: photo, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
                                 resetZoom: offset != index, onClose: onClose,
+                                onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } },
                                 onZoomed: { if offset == index { zoomed = $0 } })
                     .tag(offset)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .scrollDisabled(zoomed)
+        // While the edit sheet is up, the photo under it stays put.
+        .scrollDisabled(zoomed || editing != nil)
         .background(Color.black.ignoresSafeArea())
         .ignoresSafeArea()
         .overlay(alignment: .top) {
-            HStack {
-                Button(action: onClose) {
-                    Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
-                        .padding(12).background(.white.opacity(0.15), in: .circle)
+            if chrome {
+                HStack {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
+                            .padding(12).background(.white.opacity(0.15), in: .circle)
+                    }
+                    .accessibilityLabel("Close")
+                    Spacer()
+                    Text(MediaStrip.label(index: index, count: pages.count))
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.white.opacity(0.85))
+                    Spacer()
+                    Color.clear.frame(width: 44, height: 44)
                 }
-                .accessibilityLabel("Close")
-                Spacer()
-                Text(MediaStrip.label(index: index, count: pages.count))
-                    .font(.footnote.monospacedDigit()).foregroundStyle(.white.opacity(0.85))
-                Spacer()
-                Color.clear.frame(width: 44, height: 44)
+                .padding()
+                .transition(.opacity)
             }
-            .padding()
+        }
+        .overlay(alignment: .bottom) {
+            if chrome, allowsEditing, let photo = current {
+                HStack {
+                    Button {
+                        chat.toggleHeart(photo, context: context, modelStore: modelStore)
+                    } label: {
+                        Image(systemName: photo.hearted ? "heart.fill" : "heart")
+                            .foregroundStyle(photo.hearted ? Color.pink : Color.white)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(photo.hearted ? "Remove heart" : "Heart")
+                    Spacer()
+                    Button { editing = photo } label: {
+                        Label("Edit", systemImage: "slider.horizontal.3")
+                            .font(.body.weight(.semibold))
+                            .padding(.horizontal, 18).padding(.vertical, 10)
+                            .background(.white.opacity(0.15), in: .capsule)
+                    }
+                    .foregroundStyle(.white)
+                    Spacer()
+                    Button { confirmDelete = true } label: {
+                        Image(systemName: "trash").foregroundStyle(.white).frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Delete")
+                }
+                .font(.title3)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
+                .transition(.opacity)
+            }
+        }
+        .sheet(item: $editing) { photo in
+            NavigationStack {
+                CaptionEditor(photo: photo, compact: true)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { editing = nil } }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            .presentationDragIndicator(.visible)
+        }
+        .confirmationDialog("Delete this captioned photo?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                guard let photo = current else { return }
+                let wasLast = pages.count <= 1
+                CaptionedPhotoFiles.delete(photo, context: context)
+                if wasLast { onClose() } else { index = min(index, pages.count - 1) }
+            }
+        } message: {
+            Text("It's removed from this phone.")
         }
         .onAppear {
             if let found = pages.firstIndex(where: { $0.id == startID }) { index = found }
@@ -575,24 +697,30 @@ private struct StudioStripPage: View {
     let loaded: Bool
     var resetZoom: Bool
     var onClose: () -> Void
+    var onTap: () -> Void = {}
     var onZoomed: (Bool) -> Void
     @State private var image: UIImage?
+
+    /// Reloads when the caption is redrawn (a new file name) as well as when the page comes near.
+    private var loadKey: String { "\(loaded)|\(photo.fileName ?? photo.plainFileName ?? "")" }
 
     var body: some View {
         ZStack {
             Color.black
             if loaded, let image {
-                ZoomableImage(image: image, onZoomed: onZoomed,
+                ZoomableImage(image: image, onTap: onTap, onZoomed: onZoomed,
                               onDismissChanged: { _ in },
                               onDismissEnded: { drag, predicted in
                                   if drag > 120 || predicted > 300 { onClose() }
                               },
                               resetZoom: resetZoom)
+                    // A redrawn caption is a new picture: a fresh view fits it again.
+                    .id(loadKey)
             } else if loaded {
                 ProgressView().tint(.white)
             }
         }
-        .task(id: loaded) {
+        .task(id: loadKey) {
             guard loaded, let name = photo.fileName ?? photo.plainFileName else { image = nil; return }
             let url = Storage.imagesDirectory.appending(path: name)
             if photo.isAnimated {
@@ -635,6 +763,10 @@ struct CaptionEditor: View {
     @State private var status: String?
     @State private var viewing = false
     @State private var confirmDelete = false
+    /// The guided steps for a new picture (1 describe, 2 words, 3 where and make).
+    @State private var step = 1
+    /// Where the words would land while he drags on the photo.
+    @State private var dragSpot: CaptionSpot?
     /// For GIFs: the plain GIF and the playable captioned one.
     @State private var gifData: Data?
     @State private var animated: UIImage?
@@ -647,8 +779,13 @@ struct CaptionEditor: View {
     /// Set when the last picture failed or stalled: Try again uses the same seed.
     @State private var failedSeed: UInt32??
 
-    init(photo: CaptionedPhoto?) {
+    /// In the full-screen viewer's sheet: the photo shows above the sheet, so no preview here, and
+    /// Delete lives on the viewer.
+    var compact = false
+
+    init(photo: CaptionedPhoto?, compact: Bool = false) {
         _photo = State(initialValue: photo)
+        self.compact = compact
     }
 
     private var busy: Bool { progress != nil || writing || chat.isBusy }
@@ -694,91 +831,19 @@ struct CaptionEditor: View {
     }
     private var isImported: Bool { photo?.imported == true }
 
+    /// A new picture made here starts as three short steps: describe it, add the words, style and
+    /// make it. Once there's a picture, it's the normal editor with the photo on top.
+    private var guided: Bool { photo == nil && !isImported && plain == nil && progress == nil && !compact }
+
     var body: some View {
         Form {
-            Section {
-                preview
-            }
-            if let source = photo?.sourceURL {
-                Section("Saved from") {
-                    Text(source).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
-                }
-            }
-            if isImported {
-                Section {
-                    TextField("What should the caption be about? (optional)", text: $hint, axis: .vertical)
-                        .lineLimit(1...3)
-                } header: {
-                    Text("Your photo")
-                } footer: {
-                    Text(modelStore.visionState == .ready
-                         ? "She looks at the photo on this phone, then writes the words for it."
-                         : "To have her write one, download \"Seeing your photos\" in Settings > Model. You can always type your own.")
-                }
+            if guided {
+                guidedSections
             } else {
-                Section("The photo") {
-                    TextField("Describe the photo: framing, outfit, setting, pose", text: $request, axis: .vertical)
-                        .lineLimit(2...5)
-                }
-            }
-            Section("Caption") {
-                TextField("Words to put on it", text: $caption, axis: .vertical)
-                    .lineLimit(1...3)
-                    .onChange(of: caption) { rebake(save: true) }
-                Button(writing ? (chat.isLooking ? "Looking…" : "Writing…") : "Let her write it") { writeCaption() }
-                    .disabled(busy || writeBlock != nil)
-                // Shown once when both buttons are held up by the same thing.
-                blockRow(!isImported && writeBlock == generateBlock ? nil : writeBlock)
-                Picker("Caption", selection: $placement) {
-                    ForEach(CaptionLayout.Placement.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: placement) { lastPlacement = placement.rawValue; rebake(save: true) }
-                if placement.isOffPhoto {
-                    Picker("Band color", selection: $band) {
-                        ForEach(CaptionLayout.Band.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: band) { lastBand = band.rawValue; rebake(save: true) }
-                    Text("The words sit in a band \(placement == .above ? "above" : "below") the photo, so none of it is covered.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Picker("Position", selection: $position) {
-                        ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: position) { rebake(save: true) }
-                    Picker("Style", selection: $style) {
-                        ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: style) { rebake(save: true) }
-                }
-            }
-            Section {
-                if !isImported {
-                    Button(plain == nil ? "Generate" : "Regenerate") { generate(newSeed: plain != nil) }
-                        .disabled(busy || generateBlock != nil)
-                    blockRow(generateBlock)
-                    if let seed = failedSeed, generateBlock == nil, progress == nil {
-                        Button("Try again") { generate(seed: seed) }
-                    }
-                }
-                if let status {
-                    Text(status).font(.footnote).foregroundStyle(.secondary)
-                }
-            } footer: {
-                Text(isImported
-                     ? "Kept inside Hope only, never saved to Photos. The words are drawn on; the photo itself isn't changed."
-                     : "Made on this phone and kept inside Hope. Everyone in it is an adult. The words are drawn on after the picture is made.")
-            }
-            if photo != nil {
-                Section {
-                    Button("Delete", role: .destructive) { confirmDelete = true }
-                }
+                editorSections
             }
         }
-        .navigationTitle(photo == nil ? "New captioned photo" : "Captioned photo")
+        .navigationTitle(compact ? "Edit" : (photo == nil ? "New captioned photo" : "Captioned photo"))
         .onChange(of: scenePhase) {
             if scenePhase == .active, let seed = resumeSeed {
                 resumeSeed = nil
@@ -788,7 +853,7 @@ struct CaptionEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
         .toolbar {
-            if let photo {
+            if let photo, !compact {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         chat.toggleHeart(photo, context: context, modelStore: modelStore)
@@ -801,7 +866,7 @@ struct CaptionEditor: View {
         }
         .fullScreenCover(isPresented: $viewing) {
             if let id = photo?.id {
-                StudioStrip(startID: id) { viewing = false }
+                CaptionPhotoPager(startID: id) { viewing = false }
             } else if let animated {
                 ZStack(alignment: .topTrailing) {
                     Color.black.ignoresSafeArea()
@@ -821,6 +886,166 @@ struct CaptionEditor: View {
         }
     }
 
+    /// "Where" and the look, as one row each: on the photo (top, middle, bottom) or in a band.
+    @ViewBuilder private var styleRows: some View {
+        Picker("Where", selection: Binding(
+            get: { CaptionSpot(placement: placement, position: position) },
+            set: { spot in
+                placement = spot.placement
+                if let at = spot.position { position = at }
+            })) {
+            ForEach(CaptionSpot.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: placement) { lastPlacement = placement.rawValue; rebake(save: true) }
+        .onChange(of: position) { rebake(save: true) }
+        if placement.isOffPhoto {
+            Picker("Band color", selection: $band) {
+                ForEach(CaptionLayout.Band.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: band) { lastBand = band.rawValue; rebake(save: true) }
+            Text("The words sit in a band \(placement == .above ? "above" : "below") the photo, so none of it is covered.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Picker("Style", selection: $style) {
+                ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: style) { rebake(save: true) }
+        }
+    }
+
+    @ViewBuilder private var captionRows: some View {
+        TextField("Words to put on it", text: $caption, axis: .vertical)
+            .lineLimit(1...3)
+            .onChange(of: caption) { rebake(save: true) }
+        Button(writing ? (chat.isLooking ? "Looking…" : "Writing…") : "Let her write it") { writeCaption() }
+            .disabled(busy || writeBlock != nil)
+        // Shown once when both buttons are held up by the same thing.
+        blockRow(!isImported && writeBlock == generateBlock ? nil : writeBlock)
+    }
+
+    @ViewBuilder private var guidedSections: some View {
+        switch step {
+        case 1:
+            Section {
+                TextField("Describe the photo: framing, outfit, setting, pose", text: $request, axis: .vertical)
+                    .lineLimit(3...6)
+                Button("Next") { step = 2 }
+                    .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } header: {
+                Text("1 of 3 · The photo")
+            }
+        case 2:
+            Section {
+                captionRows
+                HStack {
+                    Button("Back") { step = 1 }.buttonStyle(.borderless)
+                    Spacer()
+                    Button(caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Skip" : "Next") { step = 3 }
+                        .buttonStyle(.borderless)
+                        .disabled(writing)
+                }
+            } header: {
+                Text("2 of 3 · The words")
+            } footer: {
+                Text("Type them, or let her write them from your description. You can change them later without making the picture again.")
+            }
+        default:
+            Section {
+                styleRows
+            } header: {
+                Text("3 of 3 · Where the words go")
+            } footer: {
+                Text("You can drag the words on the photo afterwards too. Changing them never makes the picture again.")
+            }
+            Section {
+                Button("Make it") { generate(newSeed: false) }
+                    .disabled(busy || generateBlock != nil)
+                blockRow(generateBlock)
+                Button("Back") { step = 2 }
+                if let status {
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("One picture: about 1 to 2 minutes, and the phone gets warm. You can leave Hope; it finishes in the background. Everyone in it is an adult.")
+            }
+        }
+    }
+
+    @ViewBuilder private var editorSections: some View {
+        if !compact {
+            Section {
+                preview
+            } footer: {
+                if plain != nil, photo?.isAnimated != true, progress == nil {
+                    Text("Drag up or down on the photo to move the words.")
+                }
+            }
+        } else if progress != nil {
+            // The photo above is the old one until the new picture is made.
+            Section {
+                HStack(spacing: 10) {
+                    ProgressRing(fraction: chat.studioProgress ?? 0).frame(width: 28, height: 28)
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(chat.pictureStatus ?? "Starting…").font(.footnote)
+                    }
+                    Spacer()
+                    Button("Stop") { job?.cancel() }.font(.footnote)
+                }
+            }
+        }
+        if let source = photo?.sourceURL {
+            Section("Saved from") {
+                Text(source).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
+            }
+        }
+        Section("Caption") {
+            captionRows
+            styleRows
+        }
+        if isImported {
+            Section {
+                TextField("What should the caption be about? (optional)", text: $hint, axis: .vertical)
+                    .lineLimit(1...3)
+            } header: {
+                Text("Your photo")
+            } footer: {
+                Text(modelStore.visionState == .ready
+                     ? "She looks at the photo on this phone, then writes the words for it."
+                     : "To have her write one, download \"Seeing your photos\" in Settings > Model. You can always type your own.")
+            }
+        } else {
+            Section("The photo") {
+                TextField("Describe the photo: framing, outfit, setting, pose", text: $request, axis: .vertical)
+                    .lineLimit(2...5)
+            }
+        }
+        Section {
+            if !isImported {
+                Button(plain == nil ? "Make it" : "Make a new picture (one render)") { generate(newSeed: plain != nil) }
+                    .disabled(busy || generateBlock != nil)
+                blockRow(generateBlock)
+                if let seed = failedSeed, generateBlock == nil, progress == nil {
+                    Button("Try again") { generate(seed: seed) }
+                }
+            }
+            if let status {
+                Text(status).font(.footnote).foregroundStyle(.secondary)
+            }
+        } footer: {
+            Text(isImported
+                 ? "Kept inside Hope only, never saved to Photos. The words are drawn on; the photo itself isn't changed."
+                 : "A new picture takes about 1 to 2 minutes and warms the phone. Changing the words never makes it again. Kept inside Hope; everyone in it is an adult.")
+        }
+        if photo != nil, !compact {
+            Section {
+                Button("Delete", role: .destructive) { confirmDelete = true }
+            }
+        }
+    }
+
     @ViewBuilder private var preview: some View {
         ZStack {
             Color(white: 0.1)
@@ -830,10 +1055,36 @@ struct CaptionEditor: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Opens the GIF full screen")
             } else if let baked {
-                Image(uiImage: baked).resizable().scaledToFit()
-                    .onTapGesture { viewing = true }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("Opens the photo full screen")
+                GeometryReader { geo in
+                    Image(uiImage: baked).resizable().scaledToFit()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .onTapGesture { viewing = true }
+                        // Drag the words into place: top, middle or bottom, or past an edge for a band.
+                        .gesture(DragGesture(minimumDistance: 10)
+                            .onChanged { value in
+                                guard progress == nil, plain != nil else { return }
+                                dragSpot = CaptionSpot.forDrag(fraction: value.location.y / max(1, geo.size.height))
+                            }
+                            .onEnded { _ in
+                                guard let spot = dragSpot else { return }
+                                dragSpot = nil
+                                placement = spot.placement
+                                if let at = spot.position { position = at }
+                            })
+                        .overlay(alignment: .top) {
+                            if let dragSpot {
+                                Text(dragSpot.label)
+                                    .font(.footnote.bold())
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(.black.opacity(0.7), in: .capsule)
+                                    .foregroundStyle(.white)
+                                    .offset(y: dragSpot.guideFraction * geo.size.height - 14)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Opens the photo full screen. Drag up or down to move the words.")
             } else {
                 Image(systemName: "text.below.photo").font(.largeTitle).foregroundStyle(.secondary)
             }
