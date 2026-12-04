@@ -4,7 +4,7 @@
 #
 # Easiest: a Codespace on hope-models, in a browser, then paste:
 #   curl -fsSL https://raw.githubusercontent.com/grahamdeno/hope/photo-upscaler/scripts/upscaler_v1/publish_upscaler_v1.sh | bash
-# About 5 minutes; downloads about 250 MB of Python packages and an 18 MB weights file.
+# About 5 minutes; torch 2.15.0 (CPU) + coremltools 9.0, the pair this conversion was tested with; downloads about 250 MB of Python packages and an 18 MB weights file.
 set -euo pipefail
 SRC=https://raw.githubusercontent.com/grahamdeno/hope/photo-upscaler/scripts/upscaler_v1
 REPO=grahamdeno/hope-models
@@ -15,7 +15,7 @@ echo "1/4 Installing the converter (PyTorch for CPU, coremltools)…"
 python3 -m venv venv
 . venv/bin/activate
 pip install -q --upgrade pip
-pip install -q torch==2.7.0 --index-url https://download.pytorch.org/whl/cpu
+pip install -q torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
 pip install -q coremltools==9.0 numpy
 
 echo "2/4 Downloading the Real-ESRGAN anime weights and checking them…"
