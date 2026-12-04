@@ -215,20 +215,24 @@ struct PersonaEditor: View {
         (.explicitness, "How explicit she gets"),
     ]
 
-    /// Her look and her reference photos only matter on a model that isn't trained on her: her character model
-    /// (or his GitHub model when its release carries her training) draws her from the training, so both are
-    /// hidden then. Nothing stored is removed; they come back if he switches to an untrained model.
+    /// Her written look only matters to pictures on a model that isn't trained on her: her character model (or his
+    /// GitHub model when its release carries her training) draws her from the training, so the field is hidden
+    /// then. The saved text stays (the chat still reads it) and comes back on an untrained model. Her photos stay
+    /// visible: the first is her avatar, and he can still remove one.
     private var trainedOnHer: Bool {
         !PrivateModelLikeness.isUntrained(modelStore.imageKind, hasHer: modelStore.privateLatestHasHer)
     }
 
     var body: some View {
         Form {
-            ForEach(labels.filter { $0.0 != .appearance || !trainedOnHer }, id: \.0) { field, label in
-                Section(label) {
-                    TextField(label, text: binding(field), axis: .vertical)
-                        .lineLimit(1...10)
+            ForEach(labels, id: \.0) { field, label in
+                if field != .appearance || !trainedOnHer {
+                    Section(label) {
+                        TextField(label, text: binding(field), axis: .vertical)
+                            .lineLimit(1...10)
+                    }
                 }
+                // Always shown: the first photo is her avatar, and he can add or remove photos on any model.
                 if field == .appearance {
                     LookReferenceSection { look in profile.appearance = look }
                 }
