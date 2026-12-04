@@ -421,10 +421,7 @@ struct ModelSettingsView: View {
     var body: some View {
         Form {
             updatesSection
-            chatSection
-            if ChatModelChoice.offered(physicalMemory: ProcessInfo.processInfo.physicalMemory).count > 1 {
-                ChatModelChoiceSection()
-            }
+            ChatModelChoiceSection()
             photoSection
             visionSection
             Section {
@@ -488,24 +485,6 @@ struct ModelSettingsView: View {
             }
         } footer: {
             Text("Downloading is light. Preparing a new model for this phone is the heavy step, so with \"while charging\" it waits for the charger and a cool phone, and pauses if the phone gets hot. Photos keep using the current model the whole time. Nothing is loaded just to prepare it: your next photo does the one warm-up it needs.")
-        }
-    }
-
-    // MARK: Chat
-
-    private var chatSection: some View {
-        Section("Chat model") {
-            LabeledContent("Status", value: text(for: modelStore.state))
-            if let installed = modelStore.installed {
-                LabeledContent("Model", value: installed.displayName)
-                LabeledContent("On this phone", value: ByteCountFormatter.string(fromByteCount: installed.sizeBytes, countStyle: .file))
-            }
-            if loadedContext > 0 {
-                LabeledContent("Context", value: "\(loadedContext) tokens")
-            }
-            if let progress = modelStore.upgradeProgress {
-                LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
-            }
         }
     }
 
