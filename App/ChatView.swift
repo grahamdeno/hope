@@ -49,9 +49,8 @@ struct ChatView: View {
     @State private var captioning: CaptionedPhoto?
     /// Something he shared that she posted, open full screen.
     @State private var viewingFound: ChatMessage?
-    /// The Share a link sheet, and the link it starts with (a message that was only a link).
-    @State private var showLinkSheet = false
-    @State private var linkPrefill = ""
+    /// Paste a link: the clipboard text, handled by `quickLinkGrab` (one tap, no sheet).
+    @State private var pastedLink: String?
     /// He typed a message that's only a link to a post or media file: offer to have her grab it.
     @State private var offeredLink: URL?
     private var found: FoundMediaCenter { FoundMediaCenter.shared }
@@ -582,10 +581,8 @@ struct ChatView: View {
                     // Clear, so swiping a video or GIF down shows this page coming back underneath.
                     .presentationBackground(.clear)
             }
-            .sheet(isPresented: $showLinkSheet) {
-                LinkGrabSheet(herName: herName, initialLink: linkPrefill) { url in
-                    found.grab(url, context: context)
-                }
+            .quickLinkGrab(pasted: $pastedLink, herName: herName) { url in
+                found.grab(url, context: context)
             }
             .confirmationDialog("Have \(herName) save what's in this link?", isPresented: Binding(
                 get: { offeredLink != nil }, set: { if !$0 { offeredLink = nil } }
@@ -737,7 +734,7 @@ struct ChatView: View {
         if eroticLiterature {
             actions.append(ComposerAction(title: "Story", systemImage: "text.book.closed", subtitle: "About a five-minute read") { creatingStory = true })
         }
-        actions.append(ComposerAction(title: "Share a link", systemImage: "link", subtitle: "She saves what's in it") { linkPrefill = ""; showLinkSheet = true })
+        actions.append(ComposerAction(title: "Paste a link", systemImage: "link", subtitle: "One tap saves the copied link") { pastedLink = QuickLinkGrab.clipboardText() })
         return actions
     }
 
