@@ -4,16 +4,9 @@ name: Image smoke test
 # the model's own settings, and fails when it is near-uniform, a structureless texture, or has NaNs.
 # Only numbers and a coarse text thumbnail are logged. No artifacts and no caches: the private
 # model is downloaded fresh with the HOPE_MODELS_TOKEN secret and deleted with the runner.
+# Manual runs only (Dec 4): free GitHub Mac runners are scarce and these long jobs blocked
+# TestFlight builds, so they no longer run on pull requests.
 on:
-  pull_request:
-    paths:
-      - App/ImageEngine.swift
-      - Packages/HopeCore/Sources/HopeCore/ImageModels.swift
-      - Tools/ImageSmoke/**
-      - App/ShapeView.swift
-      - Packages/HopeCore/Sources/HopeCore/ImageShapes.swift
-      - scripts/smoke_fetch.py
-      - .github/workflows/image-smoke.yml
   workflow_dispatch:
     inputs:
       private_tag:

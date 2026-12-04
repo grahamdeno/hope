@@ -5,13 +5,9 @@ name: Chat benchmark
 # classifier on a neutral labeled set. Placeholder text only. Reads the private chat models with the
 # HOPE_MODELS_TOKEN secret; uploads only the timing log as an artifact. Never archives, signs or
 # touches App Store Connect.
+# Manual runs only (Dec 4): free GitHub Mac runners are scarce and these long jobs blocked
+# TestFlight builds, so they no longer run on pull requests.
 on:
-  pull_request:
-    paths:
-      - App/LLMEngine.swift
-      - Tools/ChatBench/**
-      - scripts/bench_fetch.py
-      - .github/workflows/chat-bench.yml
   workflow_dispatch:
     inputs:
       model:
