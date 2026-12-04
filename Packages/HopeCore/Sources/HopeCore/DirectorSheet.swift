@@ -227,8 +227,9 @@ public enum DirectorSheet {
         case (0, _): tags.append(men == 1 ? "adult man" : "adult men")
         default: tags.append("adult")
         }
-        // Illustrated models lean young: mature tags for whoever is there.
-        if women > 0 { tags.append(ImagePrompt.illustratedAdultTags) }
+        // Illustrated models lean young: mature tags for whoever is there. Her character model gets her
+        // trained age tag instead of "mature female" (never in her captions; it pulls the build heavier).
+        if women > 0 { tags.append(triggerTag.isEmpty ? ImagePrompt.illustratedAdultTags : CharacterModel.ageTag) }
         if men > 0 { tags.append("mature male") }
         // Her and a man: "couple" always, so the second person is drawn as a man and not a second her.
         if women == 1 && men == 1 { tags.append("couple") }

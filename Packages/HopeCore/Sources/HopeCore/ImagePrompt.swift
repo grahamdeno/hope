@@ -450,7 +450,7 @@ public enum ImagePrompt {
                             styleNegative: styleNegative)
         }
         let opening = director.map { DirectorSheet.castTags($0, illustrated: illustrated, trigger: trigger) }
-        var parts = opening.map { [$0.joined(separator: ", ")] } ?? (illustrated ? [adultPrefix, illustratedAdultTags] : [adultPrefix])
+        var parts = opening.map { [$0.joined(separator: ", ")] } ?? (illustrated ? [adultPrefix, trigger == nil ? illustratedAdultTags : CharacterModel.ageTag] : [adultPrefix])
         let directorNegative = director.map { DirectorSheet.negativeTerms($0) } ?? []
         func used() -> Int { clipCount(parts.joined(separator: ", ")) }
         func add(_ text: String, cap: Int) {
