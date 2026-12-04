@@ -793,6 +793,10 @@ struct CaptionEditor: View {
     @State private var status: String?
     @State private var viewing = false
     @State private var confirmDelete = false
+    /// The guided steps for a new picture (1 describe, 2 words, 3 where and make).
+    @State private var step = 1
+    /// Where the words would land while he drags on the photo.
+    @State private var dragSpot: CaptionSpot?
     /// For GIFs: the plain GIF and the playable captioned one.
     @State private var gifData: Data?
     @State private var animated: UIImage?
@@ -857,102 +861,16 @@ struct CaptionEditor: View {
     }
     private var isImported: Bool { photo?.imported == true }
 
+    /// A new picture made here starts as three short steps: describe it, add the words, style and
+    /// make it. Once there's a picture, it's the normal editor with the photo on top.
+    private var guided: Bool { photo == nil && !isImported && plain == nil && progress == nil && !compact }
+
     var body: some View {
         Form {
-            if !compact {
-                Section {
-                    preview
-                }
-            } else if progress != nil {
-                // The photo above is the old one until the new picture is made.
-                Section {
-                    HStack(spacing: 10) {
-                        ProgressRing(fraction: chat.studioProgress ?? 0).frame(width: 28, height: 28)
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            Text(chat.pictureStatus ?? "Starting…").font(.footnote)
-                        }
-                        Spacer()
-                        Button("Stop") { job?.cancel() }.font(.footnote)
-                    }
-                }
-            }
-            if let source = photo?.sourceURL {
-                Section("Saved from") {
-                    Text(source).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
-                }
-            }
-            if isImported {
-                Section {
-                    TextField("What should the caption be about? (optional)", text: $hint, axis: .vertical)
-                        .lineLimit(1...3)
-                } header: {
-                    Text("Your photo")
-                } footer: {
-                    Text(modelStore.visionState == .ready
-                         ? "She looks at the photo on this phone, then writes the words for it."
-                         : "To have her write one, download \"Seeing your photos\" in Settings > Model. You can always type your own.")
-                }
+            if guided {
+                guidedSections
             } else {
-                Section("The photo") {
-                    TextField("Describe the photo: framing, outfit, setting, pose", text: $request, axis: .vertical)
-                        .lineLimit(2...5)
-                }
-            }
-            Section("Caption") {
-                TextField("Words to put on it", text: $caption, axis: .vertical)
-                    .lineLimit(1...3)
-                    .onChange(of: caption) { rebake(save: true) }
-                Button(writing ? (chat.isLooking ? "Looking…" : "Writing…") : "Let her write it") { writeCaption() }
-                    .disabled(busy || writeBlock != nil)
-                // Shown once when both buttons are held up by the same thing.
-                blockRow(!isImported && writeBlock == generateBlock ? nil : writeBlock)
-                Picker("Caption", selection: $placement) {
-                    ForEach(CaptionLayout.Placement.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: placement) { lastPlacement = placement.rawValue; rebake(save: true) }
-                if placement.isOffPhoto {
-                    Picker("Band color", selection: $band) {
-                        ForEach(CaptionLayout.Band.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: band) { lastBand = band.rawValue; rebake(save: true) }
-                    Text("The words sit in a band \(placement == .above ? "above" : "below") the photo, so none of it is covered.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Picker("Position", selection: $position) {
-                        ForEach(CaptionOverlay.Position.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: position) { rebake(save: true) }
-                    Picker("Style", selection: $style) {
-                        ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: style) { rebake(save: true) }
-                }
-            }
-            Section {
-                if !isImported {
-                    Button(plain == nil ? "Generate" : (compact ? "Make a new picture (one render)" : "Regenerate")) { generate(newSeed: plain != nil) }
-                        .disabled(busy || generateBlock != nil)
-                    blockRow(generateBlock)
-                    if let seed = failedSeed, generateBlock == nil, progress == nil {
-                        Button("Try again") { generate(seed: seed) }
-                    }
-                }
-                if let status {
-                    Text(status).font(.footnote).foregroundStyle(.secondary)
-                }
-            } footer: {
-                Text(isImported
-                     ? "Kept inside Hope only, never saved to Photos. The words are drawn on; the photo itself isn't changed."
-                     : "Made on this phone and kept inside Hope. Everyone in it is an adult. The words are drawn on after the picture is made.")
-            }
-            if photo != nil, !compact {
-                Section {
-                    Button("Delete", role: .destructive) { confirmDelete = true }
-                }
+                editorSections
             }
         }
         .navigationTitle(compact ? "Edit" : (photo == nil ? "New captioned photo" : "Captioned photo"))
@@ -998,6 +916,166 @@ struct CaptionEditor: View {
         }
     }
 
+    /// "Where" and the look, as one row each: on the photo (top, middle, bottom) or in a band.
+    @ViewBuilder private var styleRows: some View {
+        Picker("Where", selection: Binding(
+            get: { CaptionSpot(placement: placement, position: position) },
+            set: { spot in
+                placement = spot.placement
+                if let at = spot.position { position = at }
+            })) {
+            ForEach(CaptionSpot.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: placement) { lastPlacement = placement.rawValue; rebake(save: true) }
+        .onChange(of: position) { rebake(save: true) }
+        if placement.isOffPhoto {
+            Picker("Band color", selection: $band) {
+                ForEach(CaptionLayout.Band.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: band) { lastBand = band.rawValue; rebake(save: true) }
+            Text("The words sit in a band \(placement == .above ? "above" : "below") the photo, so none of it is covered.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Picker("Style", selection: $style) {
+                ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: style) { rebake(save: true) }
+        }
+    }
+
+    @ViewBuilder private var captionRows: some View {
+        TextField("Words to put on it", text: $caption, axis: .vertical)
+            .lineLimit(1...3)
+            .onChange(of: caption) { rebake(save: true) }
+        Button(writing ? (chat.isLooking ? "Looking…" : "Writing…") : "Let her write it") { writeCaption() }
+            .disabled(busy || writeBlock != nil)
+        // Shown once when both buttons are held up by the same thing.
+        blockRow(!isImported && writeBlock == generateBlock ? nil : writeBlock)
+    }
+
+    @ViewBuilder private var guidedSections: some View {
+        switch step {
+        case 1:
+            Section {
+                TextField("Describe the photo: framing, outfit, setting, pose", text: $request, axis: .vertical)
+                    .lineLimit(3...6)
+                Button("Next") { step = 2 }
+                    .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } header: {
+                Text("1 of 3 · The photo")
+            }
+        case 2:
+            Section {
+                captionRows
+                HStack {
+                    Button("Back") { step = 1 }.buttonStyle(.borderless)
+                    Spacer()
+                    Button(caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Skip" : "Next") { step = 3 }
+                        .buttonStyle(.borderless)
+                        .disabled(writing)
+                }
+            } header: {
+                Text("2 of 3 · The words")
+            } footer: {
+                Text("Type them, or let her write them from your description. You can change them later without making the picture again.")
+            }
+        default:
+            Section {
+                styleRows
+            } header: {
+                Text("3 of 3 · Where the words go")
+            } footer: {
+                Text("You can drag the words on the photo afterwards too. Changing them never makes the picture again.")
+            }
+            Section {
+                Button("Make it") { generate(newSeed: false) }
+                    .disabled(busy || generateBlock != nil)
+                blockRow(generateBlock)
+                Button("Back") { step = 2 }
+                if let status {
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("One picture: about 1 to 2 minutes, and the phone gets warm. You can leave Hope; it finishes in the background. Everyone in it is an adult.")
+            }
+        }
+    }
+
+    @ViewBuilder private var editorSections: some View {
+        if !compact {
+            Section {
+                preview
+            } footer: {
+                if plain != nil, photo?.isAnimated != true, progress == nil {
+                    Text("Drag up or down on the photo to move the words.")
+                }
+            }
+        } else if progress != nil {
+            // The photo above is the old one until the new picture is made.
+            Section {
+                HStack(spacing: 10) {
+                    ProgressRing(fraction: chat.studioProgress ?? 0).frame(width: 28, height: 28)
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(chat.pictureStatus ?? "Starting…").font(.footnote)
+                    }
+                    Spacer()
+                    Button("Stop") { job?.cancel() }.font(.footnote)
+                }
+            }
+        }
+        if let source = photo?.sourceURL {
+            Section("Saved from") {
+                Text(source).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
+            }
+        }
+        Section("Caption") {
+            captionRows
+            styleRows
+        }
+        if isImported {
+            Section {
+                TextField("What should the caption be about? (optional)", text: $hint, axis: .vertical)
+                    .lineLimit(1...3)
+            } header: {
+                Text("Your photo")
+            } footer: {
+                Text(modelStore.visionState == .ready
+                     ? "She looks at the photo on this phone, then writes the words for it."
+                     : "To have her write one, download \"Seeing your photos\" in Settings > Model. You can always type your own.")
+            }
+        } else {
+            Section("The photo") {
+                TextField("Describe the photo: framing, outfit, setting, pose", text: $request, axis: .vertical)
+                    .lineLimit(2...5)
+            }
+        }
+        Section {
+            if !isImported {
+                Button(plain == nil ? "Make it" : "Make a new picture (one render)") { generate(newSeed: plain != nil) }
+                    .disabled(busy || generateBlock != nil)
+                blockRow(generateBlock)
+                if let seed = failedSeed, generateBlock == nil, progress == nil {
+                    Button("Try again") { generate(seed: seed) }
+                }
+            }
+            if let status {
+                Text(status).font(.footnote).foregroundStyle(.secondary)
+            }
+        } footer: {
+            Text(isImported
+                 ? "Kept inside Hope only, never saved to Photos. The words are drawn on; the photo itself isn't changed."
+                 : "A new picture takes about 1 to 2 minutes and warms the phone. Changing the words never makes it again. Kept inside Hope; everyone in it is an adult.")
+        }
+        if photo != nil, !compact {
+            Section {
+                Button("Delete", role: .destructive) { confirmDelete = true }
+            }
+        }
+    }
+
     @ViewBuilder private var preview: some View {
         ZStack {
             Color(white: 0.1)
@@ -1007,10 +1085,36 @@ struct CaptionEditor: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Opens the GIF full screen")
             } else if let baked {
-                Image(uiImage: baked).resizable().scaledToFit()
-                    .onTapGesture { viewing = true }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("Opens the photo full screen")
+                GeometryReader { geo in
+                    Image(uiImage: baked).resizable().scaledToFit()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .onTapGesture { viewing = true }
+                        // Drag the words into place: top, middle or bottom, or past an edge for a band.
+                        .gesture(DragGesture(minimumDistance: 10)
+                            .onChanged { value in
+                                guard progress == nil, plain != nil else { return }
+                                dragSpot = CaptionSpot.forDrag(fraction: value.location.y / max(1, geo.size.height))
+                            }
+                            .onEnded { _ in
+                                guard let spot = dragSpot else { return }
+                                dragSpot = nil
+                                placement = spot.placement
+                                if let at = spot.position { position = at }
+                            })
+                        .overlay(alignment: .top) {
+                            if let dragSpot {
+                                Text(dragSpot.label)
+                                    .font(.footnote.bold())
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(.black.opacity(0.7), in: .capsule)
+                                    .foregroundStyle(.white)
+                                    .offset(y: dragSpot.guideFraction * geo.size.height - 14)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Opens the photo full screen. Drag up or down to move the words.")
             } else {
                 Image(systemName: "text.below.photo").font(.largeTitle).foregroundStyle(.secondary)
             }
