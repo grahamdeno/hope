@@ -75,6 +75,14 @@ struct ChatView: View {
         return nil
     }
 
+    /// Try again on a photo. The one already being made is left running. A different photo can be
+    /// asked for while that one runs; it waits its turn instead of being refused.
+    private func retryAction(_ message: ChatMessage) -> (() -> Void)? {
+        if chat.currentLivePhoto == message.id { return nil }
+        if chat.isBusy, chat.currentLivePhoto == nil { return nil }
+        return { chat.retryPhoto(message, context: context, modelStore: modelStore) }
+    }
+
     /// Retry from the Jobs screen's history (it needs this screen's models and data).
     private func setUpJobRetry() {
         let context = context, chat = chat, modelStore = modelStore, settings = settings, herName = herName
@@ -145,7 +153,7 @@ struct ChatView: View {
                                                     info: chat.renderInfo?.messageID == message.id ? chat.renderInfo : nil,
                                                     review: chat.photoCheck?.messageID == message.id ? chat.photoCheck : nil,
                                                     onReviewChoice: { chat.sayOnCheckedPhoto($0) },
-                                                    onRetry: chat.isBusy ? nil : { chat.retryPhoto(message, context: context, modelStore: modelStore) })
+                                                    onRetry: retryAction(message))
                                             .contextMenu {
                                                 if message.imageFileName != nil {
                                                     Button("Copy photo", systemImage: "doc.on.doc") {

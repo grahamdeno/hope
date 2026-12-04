@@ -2,6 +2,17 @@ import XCTest
 @testable import HopeCore
 
 final class BackgroundJobsTests: XCTestCase {
+    func testRemoveAllKeepsTheLivePhoto() {
+        var queue = PendingRenders()
+        let live = UUID(), other = UUID()
+        queue.add(.init(messageID: other, isGIF: false, seed: 1))
+        queue.add(.init(messageID: live, isGIF: false, seed: 2))
+        queue.removeAll(except: live)
+        XCTAssertEqual(queue.jobs.map(\.messageID), [live])
+        queue.removeAll()
+        XCTAssertTrue(queue.jobs.isEmpty)
+    }
+
     func testAddReplacesAndRemoves() {
         var queue = PendingRenders()
         let a = UUID(), b = UUID()

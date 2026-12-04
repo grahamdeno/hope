@@ -54,9 +54,11 @@ final class ComicJobs {
         tasks[comic.id]?.cancel()
     }
 
-    /// Release picture model (build 33): every comic job is told to stop.
-    func stopAll() {
-        for task in tasks.values { task.cancel() }
+    /// Release picture model (build 33): every comic job except the picture he is making is told to stop.
+    func stopAll(except livePhoto: UUID? = nil) {
+        for (id, task) in tasks where PictureEngineWait.releaseCancels(job: id, livePhoto: livePhoto) {
+            task.cancel()
+        }
     }
 
     /// Time the app spends suspended isn't counted as a stall.
