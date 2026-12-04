@@ -13,6 +13,9 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
     public var explicitness: String
     /// Her fixed appearance, used for every image.
     public var appearance: String
+    /// What she is to him ("wife", "girlfriend"...), typed on the phone. Empty means "wife", the
+    /// wording from before this field existed.
+    public var relationship: String
 
     public init(
         herName: String = "",
@@ -23,7 +26,8 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
         hisLikes: String = "",
         hisLimits: String = "",
         explicitness: String = "",
-        appearance: String = ""
+        appearance: String = "",
+        relationship: String = ""
     ) {
         self.herName = herName
         self.personality = personality
@@ -34,10 +38,11 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
         self.hisLimits = hisLimits
         self.explicitness = explicitness
         self.appearance = appearance
+        self.relationship = relationship
     }
 
     enum CodingKeys: String, CodingKey {
-        case herName, personality, howSheTalks, sharedHistory, inJokes, hisLikes, hisLimits, explicitness, appearance
+        case herName, personality, howSheTalks, sharedHistory, inJokes, hisLikes, hisLimits, explicitness, appearance, relationship
     }
 
     public init(from decoder: Decoder) throws {
@@ -46,12 +51,19 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
         self.init(
             herName: value(.herName), personality: value(.personality), howSheTalks: value(.howSheTalks),
             sharedHistory: value(.sharedHistory), inJokes: value(.inJokes), hisLikes: value(.hisLikes),
-            hisLimits: value(.hisLimits), explicitness: value(.explicitness), appearance: value(.appearance)
+            hisLimits: value(.hisLimits), explicitness: value(.explicitness), appearance: value(.appearance),
+            relationship: value(.relationship)
         )
     }
 
     public enum Field: String, CaseIterable, Sendable, Codable {
-        case herName, personality, howSheTalks, sharedHistory, inJokes, hisLikes, hisLimits, explicitness, appearance
+        case herName, personality, howSheTalks, sharedHistory, inJokes, hisLikes, hisLimits, explicitness, appearance, relationship
+    }
+
+    /// The word the system prompt uses for her role: his entry, or "wife" when he left it empty.
+    public var relationshipWord: String {
+        let word = relationship.trimmingCharacters(in: .whitespacesAndNewlines)
+        return word.isEmpty ? "wife" : word
     }
 
     public subscript(field: Field) -> String {
@@ -66,6 +78,7 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
             case .hisLimits: hisLimits
             case .explicitness: explicitness
             case .appearance: appearance
+            case .relationship: relationship
             }
         }
         set {
@@ -79,6 +92,7 @@ public struct PersonaProfile: Sendable, Equatable, Codable {
             case .hisLimits: hisLimits = newValue
             case .explicitness: explicitness = newValue
             case .appearance: appearance = newValue
+            case .relationship: relationship = newValue
             }
         }
     }
