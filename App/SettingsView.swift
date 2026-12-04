@@ -664,6 +664,7 @@ struct AdvancedModelSettingsView: View {
             }
             Section {
                 NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
+                NavigationLink("Picture engine log") { EngineLogView() }
             }
         }
         .navigationTitle("Advanced")

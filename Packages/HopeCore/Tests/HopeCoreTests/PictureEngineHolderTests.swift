@@ -111,4 +111,26 @@ final class PictureEngineHolderTests: XCTestCase {
                                                     now: start.addingTimeInterval(75))
         XCTAssertTrue(text.contains("a chat photo (1:15)"))
     }
+
+    func testARetryWaitsVisiblyOnItsEarlierTrysLoad() {
+        let photo = UUID()
+        let oldLoad = PictureEngineHolder(owner: photo, label: "a chat photo", abandoned: true, attempt: 3)
+        // The new try (attempt 4) of the same photo: a visible wait, not a silent pass into the engine.
+        XCTAssertEqual(PictureEngineWait.kind(holder: oldLoad, me: photo, attempt: 4, live: [photo]), .ownEarlierTry)
+        XCTAssertTrue(PictureEngineWait.waits(.ownEarlierTry))
+        XCTAssertNotNil(PictureEngineWait.what(.ownEarlierTry))
+        // The same try is still its own work.
+        let current = PictureEngineHolder(owner: photo, label: "a chat photo", attempt: 4)
+        XCTAssertEqual(PictureEngineWait.kind(holder: current, me: photo, attempt: 4, live: [photo]), .ownWork)
+        // Without attempts the old rule holds.
+        XCTAssertEqual(PictureEngineWait.kind(holder: oldLoad, me: photo, live: []), .ownWork)
+        XCTAssertFalse(oldLoad.isEarlierTry(of: photo, attempt: nil))
+        XCTAssertFalse(oldLoad.isEarlierTry(of: UUID(), attempt: 4))
+    }
+
+    func testReleaseNeverUnloadsUnderAPictureHeAskedFor() {
+        XCTAssertFalse(PictureEngineWait.releaseUnloads(livePhoto: UUID(), engineBusy: false))
+        XCTAssertFalse(PictureEngineWait.releaseUnloads(livePhoto: nil, engineBusy: true))
+        XCTAssertTrue(PictureEngineWait.releaseUnloads(livePhoto: nil, engineBusy: false))
+    }
 }
