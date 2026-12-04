@@ -876,7 +876,12 @@ struct ZoomableImage: UIViewRepresentable {
     var resetZoom: Bool = false
 
     func makeUIView(context: Context) -> UIScrollView {
-        let scroll = UIScrollView()
+        let scroll = LayoutReportingScrollView()
+        // Fits the picture whenever the view gets its real size. Laying out only from
+        // updateUIView missed the first page of a pager opened full screen: its size was still
+        // zero (or mid-presentation) then, and nothing asked again, so the picture stayed at its
+        // natural size, zoomed in and pinned to the top left.
+        scroll.onLayout = { [weak coordinator = context.coordinator] scroll in coordinator?.layout(scroll) }
         scroll.delegate = context.coordinator
         scroll.minimumZoomScale = 1
         scroll.maximumZoomScale = 5
@@ -886,6 +891,8 @@ struct ZoomableImage: UIViewRepresentable {
         scroll.backgroundColor = .black
         scroll.contentInsetAdjustmentBehavior = .never
         let view = UIImageView(image: image)
+        // Not the image's natural size: layout() fits it to the screen as soon as there is one.
+        view.frame = .zero
         view.contentMode = .scaleAspectFit
         view.isUserInteractionEnabled = true
         scroll.addSubview(view)
@@ -933,14 +940,22 @@ struct ZoomableImage: UIViewRepresentable {
         var onZoomed: (Bool) -> Void = { _ in }
         var onDismissChanged: ((CGFloat) -> Void)?
         var onDismissEnded: ((CGFloat, CGFloat) -> Void)?
-        private var laidOutSize: CGSize = .zero
         init(onTap: @escaping () -> Void) { self.onTap = onTap }
 
+        /// At 1x the picture always fills the view exactly, fitted. This checks the picture's actual
+        /// frame, the content size, inset and offset on every layout rather than remembering the last
+        /// size, so a stale value from an earlier, mid-presentation size can't leave it zoomed or offset.
         func layout(_ scroll: UIScrollView) {
-            guard let imageView, scroll.bounds.size != .zero, scroll.zoomScale == 1, laidOutSize != scroll.bounds.size else { return }
-            laidOutSize = scroll.bounds.size
-            imageView.frame = CGRect(origin: .zero, size: scroll.bounds.size)
-            scroll.contentSize = scroll.bounds.size
+            let size = scroll.bounds.size
+            guard let imageView, size.width > 0, size.height > 0, !scroll.isZooming, !scroll.isZoomBouncing,
+                  abs(scroll.zoomScale - 1) < 0.001 else { return }
+            let fitted = CGRect(origin: .zero, size: size)
+            if imageView.frame != fitted || scroll.contentSize != size {
+                imageView.frame = fitted
+                scroll.contentSize = size
+            }
+            if scroll.contentInset != .zero { scroll.contentInset = .zero }
+            if scroll.contentOffset != .zero { scroll.contentOffset = .zero }
         }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
@@ -991,6 +1006,17 @@ struct ZoomableImage: UIViewRepresentable {
         }
 
         @objc func singleTap() { onTap() }
+    }
+}
+
+/// A scroll view that tells ZoomableImage each time UIKit lays it out, so the picture is fitted
+/// once the view has its final size, not only when SwiftUI happens to update it.
+final class LayoutReportingScrollView: UIScrollView {
+    var onLayout: ((UIScrollView) -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?(self)
     }
 }
 
