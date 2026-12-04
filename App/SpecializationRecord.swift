@@ -18,13 +18,17 @@ enum SpecializationRecord {
     }
 
     /// After a picture of `folder` (finished or stopped): the copies that appeared belong to it.
-    static func record(folder: URL, before: [String: Int64]) {
-        guard let relativeFolder = SpecializationLedger.relative(folder, to: home) else { return }
+    /// Returns how many new prepared copies appeared (0 means the model was already prepared).
+    @discardableResult
+    static func record(folder: URL, before: [String: Int64]) -> Int {
         let after = CacheHygiene.snapshot(caches: caches)
+        let appeared = after.keys.filter { before[$0] == nil }.count
+        guard let relativeFolder = SpecializationLedger.relative(folder, to: home) else { return appeared }
         lock.lock(); defer { lock.unlock() }
         var ledger = load()
         ledger.record(folder: relativeFolder, before: before, after: after)
         save(ledger)
+        return appeared
     }
 
     /// Copies that an installed folder still uses. Folders and copies that are gone are forgotten.
@@ -47,5 +51,22 @@ enum SpecializationRecord {
     private static func save(_ ledger: SpecializationLedger) {
         guard let data = try? JSONEncoder().encode(ledger) else { return }
         UserDefaults.standard.set(data, forKey: key)
+    }
+}
+
+/// When a picture's first step came, so the engine log can say how long the photo model took to
+/// get ready. Marked from the draw's progress callback on the picture queue.
+final class FirstStepClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var first: Date?
+
+    func mark() {
+        lock.lock(); defer { lock.unlock() }
+        if first == nil { first = Date() }
+    }
+
+    var firstStep: Date? {
+        lock.lock(); defer { lock.unlock() }
+        return first
     }
 }
