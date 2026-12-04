@@ -74,7 +74,7 @@ public enum PictureProgress {
         case .finishing: return "Finishing the picture…"
         case .decoding: return "Finishing the picture… \(clock)"
         case .checking: return "Checking the photo… \(clock)"
-        case .detailing(let step, let total): return "Refining the face \(step)/\(total)"
+        case .detailing(let step, let total): return "Refining details \(step)/\(total)"
         case .sharpening(let tile, let total): return "Sharpening the photo \(tile)/\(total)"
         }
     }
@@ -92,7 +92,7 @@ public enum PictureProgress {
         case .finishing: return "finishing took over \(minutes) minutes"
         case .decoding: return "finishing the picture took over \(minutes) minutes"
         case .checking: return "checking the photo took over \(minutes) minutes"
-        case .detailing: return "refining the face took over \(minutes) minutes"
+        case .detailing: return "refining details took over \(minutes) minutes"
         case .sharpening: return "sharpening the photo took over \(minutes) minutes"
         }
     }

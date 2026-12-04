@@ -56,6 +56,23 @@ final class FaceDetailTests: XCTestCase {
     func testDetailPhaseNeverBlamesThePhotoModel() {
         XCTAssertFalse(PictureStall.blamesModel(.detailing(step: 2, of: 7)))
         XCTAssertFalse(PictureProgress.isAfterLastStep(.detailing(step: 2, of: 7)))
-        XCTAssertTrue(PictureProgress.text(.detailing(step: 2, of: 7), elapsed: 3, firstLoad: false).hasPrefix("Refining the face"))
+        XCTAssertTrue(PictureProgress.text(.detailing(step: 2, of: 7), elapsed: 3, firstLoad: false).hasPrefix("Refining details"))
+    }
+
+    func testHandBoxAndCrop() throws {
+        XCTAssertNil(FaceDetail.hand(fromJoints: [CGPoint(x: 1, y: 1), CGPoint(x: 2, y: 2), CGPoint(x: 3, y: 3)]))
+        let joints = [CGPoint(x: 500, y: 600), CGPoint(x: 540, y: 600), CGPoint(x: 520, y: 640), CGPoint(x: 510, y: 620)]
+        let hand = try XCTUnwrap(FaceDetail.hand(fromJoints: joints))
+        XCTAssertEqual(Double(hand.width), 50, accuracy: 0.5)
+        let crop = try XCTUnwrap(FaceDetail.crop(hand: hand, width: 832, height: 1216))
+        XCTAssertTrue(crop.contains(hand))
+        XCTAssertEqual(Double(crop.width / crop.height), 832.0 / 1216.0, accuracy: 0.01)
+    }
+
+    func testDetailedStepsOnlyForXLWhenOn() {
+        XCTAssertEqual(PhotoQuality.steps(base: 20, xl: true, enabled: true), 28)
+        XCTAssertEqual(PhotoQuality.steps(base: 20, xl: true, enabled: false), 20)
+        XCTAssertEqual(PhotoQuality.steps(base: 30, xl: false, enabled: true), 30)
+        XCTAssertEqual(PhotoQuality.steps(base: 32, xl: true, enabled: true), 32)
     }
 }

@@ -11,11 +11,39 @@ import HopeCore
 enum FaceDetailPass {
     private static let context = CIContext(options: [.useSoftwareRenderer: false])
 
+    enum Target: String {
+        case face, hand
+    }
+
     struct Region {
         /// Pixels, origin at the top left, the picture's own aspect ratio.
         let crop: CGRect
         /// How the face was found, for the engine log.
         let found: String
+    }
+
+    static func region(_ target: Target, in image: CGImage) -> Region? {
+        switch target {
+        case .face: region(in: image)
+        case .hand: handRegion(in: image)
+        }
+    }
+
+    /// The largest hand's crop, from Vision's hand pose, or nil when none was found (or it's large).
+    static func handRegion(in image: CGImage) -> Region? {
+        let width = image.width, height = image.height
+        let request = VNDetectHumanHandPoseRequest()
+        request.maximumHandCount = 2
+        try? VNImageRequestHandler(cgImage: image).perform([request])
+        let boxes = (request.results ?? []).compactMap { hand -> CGRect? in
+            guard let points = try? hand.recognizedPoints(.all) else { return nil }
+            let joints = points.values.filter { $0.confidence > 0.3 }.map {
+                CGPoint(x: $0.location.x * CGFloat(width), y: (1 - $0.location.y) * CGFloat(height))
+            }
+            return FaceDetail.hand(fromJoints: joints)
+        }
+        guard let hand = FaceDetail.pick(boxes) else { return nil }
+        return FaceDetail.crop(hand: hand, width: width, height: height).map { Region(crop: $0, found: "hand pose") }
     }
 
     /// The crop to redraw, or nil when no face was found or the face is already drawn large.

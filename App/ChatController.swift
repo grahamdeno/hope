@@ -1719,6 +1719,10 @@ final class ChatController {
                 folder = ModelStore.imageFolder(Comics.Look.modelKind)
             }
             spec = Comics.Look.spec(from: spec)
+        } else {
+            // More detail (Settings > Photos, on by default): 28 steps on SDXL-family models.
+            spec.stepCount = PhotoQuality.steps(base: spec.stepCount, xl: spec.isXL,
+                                                enabled: UserDefaults.standard.object(forKey: "photoMoreSteps") as? Bool ?? true)
         }
         // Portrait or landscape when that shape's pack is installed: his pick in Settings (or the
         // automatic one from the framing and his words), or the comic panel's own shape.
@@ -1856,6 +1860,7 @@ final class ChatController {
             // The face detail pass (Settings > Photos, on by default): the face is redrawn by the
             // model already loaded, a few steps more, before the model is let go.
             faceDetail: faceDetail,
+            handDetail: !comic && (UserDefaults.standard.object(forKey: "handDetail") as? Bool ?? true),
             detailProgress: { [weak self] step, total in
                 guard !inBackground else { return }
                 Task { @MainActor [weak self] in

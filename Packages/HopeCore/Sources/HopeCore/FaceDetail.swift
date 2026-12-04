@@ -26,7 +26,8 @@ public enum FaceDetail {
 
     /// The crop around `face` with the picture's own aspect ratio, kept inside the picture. Nil when
     /// the pass isn't worth it (face too large or too small, or a bad size).
-    public static func crop(face: CGRect, width: Int, height: Int) -> CGRect? {
+    public static func crop(face: CGRect, width: Int, height: Int, context: Double = FaceDetail.context,
+                            lift: Double = FaceDetail.lift) -> CGRect? {
         guard width > 0, height > 0, face.width.isFinite, face.height.isFinite else { return nil }
         let w = Double(width), h = Double(height)
         let size = Double(max(face.width, face.height))
@@ -62,5 +63,24 @@ public enum FaceDetail {
         let cx = xs.reduce(0, +) / CGFloat(xs.count)
         let cy = ys.reduce(0, +) / CGFloat(ys.count)
         return CGRect(x: cx - size / 2, y: cy - size / 2, width: size, height: size)
+    }
+
+    /// Hands: the crop is this many hand sizes across (fingers and wrist come along), centred.
+    public static let handContext: Double = 2.2
+
+    /// A hand box from its joint points (wrist, knuckles, fingertips): their bounds, grown a little
+    /// because the joints sit inside the outline. Nil with fewer than four points.
+    public static func hand(fromJoints points: [CGPoint]) -> CGRect? {
+        guard points.count >= 4 else { return nil }
+        let xs = points.map(\.x), ys = points.map(\.y)
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return nil }
+        let size = max(maxX - minX, maxY - minY) * 1.25
+        guard size > 0 else { return nil }
+        return CGRect(x: (minX + maxX) / 2 - size / 2, y: (minY + maxY) / 2 - size / 2, width: size, height: size)
+    }
+
+    /// The crop around a hand (same rules as a face, no lift).
+    public static func crop(hand: CGRect, width: Int, height: Int) -> CGRect? {
+        crop(face: hand, width: width, height: height, context: handContext, lift: 0)
     }
 }
