@@ -52,7 +52,7 @@ struct ChatTimeLabel: View {
 
 /// The bubble outline: a rounded rectangle, with the Messages tail at the bottom corner on the
 /// sender's side when it is the last bubble of a run.
-struct BubbleShape: Shape {
+struct ChatBubbleShape: Shape {
     let outgoing: Bool
     let tail: Bool
 
@@ -114,7 +114,7 @@ struct MessageBubble: View {
             .padding(.vertical, 10)
             .background(
                 (role == .user ? ChatColors.outgoing(colorScheme) : ChatColors.incoming(colorScheme)),
-                in: BubbleShape(outgoing: role == .user, tail: tail)
+                in: ChatBubbleShape(outgoing: role == .user, tail: tail)
             )
             .foregroundStyle(ChatColors.foreground(outgoing: role == .user, colorScheme))
             if role != .user { Spacer(minLength: 48) }
@@ -243,7 +243,7 @@ struct PhotoBubble: View {
                     Text(caption)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(ChatColors.incoming(colorScheme), in: BubbleShape(outgoing: false, tail: true))
+                        .background(ChatColors.incoming(colorScheme), in: ChatBubbleShape(outgoing: false, tail: true))
                         .foregroundStyle(ChatColors.foreground(outgoing: false, colorScheme))
                         .frame(maxWidth: 240, alignment: .leading)
                 }
