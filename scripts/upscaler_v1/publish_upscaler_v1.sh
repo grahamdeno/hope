@@ -4,19 +4,24 @@
 #
 # Easiest: a Codespace on hope-models, in a browser, then paste:
 #   curl -fsSL https://raw.githubusercontent.com/grahamdeno/hope/photo-upscaler/scripts/upscaler_v1/publish_upscaler_v1.sh | bash
-# About 5 minutes; torch 2.15.0 (CPU) + coremltools 9.0, the pair this conversion was tested with; downloads about 250 MB of Python packages and an 18 MB weights file.
+# About 5 minutes; Python 3.12 + torch 2.7.0 (CPU) + coremltools 9.0, the set this conversion was tested with; downloads about 250 MB of Python packages and an 18 MB weights file.
 set -euo pipefail
 SRC=https://raw.githubusercontent.com/grahamdeno/hope/photo-upscaler/scripts/upscaler_v1
 REPO=grahamdeno/hope-models
 WORK="$HOME/upscaler-v1"
 rm -rf "$WORK"; mkdir -p "$WORK"; cd "$WORK"
 
-echo "1/4 Installing the converter (PyTorch for CPU, coremltools)…"
-python3 -m venv venv
+echo "1/4 Installing the converter (Python 3.12, PyTorch 2.7.0 for CPU, coremltools 9.0)…"
+# coremltools' native parts only exist for some Python versions, so use a Python 3.12 made by uv.
+if ! command -v uv >/dev/null; then
+  curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null
+  export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+fi
+uv venv -q -p 3.12 venv
 . venv/bin/activate
-pip install -q --upgrade pip
-pip install -q torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
-pip install -q coremltools==9.0 numpy
+uv pip install -q torch==2.7.0 --index-url https://download.pytorch.org/whl/cpu
+uv pip install -q coremltools==9.0 numpy
+python -c "import coremltools.libmilstoragepython" || { echo "coremltools is missing its native part."; exit 1; }
 
 echo "2/4 Downloading the Real-ESRGAN anime weights and checking them…"
 curl -fsSL -o anime6b.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth
@@ -24,12 +29,12 @@ echo "f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da  anime6b.
 curl -fsSL -o convert_esr.py "$SRC/convert_esr.py"
 
 echo "3/4 Converting to Core ML…"
-python3 convert_esr.py anime6b.pth Upscaler.mlpackage 2>&1 | grep -E "torch ok|saved|Error|error" || true
+python convert_esr.py anime6b.pth Upscaler.mlpackage 2>&1 | grep -E "torch ok|saved|Error|error" || true
 [ -f Upscaler.mlpackage/Manifest.json ] || { echo "Conversion failed."; exit 1; }
 
 # Flatten the package into release assets and write upscaler.json (path, size, SHA-256 per file).
 mkdir -p assets
-python3 - <<'PY'
+python - <<'PY'
 import hashlib, json, os, shutil
 files = []
 for root, _, names in os.walk("Upscaler.mlpackage"):
