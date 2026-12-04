@@ -63,8 +63,10 @@ public enum ImageShape: String, Codable, Sendable, CaseIterable, Identifiable {
             return .landscape
         }
         switch framing {
-        case .closeUp, .detail: return .square
-        case .fullBody, .waistUp: return .portrait
+        // Only a full-body shot gets the tall frame: a closer crop in a tall frame came out full body anyway
+        // (the model fills the height with the rest of her).
+        case .closeUp, .detail, .waistUp: return .square
+        case .fullBody: return .portrait
         }
     }
 }
