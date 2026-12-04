@@ -172,6 +172,43 @@ final class ChatController {
         picturePhase.map { PictureProgress.text($0, elapsed: Date().timeIntervalSince(pictureChangedAt), firstLoad: pictureFirstLoad) }
     }
 
+    // MARK: Prepare the photo model for this phone (Night mode, change 2)
+
+    /// The current photo model's folder (square, or an installed shape pack) that likely needs iOS's
+    /// long prepare again. Nil when none does, or the model isn't ready to draw.
+    func folderNeedingPrepare(modelStore: ModelStore) -> URL? {
+        guard modelStore.imageState == .ready else { return nil }
+        let spec = modelStore.imageSpec
+        guard ModelStore.imageFilesPresent(spec) else { return nil }
+        if spec.kind == .privateModel, modelStore.privateModelNeedsUpdate { return nil }
+        let base = modelStore.imageFolder
+        return modelStore.shapes.usable(spec.kind, baseFolder: base)
+            .compactMap { modelStore.shapes.folder(spec.kind, $0, baseFolder: base) }
+            .first { SpecializationRecord.needsPrepare(folder: $0) }
+    }
+
+    /// Draws one hidden two-step still life with `folder` and throws it away. Loading the model for
+    /// it is what makes iOS prepare it for this phone; the picture itself doesn't matter and is
+    /// never saved or shown. A finished draw marks the folder prepared (`ImageEngine.render`); a
+    /// failed one is noted so Night mode doesn't retry it on this build.
+    func prepareForThisPhone(folder: URL, modelStore: ModelStore) async {
+        var spec = modelStore.imageSpec
+        spec.stepCount = 2
+        let prompt = spec.illustrated
+            ? "masterpiece, best quality, a red apple on a wooden table, still life, soft daylight"
+            : "a red apple on a wooden table, still life photo, soft daylight"
+        do {
+            try await waitForPictureEngine()
+            await engine.unload()
+            _ = try await images.render(
+                spec: spec, folder: folder, prompt: prompt, negative: "lowres, blurry, text, watermark", seed: 42,
+                progress: { _ in }, label: "preparing the photo model for this phone"
+            )
+        } catch {
+            SpecializationRecord.notePrepareAttempt(folder: folder)
+        }
+    }
+
     /// A picture he is waiting on doesn't start on a hot phone: it waits while iOS reports the
     /// phone as seriously hot or worse, up to `HeatPacing.maxWait`, then starts anyway. Not in the
     /// background (that time is short), and Night mode pauses for heat on its own.

@@ -42,6 +42,50 @@ enum SpecializationRecord {
         return ledger.protectedRoots(folderExists: folderExists)
     }
 
+    // MARK: Prepared for this app build and iOS version (change 2)
+
+    private static let stampKey = "preparedStamps.v1"
+    private static let attemptKey = "prepareAttempts.v1"
+
+    /// The app build and iOS version. An app update or an iOS update can drop iOS's prepared copies.
+    static var currentStamp: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return build + "|" + ProcessInfo.processInfo.operatingSystemVersionString
+    }
+
+    /// A picture of `folder` finished on this app build and iOS version.
+    static func markPrepared(folder: URL) {
+        guard let relative = SpecializationLedger.relative(folder, to: home) else { return }
+        lock.lock(); defer { lock.unlock() }
+        var stamps = UserDefaults.standard.dictionary(forKey: stampKey) as? [String: String] ?? [:]
+        stamps[relative] = currentStamp
+        UserDefaults.standard.set(stamps, forKey: stampKey)
+    }
+
+    /// Whether `folder` likely needs the long prepare again: no picture finished with it on this app
+    /// build and iOS version, or its recorded prepared copies are gone (Clear caches, low storage),
+    /// and Night mode hasn't already tried it on this build.
+    static func needsPrepare(folder: URL) -> Bool {
+        guard let relative = SpecializationLedger.relative(folder, to: home) else { return false }
+        lock.lock(); defer { lock.unlock() }
+        let stamp = currentStamp
+        let attempts = UserDefaults.standard.dictionary(forKey: attemptKey) as? [String: String] ?? [:]
+        if attempts[relative] == stamp { return false }
+        let stamps = UserDefaults.standard.dictionary(forKey: stampKey) as? [String: String] ?? [:]
+        if stamps[relative] != stamp { return true }
+        let recorded = load().entries[relative] ?? [:]
+        return !recorded.keys.contains { FileManager.default.fileExists(atPath: caches.appending(path: $0).path) }
+    }
+
+    /// Night mode tried to prepare `folder` on this build, so it doesn't try again every minute if it fails.
+    static func notePrepareAttempt(folder: URL) {
+        guard let relative = SpecializationLedger.relative(folder, to: home) else { return }
+        lock.lock(); defer { lock.unlock() }
+        var attempts = UserDefaults.standard.dictionary(forKey: attemptKey) as? [String: String] ?? [:]
+        attempts[relative] = currentStamp
+        UserDefaults.standard.set(attempts, forKey: attemptKey)
+    }
+
     private static func load() -> SpecializationLedger {
         guard let data = UserDefaults.standard.data(forKey: key),
               let ledger = try? JSONDecoder().decode(SpecializationLedger.self, from: data) else { return SpecializationLedger() }

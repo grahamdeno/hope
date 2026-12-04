@@ -181,6 +181,7 @@ actor ImageEngine {
             stop.stop()
         }
         let freshCopies = SpecializationRecord.record(folder: folder, before: specializedBefore)
+        if !outcome.cancelled, outcome.error == nil, outcome.image != nil { SpecializationRecord.markPrepared(folder: folder) }
         EngineLog.add(PhotoLoadReport.line(
             readySeconds: firstStep.firstStep.map { $0.timeIntervalSince(drawStarted) },
             totalSeconds: Date().timeIntervalSince(drawStarted),
