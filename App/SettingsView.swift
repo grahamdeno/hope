@@ -5,6 +5,7 @@ import HopeCore
 
 struct SettingsView: View {
     @AppStorage("showPose") private var showPose = true
+    @AppStorage(FeatureFlags.eroticLiterature) private var eroticLiterature = true
     @AppStorage(FoundLibrary.frequencyKey) private var foundFrequency = FoundFrequency.default.rawValue
     @Environment(\.dismiss) private var dismiss
     @Environment(AppSettings.self) private var settings
@@ -36,6 +37,11 @@ struct SettingsView: View {
                     NavigationLink("Jobs") { JobsView() }
                     NavigationLink("Backup") { BackupView() }
                     NavigationLink("Storage") { StorageView() }
+                }
+                Section {
+                    Toggle("Erotic literature", isOn: $eroticLiterature)
+                } footer: {
+                    Text("Shows Erotic literature in the Studio. She writes an original story of about a five-minute read on this phone. Everyone in it is a fictional adult, never a real person. Off hides the tool. Stories already on this phone stay on this phone.")
                 }
                 NightModeStartSection(showsFooter: true)
                 Section {

@@ -1,0 +1,192 @@
+import Foundation
+
+/// Original adult prose for the Studio, written by the on-device chat model.
+///
+/// This is not the comic storyline (`Comics.storylineInstruction`), which only plans one picture
+/// beat per page. A story is continuous prose of about a five-minute read. His request is typed on
+/// the phone. This file has no sample story.
+///
+/// Every character is an original fictional adult. A request or a draft that mentions a minor, his
+/// family, or a private name is rejected and nothing is kept.
+public enum EroticLiterature {
+    /// Planned parts, in words. 400 + 400 + 350 = 1,150, inside a 1,000 to 1,300 word read.
+    public static let partWordTargets = [400, 400, 350]
+    /// One extra part when the draft is still under `minWords`.
+    public static let maxParts = 4
+    public static let minWords = 1000
+    public static let maxWords = 1300
+    /// Shorter than this, the draft is not a story and is not kept.
+    public static let minimumKeptWords = 400
+    /// Words of earlier prose sent with a later part. The tail, so the story can continue.
+    public static let excerptWords = 700
+    /// His request is clipped to this before it goes into the prompt. The full request is still checked.
+    public static let requestWordCap = 120
+    /// Reading speed used only to describe a saved story. 1,150 words is about five minutes.
+    public static let wordsPerMinute = 230
+
+    public static var targetWords: Int { partWordTargets.reduce(0, +) }
+
+    public static func wordTarget(part: Int) -> Int {
+        if (1...partWordTargets.count).contains(part) { return partWordTargets[part - 1] }
+        return 250
+    }
+
+    /// Room for the reply: about two tokens a word, capped so the prompt still fits a 4096 context.
+    public static func replyTokens(forWords words: Int) -> Int {
+        min(960, 80 + max(words, 1) * 2)
+    }
+
+    public static func shouldWritePart(_ part: Int, wordsSoFar: Int) -> Bool {
+        guard part >= 1, part <= maxParts else { return false }
+        if part <= partWordTargets.count { return true }
+        return wordsSoFar < minWords
+    }
+
+    public static func keep(words: Int) -> Bool { words >= minimumKeptWords }
+
+    public static func readingMinutes(_ words: Int) -> Int {
+        max(1, Int((Double(max(words, 0)) / Double(wordsPerMinute)).rounded()))
+    }
+
+    /// The chat model's system prompt for a story. The hard-coded chat rules are included whole.
+    /// Her look, history and the conversation are not: a story does not portray a real person.
+    public static func systemPrompt() -> String {
+        let rules = PromptBuilder.fixedRules.map { "- \($0)" }.joined(separator: "\n")
+        return """
+        You write original prose for a private reader on this phone. You are not in a chat, and you do not write a text message.
+
+        Rules that always apply:
+        \(rules)
+        - Every character is an original fictional adult over 18. Never portray a real person, a public figure, the reader, or anyone he knows.
+        - Never mention children or his family.
+        """
+    }
+
+    public static func messages(request: String, part: Int, words: Int, soFar: String, closing: Bool) -> [PromptMessage] {
+        [
+            PromptMessage(role: .system, content: systemPrompt()),
+            PromptMessage(role: .user, content: instruction(request: request, part: part, words: words, soFar: soFar, closing: closing)),
+        ]
+    }
+
+    public static func instruction(request: String, part: Int, words: Int, soFar: String, closing: Bool) -> String {
+        let asked = clip(request, words: requestWordCap)
+        let place = "This is part \(part). Write about \(words) words of prose in this part."
+        let shape: String
+        if part <= 1 {
+            shape = """
+            Start in the scene, with the adults already there. The first line is exactly TITLE: and a short title. \
+            Then a blank line, then the prose. Invent original fictional adults, and make it plain that each one is an adult over 18.
+            """
+        } else if closing {
+            shape = """
+            Continue the same story from where the prose stopped and bring it to an end. Do not repeat earlier \
+            paragraphs and do not write a title. Keep the same fictional adults.
+            """
+        } else {
+            shape = """
+            Continue the same story from where the prose stopped. Do not repeat earlier paragraphs and do not write \
+            a title. Keep the same fictional adults.
+            """
+        }
+        let earlier = soFar.trimmingCharacters(in: .whitespacesAndNewlines)
+        let written = earlier.isEmpty ? "" : "\n\nProse already written (continue after it; do not copy it):\n\(earlier)"
+        return """
+        He asked for an original adult story: \(asked)
+
+        Write one continuous piece of erotic prose for adults. The finished story is about \(targetWords) words, a read of about five minutes. \(place)
+        \(shape)
+        Prose paragraphs only. Do not repeat these rules in the story. No list of beats, no comic script, and no chat reply.
+        Everyone in it is a fictional adult over 18. Never include anyone under 18, never mention children or his family, and never portray a real person.\(written)
+        """
+    }
+
+    /// Empty, a minor, his family, or a private name. Checked on the full request, before anything is written.
+    public static func rejectsRequest(_ text: String) -> Bool {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty { return true }
+        return rejectsDraft(clean)
+    }
+
+    /// A draft that must not be kept. Empty text is not a refusal; the writer tries that part again.
+    public static func rejectsDraft(_ text: String) -> Bool {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return false }
+        // Family words count even with no sexual word: this tool never writes his family.
+        return ImagePrompt.mentionsMinor(clean) || ChildrenGuard.mentionsFamilyInText(clean) || ChildrenGuard.blocksText(clean)
+    }
+
+    public static func parse(_ text: String, part: Int) -> (title: String?, prose: String) {
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        var title: String?
+        while let first = lines.first {
+            let trimmed = first.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                lines.removeFirst()
+                continue
+            }
+            let upper = trimmed.uppercased()
+            if upper.hasPrefix("TITLE:") {
+                if part <= 1, title == nil {
+                    let value = cleanTitle(String(trimmed.dropFirst(6)))
+                    if !value.isEmpty { title = value }
+                }
+                lines.removeFirst()
+                continue
+            }
+            if isPartHeading(upper) {
+                lines.removeFirst()
+                continue
+            }
+            break
+        }
+        let prose = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (title, prose)
+    }
+
+    public static func join(_ parts: [String]) -> String {
+        parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    public static func wordCount(_ text: String) -> Int {
+        text.split { $0.isWhitespace }.count
+    }
+
+    /// The end of the prose so far, so a later part can continue without the whole draft in the prompt.
+    public static func excerpt(_ text: String, words limit: Int = excerptWords) -> String {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = clean.split { $0.isWhitespace }
+        guard parts.count > limit else { return clean }
+        return parts.suffix(limit).joined(separator: " ")
+    }
+
+    public static func clip(_ text: String, words: Int) -> String {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = clean.split { $0.isWhitespace }
+        guard parts.count > words else { return clean }
+        return parts.prefix(words).joined(separator: " ")
+    }
+
+    public static func displayTitle(_ parsed: String?, request: String) -> String {
+        func clean(_ raw: String) -> String {
+            let words = clip(raw, words: 12)
+            return words.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”*# "))
+        }
+        if let parsed {
+            let title = clean(parsed)
+            if !title.isEmpty, !rejectsDraft(title) { return String(title.prefix(80)) }
+        }
+        let fromRequest = clean(request)
+        if !fromRequest.isEmpty, !rejectsDraft(fromRequest) { return String(fromRequest.prefix(80)) }
+        return "Story"
+    }
+
+    private static func cleanTitle(_ raw: String) -> String {
+        raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'“”*#"))
+    }
+
+    private static func isPartHeading(_ upper: String) -> Bool {
+        guard upper.count < 24 else { return false }
+        return upper.range(of: #"^PART\s+\d+\b"#, options: .regularExpression) != nil
+    }
+}
