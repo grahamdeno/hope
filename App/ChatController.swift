@@ -204,9 +204,10 @@ final class ChatController {
     /// be interrupted. Gives up with a clear error after the loading limit.
     /// `me` is the job or photo asking. Its own call is not a wait: a load can't be stopped part-way,
     /// and waiting on it only showed the stuck letting-go notice.
-    func waitForPictureEngine(preparing: (() -> String?)? = nil, me: UUID? = nil) async throws {
+    func waitForPictureEngine(preparing: (() -> String?)? = nil, me: UUID? = nil, attempt: Int? = nil) async throws {
         let started = Date()
         var noted = false
+        var lastKind: PictureEngineWait.Kind?
         defer {
             if noted, let phase = picturePhase, case .waiting = phase { picturePhase = nil }
             if noted { setStage(nil) }
@@ -214,8 +215,11 @@ final class ChatController {
         while true {
             try Task.checkCancellation()
             let holder = images.activity.holder
-            // This photo's own call is not a wait, even when an earlier control marked it abandoned.
-            guard let since = holder?.since, PictureEngineWait.waitsOnEngine(holder: holder, photo: me) else { break }
+            // This try's own call is not a wait. An earlier try of the same photo that is still in a
+            // load is (visibly): slipping past it put the new try in the engine's lock with no label.
+            guard let since = holder?.since,
+                  PictureEngineWait.waits(PictureEngineWait.kind(holder: holder, me: me, attempt: attempt, live: livePictureOwners))
+            else { break }
             if let what = preparing?() {
                 // Hope itself is warming a model (build 32): it can't be interrupted, so she says so
                 // instead of showing bare dots, and gives it the long first-load limit.
@@ -225,18 +229,26 @@ final class ChatController {
                     throw ChatStalled(message: ChatWait.stalledMessage(.preparing(what)))
                 }
             } else {
-                let kind = PictureEngineWait.kind(holder: holder, me: me, live: livePictureOwners)
+                let kind = PictureEngineWait.kind(holder: holder, me: me, attempt: attempt, live: livePictureOwners)
                 if !PictureEngineWait.waits(kind) { break }
+                if kind != lastKind {
+                    lastKind = kind
+                    EngineLog.add("a picture waits for " + (PictureEngineWait.what(kind) ?? "the engine") + EngineLog.tag(me, attempt))
+                }
                 let letGo: Bool = switch kind {
-                case .lettingGo: true
+                case .lettingGo, .ownEarlierTry: true
                 default: images.activity.isLettingGo
                 }
                 noted = true
                 setStage(.waitingForPicture(letGo: letGo))
                 notePictureIfWaiting(PictureEngineWait.what(kind) ?? "the picture model to finish an earlier picture")
                 if letGo {
-                    if Date().timeIntervalSince(max(since, started)) > PictureProgress.limit(.loading, firstLoad: true) { throw PictureEngineStuck() }
+                    if Date().timeIntervalSince(max(since, started)) > PictureProgress.limit(.loading, firstLoad: true) {
+                        EngineLog.add("gave up waiting: the engine is still inside a call that can't be interrupted")
+                        throw PictureEngineStuck()
+                    }
                 } else if Date().timeIntervalSince(started) > PictureProgress.limit(.waiting(""), firstLoad: false) {
+                    EngineLog.add("gave up waiting for the engine")
                     throw PictureEngineStuck()
                 }
             }
@@ -268,6 +280,7 @@ final class ChatController {
     /// cancelling that picture is what made the next try wait on it.
     func releasePictureModelNow(modelStore: ModelStore?) async -> String {
         let live = currentLivePhoto
+        EngineLog.add("Release picture model tapped" + (live != nil ? "; a picture you asked for is running and is kept" : ""))
         stopOtherPictures(except: live)
         modelStore?.stopModelPrep()
         let holder = images.activity.holder
@@ -289,7 +302,9 @@ final class ChatController {
                 }
                 return true
             }
-            if live == nil || activity.holder?.owner != live, !activity.isBusy { await images.unload() }
+            // Never unload under a picture he asked for: a retry waiting on its earlier try's load
+            // draws with what that load leaves in memory. Unloading it made the retry load again.
+            if PictureEngineWait.releaseUnloads(livePhoto: live, engineBusy: activity.isBusy) { await images.unload() }
         }
         return PictureEngineWait.releaseMessage(holder: activity.holder, sparedLivePhoto: live != nil)
     }
@@ -1449,10 +1464,12 @@ final class ChatController {
     private func takePictureTurn(_ message: ChatMessage, seed: UInt32?, context: ModelContext, modelStore: ModelStore) -> Bool {
         pictureQueueEnv = (context, modelStore)
         if case .leaveRunning = PictureEngineWait.next(holder: images.activity.holder, retrying: message.id, slotHolder: renderSlot.holder) {
+            EngineLog.add("Try again: this photo is already being made, so it is left running" + EngineLog.tag(message.id, renderSlot.generation))
             return false
         }
         supersedeRender(of: message.id)
         guard !isBusy else {
+            EngineLog.add("a picture asked while busy (" + (isGenerating ? "she is replying" : "a picture is running") + ")" + EngineLog.tag(message.id, nil))
             if PictureEngineWait.queuesBehind(livePhoto: currentLivePhoto, asking: message.id) {
                 if !pausedRenders.contains(where: { $0.id == message.id }) {
                     pausedRenders.append((message.id, seed))
@@ -1500,6 +1517,7 @@ final class ChatController {
     /// the same photo, the app being left, and a reply being written first.
     private func releaseRender(id: UUID, note: String? = nil, keepQueued: Bool = false, failure: String? = nil) {
         guard renderSlot.holder == id else { return }
+        EngineLog.add("chat picture released" + EngineLog.tag(id, renderSlot.generation) + (failure.map { ": " + $0 } ?? ""))
         renderSlot.forceRelease()
         renderTask?.cancel()
         // A model load can't be interrupted: the engine lets go of it as soon as it ends.
@@ -1590,6 +1608,11 @@ final class ChatController {
         }
     }
 
+    /// His own look for photos of the two of them (Settings > Photos > Your look). Typed on the phone only.
+    static var hisLook: String {
+        UserDefaults.standard.string(forKey: "hisLook") ?? ""
+    }
+
     /// His own extra body-part words for detail shots (Settings > Model > Photo prompts).
     static var extraDetailWords: [String] {
         (UserDefaults.standard.string(forKey: "detailWords") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -1636,7 +1659,7 @@ final class ChatController {
         try await yieldToHimBounded()
         let relationship = Relationship.current(in: context)
         let extraParts = Self.extraDetailWords
-        let photoPlan = fixedChatPhoto ? ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: extraParts) : nil
+        let photoPlan = fixedChatPhoto ? ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: extraParts, hisLook: Self.hisLook) : nil
         let shot = photoPlan?.framing ?? ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
         let hearted = Self.heartedRecipes(in: context)
         // A request much like one whose photo he hearted reuses that photo's seed, so it comes out alike.
@@ -1769,7 +1792,9 @@ final class ChatController {
             trigger: spec.kind == .character ? CharacterModel.trigger : nil,
             lead: promptLead,
             // The comic look's negatives go inside CLIP's budget (they used to be appended after the cut).
-            styleNegative: comic ? Comics.Look.negativeTerms : []
+            styleNegative: comic ? Comics.Look.negativeTerms : [],
+            // A chat photo's crop and view, decided from his words and her photo line (`ChatPhotoRecipe.plan`).
+            photoShot: photoPlan?.shot
         ) else { throw PictureError.refused }
         let negativeUsed = negative
         lastRecipe = PhotoRecipe(
@@ -1794,7 +1819,9 @@ final class ChatController {
         let owner: UUID? = Self.inBackground ? nil : (studioToken != nil ? JobCenter.current : renderRef?.id)
         let ownerLabel = Self.inBackground ? "a photo she was preparing on her own"
             : comic ? "a comic picture" : studioToken != nil ? "a Studio picture" : "a chat photo"
-        try await waitForPictureEngine(me: owner)
+        // Which try this is: a retry has the same owner as the try it replaced.
+        let attempt: Int? = (Self.inBackground || studioToken != nil) ? nil : renderSlot.generation
+        try await waitForPictureEngine(me: owner, attempt: attempt)
         try Task.checkCancellation()
         await engine.unload()
         let steps = spec.stepCount
@@ -1810,7 +1837,7 @@ final class ChatController {
                     self?.notePicture(PictureProgress.phase(fraction: fraction, of: steps))
                 }
             },
-            owner: owner, label: ownerLabel
+            owner: owner, label: ownerLabel, attempt: attempt
         )
         UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
         // The decoder finished: this shape's pack has made a picture on this phone (build 30).
@@ -1838,7 +1865,7 @@ final class ChatController {
         generation: Int? = nil
     ) async throws -> (CGImage, UInt32)? {
         guard modelStore.visionURLs != nil else { return (image, seed) }
-        let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords)
+        let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords, hisLook: Self.hisLook)
         guard let firstName = stash(image) else { return (image, seed) }
         var stashed = [firstName]
         // A picture left on screen (he may be keeping it) stays until the render ends. Every other

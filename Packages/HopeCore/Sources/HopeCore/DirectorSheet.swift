@@ -230,9 +230,10 @@ public enum DirectorSheet {
         // Illustrated models lean young: mature tags for whoever is there.
         if women > 0 { tags.append(ImagePrompt.illustratedAdultTags) }
         if men > 0 { tags.append("mature male") }
+        // Her and a man: "couple" always, so the second person is drawn as a man and not a second her.
+        if women == 1 && men == 1 { tags.append("couple") }
         if row.emphasis.contains(.people) || row.emphasis.contains(.gender) {
             if women == 0 && men == 1 { tags.append("male focus") }
-            if women == 1 && men == 1 { tags.append("couple") }
         }
         return tags
     }

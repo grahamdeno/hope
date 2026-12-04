@@ -18,6 +18,8 @@ public enum ChatPhotoRecipe {
         /// One framing cue, then the same kind of words from what he asked.
         public var request: String
         public var row: DirectorRow
+        /// The crop, view and zoom (from his words, her photo line's slots, then her scene, in that order).
+        public var shot: PhotoShot
     }
 
     /// Anatomy words that have to survive CLIP's cut on a chat photo. Empty when the switch is off.
@@ -27,29 +29,52 @@ public enum ChatPhotoRecipe {
         return lead
     }
 
-    public static func plan(scene: String, request: String?, extraParts: [String] = []) -> Plan {
+    /// `hisLook` is his own look from Settings (typed on the phone, never in the repo), given to the man when
+    /// the photo is of the two of them, so her likeness doesn't land on him.
+    public static func plan(scene rawScene: String, request: String?, extraParts: [String] = [], hisLook: String = "") -> Plan {
+        // Her photo line's FRAMING, VIEW and PEOPLE choices travel at the front of the scene.
+        let (slots, scene) = PhotoSlots.decode(rawScene)
         let asked = request ?? ""
         let zoom = ImagePrompt.zoomStep(asked)
-        let (base, part) = unzoomed(request: asked, scene: scene, extraParts: extraParts)
-        let framing: ImagePrompt.Framing = base == .detail ? base : base.zoomed(zoom)
+        // His words win, then her slots, then her scene; nothing named is a close crop, never a wide shot.
+        let view = explicitView(asked) ?? slots.view ?? explicitView(scene) ?? .front
+        let askedNoView = stripView(asked)
+        let sceneNoView = stripView(scene)
+        var crop = PhotoCrop.default
+        var part: String? = nil
+        if let hit = requestCrop(askedNoView, extraParts: extraParts) {
+            crop = hit.0
+            part = hit.1
+        } else if let slotCrop = slots.crop {
+            crop = slotCrop
+            part = slots.part
+        } else if let hit = cropPhrase(sceneNoView) {
+            // Her scene alone never turns the photo into a headshot.
+            if hit.0 == .closeUp {
+                crop = .chestUp
+            } else {
+                crop = hit.0
+                part = hit.1
+            }
+        }
+        crop = crop.zoomed(zoom)
+        let shot = PhotoShot(crop: crop, part: part, view: view, zoom: zoom)
         let text = asked + " " + scene
-        let withHim = includesHim(text)
-        let sceneFill = fill(scene)
-        let askFill = fill(withoutZoom(stripFraming(asked)))
-        var cue = framingCue(base, part: part)
-        if zoom > 0 { cue += " closer" } else if zoom < 0 { cue += " wider" }
-        let requestOut = (cue + " " + askFill)
+        let withHim = includesHim(text) || slots.withHim == true
+        let sceneFill = fill(sceneNoView)
+        let askFill = fill(withoutZoom(stripFraming(askedNoView)))
             .replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
-        let row = makeRow(withHim: withHim, framing: framing, scene: sceneFill, text: text)
-        return Plan(framing: framing, part: part, withHim: withHim, scene: sceneFill, request: requestOut, row: row)
+        let row = makeRow(withHim: withHim, framing: shot.framing, scene: sceneFill, text: text, hisLook: hisLook)
+        return Plan(framing: shot.framing, part: shot.part, withHim: withHim, scene: sceneFill, request: askFill, row: row, shot: shot)
     }
 
     /// The prompt a chat photo uses. `enabled` false is today's build, including its framing.
     public static func outcome(appearance: String, scene: String, request: String?, enabled: Bool,
                                hasReference: Bool = false, illustrated: Bool = false, extraParts: [String] = [],
                                favored: [String] = [], avoid: [String] = [],
-                               artStyle: ImagePrompt.Style = .painterly, trigger: String? = nil) -> ImagePrompt.Outcome {
+                               artStyle: ImagePrompt.Style = .painterly, trigger: String? = nil,
+                               hisLook: String = "") -> ImagePrompt.Outcome {
         if !enabled {
             let shot = ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
             let row = DirectorSheet.photoRow(scene: scene, request: request, framing: shot)
@@ -60,12 +85,12 @@ public enum ChatPhotoRecipe {
             )
         }
         if refuses(scene, request) { return .refused }
-        let made = plan(scene: scene, request: request, extraParts: extraParts)
+        let made = plan(scene: scene, request: request, extraParts: extraParts, hisLook: hisLook)
         return ImagePrompt.build(
             appearance: appearance, scene: made.scene, request: made.request, hasReference: hasReference,
             illustrated: illustrated, extraParts: extraParts, favored: favored, avoid: avoid,
             style: artStyle, director: made.row, trigger: trigger,
-            lead: anatomyLead(framing: made.framing, part: made.part)
+            lead: anatomyLead(framing: made.framing, part: made.part), photoShot: made.shot
         )
     }
 
@@ -126,6 +151,69 @@ public enum ChatPhotoRecipe {
         return (best.1, best.2)
     }
 
+    // MARK: Crop and view
+
+    /// The crop his own words name, if any. A body part he names is a close-up of that part.
+    static func requestCrop(_ request: String, extraParts: [String]) -> (PhotoCrop, String?)? {
+        let named = ImagePrompt.detailPart(request, extra: extraParts)
+        if let hit = cropPhrase(request) {
+            if hit.0 == .closeUp, let named { return (.part, named) }
+            return hit
+        }
+        if let named { return (.part, named) }
+        if ImagePrompt.explicitFraming(stripWaistDown(request)) == .closeUp { return (.closeUp, nil) }
+        return nil
+    }
+
+    /// The last crop phrase in the text. Waist-down is its own phrase so "from the waist" inside it is
+    /// not read as waist-up.
+    static func cropPhrase(_ text: String) -> (PhotoCrop, String?)? {
+        let lower = text.lowercased()
+        var best: (Int, PhotoCrop, String?)?
+        func consider(_ pattern: String, _ crop: PhotoCrop, _ part: String? = nil) {
+            guard let range = lower.range(of: pattern, options: .regularExpression) else { return }
+            let pos = lower.distance(from: lower.startIndex, to: range.lowerBound)
+            if best == nil || pos >= best!.0 { best = (pos, crop, part) }
+        }
+        consider("\\b(from the waist down|waist[ -]?down|lower body|below the waist|hips down)\\b", .waistDown, "legs")
+        consider("\\b(full[ -]?body|full[ -]?length|head to toe|whole body|entire body|head-to-toe|from head to)\\b", .fullBody)
+        consider("\\b(waist[ -]?up|half[ -]?body|upper body|from the waist up|medium shot|mid[ -]?shot)\\b", .waistUp)
+        consider("\\b(chest[ -]?up|bust shot|shoulders up)\\b", .chestUp)
+        consider("\\b(thighs?[ -]?up|cowboy shot|knees up|mid[ -]?thigh)\\b", .thighsUp)
+        if let range = lower.range(of: "\\bfrom the waist\\b", options: .regularExpression) {
+            let after = lower[range.upperBound...]
+            if !after.hasPrefix(" down") && !after.hasPrefix(" up") {
+                let pos = lower.distance(from: lower.startIndex, to: range.lowerBound)
+                if best == nil || pos >= best!.0 { best = (pos, .waistUp, nil) }
+            }
+        }
+        consider("\\b(close[ -]?up|closeup|headshot|head shot|portrait)\\b", .closeUp)
+        guard let best else { return nil }
+        return (best.1, best.2)
+    }
+
+    static let behindPattern = "\\b(from behind|from the back|behind you|rear view|back view|your back to (me|the camera)|turned around)\\b"
+    static let sidePattern = "\\b(side view|from the side|in profile|side profile)\\b"
+    static let frontPattern = "\\b(from the front|front view|facing (me|the camera))\\b"
+
+    /// The view his words (or her scene) name, if any.
+    static func explicitView(_ text: String) -> PhotoView? {
+        let lower = text.lowercased()
+        if lower.range(of: behindPattern, options: .regularExpression) != nil { return .behind }
+        if lower.range(of: sidePattern, options: .regularExpression) != nil { return .side }
+        if lower.range(of: frontPattern, options: .regularExpression) != nil { return .front }
+        return nil
+    }
+
+    /// The text without view phrases (the view is its own tag; "from the back" is not her back as a body part).
+    static func stripView(_ text: String) -> String {
+        var t = text
+        for pattern in [behindPattern, sidePattern, frontPattern] {
+            t = t.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
+        }
+        return t.replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
+    }
+
     static func framingCue(_ framing: ImagePrompt.Framing, part: String?) -> String {
         switch framing {
         case .fullBody: "full body"
@@ -150,7 +238,8 @@ public enum ChatPhotoRecipe {
             "half-body", "half body", "full-body", "full body", "full length", "head to toe",
             "head-to-toe", "whole body", "entire body", "from head to", "close-up", "close up",
             "closeup", "headshot", "head shot", "medium shot", "mid-shot", "mid shot", "chest up",
-            "face focus", "bust shot", "portrait",
+            "face focus", "bust shot", "portrait", "chest-up", "chest up", "thighs up", "thigh up",
+            "cowboy shot", "knees up", "shoulders up", "hips down",
         ]
         for phrase in phrases {
             let pattern = "\\b\(NSRegularExpression.escapedPattern(for: phrase))\\b"
@@ -193,9 +282,10 @@ public enum ChatPhotoRecipe {
         return t.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;")))
     }
 
-    static func makeRow(withHim: Bool, framing: ImagePrompt.Framing, scene: String, text: String) -> DirectorRow {
+    static func makeRow(withHim: Bool, framing: ImagePrompt.Framing, scene: String, text: String, hisLook: String = "") -> DirectorRow {
+        let look = hisLook.trimmingCharacters(in: .whitespacesAndNewlines)
         let people: [DirectorRow.Person] = withHim
-            ? [.her(side: .left), DirectorRow.Person(gender: .man, side: .right)]
+            ? [.her(side: .left), DirectorRow.Person(gender: .man, look: look, side: .right)]
             : [.her()]
         var angle = DirectorRow.Angle.eyeLevel
         let lower = text.lowercased()

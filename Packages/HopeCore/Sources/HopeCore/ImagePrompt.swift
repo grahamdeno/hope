@@ -65,9 +65,11 @@ public enum ImagePrompt {
         let youth = negativeMinorTerms + (illustrated ? negativeIllustratedYouthTerms : [])
         let framingTerms: [String]
         switch framing {
-        case .closeUp: framingTerms = []
+        // Unless he asked for full body, wide shots are what to avoid (small figure, little detail, room for a second one).
+        case .closeUp: framingTerms = ["wide shot", "full body"]
         case .detail: framingTerms = ["headshot", "face focus", "portrait"]
-        case .waistUp, .fullBody: framingTerms = negativeFramingTerms + ["portrait", "face focus"]
+        case .waistUp: framingTerms = ["wide shot", "full body", "headshot", "cropped head"]
+        case .fullBody: framingTerms = negativeFramingTerms + ["portrait", "face focus"]
         }
         let core = illustrated ? negativeCoreIllustrated : negativeCorePhoto
         var kept: [String] = []
@@ -131,7 +133,7 @@ public enum ImagePrompt {
             switch self {
             case .closeUp: "close-up"
             case .waistUp: "waist up shot, upper body"
-            case .fullBody: "full body shot, whole figure in frame, head to toe, wide shot"
+            case .fullBody: "full body"
             case .detail: "detail shot"
             }
         }
@@ -387,7 +389,7 @@ public enum ImagePrompt {
                              avoid: [String] = [], style artStyle: Style = .painterly,
                              styleOverride: String? = nil, sceneFirst: Bool = false,
                              director: DirectorRow? = nil, trigger: String? = nil, lead: [String] = [],
-                             styleNegative: [String] = []) -> Outcome {
+                             styleNegative: [String] = [], photoShot: PhotoShot? = nil) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         // The director row is checked like everything else.
         if let director, director.texts.contains(where: { mentionsMinor(withoutPetNames($0)) }) { return .refused }
@@ -398,7 +400,12 @@ public enum ImagePrompt {
         // Stable Diffusion can't draw text, so caption words and quotes never reach it.
         let scene = withoutText(fullScene)
         let request = withoutText(fullRequest)
-        let (shot, part) = Self.shot(request: request, scene: scene, extraParts: extraParts)
+        // A chat photo's crop and view are decided before the prompt (`ChatPhotoRecipe.plan`); everything
+        // else reads the framing from the words.
+        let found = photoShot.map { (framing: $0.framing, part: $0.part) }
+            ?? Self.shot(request: request, scene: scene, extraParts: extraParts)
+        let shot = found.framing, part = found.part
+        let framingWords = photoShot?.keywords ?? shot.keywords(part: part, zoom: zoomStep(request))
         // Unless he asked for her face, words that pull the camera onto it are dropped from her look
         // and her scene (vision-written looks often say "portrait").
         let look = shot == .closeUp ? appearance : withoutFaceFraming(appearance)
@@ -429,7 +436,7 @@ public enum ImagePrompt {
             // then the framing, a short version of her look, and as much of the locked style as fits.
             // (Before build 18 her look and the framing came first and CLIP's cut fell on the action.)
             add(setScene, cap: comicSceneCap)
-            parts.append(shot.keywords(part: part, zoom: zoomStep(request)))
+            parts.append(framingWords)
             add(look, cap: comicLookCap)
             // What he hearted (photos and comic panels), lightly, after the panel's own words.
             add(favored.filter { !mentionsMinor($0) }.joined(separator: ", "), cap: 6)
@@ -440,13 +447,19 @@ public enum ImagePrompt {
             if !styleFit.isEmpty { parts.append(styleFit) }
             return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
         }
-        parts.append(shot.keywords(part: part, zoom: zoomStep(request)))
+        parts.append(framingWords)
         // The row's placement and angle (when it has more than her alone at eye level), right after the framing.
         if let director {
             let extra = DirectorSheet.placementTags(director)
                 + (director.camera.angle == .eyeLevel ? [] : [DirectorSheet.cameraTags(director).last ?? ""])
             let piece = fit(extra.filter { !$0.isEmpty }, budget: 14)
             if !piece.isEmpty { parts.append(piece) }
+            // The man's own look (his, from Settings) before hers, so her likeness doesn't land on him.
+            let others = director.people.filter { !$0.isHer }
+                .flatMap { $0.look.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }
+                .filter { !$0.isEmpty && !mentionsMinor($0) }
+            let his = fit(others, budget: min(12, clipBudget - used() - 1))
+            if !his.isEmpty { parts.append(his) }
         }
         // His own words (outfit, setting, pose) keep their room too, since he asked for them.
         let asked = requestTerms(request)
@@ -506,27 +519,41 @@ public enum ImagePrompt {
     public static let markerInstruction = """
     You can send him photos of yourself. When you send one, or when he asks for one, end your message \
     with one line in this exact form: [photo: short visual description of the photo, under 30 words]. \
-    Follow what he asked for. Say the framing first (full body, waist up, or close-up only if he asked \
-    for your face), then outfit, setting, pose and lighting. Describe only what the camera sees. Every \
-    photo shows you as the adult woman you are. That line is hidden from him: he only sees the photo, so \
-    never describe the photo anywhere else in your message.
+    Follow what he asked for. Say the framing first, the one crop that best shows what he asked for: waist \
+    up, chest up, thighs up, waist down, a close-up of one part of you, or full body only if he asks for it. \
+    Say "from behind" or "from the side" when that shows it best. Then outfit, setting, pose and lighting. \
+    Describe only what the camera sees. Every photo shows you as the adult woman you are. That line is \
+    hidden from him: he only sees the photo, so never describe the photo anywhere else in your message.
+    """
+
+    /// The choices her photo lines make before the description: the crop, the view and who is in it.
+    /// Read by `PhotoSlots.parse`; the app keeps only values from these fixed lists.
+    static let slotLines = """
+    FRAMING: the one crop that best shows what he asked for, from this list only: waist up, chest up, \
+    thighs up, waist down, close-up of <one part of you>, or full body (full body only if he asks for it).
+    VIEW: front, from behind, or side, whichever best shows what he asked for.
+    PEOPLE: me, or me and him when he asks to be in the photo with you or the moment puts the two of you \
+    together.
     """
 
     public static let requestInstruction = """
-    He asked you for a photo. Answer in exactly two lines and nothing else.
-    PHOTO: a short visual description of the photo you send him, under 30 words, following what he asked \
-    for: framing first (full body, waist up, or close-up only if he asked for your face), then outfit, \
-    setting, pose and lighting. It shows you as the adult woman you are. He never sees this line.
+    He asked you for a photo. Answer in exactly these five lines and nothing else.
+    \(slotLines)
+    PHOTO: a short visual description of the photo you send him, under 25 words, following what he asked \
+    for: outfit, setting, pose and lighting, with no framing words. It shows you as the adult woman you \
+    are. He never sees these lines.
     TEXT: the short message you send with it, in your own voice, one line under 15 words, playful or warm. \
     It does not describe the photo, since he can see it.
     """
 
-    /// The two lines from `requestInstruction` / `sceneFromReplyInstruction`: the hidden description
-    /// and her caption. One call instead of two. A reply without labels is read as just the description.
+    /// The lines from `requestInstruction` / `sceneFromReplyInstruction`: the hidden description (with the
+    /// FRAMING, VIEW and PEOPLE choices carried at its front, see `PhotoSlots`) and her caption. One call
+    /// instead of two. A reply without labels is read as just the description.
     public static func parsePhotoReply(_ raw: String) -> (scene: String, caption: String?) {
         var scene = ""
         var caption: String?
-        for line in raw.split(separator: "\n") {
+        let slots = PhotoSlots.parse(lines: raw)
+        for line in raw.split(separator: "\n") where !PhotoSlots.isSlotLine(line) {
             let trimmed = line.trimmingCharacters(in: CharacterSet(charactersIn: " *\t"))
             let lower = trimmed.lowercased()
             if let label = ["photo:", "description:", "image:"].first(where: lower.hasPrefix), scene.isEmpty {
@@ -536,11 +563,13 @@ public enum ImagePrompt {
             }
         }
         if scene.isEmpty {
-            let (text, photo) = extractMarker(raw)
+            let rest = raw.split(separator: "\n").filter { !PhotoSlots.isSlotLine($0) }.joined(separator: "\n")
+            let (text, photo) = extractMarker(rest)
             scene = (photo ?? text).split(separator: "\n").first.map(String.init) ?? ""
         }
         scene = scene.trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”*[]"))
-        return (scene, caption)
+        guard !scene.isEmpty else { return ("", caption) }
+        return (slots.encode(onto: scene), caption)
     }
 
     /// Bracketed photo descriptions in any of the forms the model uses: [photo: …], (image: …),
@@ -554,10 +583,10 @@ public enum ImagePrompt {
     /// Her reply described a photo in words: turn it into the hidden image prompt.
     public static func sceneFromReplyInstruction(_ reply: String) -> String {
         """
-        You just told him about a photo you're sending: "\(reply)". Answer in exactly two lines and nothing else.
-        PHOTO: a short visual description of that photo, under 30 words: framing first (full body, waist up, \
-        or close-up only if it's of your face), then outfit, setting, pose and lighting. It shows you as the \
-        adult woman you are. He never sees this line.
+        You just told him about a photo you're sending: "\(reply)". Answer in exactly these five lines and nothing else.
+        \(slotLines)
+        PHOTO: a short visual description of that photo, under 25 words: outfit, setting, pose and lighting, \
+        with no framing words. It shows you as the adult woman you are. He never sees these lines.
         TEXT: the short message you send with it, in your own voice, one line under 15 words. It does not \
         describe the photo, since he can see it.
         """
