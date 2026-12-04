@@ -19,4 +19,13 @@ final class ChatTimelineTests: XCTestCase {
         // A time line splits a run.
         XCTAssertEqual(ChatTimeline.tailed([him, him], stamped: [1]), [0, 1])
     }
+
+    func testSmallGapWhereTheSenderChanges() {
+        let him = ChatTimeline.Row(fromHim: true, isText: true)
+        let her = ChatTimeline.Row(fromHim: false, isText: true)
+        let photo = ChatTimeline.Row(fromHim: false, isText: false)
+        XCTAssertEqual(ChatTimeline.turns([him, him, her, photo, him]), [2, 4])
+        XCTAssertEqual(ChatTimeline.turns([]), [])
+        XCTAssertEqual(ChatTimeline.turns([her]), [])
+    }
 }

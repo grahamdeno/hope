@@ -104,37 +104,72 @@ struct ChatTitle: View {
 
     var body: some View {
         Button { navigation.path.append(.details) } label: {
-            VStack(spacing: 1) {
-                HerAvatar(size: 28)
-                HStack(spacing: 2) {
-                    Text(HerName.of(relationships))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.primary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-            }
+            HerAvatar(size: 40)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(HerName.of(relationships) + ". Opens her details.")
     }
 }
 
-/// The small line under her name with the room he picked. Hidden when none is picked.
-struct ChatRoomLine: View {
+/// Under her picture, Messages-style: her name with a chevron in a rounded glass pill, and the room
+/// he picked on a second line. Tapping it opens her details page. The chat scrolls under it.
+struct ChatNamePill: View {
+    @Environment(AppNavigation.self) private var navigation
     @Environment(ChatController.self) private var chat
+    @Query private var relationships: [Relationship]
     @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
 
     var body: some View {
-        if let room = PickedRoom.of(rooms, id: chat.selectedRoomID) {
-            Text(room.name)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 4)
-                .accessibilityLabel("Room: " + room.name)
+        let room = PickedRoom.of(rooms, id: chat.selectedRoomID)
+        Button { navigation.path.append(.details) } label: {
+            VStack(spacing: 1) {
+                HStack(spacing: 3) {
+                    Text(HerName.of(relationships))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                if let room {
+                    Text(room.name)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .modifier(PillBackground())
         }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 4)
+        .accessibilityLabel(HerName.of(relationships) + (room.map { ", " + $0.name } ?? "") + ". Opens her details.")
+    }
+}
+
+/// Liquid Glass on iOS 26, a material capsule before it.
+private struct PillBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: .capsule)
+        } else {
+            content.background(.ultraThinMaterial, in: .capsule)
+        }
+    }
+}
+
+/// With the chat's own back button (so the chevron shows alone), iOS turns off the edge swipe
+/// back; this turns it on again for every navigation stack in the app.
+extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+    }
+
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        viewControllers.count > 1
     }
 }
 

@@ -6,6 +6,7 @@ import HopeCore
 
 /// The one chat.
 struct ChatView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
     @Environment(ModelStore.self) private var modelStore
@@ -61,7 +62,7 @@ struct ChatView: View {
     }
 
     /// Centered time lines (first message, and after a quiet hour) and which bubbles get a tail.
-    private var timelineMarks: (stamped: Set<UUID>, tailed: Set<UUID>) {
+    private var timelineMarks: (stamped: Set<UUID>, tailed: Set<UUID>, turned: Set<UUID>) {
         let stamped = ChatTimeline.stamped(messages.map(\.createdAt))
         let rows = messages.map { message in
             ChatTimeline.Row(fromHim: message.role == .user,
@@ -69,7 +70,8 @@ struct ChatView: View {
                                  && (!message.text.isEmpty || chat.streamingID == message.id))
         }
         let tailed = ChatTimeline.tailed(rows, stamped: stamped)
-        return (Set(stamped.map { messages[$0].id }), Set(tailed.map { messages[$0].id }))
+        let turned = ChatTimeline.turns(rows)
+        return (Set(stamped.map { messages[$0].id }), Set(tailed.map { messages[$0].id }), Set(turned.map { messages[$0].id }))
     }
 
     /// Which status is showing (not its live percentage), so the chat scrolls once per change.
@@ -156,11 +158,14 @@ struct ChatView: View {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 10) {
+                        LazyVStack(spacing: 3) {
                             let marks = timelineMarks
                             ForEach(messages) { message in
                                 if marks.stamped.contains(message.id) {
                                     ChatTimeLabel(date: message.createdAt)
+                                } else if marks.turned.contains(message.id) {
+                                    // Messages-style grouping: tight in a run, a gap when the sender changes.
+                                    Color.clear.frame(height: 7)
                                 }
                                 Group {
                                     if message.foundKindRaw != nil {
@@ -436,14 +441,12 @@ struct ChatView: View {
                 if chat.backgroundStudioText != nil || ComicJobs.shared.anyRunning || !JobCenter.shared.board.queue.isEmpty {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         if let note = chatCapsuleNote {
+                            // A quiet gray line, like a Messages status, not a pill.
                             Button { showJobs = true } label: {
-                                Label(note, systemImage: "paintbrush.pointed")
-                                    .font(.caption2)
+                                Text(note)
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(Color(white: 0.12), in: .capsule)
                             }
                             .buttonStyle(.plain)
                             .padding(.top, 2)
@@ -489,11 +492,17 @@ struct ChatView: View {
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
-            // The back chevron alone (no "Rooms" beside it), like Messages.
-            .toolbarRole(.editor)
-            .safeAreaInset(edge: .top, spacing: 0) { ChatRoomLine() }
+            // Messages-style header: a round back button, her picture centered, a round button on the
+            // right, and her name in a pill under the picture. Our own back button keeps the chevron
+            // alone; swiping back still works (ChatHome.swift re-enables the edge swipe).
+            .navigationBarBackButtonHidden(true)
+            .safeAreaInset(edge: .top, spacing: 0) { ChatNamePill() }
             .toolbar {
-                // Her picture and name, centered. Tapping opens her details page.
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Back")
+                }
+                // Her picture, centered. Tapping it (or the name pill) opens her details page.
                 ToolbarItem(placement: .principal) { ChatTitle() }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }

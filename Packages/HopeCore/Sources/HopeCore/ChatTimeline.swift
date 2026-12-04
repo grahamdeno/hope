@@ -36,4 +36,14 @@ public enum ChatTimeline {
         }
         return result
     }
+
+    /// Rows where the sender changes from the row before (not the first row): a small gap goes
+    /// above them, so each run of one sender's bubbles sits tight together, as in Messages.
+    public static func turns(_ rows: [Row]) -> Set<Int> {
+        var result = Set<Int>()
+        for index in rows.indices.dropFirst() where rows[index].fromHim != rows[index - 1].fromHim {
+            result.insert(index)
+        }
+        return result
+    }
 }
