@@ -12,6 +12,7 @@ import HopeCore
 //   ImageSmoke te <folder> <folder>               compares the first text encoders of two models
 //   ImageSmoke probe <kind> <folder>              runs each Core ML part once, reports NaNs
 //   ImageSmoke view <kind> <base> <pack> <view>   builds a shape view the way the app does (ShapeView)
+//   ImageSmoke upscale <kind> <upscaler folder> <start.png>  the app's photo upscaler (UpscaleRun), checked
 //
 // SMOKE_EXPECT_SIZE=WxH makes render also fail when the picture isn't that size (portrait, landscape).
 //
@@ -230,6 +231,32 @@ case "gif":
     if readBack != frames.count { problems.append("the GIF has \(readBack) frames, not \(frames.count)") }
     if !problems.isEmpty { fail(problems.joined(separator: ", ")) }
     print("PASS gif")
+case "upscale":
+    // The app's photo upscaler on the rendered picture: twice the size, same picture, not flat.
+    guard args.count >= 5 else { fail("upscale needs the upscaler folder and a start picture") }
+    let folder = URL(fileURLWithPath: args[3], isDirectory: true)
+    guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[4]) as CFURL, nil),
+          let start = CGImageSourceCreateImageAtIndex(src, 0, nil) else { fail("can't read the start picture") }
+    print("upscaler: \(Upscale.tileCount(width: start.width, height: start.height)) tiles of \(Upscale.tile) px, x\(Upscale.scale), kept at x\(Upscale.keptScale)")
+    let began = Date()
+    let big: CGImage
+    do {
+        big = try UpscaleRun.upscale(start, model: folder, computeUnits: ImageEngine.computeUnits)
+    } catch {
+        fail("upscale failed: \((error as? LocalizedError)?.errorDescription ?? "\(error)")")
+    }
+    print(String(format: "seconds: %.1f", Date().timeIntervalSince(began)))
+    let st = measure(big), before = measure(start)
+    let difference = meanAbs(luminance(big, side: 64), luminance(start, side: 64))
+    print("size: \(start.width) x \(start.height) -> \(st.width) x \(st.height)")
+    print(String(format: "pixel std %.1f (start %.1f), layout std %.1f (start %.1f), difference from the start %.1f",
+                 st.pixelStd, before.pixelStd, st.layoutStd, before.layoutStd, difference))
+    var problems: [String] = []
+    if st.width != start.width * Upscale.keptScale || st.height != start.height * Upscale.keptScale { problems.append("wrong size") }
+    if st.pixelStd < Bar.pixelStd || st.layoutStd < Bar.layoutStd { problems.append("near-uniform result") }
+    if difference > 12 { problems.append("the result no longer looks like the picture") }
+    if !problems.isEmpty { fail("upscale: " + problems.joined(separator: ", ")) }
+    print("PASS upscale")
 case "view":
     guard args.count >= 6 else { fail("view needs <base> <pack> <view>") }
     let base = URL(fileURLWithPath: args[3], isDirectory: true), pack = URL(fileURLWithPath: args[4], isDirectory: true)

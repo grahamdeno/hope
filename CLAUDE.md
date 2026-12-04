@@ -21,7 +21,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   downloads each photo model (and his private model and the portrait and landscape packs from the private
   `grahamdeno/hope-models` releases with the `HOPE_MODELS_TOKEN` secret: shapes-v1, plus her character model
   `illustrated-v2-premium-e06` with its shapes-v2 packs), renders a neutral test picture and fails
-  on a flat or broken one. Pictures are never saved as artifacts; it uploads and deploys nothing.
+  on a flat or broken one, and runs the photo upscaler from the private `upscaler-v1` release on it. Pictures are never saved as artifacts; it uploads and deploys nothing.
 - `.github/workflows/chat-bench.yml` runs only by hand (`workflow_dispatch`; not on pull requests, for the same
   reason). On a Mac runner it downloads
   the chat models (Hugging Face, and the private `chat-v1` release of `grahamdeno/hope-models` with the
@@ -103,7 +103,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `tattn/LocalLLMClient` and `apple/ml-stable-diffusion`, each pinned to a commit in `Hope.xcodeproj`. The only
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
-  private photo model, portrait and landscape shape packs, the two hosted chat models and the draft model) through
+  private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, the two hosted chat
+  models and the draft model) through
   `App/PrivateModel.swift` (plus Settings > Models > Check for updates, which reads only the latest release's name,
   only when he taps it) (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he
   taps Download); and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit

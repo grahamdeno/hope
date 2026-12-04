@@ -1131,7 +1131,10 @@ final class ModelStore {
     /// Fetches the portrait and landscape packs for the photo model in use (and the comic model) once,
     /// in the background. A pack that isn't published yet just leaves photos square.
     func fetchShapePacksIfNeeded() {
-        guard imageState == .ready, !shapes.isWorking else { return }
+        guard imageState == .ready else { return }
+        // The photo upscaler (about 9 MB), once, beside the shapes.
+        UpscalerModel.shared.downloadOnceIfNeeded()
+        guard !shapes.isWorking else { return }
         for kind in [imageKind, Comics.Look.modelKind] where Self.imageFilesPresent(ImageModelCatalog.spec(kind)) {
             let missing = [ImageShape.portrait, .landscape].contains { !ShapePackStore.isInstalled(kind, $0) }
             if missing, !UserDefaults.standard.bool(forKey: "shapePacksTried.\(kind.rawValue)") {

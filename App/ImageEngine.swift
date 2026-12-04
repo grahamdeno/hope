@@ -139,7 +139,10 @@ actor ImageEngine {
         keepLoaded: Bool = false,
         owner: UUID? = nil,
         label: String = "an earlier picture",
-        attempt: Int? = nil
+        attempt: Int? = nil,
+        faceDetail: Bool = false,
+        handDetail: Bool = false,
+        detailProgress: (@Sendable (Int, Int) -> Void)? = nil
     ) async throws -> CGImage {
         if pipelineBusy { EngineLog.add("\(label) waits for the engine to be free" + EngineLog.tag(owner, attempt)) }
         try await claimPipeline()
@@ -172,7 +175,8 @@ actor ImageEngine {
                         existing: existing, existingKind: existingKind, existingFolder: existingFolder,
                         spec: spec, folder: folder, prompt: prompt, negative: negative, seed: seed,
                         reference: reference, strength: strength, keepLoaded: keepLoaded, computeUnits: units,
-                        stop: stop, lettingGo: { lettingGo.isLettingGo }, progress: timedProgress, latentsFinite: latentsFinite
+                        stop: stop, lettingGo: { lettingGo.isLettingGo }, progress: timedProgress, latentsFinite: latentsFinite,
+                        faceDetail: faceDetail, handDetail: handDetail, detailProgress: detailProgress
                     )
                     continuation.resume(returning: value)
                 }
@@ -240,7 +244,10 @@ actor ImageEngine {
         stop: StopBox,
         lettingGo: @escaping @Sendable () -> Bool,
         progress: @escaping @Sendable (Double) -> Void,
-        latentsFinite: (@Sendable (Bool) -> Void)?
+        latentsFinite: (@Sendable (Bool) -> Void)?,
+        faceDetail: Bool = false,
+        handDetail: Bool = false,
+        detailProgress: (@Sendable (Int, Int) -> Void)? = nil
     ) -> DrawOutcome {
         let pipeline: any StableDiffusionPipelineProtocol
         do {
@@ -291,15 +298,76 @@ actor ImageEngine {
             if stop.isStopped || lettingGo() {
                 return DrawOutcome(image: nil, pipeline: pipeline, cancelled: true, error: nil)
             }
-            guard let image = images.compactMap({ $0 }).first else {
+            guard var image = images.compactMap({ $0 }).first else {
                 if !keepLoaded { pipeline.unloadResources() }
                 return DrawOutcome(image: nil, pipeline: keepLoaded ? pipeline : nil, cancelled: false, error: ImageError.noImage)
+            }
+            // The face and hand detail passes, with the pipeline still in hand: no second model, no new load.
+            if spec.supportsReference {
+                var passes: [FaceDetailPass.Target] = []
+                if faceDetail { passes.append(.face) }
+                if handDetail { passes.append(.hand) }
+                for target in passes {
+                    let refined = refine(target, in: image, pipeline: pipeline, base: config, stop: stop, lettingGo: lettingGo,
+                                         detailProgress: detailProgress)
+                    if refined.cancelled {
+                        return DrawOutcome(image: nil, pipeline: pipeline, cancelled: true, error: nil)
+                    }
+                    image = refined.image
+                }
             }
             if !keepLoaded { pipeline.unloadResources() }
             return DrawOutcome(image: image, pipeline: keepLoaded ? pipeline : nil, cancelled: false, error: nil)
         } catch {
             if !keepLoaded { pipeline.unloadResources() }
             return DrawOutcome(image: nil, pipeline: keepLoaded ? pipeline : nil, cancelled: false, error: error)
+        }
+    }
+
+    /// The face and hand detail passes (Graham's go, 2026-12-04). Runs on `pipelineQueue` right after
+    /// the draw, with the same pipeline, prompt, negative and seed: the crop, enlarged to the
+    /// picture's size, is redrawn image-to-image at `FaceDetail.strength` and pasted back. Any failure
+    /// keeps the picture as it was; only a stop is passed on.
+    private nonisolated static func refine(
+        _ target: FaceDetailPass.Target,
+        in image: CGImage,
+        pipeline: any StableDiffusionPipelineProtocol,
+        base: PipelineConfiguration,
+        stop: StopBox,
+        lettingGo: @escaping @Sendable () -> Bool,
+        detailProgress: (@Sendable (Int, Int) -> Void)?
+    ) -> (image: CGImage, cancelled: Bool) {
+        if stop.isStopped || lettingGo() { return (image, true) }
+        let name = target.rawValue
+        guard let region = FaceDetailPass.region(target, in: image) else {
+            EngineLog.add("\(name) detail: nothing to refine (none found, or already drawn large)")
+            return (image, false)
+        }
+        guard let start = FaceDetailPass.enlarged(image, crop: region.crop) else {
+            EngineLog.add("\(name) detail: couldn't cut out the crop; picture kept as it was")
+            return (image, false)
+        }
+        EngineLog.add("\(name) detail: refining a \(Int(region.crop.width)) x \(Int(region.crop.height)) crop (\(region.found))")
+        var config = base
+        config.startingImage = start
+        config.strength = FaceDetail.strength
+        let began = Date()
+        do {
+            let images = try pipeline.generateImages(configuration: config) { step in
+                detailProgress?(step.step + 1, max(step.stepCount, 1))
+                return !stop.isStopped && !lettingGo()
+            }
+            if stop.isStopped || lettingGo() { return (image, true) }
+            guard let redrawn = images.compactMap({ $0 }).first,
+                  let pasted = FaceDetailPass.paste(redrawn, into: image, crop: region.crop) else {
+                EngineLog.add("\(name) detail: no redraw came back; picture kept as it was")
+                return (image, false)
+            }
+            EngineLog.add("\(name) detail: done in \(Int(Date().timeIntervalSince(began)))s")
+            return (pasted, false)
+        } catch {
+            EngineLog.add("\(name) detail: failed (\(error.localizedDescription)); picture kept as it was")
+            return (image, false)
         }
     }
 }

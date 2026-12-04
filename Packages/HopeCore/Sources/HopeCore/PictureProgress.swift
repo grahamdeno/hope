@@ -17,6 +17,13 @@ public enum PictureProgress {
         case decoding
         /// The vision model checks the finished picture (build 30). It has its own time limit as well.
         case checking
+        /// The face detail pass redraws the face with the model already loaded (2026-12-04). Each
+        /// step is a change, so it's watched like drawing. A stall here never blames the photo model
+        /// or a shape pack: the picture itself was already drawn.
+        case detailing(step: Int, of: Int)
+        /// The upscaler sharpens the finished photo, tile by tile, after the photo model was let go
+        /// (2026-12-04). Never blames the photo model or a shape pack.
+        case sharpening(tile: Int, of: Int)
     }
 
     /// Longest time with no change before it's called stuck.
@@ -29,6 +36,10 @@ public enum PictureProgress {
         case .finishing: 120
         case .decoding: firstLoad ? 900 : 480
         case .checking: 150
+        // The redraw reloads the UNet from the prepared cache before its first step.
+        case .detailing: 300
+        // The first tile also loads the upscaler.
+        case .sharpening: 120
         }
     }
 
@@ -63,6 +74,8 @@ public enum PictureProgress {
         case .finishing: return "Finishing the picture…"
         case .decoding: return "Finishing the picture… \(clock)"
         case .checking: return "Checking the photo… \(clock)"
+        case .detailing(let step, let total): return "Refining details \(step)/\(total)"
+        case .sharpening(let tile, let total): return "Sharpening the photo \(tile)/\(total)"
         }
     }
 
@@ -79,6 +92,8 @@ public enum PictureProgress {
         case .finishing: return "finishing took over \(minutes) minutes"
         case .decoding: return "finishing the picture took over \(minutes) minutes"
         case .checking: return "checking the photo took over \(minutes) minutes"
+        case .detailing: return "refining details took over \(minutes) minutes"
+        case .sharpening: return "sharpening the photo took over \(minutes) minutes"
         }
     }
 }
