@@ -383,6 +383,33 @@ public enum ImagePrompt {
 
     /// Builds the prompt in priority order so nothing important is cut by CLIP's 77-token limit:
     /// adult descriptors, her appearance (uncapped), framing, his request, her scene description, then style.
+    /// His first name, as the chat prompt uses it (`PromptBuilder.userName`). Image prompts never carry it.
+    public static let hisName = "Graham"
+
+    /// The text with his name (and "his name's") replaced by "the man" / "the man's". The image model reads a
+    /// name as an object word (it drew a toilet wherever his name was in a comic panel's description).
+    public static func withoutHisName(_ text: String, name: String = hisName) -> String {
+        guard !name.isEmpty, text.range(of: name, options: .caseInsensitive) != nil else { return text }
+        let escaped = NSRegularExpression.escapedPattern(for: name)
+        return text
+            .replacingOccurrences(of: "\\b\(escaped)(['’]s)\\b", with: "the man's", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: "\\b\(escaped)\\b", with: "the man", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// A director row with his name taken out of every text field the prompt or the judge reads.
+    public static func withoutHisName(_ row: DirectorRow) -> DirectorRow {
+        var row = row
+        row.beat = withoutHisName(row.beat)
+        row.action = withoutHisName(row.action)
+        row.expression = withoutHisName(row.expression)
+        row.changeFromLast = withoutHisName(row.changeFromLast)
+        row.setting.place = withoutHisName(row.setting.place)
+        row.tone.cues = row.tone.cues.map { withoutHisName($0) }
+        row.mustNotShow = row.mustNotShow.map { withoutHisName($0) }
+        for i in row.people.indices { row.people[i].look = withoutHisName(row.people[i].look) }
+        return row
+    }
+
     /// No portrait or headshot words unless he asked for them.
     public static func build(appearance: String, scene: String, request: String? = nil, hasReference: Bool = false,
                              illustrated: Bool = false, extraParts: [String] = [], favored: [String] = [],
@@ -393,8 +420,10 @@ public enum ImagePrompt {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         // The director row is checked like everything else.
         if let director, director.texts.contains(where: { mentionsMinor(withoutPetNames($0)) }) { return .refused }
-        let fullScene = scene.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullRequest = (request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // His name never reaches the image model as a bare word (it drew it as an object); he is "the man".
+        let director = director.map(withoutHisName)
+        let fullScene = withoutHisName(scene).trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullRequest = withoutHisName(request ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // The check sees everything, including any caption text.
         if mentionsMinor(appearance) || mentionsMinor(fullScene) || mentionsMinor(withoutPetNames(fullRequest)) { return .refused }
         // Stable Diffusion can't draw text, so caption words and quotes never reach it.
