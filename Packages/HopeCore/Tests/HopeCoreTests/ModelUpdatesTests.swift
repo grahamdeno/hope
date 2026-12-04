@@ -54,6 +54,13 @@ final class ModelUpdatesTests: XCTestCase {
         XCTAssertTrue(ModelUpdates.Mode.downloadOnly.downloadsOnItsOwn)
     }
 
+    func testPhotoHeadlineIsInstalledOrUpdateAvailable() {
+        XCTAssertEqual(ModelUpdates.photoHeadline(.ready, checked: true), "Installed, up to date")
+        XCTAssertEqual(ModelUpdates.photoHeadline(.ready, checked: false), "Installed")
+        XCTAssertEqual(ModelUpdates.photoHeadline(.updateReady(1), checked: true), "Update available")
+        XCTAssertEqual(ModelUpdates.photoHeadline(.notInstalled, checked: true), "Not installed")
+    }
+
     func testEachCardStatusHasOneButton() {
         XCTAssertEqual(ModelUpdates.primaryAction(.notInstalled), .download)
         XCTAssertEqual(ModelUpdates.primaryAction(.updateReady(1)), .update)
