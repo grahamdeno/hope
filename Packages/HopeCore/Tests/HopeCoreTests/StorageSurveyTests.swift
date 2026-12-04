@@ -445,4 +445,15 @@ final class StorageSurveyTests: XCTestCase {
 /// Stands in for iOS refusing to delete a file that is in use.
 private struct FileInUse: LocalizedError {
     var errorDescription: String? { "The file “busy.bin” couldn’t be removed because it is in use." }
+
+    func testPrivateVarAndVarAreTheSameFolder() {
+        XCTAssertEqual(StorageSurvey.canonical("/private/var/folders/x/T/a"), "/var/folders/x/T/a")
+        XCTAssertEqual(StorageSurvey.canonical("/private/tmp"), "/tmp")
+        XCTAssertEqual(StorageSurvey.canonical("/var/mobile/Containers"), "/var/mobile/Containers")
+        XCTAssertEqual(StorageSurvey.canonical("/private/varnish/a"), "/private/varnish/a")
+        XCTAssertEqual(StorageSurvey.canonical("/private"), "/private")
+        let root = URL(fileURLWithPath: "/var/folders/x/T/caches", isDirectory: true)
+        let child = URL(fileURLWithPath: "/private/var/folders/x/T/caches/item.bin")
+        XCTAssertTrue(StorageSurvey.cacheClearMayDelete(child, root: root))
+    }
 }

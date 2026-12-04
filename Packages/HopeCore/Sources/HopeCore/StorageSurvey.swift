@@ -631,8 +631,9 @@ public enum StorageSurvey {
     }
 
     private static func relativePath(of url: URL, root: URL) -> String {
-        let rootPath = root.path.hasSuffix("/") ? String(root.path.dropLast()) : root.path
-        let path = url.path
+        let base = canonical(root.path)
+        let rootPath = base.hasSuffix("/") && base.count > 1 ? String(base.dropLast()) : base
+        let path = canonical(url.path)
         if path.hasPrefix(rootPath + "/") { return String(path.dropFirst(rootPath.count + 1)) }
         return url.lastPathComponent
     }
@@ -657,8 +658,20 @@ public enum StorageSurvey {
     }
 
     private static func resolved(_ url: URL) -> String {
-        let path = url.resolvingSymlinksInPath().path
+        let path = canonical(url.resolvingSymlinksInPath().path)
         return path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+    }
+
+    /// One spelling for the same folder. `/var`, `/tmp` and `/etc` are links to `/private/...` on
+    /// Apple systems, and the two spellings both turn up: `resolvingSymlinksInPath()` drops a leading
+    /// `/private` while a directory listing keeps it (the app's own container is under `/private/var`).
+    /// Comparing them as written made every cache item look outside its root, so nothing was cleared.
+    static func canonical(_ path: String) -> String {
+        for linked in ["/var", "/tmp", "/etc"] {
+            let spelled = "/private" + linked
+            if path == spelled || path.hasPrefix(spelled + "/") { return String(path.dropFirst("/private".count)) }
+        }
+        return path
     }
 
     /// `.` and `..` removed, symbolic links left as links. Used so a path cannot step out of a cache folder.
@@ -675,7 +688,7 @@ public enum StorageSurvey {
             }
             parts.append(String(part))
         }
-        return (absolute ? "/" : "") + parts.joined(separator: "/")
+        return canonical((absolute ? "/" : "") + parts.joined(separator: "/"))
     }
 
     private static func rootIsSafe(_ root: URL, protected: [URL]) -> Bool {
