@@ -10,6 +10,7 @@ struct RootView: View {
     @Environment(\.modelContext) private var context
     @Query private var relationships: [Relationship]
     @State private var chat = ChatController()
+    @State private var navigation = AppNavigation()
     @State private var unlocked = false
     /// The secret pattern was drawn on the decoy this time in front. Reset when Hope goes to the
     /// background, like `unlocked`.
@@ -27,6 +28,7 @@ struct RootView: View {
         ZStack {
             content
                 .environment(chat)
+                .environment(navigation)
             if settings.faceIDLock && !unlocked {
                 LockView(unlock: authenticate)
             }
@@ -82,14 +84,17 @@ struct RootView: View {
 
     @ViewBuilder
     private var content: some View {
-        if !modelStore.everythingReady {
+        // Chat opens once her chat model is ready; her photo model keeps downloading in the
+        // background (no model is loaded for that), and the chat shows its progress.
+        if modelStore.state != .ready {
             DownloadView()
         } else if !setupComplete {
             SetupView()
         } else {
-            TabView {
-                Tab("Chat", systemImage: "bubble.left.and.bubble.right") { ChatView() }
-                Tab("Studio", systemImage: "paintpalette") { StudioView() }
+            TabView(selection: $navigation.tab) {
+                Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: AppTab.chat) { ChatView() }
+                Tab("Library", systemImage: "square.grid.2x2", value: AppTab.library) { LibraryView() }
+                Tab("Studio", systemImage: "paintpalette", value: AppTab.studio) { StudioView() }
             }
         }
     }

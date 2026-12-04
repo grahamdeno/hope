@@ -10,6 +10,7 @@ struct ChatView: View {
     @Environment(ChatController.self) private var chat
     @Environment(ModelStore.self) private var modelStore
     @Environment(AppSettings.self) private var settings
+    @Environment(AppNavigation.self) private var navigation
     @Query(filter: #Predicate<ChatMessage> { $0.isSetup == false }, sort: \ChatMessage.createdAt)
     private var messages: [ChatMessage]
     @Query private var relationships: [Relationship]
@@ -167,39 +168,42 @@ struct ChatView: View {
                                                         }
                                                     }
                                                 }
-                                                if !message.text.isEmpty {
-                                                    Button("Copy text", systemImage: "doc.on.doc") {
-                                                        UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
-                                                    }
-                                                }
-                                                if let url = ChatController.imageURL(message), !message.imageIsAnimated {
-                                                    Button("Send to Captions", systemImage: "text.below.photo") {
-                                                        captioning = ChatController.sendToCaptions(url, request: message.imageRequest ?? "", recipeData: message.recipeData, context: context)
-                                                    }
-                                                }
-                                                if ChatController.gifSourceURL(message) != nil {
-                                                    Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") {
-                                                        chat.makeGIF(from: message, context: context, modelStore: modelStore, settings: settings)
-                                                    }
-                                                }
                                                 Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
                                                     chat.toggleHeart(message, context: context)
                                                 }
-                                                if message.imageFileName != nil {
-                                                    Button("More like this", systemImage: "square.on.square") {
-                                                        chat.moreLikeThis(message, context: context, modelStore: modelStore)
+                                                // Three at the top level; the rest under More.
+                                                Menu("More", systemImage: "ellipsis.circle") {
+                                                    if !message.text.isEmpty {
+                                                        Button("Copy text", systemImage: "doc.on.doc") {
+                                                            UIPasteboard.general.string = ImagePrompt.extractMarker(message.text).text
+                                                        }
+                                                    }
+                                                    if let url = ChatController.imageURL(message), !message.imageIsAnimated {
+                                                        Button("Send to Captions", systemImage: "text.below.photo") {
+                                                            captioning = ChatController.sendToCaptions(url, request: message.imageRequest ?? "", recipeData: message.recipeData, context: context)
+                                                        }
+                                                    }
+                                                    if ChatController.gifSourceURL(message) != nil {
+                                                        Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") {
+                                                            chat.makeGIF(from: message, context: context, modelStore: modelStore, settings: settings)
+                                                        }
+                                                    }
+                                                    if message.imageFileName != nil {
+                                                        Button("More like this", systemImage: "square.on.square") {
+                                                            chat.moreLikeThis(message, context: context, modelStore: modelStore)
+                                                        }
+                                                        .disabled(chat.isBusy)
+                                                    }
+                                                    if message.imageSeed != nil {
+                                                        Button("Keep this look", systemImage: "person.crop.circle.badge.checkmark") {
+                                                            chat.keepLook(message, context: context)
+                                                        }
+                                                    }
+                                                    Button("Try a new look", systemImage: "arrow.triangle.2.circlepath") {
+                                                        chat.newLook(message, context: context, modelStore: modelStore)
                                                     }
                                                     .disabled(chat.isBusy)
                                                 }
-                                                if message.imageSeed != nil {
-                                                    Button("Keep this look", systemImage: "person.crop.circle.badge.checkmark") {
-                                                        chat.keepLook(message, context: context)
-                                                    }
-                                                }
-                                                Button("Try a new look", systemImage: "arrow.triangle.2.circlepath") {
-                                                    chat.newLook(message, context: context, modelStore: modelStore)
-                                                }
-                                                .disabled(chat.isBusy)
                                                 Button("Delete", systemImage: "trash", role: .destructive) {
                                                     chat.delete(message, context: context)
                                                 }
@@ -409,6 +413,7 @@ struct ChatView: View {
                         }
                     }
                 }
+                photoDownloadNote
                 Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
                     if pendingPhoto == nil, let link = FoundMedia.loneMediaLink(draft) {
                         // Only a link to a post or a media file: offer to have her grab it.
@@ -431,6 +436,19 @@ struct ChatView: View {
                 }
             }
             .onAppear(perform: setUpJobRetry)
+            // "Show in chat" from the Library tab.
+            .onChange(of: navigation.jumpTo, initial: true) {
+                guard let id = navigation.jumpTo else { return }
+                navigation.jumpTo = nil
+                jumpTo = id
+            }
+            // Her photo model finished downloading: the newest photo asked for meanwhile is drawn now.
+            .onChange(of: modelStore.imageState == .ready) { _, ready in
+                guard ready, let waiting = messages.last(where: {
+                    $0.imageScene != nil && $0.imageFileName == nil && $0.imageNote == ChatController.photoModelNotReadyNote
+                }) else { return }
+                chat.retryPhoto(waiting, context: context, modelStore: modelStore)
+            }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -440,10 +458,6 @@ struct ChatView: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { linkPrefill = ""; showLinkSheet = true } label: { Image(systemName: "link") }
                         .accessibilityLabel("Share a link")
-                    Button { showFound = true } label: { Image(systemName: "tray.full") }
-                        .accessibilityLabel("Found")
-                    Button { showGallery = true } label: { Image(systemName: "photo.on.rectangle.angled") }
-                        .accessibilityLabel("Her photos")
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
@@ -599,6 +613,39 @@ struct ChatView: View {
                 }
             }
             .onChange(of: draft) { chat.stopBackgroundWork() }
+        }
+    }
+
+    /// While her photo model is still downloading (chat opens before it), a small line says how far
+    /// along it is, or that it stopped, with Try again.
+    @ViewBuilder
+    private var photoDownloadNote: some View {
+        switch modelStore.imageState {
+        case .downloading(let fraction):
+            Label("Getting her photos ready… \(Int(fraction * 100))%", systemImage: "arrow.down.circle")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color(white: 0.12), in: .capsule)
+                .padding(.top, 2)
+        case .checking:
+            Label("Checking her photos…", systemImage: "checkmark.shield")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color(white: 0.12), in: .capsule)
+                .padding(.top, 2)
+        case .failed:
+            HStack(alignment: .firstTextBaseline) {
+                Text("Her photos stopped downloading.").font(.footnote).foregroundStyle(.secondary)
+                Spacer()
+                Button("Try again") { modelStore.retryImage() }.font(.footnote.bold())
+            }
+            .padding(.horizontal)
+        case .missing, .ready:
+            EmptyView()
         }
     }
 

@@ -17,14 +17,17 @@ struct ChatGalleryView: View {
     @Query private var photos: [ChatMessage]
     /// Closes the gallery and scrolls the chat to that message.
     let onJump: (UUID) -> Void
+    /// Off inside the Library tab, where there is nothing to dismiss.
+    let showsDone: Bool
     @State private var opened: GalleryStart?
     @State private var pendingDelete: ChatMessage?
     @State private var selecting = false
     @State private var selected: Set<UUID> = []
     @State private var captioning: CaptionSession?
 
-    init(onJump: @escaping (UUID) -> Void) {
+    init(showsDone: Bool = true, onJump: @escaping (UUID) -> Void) {
         self.onJump = onJump
+        self.showsDone = showsDone
         let hers = ChatRole.assistant.rawValue
         _photos = Query(filter: #Predicate<ChatMessage> { $0.isSetup == false && $0.roleRaw == hers && $0.imageFileName != nil },
                         sort: \ChatMessage.createdAt, order: .reverse)
@@ -78,7 +81,9 @@ struct ChatGalleryView: View {
         .navigationTitle("Her photos")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            if showsDone {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            }
             if galleryCaptionPick, !captionable.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Button(selecting ? "Cancel" : "Select") {
