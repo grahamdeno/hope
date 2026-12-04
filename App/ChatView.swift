@@ -464,7 +464,9 @@ struct ChatView: View {
                     return GalleryItem(id: message.id, fileName: name, date: message.createdAt, hearted: message.hearted,
                                        animated: message.imageIsAnimated, canKeepLook: message.imageSeed != nil)
                 }
-                let pages = gallery.isEmpty
+                // A photo that was just deleted is gone from the chat, so it must not come back as a
+                // blank page. The one-photo fallback is only for a file that is still there.
+                let pages = gallery.isEmpty && FileManager.default.fileExists(atPath: item.url.path)
                     ? [GalleryItem(id: item.messageID ?? UUID(), fileName: item.url.lastPathComponent, date: .now, canKeepLook: item.messageID != nil)]
                     : gallery
                 let start = pages.firstIndex { $0.id == item.messageID || Storage.imagesDirectory.appending(path: $0.fileName).path == item.url.path } ?? 0
@@ -476,6 +478,12 @@ struct ChatView: View {
                              onKeepLook: { id in
                                  if let message = messages.first(where: { $0.id == id }) { chat.keepLook(message, context: context) }
                              },
+                             onDelete: item.messageID == nil ? nil : { id in
+                                 // Her photo and its caption are one message, so this is the chat's delete.
+                                 if let message = messages.first(where: { $0.id == id }) { chat.delete(message, context: context) }
+                             },
+                             onUndo: { withAnimation { chat.undoDelete(context: context) } },
+                             showsUndo: item.messageID != nil && chat.undoable != nil,
                              onClose: { viewing = nil })
             }
             .fullScreenCover(item: $viewingFound) { message in

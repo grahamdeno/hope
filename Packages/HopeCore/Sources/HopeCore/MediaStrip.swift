@@ -22,6 +22,22 @@ public enum MediaStrip {
         return "\(clamped(index, count: count) + 1) of \(count)"
     }
 
+    /// Where the pager should land after the strip changes from `previous` to `next`.
+    /// Nil when nothing is left, so the pager closes. Stays on the same photo when it is still
+    /// there. When the photo on screen was removed, the next one takes its place, or the previous
+    /// one if it was the last. `prefer` is a photo just deleted here: when Undo puts it back and
+    /// it was not in `previous`, show that one.
+    public static func indexAfterRemoval<ID: Equatable>(previous: [ID], showing index: Int, next: [ID], prefer: ID? = nil) -> Int? {
+        guard !next.isEmpty else { return nil }
+        if let prefer, !previous.contains(prefer), let at = next.firstIndex(of: prefer) {
+            return at
+        }
+        if previous.indices.contains(index), let kept = next.firstIndex(of: previous[index]) {
+            return kept
+        }
+        return min(max(0, index), next.count - 1)
+    }
+
     /// A one-finger move turns the page only when the picture is fitted and the move is clearly
     /// sideways (farther across than down, and past `minimum`). A seek hold and a swipe down stay put.
     public static func turnsPage(dx: Double, dy: Double, zoomed: Bool, minimum: Double = VideoSeek.moveSlop) -> Bool {
