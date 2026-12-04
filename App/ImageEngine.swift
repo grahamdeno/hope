@@ -159,6 +159,12 @@ actor ImageEngine {
         let units = Self.computeUnits
         // Which prepared copies this folder makes, so the cache cleanup keeps them (SpecializationRecord).
         let specializedBefore = SpecializationRecord.snapshot()
+        let drawStarted = Date()
+        let firstStep = FirstStepClock()
+        let timedProgress: @Sendable (Double) -> Void = { fraction in
+            firstStep.mark()
+            progress(fraction)
+        }
         let outcome = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<DrawOutcome, Never>) in
                 Self.pipelineQueue.async {
@@ -166,7 +172,7 @@ actor ImageEngine {
                         existing: existing, existingKind: existingKind, existingFolder: existingFolder,
                         spec: spec, folder: folder, prompt: prompt, negative: negative, seed: seed,
                         reference: reference, strength: strength, keepLoaded: keepLoaded, computeUnits: units,
-                        stop: stop, lettingGo: { lettingGo.isLettingGo }, progress: progress, latentsFinite: latentsFinite
+                        stop: stop, lettingGo: { lettingGo.isLettingGo }, progress: timedProgress, latentsFinite: latentsFinite
                     )
                     continuation.resume(returning: value)
                 }
@@ -174,7 +180,14 @@ actor ImageEngine {
         } onCancel: {
             stop.stop()
         }
-        SpecializationRecord.record(folder: folder, before: specializedBefore)
+        let freshCopies = SpecializationRecord.record(folder: folder, before: specializedBefore)
+        EngineLog.add(PhotoLoadReport.line(
+            readySeconds: firstStep.firstStep.map { $0.timeIntervalSince(drawStarted) },
+            totalSeconds: Date().timeIntervalSince(drawStarted),
+            freshCopies: freshCopies,
+            reusedLoaded: existing != nil && existingKind == spec.kind && existingFolder == folder,
+            outcome: outcome.cancelled ? .stopped : (outcome.error != nil || outcome.image == nil) ? .failed : .done
+        ))
         pipeline = outcome.pipeline
         loadedKind = outcome.pipeline == nil ? nil : spec.kind
         loadedFolder = outcome.pipeline == nil ? nil : folder
