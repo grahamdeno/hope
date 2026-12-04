@@ -17,6 +17,12 @@ struct JobsView: View {
         List {
             // Night mode (t269u): jobs only run with Hope open, so overnight work runs with it open on the charger.
             NightModeStartSection(showsFooter: true)
+            // The model itself, which isn't a job: a stopped load keeps it busy until the load ends.
+            Section {
+                PictureModelRow(activity: ImageEngine.shared.activity)
+            } footer: {
+                Text("A model load can't be stopped part-way. When a picture is stopped during one, the photo model stays busy here until the load ends, and Try again on that photo picks the load up instead of starting over.")
+            }
             Section {
                 if jobs.board.queue.isEmpty {
                     Text("Nothing is waiting or running.").foregroundStyle(.secondary)
