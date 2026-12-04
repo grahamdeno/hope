@@ -11,6 +11,11 @@ enum FeatureFlags {
     static let seeCheckedPhoto = "seeCheckedPhoto"
     /// Studio > Erotic literature. Off hides the tool. Stories already on the phone stay there.
     static let eroticLiterature = "eroticLiterature"
+    /// Studio > Captioned photos > From a zip. Off hides that. Photos already brought in stay.
+    static let zipPhotoImport = "zipPhotoImport"
+    /// Select on Captioned photos and on Her photos, to caption the ones he picks.
+    /// Off hides Select. Photos already in Hope stay.
+    static let galleryCaptionPick = "galleryCaptionPick"
 
     static func on(_ key: String) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? true
@@ -20,4 +25,6 @@ enum FeatureFlags {
     static var autoModelPrepOn: Bool { on(autoModelPrep) }
     static var seeCheckedPhotoOn: Bool { on(seeCheckedPhoto) }
     static var eroticLiteratureOn: Bool { on(eroticLiterature) }
+    static var zipPhotoImportOn: Bool { on(zipPhotoImport) }
+    static var galleryCaptionPickOn: Bool { on(galleryCaptionPick) }
 }

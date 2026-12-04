@@ -43,6 +43,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("Shows Erotic literature in the Studio. She writes an original story of about a five-minute read on this phone. Everyone in it is a fictional adult, never a real person. Off hides the tool. Stories already on this phone stay on this phone.")
                 }
+                StudioPhotoSection()
                 NightModeStartSection(showsFooter: true)
                 Section {
                     Toggle("Show her pose as a photo", isOn: $showPose)
@@ -80,6 +81,21 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+        }
+    }
+}
+
+/// Zip import and picking photos to caption. Both default on. Off only hides the control.
+private struct StudioPhotoSection: View {
+    @AppStorage(FeatureFlags.zipPhotoImport) private var zipPhotoImport = true
+    @AppStorage(FeatureFlags.galleryCaptionPick) private var galleryCaptionPick = true
+
+    var body: some View {
+        Section {
+            Toggle("Zip import", isOn: $zipPhotoImport)
+            Toggle("Select photos to caption", isOn: $galleryCaptionPick)
+        } footer: {
+            Text("Zip import shows From a zip in Studio > Captioned photos. A zip's photos are added there after you confirm anyone in them is an adult, and they stay inside Hope. Select photos to caption shows Select on Captioned photos and on Her photos. Make captions opens the caption editor for the ones you picked. On Her photos, Send to Captions copies them into Captioned photos and opens that same editor. Off hides the control. Photos already on this phone stay.")
         }
     }
 }

@@ -83,6 +83,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Delete, from the grid's long-press menu or the full-screen More menu, asks first. It then removes that photo and its
   chat message together (the caption goes with the picture) and Undo puts both back for a few seconds, the same as
   deleting the message in the chat.
+  Studio > Captioned photos can take a zip (From a zip). Every image in it is kept inside Hope after he confirms
+  anyone in them is an adult; nothing is written to Photos. Select on that gallery opens the caption editor for the
+  photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
+  (Send to Captions, the one the chat already uses). Both are Settings switches, on by default. Off hides the control.
+  Photos already on the phone stay.
 - **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
   `ComicJobs.run` and the Studio caption editor): iOS 26 continued processing (identifier
   `com.grahamdeno.hope.task.*` in Info.plist), the short background time otherwise; an unfinished job is kept in

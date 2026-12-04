@@ -13,11 +13,15 @@ struct ChatGalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
+    @AppStorage(FeatureFlags.galleryCaptionPick) private var galleryCaptionPick = true
     @Query private var photos: [ChatMessage]
     /// Closes the gallery and scrolls the chat to that message.
     let onJump: (UUID) -> Void
     @State private var opened: GalleryStart?
     @State private var pendingDelete: ChatMessage?
+    @State private var selecting = false
+    @State private var selected: Set<UUID> = []
+    @State private var captioning: CaptionSession?
 
     init(onJump: @escaping (UUID) -> Void) {
         self.onJump = onJump
@@ -38,12 +42,26 @@ struct ChatGalleryView: View {
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(Array(photos.enumerated()), id: \.element.id) { index, message in
                             if let name = message.imageFileName {
-                                Button { opened = GalleryStart(index: index) } label: {
-                                    GalleryCell(fileName: name, animated: message.imageIsAnimated, hearted: message.hearted)
+                                Button {
+                                    if selecting {
+                                        guard canCaption(message) else { return }
+                                        if selected.contains(message.id) { selected.remove(message.id) } else { selected.insert(message.id) }
+                                    } else {
+                                        opened = GalleryStart(index: index)
+                                    }
+                                } label: {
+                                    GalleryCell(fileName: name, animated: message.imageIsAnimated, hearted: message.hearted,
+                                                choosing: selecting, picked: selecting && selected.contains(message.id))
                                 }
+                                .accessibilityAddTraits(selecting && selected.contains(message.id) ? .isSelected : [])
                                 .contextMenu {
                                     Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
                                         chat.toggleHeart(message, context: context)
+                                    }
+                                    if galleryCaptionPick, canCaption(message) {
+                                        Button("Send to Captions", systemImage: "text.below.photo") {
+                                            sendToCaptions([message])
+                                        }
                                     }
                                     Button("Delete", systemImage: "trash", role: .destructive) {
                                         pendingDelete = message
@@ -61,6 +79,40 @@ struct ChatGalleryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            if galleryCaptionPick, !captionable.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(selecting ? "Cancel" : "Select") {
+                        selecting.toggle()
+                        if !selecting { selected = [] }
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                GallerySelectionBar(
+                    count: selected.count,
+                    total: captionable.count,
+                    actionTitle: "Send to Captions",
+                    actionHint: "Copies the photos you picked into Captioned photos and opens the caption editor",
+                    onToggleAll: {
+                        if selected.count == captionable.count {
+                            selected = []
+                        } else {
+                            selected = Set(captionable.map(\.id))
+                        }
+                    },
+                    onAction: { sendToCaptions(photos.filter { selected.contains($0.id) }) }
+                )
+            }
+        }
+        .onChange(of: galleryCaptionPick) {
+            if !galleryCaptionPick { selecting = false; selected = [] }
+        }
+        .sheet(item: $captioning) { session in
+            NavigationStack {
+                CaptionQueueView(photos: session.photos) { captioning = nil }
+            }
         }
         .fullScreenCover(item: $opened) { start in
             GalleryPager(items: photos.compactMap { m in
@@ -113,6 +165,30 @@ struct ChatGalleryView: View {
         }
         #endif
     }
+
+    /// Still photos only, matching Send to Captions on her chat photos. A GIF stays as it is.
+    private var captionable: [ChatMessage] {
+        photos.filter { canCaption($0) }
+    }
+
+    private func canCaption(_ message: ChatMessage) -> Bool {
+        message.imageFileName != nil && !message.imageIsAnimated
+    }
+
+    /// The chat's Send to Captions: a separate copy in Captioned photos, then the same editor.
+    private func sendToCaptions(_ messages: [ChatMessage]) {
+        var made: [CaptionedPhoto] = []
+        for message in messages where canCaption(message) {
+            guard let url = ChatController.imageURL(message),
+                  let photo = ChatController.sendToCaptions(
+                    url, request: message.imageRequest ?? "", recipeData: message.recipeData, context: context
+                  ) else { continue }
+            made.append(photo)
+        }
+        selected = []
+        selecting = false
+        if !made.isEmpty { captioning = CaptionSession(photos: made) }
+    }
 }
 
 struct GalleryStart: Identifiable {
@@ -134,6 +210,8 @@ private struct GalleryCell: View {
     let fileName: String
     let animated: Bool
     var hearted: Bool = false
+    var choosing: Bool = false
+    var picked: Bool = false
     @State private var image: UIImage?
 
     var body: some View {
@@ -156,6 +234,16 @@ private struct GalleryCell: View {
                     }
                 }
                 .padding(4)
+            }
+            .overlay(alignment: .topTrailing) {
+                if choosing, !animated {
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(picked ? Color.black : Color.white, Color.white)
+                        .shadow(radius: 1)
+                        .padding(6)
+                }
             }
             .contentShape(Rectangle())
             // Loaded when the cell appears, dropped when it scrolls away (the cache keeps recent ones).
