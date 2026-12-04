@@ -6,36 +6,6 @@ import PhotosUI
 import UniformTypeIdentifiers
 import HopeCore
 
-/// Things made with her outside the chat. Everything stays inside Hope: no export, no Photos.
-struct StudioView: View {
-    private let eroticLiterature = FeatureFlags.eroticLiteratureOn
-
-    var body: some View {
-        NavigationStack {
-            List {
-                NavigationLink {
-                    CaptionedPhotosView()
-                } label: {
-                    Label("Captioned photos", systemImage: "text.below.photo")
-                }
-                NavigationLink {
-                    ComicsListView()
-                } label: {
-                    Label("Comics", systemImage: "rectangle.split.2x2")
-                }
-                if eroticLiterature {
-                    NavigationLink {
-                        LiteratureLibraryView()
-                    } label: {
-                        Label("Erotic literature", systemImage: "text.book.closed")
-                    }
-                }
-            }
-            .navigationTitle("Studio")
-        }
-    }
-}
-
 /// The gallery of captioned photos: ones made here, and his own photos brought in from Photos,
 /// Files, a zip or the clipboard (kept inside Hope only, never saved back to Photos).
 struct CaptionedPhotosView: View {

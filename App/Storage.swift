@@ -350,6 +350,8 @@ final class Room {
     var order: Int = 0
     var createdAt: Date = Date()
     var photosData: Data?
+    /// The mood he gave this room, in his words. Read by her in the chat while the room is picked.
+    var mood: String = ""
 
     init(name: String, order: Int) {
         self.name = name

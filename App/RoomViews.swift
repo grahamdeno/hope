@@ -30,7 +30,7 @@ struct RoomsView: View {
                     Label("Add space", systemImage: "plus")
                 }
             } footer: {
-                Text("Name a room in your message (\"a pic in the kitchen\") or pick one in the chat, and her photo is set there: the room's photo is the starting point, so the room stays and she's in it. Photos stay inside Hope and are never saved to Photos. Use photos of the room only, with no people in them.")
+                Text("Pick a room from the back arrow at the top of the chat, or name one in your message (\"a pic in the kitchen\"), and her photo is set there: the room's photo is the starting point, so the room stays and she's in it. Photos stay inside Hope and are never saved to Photos. Use photos of the room only, with no people in them.")
             }
         }
         .navigationTitle("Rooms")
@@ -75,6 +75,7 @@ struct RoomDetailView: View {
     let room: Room
 
     @State private var name = ""
+    @State private var mood = ""
     @State private var items: [PhotosPickerItem] = []
     @State private var importing = false
     @State private var pending: [Data] = []
@@ -90,6 +91,14 @@ struct RoomDetailView: View {
             Section("Name") {
                 TextField("Name", text: $name)
                     .onSubmit { chat.renameRoom(room, to: name, context: context) }
+            }
+            Section {
+                TextField("Mood", text: $mood, axis: .vertical)
+                    .lineLimit(1...4)
+            } header: {
+                Text("Mood")
+            } footer: {
+                Text("How she feels and talks while you're both in this room. Pick the room at the top of the chat and she knows where you are.")
             }
             Section {
                 if !room.photos.isEmpty {
@@ -124,8 +133,11 @@ struct RoomDetailView: View {
             }
         }
         .navigationTitle(room.name)
-        .onAppear { name = room.name }
-        .onDisappear { chat.renameRoom(room, to: name, context: context) }
+        .onAppear { name = room.name; mood = room.mood }
+        .onDisappear {
+            chat.renameRoom(room, to: name, context: context)
+            chat.setRoomMood(room, to: mood, context: context)
+        }
         .onChange(of: items) {
             guard !items.isEmpty else { return }
             let picked = items
@@ -217,28 +229,5 @@ private struct RoomPhotoThumb: View {
             .padding(4)
             .accessibilityLabel("Remove photo")
         }
-    }
-}
-
-/// The chat's room picker: where her next photos are set. "Any" means the room his message names.
-struct RoomPicker: View {
-    @Environment(\.modelContext) private var context
-    @Environment(ChatController.self) private var chat
-    @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
-
-    var body: some View {
-        @Bindable var chat = chat
-        Menu {
-            Picker("Room for her photos", selection: $chat.selectedRoomID) {
-                Text("From my message").tag(UUID?.none)
-                ForEach(rooms) { room in
-                    Text(room.name).tag(UUID?.some(room.id))
-                }
-            }
-        } label: {
-            Image(systemName: chat.selectedRoomID == nil ? "house" : "house.fill")
-        }
-        .accessibilityLabel("Room for her photos")
-        .onAppear { ChatController.seedRoomsIfNeeded(context: context) }
     }
 }

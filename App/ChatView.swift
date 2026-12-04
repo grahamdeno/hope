@@ -32,6 +32,15 @@ struct ChatView: View {
     @State private var viewing: ViewedImage?
     @FocusState private var focused: Bool
     @Environment(\.scenePhase) private var scenePhase
+    /// The + menu's create actions (captioned photo, comic, story, GIF), and what they open after.
+    @State private var creatingCaption = false
+    @State private var makingGIF = false
+    @State private var creatingComic = false
+    @State private var creatingStory = false
+    @State private var openedCaption: CaptionedPhoto?
+    @State private var openedComic: Comic?
+    @State private var openedStory: LiteratureStory?
+    private let eroticLiterature = FeatureFlags.eroticLiteratureOn
     /// A chat image just copied into Studio > Captioned photos, open in the caption editor.
     @State private var captioning: CaptionedPhoto?
     /// Something he shared that she posted, open full screen.
@@ -119,7 +128,7 @@ struct ChatView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -427,7 +436,7 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true)
+                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions)
             }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {
@@ -436,7 +445,7 @@ struct ChatView: View {
                 }
             }
             .onAppear(perform: setUpJobRetry)
-            // "Show in chat" from the Library tab.
+            // "Show in chat" from her details page.
             .onChange(of: navigation.jumpTo, initial: true) {
                 guard let id = navigation.jumpTo else { return }
                 navigation.jumpTo = nil
@@ -451,10 +460,12 @@ struct ChatView: View {
             }
             .navigationTitle(herName)
             .navigationBarTitleDisplayMode(.inline)
+            // The back chevron alone (no "Rooms" beside it), like Messages.
+            .toolbarRole(.editor)
+            .safeAreaInset(edge: .top, spacing: 0) { ChatRoomLine() }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if modelStore.imageState == .ready { RoomPicker() }
-                }
+                // Her picture and name, centered. Tapping opens her details page.
+                ToolbarItem(placement: .principal) { ChatTitle() }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { linkPrefill = ""; showLinkSheet = true } label: { Image(systemName: "link") }
                         .accessibilityLabel("Share a link")
@@ -464,6 +475,29 @@ struct ChatView: View {
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+            }
+            // The + by the text box: what used to start in Studio.
+            .navigationDestination(isPresented: $creatingCaption) { CaptionEditor(photo: nil) }
+            .navigationDestination(isPresented: $makingGIF) {
+                GIFMakerView { made in
+                    makingGIF = false
+                    openedCaption = made
+                }
+            }
+            .navigationDestination(item: $openedCaption) { CaptionEditor(photo: $0) }
+            .navigationDestination(item: $openedComic) { ComicEditor(comic: $0) }
+            .navigationDestination(item: $openedStory) { LiteratureReader(story: $0) }
+            .sheet(isPresented: $creatingComic) {
+                NewComicSheet { comic in
+                    creatingComic = false
+                    openedComic = comic
+                }
+            }
+            .sheet(isPresented: $creatingStory) {
+                LiteratureComposeView { story in
+                    creatingStory = false
+                    openedStory = story
+                }
             }
             .sheet(isPresented: $showFound) {
                 NavigationStack {
@@ -659,6 +693,19 @@ struct ChatView: View {
         guard let id = item.messageID, let message = messages.first(where: { $0.id == id }),
               message.imageSeed != nil else { return nil }
         return { chat.keepLook(message, context: context) }
+    }
+
+    /// The + menu by the text box, under "Photo for her to see": things made outside the chat.
+    private var createActions: [ComposerAction] {
+        var actions = [
+            ComposerAction(title: "Captioned photo", systemImage: "text.below.photo") { creatingCaption = true },
+            ComposerAction(title: "Comic", systemImage: "rectangle.split.2x2") { creatingComic = true },
+        ]
+        if eroticLiterature {
+            actions.append(ComposerAction(title: "Story", systemImage: "text.book.closed") { creatingStory = true })
+        }
+        actions.append(ComposerAction(title: "GIF", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true })
+        return actions
     }
 
     private var attachControls: AttachControls {

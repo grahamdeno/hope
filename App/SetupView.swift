@@ -41,6 +41,14 @@ struct SetupView: View {
     }
 }
 
+/// One entry in the composer's + menu.
+struct ComposerAction: Identifiable {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+    var id: String { title }
+}
+
 struct Composer: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
@@ -51,6 +59,8 @@ struct Composer: View {
     var attach: AttachControls? = nil
     /// The main chat never locks the composer: what he sends while she's busy is queued.
     var allowsQueue = false
+    /// The main chat's + menu: "Photo for her to see", then these. Empty shows the paperclip.
+    var create: [ComposerAction] = []
     @State private var showTray = false
     @State private var askVision = false
 
@@ -88,16 +98,41 @@ struct Composer: View {
         }
     }
 
+    private func attachTapped(_ attach: AttachControls) {
+        switch attach.visionState {
+        case .ready: showTray.toggle()
+        case .missing, .failed: askVision = true
+        case .downloading, .checking: break
+        }
+    }
+
+    private func isDownloading(_ state: ModelStore.State) -> Bool {
+        if case .downloading = state { return true }
+        return false
+    }
+
     private var row: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            if let attach, allowsQueue || !isGenerating {
-                Button {
-                    switch attach.visionState {
-                    case .ready: showTray.toggle()
-                    case .missing, .failed: askVision = true
-                    case .downloading, .checking: break
+            if !create.isEmpty {
+                Menu {
+                    if let attach, allowsQueue || !isGenerating {
+                        Button("Photo for her to see", systemImage: "photo") { attachTapped(attach) }
+                            .disabled(attach.visionState == .checking || isDownloading(attach.visionState))
+                        Divider()
+                    }
+                    ForEach(create) { item in
+                        Button(item.title, systemImage: item.systemImage, action: item.action)
                     }
                 } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 34, height: 34)
+                        .background(Color(white: 0.14), in: Circle())
+                }
+                .padding(.bottom, 2)
+                .accessibilityLabel("Add")
+            } else if let attach, allowsQueue || !isGenerating {
+                Button { attachTapped(attach) } label: {
                     Image(systemName: "paperclip").font(.system(size: 20))
                 }
                 .padding(.bottom, 6)
