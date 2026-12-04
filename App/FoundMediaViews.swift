@@ -422,6 +422,9 @@ struct QuickLinkGrab: ViewModifier {
     @Binding var pasted: String?
     let herName: String
     let onLink: (URL) -> Void
+    /// The link is in Found already: nothing is fetched; Found shows the one it has.
+    var onAlready: ((FoundItem) -> Void)? = nil
+    @Environment(\.modelContext) private var context
     @AppStorage("linkAdultConfirmed") private var confirmed = false
     @State private var pending: URL?
     @State private var note: String?
@@ -472,6 +475,17 @@ struct QuickLinkGrab: ViewModifier {
     }
 
     private func save(_ url: URL) {
+        switch FoundMediaCenter.shared.known(url, context: context) {
+        case .saved(let item):
+            onAlready?(item)
+            show("Already in Found")
+            return
+        case .waiting:
+            show("Already saving that one")
+            return
+        case nil:
+            break
+        }
         onLink(url)
         show("Saved for \(herName). It's in Found (18+ only).")
     }
@@ -486,7 +500,8 @@ struct QuickLinkGrab: ViewModifier {
 }
 
 extension View {
-    func quickLinkGrab(pasted: Binding<String?>, herName: String, onLink: @escaping (URL) -> Void) -> some View {
-        modifier(QuickLinkGrab(pasted: pasted, herName: herName, onLink: onLink))
+    func quickLinkGrab(pasted: Binding<String?>, herName: String, onLink: @escaping (URL) -> Void,
+                       onAlready: ((FoundItem) -> Void)? = nil) -> some View {
+        modifier(QuickLinkGrab(pasted: pasted, herName: herName, onLink: onLink, onAlready: onAlready))
     }
 }

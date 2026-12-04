@@ -27,6 +27,8 @@ struct FoundGalleryView: View {
     @State private var trimmedAt = Date()
     /// The system Paste button's text: one tap saves the link (no sheet, no "Allow Paste").
     @State private var pastedLink: String?
+    /// The item a duplicate paste points at, outlined for a moment.
+    @State private var highlighted: UUID?
     /// On every time he comes in: tapping one plays the whole gallery through, shuffled.
     @State private var shuffle = true
     @State private var pendingDelete: FoundItem?
@@ -42,12 +44,19 @@ struct FoundGalleryView: View {
                 ContentUnavailableView("Nothing here yet", systemImage: "tray",
                                        description: Text("Links and files you share with \(herName), and photos you send her in the chat, are kept here."))
             } else {
+                ScrollViewReader { proxy in
                 ScrollView {
                     playBar
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(items) { item in
                             Button { open(item) } label: { FoundCell(item: item).id("\(item.id)-\(trimmedAt.timeIntervalSince1970)") }
                                 .buttonStyle(.plain)
+                                .overlay {
+                                    if highlighted == item.id {
+                                        Rectangle().strokeBorder(Color.accentColor, lineWidth: 4).allowsHitTesting(false)
+                                    }
+                                }
+                                .id(item.id)
                                 .contextMenu {
                                     if let source = item.sourceURL {
                                         Button("Copy link", systemImage: "link") { UIPasteboard.general.string = source }
@@ -61,6 +70,15 @@ struct FoundGalleryView: View {
                                 .accessibilityHint(shuffle ? "Plays the whole gallery full screen, shuffled, starting here" : "Opens it full screen")
                         }
                     }
+                }
+                .onChange(of: highlighted) {
+                    guard let id = highlighted else { return }
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(2.5))
+                        if highlighted == id { withAnimation { highlighted = nil } }
+                    }
+                }
                 }
             }
         }
@@ -84,9 +102,9 @@ struct FoundGalleryView: View {
             }
         }
         .safeAreaInset(edge: .bottom) { bottomBar }
-        .quickLinkGrab(pasted: $pastedLink, herName: herName) { url in
+        .quickLinkGrab(pasted: $pastedLink, herName: herName, onLink: { url in
             FoundMediaCenter.shared.grab(url, context: context)
-        }
+        }, onAlready: { item in highlighted = item.id })
         .fullScreenCover(item: $opened) { open in
             FoundMediaViewer(item: open.item, ids: items.map(\.id), playback: open.playback) { opened = nil }
                 // Clear, so swiping a video or GIF down shows this page coming back underneath.

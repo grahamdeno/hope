@@ -157,6 +157,15 @@ final class FoundLibrary {
         (try? context.fetch(FetchDescriptor<FoundItem>(sortBy: [SortDescriptor(\.savedAt)]))) ?? []
     }
 
+    /// The item already saved from this link (same post or file, whatever tracking bits or host
+    /// form the link has), if any.
+    static func existing(for link: URL, in context: ModelContext) -> FoundItem? {
+        let key = FoundLinkKey.key(link)
+        return all(in: context).last { item in
+            item.sourceURL.flatMap(FoundLinkKey.key) == key
+        }
+    }
+
     /// Keeps what was just fetched. It stays quiet: no message in the chat and no notification.
     func add(_ saved: [FoundMediaFetch.Saved], source: String?, context: ModelContext) {
         Self.migrateAll(context: context)
