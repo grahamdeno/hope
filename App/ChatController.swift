@@ -172,6 +172,43 @@ final class ChatController {
         picturePhase.map { PictureProgress.text($0, elapsed: Date().timeIntervalSince(pictureChangedAt), firstLoad: pictureFirstLoad) }
     }
 
+    // MARK: Prepare the photo model for this phone (Night mode, change 2)
+
+    /// The current photo model's folder (square, or an installed shape pack) that likely needs iOS's
+    /// long prepare again. Nil when none does, or the model isn't ready to draw.
+    func folderNeedingPrepare(modelStore: ModelStore) -> URL? {
+        guard modelStore.imageState == .ready else { return nil }
+        let spec = modelStore.imageSpec
+        guard ModelStore.imageFilesPresent(spec) else { return nil }
+        if spec.kind == .privateModel, modelStore.privateModelNeedsUpdate { return nil }
+        let base = modelStore.imageFolder
+        return modelStore.shapes.usable(spec.kind, baseFolder: base)
+            .compactMap { modelStore.shapes.folder(spec.kind, $0, baseFolder: base) }
+            .first { SpecializationRecord.needsPrepare(folder: $0) }
+    }
+
+    /// Draws one hidden two-step still life with `folder` and throws it away. Loading the model for
+    /// it is what makes iOS prepare it for this phone; the picture itself doesn't matter and is
+    /// never saved or shown. A finished draw marks the folder prepared (`ImageEngine.render`); a
+    /// failed one is noted so Night mode doesn't retry it on this build.
+    func prepareForThisPhone(folder: URL, modelStore: ModelStore) async {
+        var spec = modelStore.imageSpec
+        spec.stepCount = 2
+        let prompt = spec.illustrated
+            ? "masterpiece, best quality, a red apple on a wooden table, still life, soft daylight"
+            : "a red apple on a wooden table, still life photo, soft daylight"
+        do {
+            try await waitForPictureEngine()
+            await engine.unload()
+            _ = try await images.render(
+                spec: spec, folder: folder, prompt: prompt, negative: "lowres, blurry, text, watermark", seed: 42,
+                progress: { _ in }, label: "preparing the photo model for this phone"
+            )
+        } catch {
+            SpecializationRecord.notePrepareAttempt(folder: folder)
+        }
+    }
+
     /// A picture he is waiting on doesn't start on a hot phone: it waits while iOS reports the
     /// phone as seriously hot or worse, up to `HeatPacing.maxWait`, then starts anyway. Not in the
     /// background (that time is short), and Night mode pauses for heat on its own.
@@ -1371,7 +1408,7 @@ final class ChatController {
                         self.renderInfo = info
                     }
                 }
-                if FeatureFlags.chatPhotoFixOn {
+                if FeatureFlags.chatPhotoFixOn, Self.photoCheckOn {
                     guard let kept = try await self.reviewedChatPhoto(
                         image: image, seed: useSeed, scene: scene, request: message.imageRequest,
                         roomID: message.imageRoomID, continueFrom: continues, edit: edit, startFrom: chainStart,
@@ -1624,6 +1661,10 @@ final class ChatController {
     /// His own look for photos of the two of them (Settings > Photos > Your look). Typed on the phone only.
     /// True only after he taps "Keep this look". A seed saved on its own by older builds is not used.
     static let lookKeptKey = "lookSeedKept"
+    /// Settings > Photos > Check each photo. Off by default (his call): the vision check after each chat
+    /// photo is another model load; he redraws by hand instead (Redraw on the photo).
+    static let photoCheckKey = "chatPhotoCheck"
+    static var photoCheckOn: Bool { UserDefaults.standard.bool(forKey: photoCheckKey) }
     static var lookKept: Bool { UserDefaults.standard.bool(forKey: lookKeptKey) }
 
     static var hisLook: String {
@@ -2072,14 +2113,15 @@ final class ChatController {
     /// state, even when the model load underneath can't be interrupted (the engine lets go of it
     /// as soon as the load ends; see ImageEngine.render).
     func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
-                       shape: ImageShape? = nil, director: DirectorRow? = nil,
+                       shape: ImageShape? = nil, director: DirectorRow? = nil, fixedChatPhoto: Bool = false,
                        context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         var pauses = 0
         while true {
             try await waitForChatTurn(picture: true)
             do {
                 return try await studioPictureOnce(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic,
-                                                   shape: shape, director: director, context: context, modelStore: modelStore)
+                                                   shape: shape, director: director, fixedChatPhoto: fixedChatPhoto,
+                                                   context: context, modelStore: modelStore)
             } catch is PausedForChat where pauses < 6 {
                 pauses += 1
             }
@@ -2127,7 +2169,7 @@ final class ChatController {
     }
 
     private func studioPictureOnce(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
-                                   shape: ImageShape? = nil, director: DirectorRow? = nil,
+                                   shape: ImageShape? = nil, director: DirectorRow? = nil, fixedChatPhoto: Bool = false,
                                    context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
         isRendering = true
@@ -2154,7 +2196,8 @@ final class ChatController {
         let work = Task { @MainActor [weak self] () throws -> (CGImage, UInt32) in
             guard let self else { throw CancellationError() }
             return try await self.makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, shape: shape,
-                                              director: director, context: context, modelStore: modelStore) { fraction in
+                                              director: director, fixedChatPhoto: fixedChatPhoto && !comic,
+                                              context: context, modelStore: modelStore) { fraction in
                 Task { @MainActor [weak self] in
                     if self?.studioToken == token {
                         self?.studioProgress = fraction
@@ -2453,6 +2496,7 @@ final class ChatController {
         try? context.save()
     }
 
+    /// Redraw: the same photo request with a new seed, in place (the chat's long-press menu).
     func newLook(_ message: ChatMessage, context: ModelContext, modelStore: ModelStore) {
         if !message.hearted { Self.recordRejected(message, context: context) }
         render(message, seed: UInt32.random(in: 1...UInt32.max), context: context, modelStore: modelStore)
@@ -3399,7 +3443,7 @@ extension ChatController {
             var (image, seed) = try await makePicture(scene: choice.scene, request: choice.request, seed: choice.seed,
                                                       fixedChatPhoto: FeatureFlags.chatPhotoFixOn,
                                                       context: context, modelStore: modelStore) { _ in }
-            if FeatureFlags.chatPhotoFixOn {
+            if FeatureFlags.chatPhotoFixOn, Self.photoCheckOn {
                 guard let kept = try await reviewedChatPhoto(
                     image: image, seed: seed, scene: choice.scene, request: choice.request, roomID: nil,
                     continueFrom: nil, edit: false, startFrom: nil, context: context, modelStore: modelStore,

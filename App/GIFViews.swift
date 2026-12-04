@@ -449,7 +449,9 @@ struct GIFMakerView: View {
                 let description = change.isEmpty ? photo.request : photo.request + ", " + change
                 do {
                     let (image, _) = try await chat.studioPicture(scene: description, request: description,
-                                                                  seed: UInt32(truncatingIfNeeded: seed), context: context, modelStore: modelStore)
+                                                                  seed: UInt32(truncatingIfNeeded: seed),
+                                                                  fixedChatPhoto: FeatureFlags.chatPhotoFixOn,
+                                                                  context: context, modelStore: modelStore)
                     frames.append(image)
                 } catch is CancellationError {
                     throw CancellationError()

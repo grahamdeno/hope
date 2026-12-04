@@ -12,23 +12,23 @@ Anything below uploads a build or changes something live. Check this list before
 
 Everything not listed here uploads and deploys nothing. If you find a trigger that isn't listed, stop and add it.
 
-- `.github/workflows/ci.yml` runs on every pull request and every push to `main`. It runs the privacy guard, the
+- `.github/workflows/ci.yml` runs on every pull request and every push to `main` (a newer push to the same PR or branch cancels
+  the older run). It runs the privacy guard, the
   core tests (`Packages/HopeCore`) and compiles the iPhone app for the Simulator. It archives nothing, uploads
   nothing and writes nothing to App Store Connect.
-- `.github/workflows/image-smoke.yml` runs on pull requests that touch the image engine, the image model catalog,
-  the shape code, the photo upscaler (`App/UpscaleRun.swift`), `Tools/ImageSmoke/**`, `scripts/smoke_fetch.py` or the
-  workflow, and by hand. On Mac runners it
+- `.github/workflows/image-smoke.yml` runs only by hand (`workflow_dispatch`; it no longer runs on pull requests,
+  because free Mac runners are scarce and it blocked TestFlight builds). On Mac runners it
   downloads each photo model (and his private model and the portrait and landscape packs from the private
-  `grahamdeno/hope-models` releases with the `HOPE_MODELS_TOKEN` secret), renders a neutral test picture and fails
+  `grahamdeno/hope-models` releases with the `HOPE_MODELS_TOKEN` secret: shapes-v1, plus her character model
+  `illustrated-v2-premium-e06` with its shapes-v2 packs), renders a neutral test picture and fails
   on a flat or broken one, and runs the photo upscaler from the private `upscaler-v1` release on it. Pictures are never saved as artifacts; it uploads and deploys nothing.
-- `.github/workflows/chat-bench.yml` runs on pull requests that touch `App/LLMEngine.swift`, `Tools/ChatBench/**`,
-  `scripts/bench_fetch.py` or the workflow itself, and by hand (`workflow_dispatch`). On a Mac runner it downloads
+- `.github/workflows/chat-bench.yml` runs only by hand (`workflow_dispatch`; not on pull requests, for the same
+  reason). On a Mac runner it downloads
   the chat models (Hugging Face, and the private `chat-v1` release of `grahamdeno/hope-models` with the
   `HOPE_MODELS_TOKEN` secret), times replies on placeholder text and scores the yes/no classifier. It uploads only
   its timing log as a run artifact; it archives nothing and writes nothing to App Store Connect.
-- `.github/workflows/motion-bench.yml` runs on pull requests that touch the GIF motion code
-  (`App/GIFMotionRender.swift`, `App/VideoPipeline.swift`, `GIFMotion.swift`, `VideoMotion.swift`), `Tools/MotionBench/**`,
-  `scripts/motion_fetch.py` or the workflow, and by hand. On Mac runners it checks Vision optical flow and the
+- `.github/workflows/motion-bench.yml` runs only by hand (`workflow_dispatch`; not on pull requests, for the same
+  reason). On Mac runners it checks Vision optical flow and the
   in-betweens on a synthetic pattern, and runs the optional AI video model from the private `video-v3` release of
   `grahamdeno/hope-models` (`HOPE_MODELS_TOKEN` secret) on a neutral still-life picture, logging only numbers
   (time per stage, peak memory). No artifacts; it uploads and deploys nothing.

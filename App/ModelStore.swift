@@ -1136,6 +1136,14 @@ final class ModelStore {
                 shapes.install(kind)
                 return
             }
+            // Installed packs that a newer release replaces (her character model's, 2026-12-04):
+            // fetched once on their own; the old ones keep drawing until the new ones are ready.
+            let update = "shapePacksUpdate.\(kind.rawValue).\(PrivateReleases.shapesTag(for: kind))"
+            if ShapePackStore.needsUpdate(kind), !UserDefaults.standard.bool(forKey: update) {
+                UserDefaults.standard.set(true, forKey: update)
+                shapes.install(kind)
+                return
+            }
         }
     }
 

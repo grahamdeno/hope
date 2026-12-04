@@ -4,17 +4,9 @@ name: Image smoke test
 # the model's own settings, and fails when it is near-uniform, a structureless texture, or has NaNs.
 # Only numbers and a coarse text thumbnail are logged. No artifacts and no caches: the private
 # model is downloaded fresh with the HOPE_MODELS_TOKEN secret and deleted with the runner.
+# Manual runs only (Dec 4): free GitHub Mac runners are scarce and these long jobs blocked
+# TestFlight builds, so they no longer run on pull requests.
 on:
-  pull_request:
-    paths:
-      - App/ImageEngine.swift
-      - Packages/HopeCore/Sources/HopeCore/ImageModels.swift
-      - Tools/ImageSmoke/**
-      - App/ShapeView.swift
-      - Packages/HopeCore/Sources/HopeCore/ImageShapes.swift
-      - scripts/smoke_fetch.py
-      - App/UpscaleRun.swift
-      - .github/workflows/image-smoke.yml
   workflow_dispatch:
     inputs:
       private_tag:
@@ -50,6 +42,9 @@ jobs:
           - { kind: sdxl, runner_limited: true }
           - { kind: wai17, shapes: true }
           - { kind: private, shapes: true }
+          # Her character model as the app pins it, with its portrait and landscape packs from shapes-v2
+          # (rebuilt from this model). Its text encoders carry the LoRA, so the WAI v17 check is skipped.
+          - { kind: private, tag: illustrated-v2-premium-e06, shapes: true, shape_kind: character, shape_tag: shapes-v2, skip_te: true }
           # The broken release, kept as a check that the test catches it (only its text encoder is read).
           - { kind: private, tag: illustrated-v1, broken: true }
     steps:
@@ -63,7 +58,7 @@ jobs:
           SMOKE_ONLY: ${{ matrix.broken && 'TextEncoder' || '' }}
         run: python3 scripts/smoke_fetch.py ${{ matrix.kind }} "$RUNNER_TEMP/model" "${{ matrix.tag || inputs.private_tag }}"
       - name: Check the first text encoder against WAI-Illustrious v17
-        if: matrix.kind == 'private' && steps.fetch.outputs.skip != 'true'
+        if: matrix.kind == 'private' && !matrix.skip_te && steps.fetch.outputs.skip != 'true'
         env:
           SMOKE_EXPECT_MISMATCH: ${{ matrix.broken && '1' || '' }}
         run: |
@@ -91,13 +86,13 @@ jobs:
           set -euo pipefail
           python3 scripts/smoke_fetch.py upscaler "$RUNNER_TEMP/upscaler"
           Tools/ImageSmoke/.build/release/ImageSmoke upscale private "$RUNNER_TEMP/upscaler" "$RUNNER_TEMP/smoke-start.png"
-      - name: Portrait and landscape (shape packs from the private shapes-v1 release)
+      - name: Portrait and landscape (shape packs from the private shapes-v1 release, or shape_tag)
         if: always() && matrix.shapes && steps.fetch.outcome == 'success' && steps.fetch.outputs.skip != 'true'
         env:
           HOPE_MODELS_TOKEN: ${{ secrets.HOPE_MODELS_TOKEN }}
         run: |
           set -euo pipefail
-          python3 scripts/smoke_fetch.py shapes "$RUNNER_TEMP/shapes" '${{ matrix.kind }}' > "$RUNNER_TEMP/shapes.txt"
+          python3 scripts/smoke_fetch.py shapes "$RUNNER_TEMP/shapes" '${{ matrix.shape_kind || matrix.kind }}' '${{ matrix.shape_tag || '' }}' > "$RUNNER_TEMP/shapes.txt"
           cat "$RUNNER_TEMP/shapes.txt"
           [ -s "$RUNNER_TEMP/shapes.txt" ] || { echo "No shape packs for ${{ matrix.kind }}"; exit 1; }
           while IFS=$'\t' read -r shape size pack; do
