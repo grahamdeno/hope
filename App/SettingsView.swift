@@ -97,6 +97,7 @@ struct PhotoSettingsView: View {
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
     @AppStorage("faceTouchUp") private var faceTouchUp = true
+    @AppStorage("faceDetail") private var faceDetail = true
     @AppStorage("showPose") private var showPose = true
     @AppStorage("hisLook") private var hisLook = ""
 
@@ -110,11 +111,12 @@ struct PhotoSettingsView: View {
                         ForEach(ImagePrompt.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                     }
                 }
+                Toggle("Face detail pass", isOn: $faceDetail)
                 Toggle(modelStore.imageSpec.illustrated ? "Face touch-up" : "Face touch-up and film grain", isOn: $faceTouchUp)
                 Toggle("Show her pose as a photo", isOn: $showPose)
                 NavigationLink("Intimate reference") { PrivateReferenceView() }
             } footer: {
-                Text("Show her pose as a photo: when she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos). Photos are rendered on this phone and stay inside Hope.")
+                Text("Face detail pass: after a photo is drawn, the face is redrawn larger with the same model and blended back in. Sharper eyes and features; about 40% longer per photo, no extra model load. Skipped when the face is already large or none is found.\n\n" + "Show her pose as a photo: when she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos). Photos are rendered on this phone and stay inside Hope.")
             }
             Section {
                 TextField("Hair, build, facial hair (comma separated)", text: $hisLook, axis: .vertical)

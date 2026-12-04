@@ -136,7 +136,8 @@ public enum PictureStall {
         switch phase {
         // Waiting on something else, finishing (the decoder, often a shape pack's) or the vision
         // check: none of these means the photo model is broken, so the model is never switched (build 30).
-        case .some(.waiting), .some(.finishing), .some(.decoding), .some(.checking): false
+        // The face detail pass runs after the picture was drawn, so it never blames the model either.
+        case .some(.waiting), .some(.finishing), .some(.decoding), .some(.checking), .some(.detailing): false
         default: true
         }
     }

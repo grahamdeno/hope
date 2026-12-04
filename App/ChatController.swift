@@ -1828,6 +1828,7 @@ final class ChatController {
         pictureFirstLoad = !UserDefaults.standard.bool(forKey: "imageLoaded.\(spec.kind.rawValue)")
         notePicture(.loading)
         let inBackground = Self.inBackground
+        let faceDetail = !comic && (UserDefaults.standard.object(forKey: "faceDetail") as? Bool ?? true)
         let image = try await images.render(
             spec: spec, folder: folder, prompt: prompt, negative: negativeUsed, seed: useSeed,
             reference: reference, strength: strength, progress: { [weak self] fraction in
@@ -1837,7 +1838,16 @@ final class ChatController {
                     self?.notePicture(PictureProgress.phase(fraction: fraction, of: steps))
                 }
             },
-            owner: owner, label: ownerLabel, attempt: attempt
+            owner: owner, label: ownerLabel, attempt: attempt,
+            // The face detail pass (Settings > Photos, on by default): the face is redrawn by the
+            // model already loaded, a few steps more, before the model is let go.
+            faceDetail: faceDetail,
+            detailProgress: { [weak self] step, total in
+                guard !inBackground else { return }
+                Task { @MainActor [weak self] in
+                    self?.notePicture(.detailing(step: step, of: total))
+                }
+            }
         )
         UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
         // The decoder finished: this shape's pack has made a picture on this phone (build 30).
