@@ -25,11 +25,43 @@ public enum ImagePrompt {
         "two heads", "duplicate", "blurry", "lowres", "low quality", "jpeg artifacts", "watermark", "text",
         "logo", "oversaturated", "plastic skin",
     ]
+    /// The quality and anatomy terms that always get room, right after the people count. Illustrious
+    /// models are trained with "worst quality" and "low quality" as their negative quality tags.
+    static let negativeCoreIllustrated = ["worst quality", "low quality", "bad anatomy", "bad hands"]
+    static let negativeCorePhoto = ["bad anatomy", "bad hands", "low quality", "blurry"]
+
+    /// Most tokens each slot of the negative may take (the minor terms have no cap and always come first).
+    static let negativeCountCap = 22
+    static let negativeCoreCap = 12
+    static let negativeFramingCap = 6
+
+    /// Who-is-in-the-frame terms from a director row: the people count ("2girls", "1boy", "multiple girls",
+    /// "extra person", "solo", "female") and, with more than one person, the scale terms ("size difference",
+    /// "giantess"). They get their own slot so they are never what CLIP's budget drops.
+    static func isCountTerm(_ term: String) -> Bool {
+        let lower = term.lowercased()
+        return ["extra person", "solo", "female", "male", "multiple girls", "multiple boys",
+                "size difference", "giantess", "miniature person"].contains(lower)
+            || lower.range(of: "^\\d+\\+?\\s?(girls?|boys?)$", options: .regularExpression) != nil
+    }
 
     /// The default negative prompt (for a full or waist-up shot), already within CLIP's budget.
     public static var negative: String { negative(for: .fullBody) }
 
-    public static func negative(for framing: Framing, illustrated: Bool = false, avoid: [String] = [], director: [String] = [], lead: [String] = []) -> String {
+    /// The negative prompt, built in fixed slots so the terms that matter most always fit CLIP's budget:
+    ///
+    /// 1. Minor terms (plus the youth terms on illustrated models). Always first, never cut.
+    /// 2. Who is in the frame: the director row's count and scale terms, then `lead` (chat photos:
+    ///    "duplicate", "two heads", "second body").
+    /// 3. Core quality and anatomy ("worst quality", "bad anatomy", "bad hands").
+    /// 4. Framing, only the first few terms for this shot.
+    /// 5. His soft negatives (`avoid`), the row's other terms (scale, text, what must not show), the
+    ///    style's own negatives (`style`, the comic look), then the rest of the quality terms, as many as fit.
+    ///
+    /// Before this, the count, framing and comic terms filled the budget and no quality or anatomy term
+    /// reached the model, and the comic look's negative was appended after the cut.
+    public static func negative(for framing: Framing, illustrated: Bool = false, avoid: [String] = [], director: [String] = [],
+                                lead: [String] = [], style: [String] = []) -> String {
         let youth = negativeMinorTerms + (illustrated ? negativeIllustratedYouthTerms : [])
         let framingTerms: [String]
         switch framing {
@@ -37,14 +69,33 @@ public enum ImagePrompt {
         case .detail: framingTerms = ["headshot", "face focus", "portrait"]
         case .waistUp, .fullBody: framingTerms = negativeFramingTerms + ["portrait", "face focus"]
         }
-        // Minor terms always first. `lead` (chat photos, when that switch is on) is next, so a term
-        // such as "duplicate" is not the one CLIP's budget drops. Then the director row's terms
-        // (wrong sizes, wrong count, text). His soft negatives come after the framing terms and
-        // before the generic quality terms. An empty `lead` leaves this list as it was.
-        let leadTerms = lead.filter { !youth.contains($0) }
-        let terms = youth + leadTerms + director.filter { !youth.contains($0) && !leadTerms.contains($0) }
-            + framingTerms.filter { !director.contains($0) && !leadTerms.contains($0) } + avoid + negativeQualityTerms
-        return fit(terms, budget: clipBudget)
+        let core = illustrated ? negativeCoreIllustrated : negativeCorePhoto
+        var kept: [String] = []
+        var seen: Set<String> = []
+        func used() -> Int { clipCount(kept.joined(separator: ", ")) }
+        /// Adds terms in order while they fit `cap` tokens of this slot and the whole budget.
+        func slot(_ terms: [String], cap: Int) {
+            let start = used()
+            for term in terms {
+                let t = term.trimmingCharacters(in: .whitespaces)
+                guard !t.isEmpty, !seen.contains(t.lowercased()) else { continue }
+                let after = clipCount((kept + [t]).joined(separator: ", "))
+                if after > clipBudget || after - start > cap { break }
+                kept.append(t)
+                seen.insert(t.lowercased())
+            }
+        }
+        // 1. Minor terms always first, whole.
+        slot(youth, cap: clipBudget)
+        // 2. Who is in the frame.
+        slot(director.filter(isCountTerm) + lead, cap: negativeCountCap)
+        // 3. Quality and anatomy.
+        slot(core, cap: negativeCoreCap)
+        // 4. Framing.
+        slot(framingTerms, cap: negativeFramingCap)
+        // 5. Everything else, as many as fit.
+        slot(avoid + director.filter { !isCountTerm($0) } + style + negativeQualityTerms, cap: clipBudget)
+        return kept.joined(separator: ", ")
     }
 
     /// Illustrated (anime-style) models lean toward youthful faces, so they get extra youth terms
@@ -335,7 +386,8 @@ public enum ImagePrompt {
                              illustrated: Bool = false, extraParts: [String] = [], favored: [String] = [],
                              avoid: [String] = [], style artStyle: Style = .painterly,
                              styleOverride: String? = nil, sceneFirst: Bool = false,
-                             director: DirectorRow? = nil, trigger: String? = nil, lead: [String] = []) -> Outcome {
+                             director: DirectorRow? = nil, trigger: String? = nil, lead: [String] = [],
+                             styleNegative: [String] = []) -> Outcome {
         let appearance = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
         // The director row is checked like everything else.
         if let director, director.texts.contains(where: { mentionsMinor(withoutPetNames($0)) }) { return .refused }
@@ -358,7 +410,8 @@ public enum ImagePrompt {
         // gender tags, adult marker) instead of always "adult woman".
         if let director, sceneFirst {
             return directed(director, appearance: look, scene: setScene, illustrated: illustrated, trigger: trigger,
-                            favored: favored, avoid: avoid, artStyle: artStyle, styleOverride: styleOverride, lead: lead)
+                            favored: favored, avoid: avoid, artStyle: artStyle, styleOverride: styleOverride, lead: lead,
+                            styleNegative: styleNegative)
         }
         let opening = director.map { DirectorSheet.castTags($0, illustrated: illustrated, trigger: trigger) }
         var parts = opening.map { [$0.joined(separator: ", ")] } ?? (illustrated ? [adultPrefix, illustratedAdultTags] : [adultPrefix])
@@ -385,7 +438,7 @@ public enum ImagePrompt {
             let styleTerms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             let styleFit = fit(styleTerms, budget: clipBudget - used() - 1)
             if !styleFit.isEmpty { parts.append(styleFit) }
-            return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead))
+            return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
         }
         parts.append(shot.keywords(part: part, zoom: zoomStep(request)))
         // The row's placement and angle (when it has more than her alone at eye level), right after the framing.
@@ -422,7 +475,7 @@ public enum ImagePrompt {
         }
         if let styleOverride { style = styleOverride }
         if used() + clipCount(style) + 1 <= clipBudget { parts.append(style) }
-        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead))
+        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
     }
 
     /// A comic panel (or cover) drawn from its director row: the opening, placement and scale, camera,
@@ -430,7 +483,8 @@ public enum ImagePrompt {
     /// comes from `appearance` (her character model's trained look when it draws her); the panel's
     /// own scene fills in when the row has no action.
     static func directed(_ row: DirectorRow, appearance: String, scene: String, illustrated: Bool, trigger: String?,
-                         favored: [String], avoid: [String], artStyle: Style, styleOverride: String?, lead: [String] = []) -> Outcome {
+                         favored: [String], avoid: [String], artStyle: Style, styleOverride: String?, lead: [String] = [],
+                         styleNegative: [String] = []) -> Outcome {
         var row = row
         if row.action.isEmpty { row.action = scene }
         for i in row.people.indices where row.people[i].isHer && row.people[i].look.isEmpty { row.people[i].look = appearance }
@@ -442,7 +496,7 @@ public enum ImagePrompt {
         if !liked.isEmpty { style = liked + ", " + style }
         let prompt = DirectorSheet.prompt(row, illustrated: illustrated, trigger: trigger, style: style)
         let terms = negative(for: row.camera.shot.framing, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) },
-                             director: DirectorSheet.negativeTerms(row, holdOrdinary: true), lead: lead)
+                             director: DirectorSheet.negativeTerms(row, holdOrdinary: true), lead: lead, style: styleNegative)
         return .ok(prompt: prompt, negative: terms)
     }
 
