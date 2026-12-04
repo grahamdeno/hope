@@ -1590,6 +1590,11 @@ final class ChatController {
         }
     }
 
+    /// His own look for photos of the two of them (Settings > Photos > Your look). Typed on the phone only.
+    static var hisLook: String {
+        UserDefaults.standard.string(forKey: "hisLook") ?? ""
+    }
+
     /// His own extra body-part words for detail shots (Settings > Model > Photo prompts).
     static var extraDetailWords: [String] {
         (UserDefaults.standard.string(forKey: "detailWords") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -1636,7 +1641,7 @@ final class ChatController {
         try await yieldToHimBounded()
         let relationship = Relationship.current(in: context)
         let extraParts = Self.extraDetailWords
-        let photoPlan = fixedChatPhoto ? ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: extraParts) : nil
+        let photoPlan = fixedChatPhoto ? ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: extraParts, hisLook: Self.hisLook) : nil
         let shot = photoPlan?.framing ?? ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
         let hearted = Self.heartedRecipes(in: context)
         // A request much like one whose photo he hearted reuses that photo's seed, so it comes out alike.
@@ -1769,7 +1774,9 @@ final class ChatController {
             trigger: spec.kind == .character ? CharacterModel.trigger : nil,
             lead: promptLead,
             // The comic look's negatives go inside CLIP's budget (they used to be appended after the cut).
-            styleNegative: comic ? Comics.Look.negativeTerms : []
+            styleNegative: comic ? Comics.Look.negativeTerms : [],
+            // A chat photo's crop and view, decided from his words and her photo line (`ChatPhotoRecipe.plan`).
+            photoShot: photoPlan?.shot
         ) else { throw PictureError.refused }
         let negativeUsed = negative
         lastRecipe = PhotoRecipe(
@@ -1838,7 +1845,7 @@ final class ChatController {
         generation: Int? = nil
     ) async throws -> (CGImage, UInt32)? {
         guard modelStore.visionURLs != nil else { return (image, seed) }
-        let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords)
+        let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords, hisLook: Self.hisLook)
         guard let firstName = stash(image) else { return (image, seed) }
         var stashed = [firstName]
         // A picture left on screen (he may be keeping it) stays until the render ends. Every other

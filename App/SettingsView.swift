@@ -98,6 +98,7 @@ struct PhotoSettingsView: View {
     @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
     @AppStorage("faceTouchUp") private var faceTouchUp = true
     @AppStorage("showPose") private var showPose = true
+    @AppStorage("hisLook") private var hisLook = ""
 
     var body: some View {
         Form {
@@ -114,6 +115,13 @@ struct PhotoSettingsView: View {
                 NavigationLink("Intimate reference") { PrivateReferenceView() }
             } footer: {
                 Text("Show her pose as a photo: when she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos). Photos are rendered on this phone and stay inside Hope.")
+            }
+            Section {
+                TextField("Hair, build, facial hair (comma separated)", text: $hisLook, axis: .vertical)
+            } header: {
+                Text("Your look")
+            } footer: {
+                Text("Used for the man when a photo is of the two of you, so he's drawn as you and not as a second her. A few comma-separated words work best. Kept on this phone only.")
             }
             PhotoShapeSection()
         }
