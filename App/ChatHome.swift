@@ -260,56 +260,129 @@ private struct RoomListRow: View {
 
 /// Behind her name, like a Messages contact page: who she is, then everything already made.
 /// Browsing here never loads a model; new things start from the + by the text box.
+/// Her details, laid out like a contact in Messages: a round back button, Edit (her persona) top
+/// right, her large avatar and name, then a row of tabs over rounded cards. Each card opens the
+/// screen it names.
 struct HerDetailsView: View {
     @Environment(ChatController.self) private var chat
     @Environment(AppNavigation.self) private var navigation
+    @Environment(\.dismiss) private var dismiss
     @Query private var relationships: [Relationship]
     @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
+    @State private var tab: DetailsTab = .info
+    @State private var editing = false
     private let eroticLiterature = FeatureFlags.eroticLiteratureOn
+
+    enum DetailsTab: String, CaseIterable, Identifiable {
+        case info = "Info", photos = "Photos", found = "Found", made = "Made", rooms = "Rooms"
+        var id: String { rawValue }
+    }
 
     private var herName: String { HerName.of(relationships) }
 
     var body: some View {
-        List {
-            Section {
-                VStack(spacing: 8) {
-                    HerAvatar(size: 96)
-                    Text(herName).font(.title2.bold())
-                    if let room = PickedRoom.of(rooms, id: chat.selectedRoomID) {
-                        Label(room.name, systemImage: "house").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .listRowBackground(Color.clear)
+        VStack(spacing: 0) {
+            header
+            tabRow
+            List { cards }
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(14)
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel("Back")
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Edit") { editing = true }
+            }
+        }
+        .navigationDestination(isPresented: $editing) { PersonaEditor() }
+    }
+
+    private var header: some View {
+        VStack(spacing: 8) {
+            HerAvatar(size: 96)
+            Text(herName).font(.title2.bold())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 10)
+    }
+
+    private var tabRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(DetailsTab.allCases) { item in
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { tab = item }
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.body.weight(tab == item ? .semibold : .regular))
+                            .foregroundStyle(tab == item ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background {
+                                if tab == item { Capsule().fill(Color(.tertiarySystemFill)) }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(tab == item ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.bottom, 6)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    @ViewBuilder private var cards: some View {
+        switch tab {
+        case .info:
             Section {
                 NavigationLink { PersonaEditor() } label: { Label("Persona", systemImage: "person.text.rectangle") }
+            }
+            Section {
                 NavigationLink { MemoryView() } label: { Label("Memory", systemImage: "brain") }
             }
-            Section("Made together") {
+            Section {
+                NavigationLink { JobsView() } label: { jobsLabel }
+            }
+        case .photos:
+            Section {
                 NavigationLink {
                     ChatGalleryView(showsDone: false) { id in navigation.showInChat(id) }
                 } label: { Label("Her photos", systemImage: "photo.on.rectangle") }
+            }
+            Section {
                 NavigationLink { CaptionedPhotosView(shelf: .stills) } label: { Label("Captioned", systemImage: "text.below.photo") }
                 NavigationLink { CaptionedPhotosView(shelf: .gifs) } label: { Label("GIFs", systemImage: "square.stack.3d.forward.dottedline") }
             }
+        case .found:
             Section {
                 NavigationLink {
                     FoundGalleryView(herName: herName, onShared: { navigation.showInChat(nil) }, showsDone: false)
                 } label: { Label("Found", systemImage: "tray.and.arrow.down") }
+            }
+        case .made:
+            Section {
                 NavigationLink { ComicsListView() } label: { Label("Comics", systemImage: "rectangle.split.2x2") }
-                if eroticLiterature {
+            }
+            if eroticLiterature {
+                Section {
                     NavigationLink { LiteratureLibraryView() } label: { Label("Stories", systemImage: "text.book.closed") }
                 }
-                NavigationLink { JobsView() } label: { jobsLabel }
             }
+        case .rooms:
             Section {
+                if let room = PickedRoom.of(rooms, id: chat.selectedRoomID) {
+                    LabeledContent("Current room", value: room.name)
+                }
                 NavigationLink { RoomsView() } label: { Label("Rooms", systemImage: "house") }
             }
         }
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// Jobs, with the running job's line under it while one runs or waits.
