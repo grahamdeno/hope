@@ -83,6 +83,18 @@ struct FoundGalleryView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Remove duplicates", systemImage: "square.on.square.dashed") {
+                        let removed = library.removeDuplicates(context: context)
+                        message = removed == 0 ? "No duplicates in Found."
+                            : "Removed \(removed) duplicate\(removed == 1 ? "" : "s") from Found."
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("More")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 PasteButton(payloadType: String.self) { strings in
                     Task { @MainActor in pastedLink = strings.first ?? "" }
                 }

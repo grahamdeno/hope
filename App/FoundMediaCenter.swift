@@ -57,8 +57,11 @@ final class FoundMediaCenter {
         return waiting ? .waiting : nil
     }
 
-    private func noteAlready() {
-        savedNote = "Already in Found"
+    private func noteAlready() { note("Already in Found") }
+
+    /// A short note under the chat (for example after the duplicate cleanup).
+    func note(_ text: String) {
+        savedNote = text
         noteTask?.cancel()
         noteTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2.5))

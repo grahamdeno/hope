@@ -38,3 +38,38 @@ final class FoundLinkKeyTests: XCTestCase {
         XCTAssertNotEqual(key("https://example.com/view?id=7"), key("https://example.com/view?id=8"))
     }
 }
+
+final class FoundDuplicateTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    func testNewerSaveOfSameLinkIsRemovedOldestKept() {
+        let old = FoundLinkKey.Record(id: UUID(), source: "https://www.reddit.com/r/SUB_A/comments/abc123/x/", savedAt: t0)
+        let new = FoundLinkKey.Record(id: UUID(), source: "https://redd.it/abc123", savedAt: t0.addingTimeInterval(600))
+        let other = FoundLinkKey.Record(id: UUID(), source: "https://example.com/a.gif", savedAt: t0.addingTimeInterval(5))
+        let found = FoundLinkKey.duplicates([new, other, old])
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found.first?.remove, new.id)
+        XCTAssertEqual(found.first?.keep, old.id)
+    }
+
+    func testOneGallerySaveIsNotADuplicate() {
+        let link = "https://www.reddit.com/r/SUB_A/comments/abc123/x/"
+        let items = (0..<3).map { FoundLinkKey.Record(id: UUID(), source: link, savedAt: t0.addingTimeInterval(Double($0) * 0.01)) }
+        XCTAssertTrue(FoundLinkKey.duplicates(items).isEmpty)
+    }
+
+    func testSecondGallerySavePairsByPosition() {
+        let link = "https://www.reddit.com/r/SUB_A/comments/abc123/x/"
+        let first = (0..<2).map { FoundLinkKey.Record(id: UUID(), source: link, savedAt: t0.addingTimeInterval(Double($0) * 0.01)) }
+        let second = (0..<3).map { FoundLinkKey.Record(id: UUID(), source: link, savedAt: t0.addingTimeInterval(100 + Double($0) * 0.01)) }
+        let found = FoundLinkKey.duplicates(first + second)
+        XCTAssertEqual(found.map(\.remove), second.map(\.id))
+        XCTAssertEqual(found.map(\.keep), [first[0].id, first[1].id, first[1].id])
+    }
+
+    func testItemsWithoutLinkAreNeverTouched() {
+        let a = FoundLinkKey.Record(id: UUID(), source: nil, savedAt: t0)
+        let b = FoundLinkKey.Record(id: UUID(), source: nil, savedAt: t0.addingTimeInterval(100))
+        XCTAssertTrue(FoundLinkKey.duplicates([a, b]).isEmpty)
+    }
+}

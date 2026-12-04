@@ -633,6 +633,9 @@ struct ChatView: View {
             .task {
                 // Anything he sent with Share > Hope while the app was closed (kept quietly).
                 FoundLibrary.migrateAll(context: context)
+                // Once: newer saves of a link already in Found go (his request); the oldest stays.
+                let removed = FoundLibrary.shared.removeDuplicatesOnce(context: context)
+                if removed > 0 { found.note("Removed \(removed) duplicate\(removed == 1 ? "" : "s") from Found") }
                 found.checkInbox(context: context)
             }
             .task {
