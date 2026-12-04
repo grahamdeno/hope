@@ -2079,14 +2079,15 @@ final class ChatController {
     /// state, even when the model load underneath can't be interrupted (the engine lets go of it
     /// as soon as the load ends; see ImageEngine.render).
     func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
-                       shape: ImageShape? = nil, director: DirectorRow? = nil,
+                       shape: ImageShape? = nil, director: DirectorRow? = nil, fixedChatPhoto: Bool = false,
                        context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         var pauses = 0
         while true {
             try await waitForChatTurn(picture: true)
             do {
                 return try await studioPictureOnce(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic,
-                                                   shape: shape, director: director, context: context, modelStore: modelStore)
+                                                   shape: shape, director: director, fixedChatPhoto: fixedChatPhoto,
+                                                   context: context, modelStore: modelStore)
             } catch is PausedForChat where pauses < 6 {
                 pauses += 1
             }
@@ -2134,7 +2135,7 @@ final class ChatController {
     }
 
     private func studioPictureOnce(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
-                                   shape: ImageShape? = nil, director: DirectorRow? = nil,
+                                   shape: ImageShape? = nil, director: DirectorRow? = nil, fixedChatPhoto: Bool = false,
                                    context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
         isRendering = true
@@ -2161,7 +2162,8 @@ final class ChatController {
         let work = Task { @MainActor [weak self] () throws -> (CGImage, UInt32) in
             guard let self else { throw CancellationError() }
             return try await self.makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, shape: shape,
-                                              director: director, context: context, modelStore: modelStore) { fraction in
+                                              director: director, fixedChatPhoto: fixedChatPhoto && !comic,
+                                              context: context, modelStore: modelStore) { fraction in
                 Task { @MainActor [weak self] in
                     if self?.studioToken == token {
                         self?.studioProgress = fraction

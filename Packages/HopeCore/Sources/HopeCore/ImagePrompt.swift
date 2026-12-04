@@ -461,6 +461,19 @@ public enum ImagePrompt {
             let his = fit(others, budget: min(12, clipBudget - used() - 1))
             if !his.isEmpty { parts.append(his) }
         }
+        // The style and quality tags are chosen first and their room is held back, so CLIP's cut falls on
+        // the scene, never on them (before, they went last and were usually dropped).
+        var style: String
+        switch (illustrated, artStyle) {
+        // His illustrated models take their own quality tags only; "semi-realistic, painterly" fought them.
+        case (true, .painterly): style = illustratedStyle
+        case (true, .realistic): style = illustratedStyle + ", realistic"
+        case (false, .painterly): style = hasReference ? referenceStyle : painterlyStyle
+        case (false, .realistic): style = hasReference ? referenceStyle : photoStyle
+        }
+        if let styleOverride { style = styleOverride }
+        let styleRoom = clipCount(style) + 1
+        func room(_ cap: Int) -> Int { min(cap, clipBudget - used() - styleRoom) }
         // His own words (outfit, setting, pose) keep their room too, since he asked for them.
         let asked = requestTerms(request)
         let askedRoom = asked.isEmpty ? 0 : min(20, clipCount(asked)) + 1
@@ -471,23 +484,22 @@ public enum ImagePrompt {
         let taken = Set(parts.joined(separator: ", ").lowercased().components(separatedBy: ", "))
         let ownLook = opening == nil ? look : look.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !taken.contains($0.lowercased()) }.joined(separator: ", ")
-        add(ownLook, cap: min(lookCap, clipBudget - used() - askedRoom - 3))
-        add(asked, cap: 20)
+        add(ownLook, cap: room(min(lookCap, clipBudget - used() - askedRoom - styleRoom - 3)))
+        add(asked, cap: room(20))
         // What he hearted before, lightly: a few words, after his own request.
         let liked = favored.filter { !mentionsMinor($0) }.joined(separator: ", ")
-        add(liked, cap: 8)
-        add(setScene, cap: 22)
+        add(liked, cap: room(8))
+        add(setScene, cap: room(22))
         // The tone cues, lightly, when the words carried a charge.
-        if let director, director.tone.charge != .ordinary { add(DirectorSheet.toneTags(director).joined(separator: ", "), cap: 8) }
-        var style: String
-        switch (illustrated, artStyle) {
-        case (true, .painterly): style = illustratedStyle + ", semi-realistic, painterly"
-        case (true, .realistic): style = illustratedStyle + ", realistic"
-        case (false, .painterly): style = hasReference ? referenceStyle : painterlyStyle
-        case (false, .realistic): style = hasReference ? referenceStyle : photoStyle
+        if let director, director.tone.charge != .ordinary { add(DirectorSheet.toneTags(director).joined(separator: ", "), cap: room(8)) }
+        if used() + styleRoom <= clipBudget {
+            parts.append(style)
+        } else {
+            // Only when the opening and framing alone fill the prompt: as many style terms as still fit.
+            let terms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let fitted = fit(terms, budget: clipBudget - used() - 1)
+            if !fitted.isEmpty { parts.append(fitted) }
         }
-        if let styleOverride { style = styleOverride }
-        if used() + clipCount(style) + 1 <= clipBudget { parts.append(style) }
         return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
     }
 

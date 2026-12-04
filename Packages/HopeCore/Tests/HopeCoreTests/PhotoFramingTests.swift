@@ -143,4 +143,33 @@ final class PhotoFramingTests: XCTestCase {
         XCTAssertEqual(decoded.slots.view, .behind)
         XCTAssertTrue(decoded.scene.hasPrefix("SCENE_B"), decoded.scene)
     }
+
+    // MARK: Studio text and style room
+
+    func testStudioTextIsUsedOnce() {
+        let text = "SCENE_A, waist up, from behind"
+        let plan = ChatPhotoRecipe.plan(scene: text, request: text)
+        XCTAssertEqual(plan.request, "")
+        XCTAssertTrue(plan.scene.contains("SCENE_A"), plan.scene)
+        XCTAssertEqual(plan.shot.crop, .waistUp)
+        XCTAssertEqual(plan.shot.view, .behind)
+        guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(appearance: "LOOK_A", scene: text, request: text, enabled: true) else {
+            return XCTFail("refused")
+        }
+        XCTAssertEqual(prompt.components(separatedBy: "SCENE_A").count - 1, 1, prompt)
+    }
+
+    func testQualityTagsSurviveALongScene() {
+        let long = (1...40).map { "WORD\($0)" }.joined(separator: " ")
+        for illustrated in [true, false] {
+            guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(
+                appearance: "LOOK_A", scene: long, request: "send me a pic", enabled: true, illustrated: illustrated,
+                trigger: illustrated ? "NAME_A" : nil
+            ) else { return XCTFail("refused") }
+            let style = illustrated ? ImagePrompt.illustratedStyle : ImagePrompt.painterlyStyle
+            XCTAssertTrue(prompt.hasSuffix(style), prompt)
+            XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+            if illustrated { XCTAssertFalse(prompt.contains("semi-realistic"), prompt) }
+        }
+    }
 }
