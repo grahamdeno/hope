@@ -62,7 +62,11 @@ public enum ChatPhotoRecipe {
         let text = asked + " " + scene
         let withHim = includesHim(text) || slots.withHim == true
         let sceneFill = fill(sceneNoView)
-        let askFill = fill(withoutZoom(stripFraming(askedNoView)))
+        // Studio captions and GIF variations pass his typed text as both: it is read for the framing above,
+        // then used once (as the scene), so the same words aren't in the prompt twice.
+        let sameText = !asked.isEmpty && asked.trimmingCharacters(in: .whitespacesAndNewlines)
+            == scene.trimmingCharacters(in: .whitespacesAndNewlines)
+        let askFill = sameText ? "" : fill(withoutZoom(stripFraming(askedNoView)))
             .replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         let row = makeRow(withHim: withHim, framing: shot.framing, scene: sceneFill, text: text, hisLook: hisLook)
