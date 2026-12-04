@@ -70,3 +70,51 @@ public enum FoundLinkKey {
         URL(string: text).map { key($0) }
     }
 }
+
+extension FoundLinkKey {
+    /// One saved item, for the duplicate cleanup.
+    public struct Record: Equatable, Sendable {
+        public var id: UUID
+        public var source: String?
+        public var savedAt: Date
+        public init(id: UUID, source: String?, savedAt: Date) {
+            self.id = id
+            self.source = source
+            self.savedAt = savedAt
+        }
+    }
+
+    /// Items saved together from one link (a Reddit gallery gives several) land within this many
+    /// seconds of each other; they are one save, not duplicates.
+    public static let batchSeconds: TimeInterval = 2
+
+    /// The items to remove because an older save of the same link exists, each with the item it
+    /// duplicates (the one at the same place in the oldest save, or its last one). The oldest save of
+    /// every link is always kept; items without a link are never touched.
+    public static func duplicates(_ records: [Record]) -> [(remove: UUID, keep: UUID)] {
+        var groups: [String: [Record]] = [:]
+        for record in records {
+            guard let source = record.source, let key = key(source) else { continue }
+            groups[key, default: []].append(record)
+        }
+        var result: [(remove: UUID, keep: UUID)] = []
+        for (_, group) in groups {
+            let sorted = group.sorted { $0.savedAt < $1.savedAt }
+            var batches: [[Record]] = []
+            for record in sorted {
+                if let start = batches.last?.first, record.savedAt.timeIntervalSince(start.savedAt) <= batchSeconds {
+                    batches[batches.count - 1].append(record)
+                } else {
+                    batches.append([record])
+                }
+            }
+            guard let kept = batches.first, batches.count > 1 else { continue }
+            for batch in batches.dropFirst() {
+                for (index, record) in batch.enumerated() {
+                    result.append((record.id, kept[min(index, kept.count - 1)].id))
+                }
+            }
+        }
+        return result
+    }
+}
