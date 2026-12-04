@@ -4,76 +4,36 @@ import UniformTypeIdentifiers
 import HopeCore
 
 struct SettingsView: View {
-    @AppStorage("showPose") private var showPose = true
-    @AppStorage(FeatureFlags.eroticLiterature) private var eroticLiterature = true
-    @AppStorage(FoundLibrary.frequencyKey) private var foundFrequency = FoundFrequency.default.rawValue
     @Environment(\.dismiss) private var dismiss
     @Environment(AppSettings.self) private var settings
     @Environment(ModelStore.self) private var modelStore
 
     var body: some View {
-        @Bindable var settings = settings
         NavigationStack {
             Form {
-                Section {
+                Section("Her") {
                     NavigationLink("Persona") { PersonaEditor() }
                     NavigationLink("Memory") { MemoryView() }
+                    NavigationLink("She writes first") { InitiativeSettingsView() }
+                    NavigationLink("Rooms") { RoomsView() }
+                }
+                Section("What she makes") {
+                    NavigationLink("Chat") { ChatSettingsView() }
+                    NavigationLink("Photos") { PhotoSettingsView() }
+                    NavigationLink("Studio") { StudioSettingsView() }
+                }
+                Section {
                     NavigationLink {
                         ModelSettingsView()
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Model")
-                            if let progress = modelStore.defaultImageProgress {
-                                // The background photo-model download, visible without opening the page.
-                                Text("Getting the photo model: \(progress.formatted(.percent.precision(.fractionLength(0))))")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                ProgressView(value: progress)
-                            }
-                        }
+                        ModelsRowLabel()
                     }
-                    NavigationLink("Rooms") { RoomsView() }
-                    NavigationLink("She writes first") { InitiativeSettingsView() }
-                    NavigationLink("Nightly comic") { NightlyComicSettingsView() }
+                }
+                Section("Phone and privacy") {
                     NavigationLink("Jobs") { JobsView() }
-                    NavigationLink("Backup") { BackupView() }
                     NavigationLink("Storage") { StorageView() }
-                }
-                Section {
-                    Toggle("Erotic literature", isOn: $eroticLiterature)
-                } footer: {
-                    Text("Shows Erotic literature in the Studio. She writes an original story of about a five-minute read on this phone. Everyone in it is a fictional adult, never a real person. Off hides the tool. Stories already on this phone stay on this phone.")
-                }
-                StudioPhotoSection()
-                NightModeStartSection(showsFooter: true)
-                Section {
-                    Toggle("Show her pose as a photo", isOn: $showPose)
-                } footer: {
-                    Text("When she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos).")
-                }
-                Section {
-                    Picker("Show me what I've sent her", selection: $foundFrequency) {
-                        ForEach(FoundFrequency.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                    }
-                } footer: {
-                    Text("Links, files and photos you send her are kept quietly in the Found gallery. She shows you one now and then as her own message, never the same one twice until she has shown you all of them, and only while Hope is open. Sometimes is about once every three hours at most; Often is hourly; Rarely about twice a day. Off keeps them in the gallery only. \"Show me one now\" in the gallery works whatever this says.")
-                }
-                Section("Temperature") {
-                    VStack(alignment: .leading) {
-                        Slider(value: $settings.temperature, in: 0.1...1.5, step: 0.05)
-                        Text(String(format: "%.2f (starts at 0.80)", settings.temperature))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Section {
-                    Toggle("Face ID lock", isOn: $settings.faceIDLock)
-                    NavigationLink {
-                        DecoySettingsView()
-                    } label: {
-                        LabeledContent("Decoy journal", value: settings.decoyActive ? "On" : "Off")
-                    }
-                } footer: {
-                    Text("Hope makes no network calls once the model is checked. It never sends notifications.")
+                    NavigationLink("Backup") { BackupView() }
+                    NavigationLink("Privacy and Night mode") { PhonePrivacySettingsView() }
                 }
             }
             .navigationTitle("Settings")
@@ -82,6 +42,143 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+    }
+}
+
+/// The Models row on the main Settings screen: an Update ready badge, or what is downloading.
+private struct ModelsRowLabel: View {
+    @Environment(ModelStore.self) private var modelStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Models")
+                Spacer()
+                if modelStore.anyUpdateReady {
+                    Text("Update ready")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                }
+            }
+            if let progress = modelStore.defaultImageProgress {
+                Text("Getting the photo model: \(progress.formatted(.percent.precision(.fractionLength(0))))")
+                    .font(.caption).foregroundStyle(.secondary)
+                ProgressView(value: progress)
+            } else if let wait = modelStore.prepareWait {
+                Text(ModelUpdates.CardStatus.waiting(wait).words).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Settings > Chat.
+struct ChatSettingsView: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Section {
+                VStack(alignment: .leading) {
+                    Slider(value: $settings.temperature, in: 0.1...1.5, step: 0.05)
+                    Text(String(format: "%.2f (starts at 0.80)", settings.temperature))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Temperature")
+            } footer: {
+                Text("Higher is looser and more surprising; lower is steadier. The consistency check lives in Persona.")
+            }
+        }
+        .navigationTitle("Chat")
+    }
+}
+
+/// Settings > Photos: how her photos look and behave. Which model draws them is in Models.
+struct PhotoSettingsView: View {
+    @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
+    @AppStorage("faceTouchUp") private var faceTouchUp = true
+    @AppStorage("showPose") private var showPose = true
+    @AppStorage(FeatureFlags.chatPhotoFix) private var chatPhotoFix = true
+    @AppStorage(FeatureFlags.seeCheckedPhoto) private var seeCheckedPhoto = true
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Photo style", selection: $imageStyle) {
+                    ForEach(ImagePrompt.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                Toggle("Face touch-up and film grain", isOn: $faceTouchUp)
+                Toggle("Show her pose as a photo", isOn: $showPose)
+                NavigationLink("Intimate reference") { PrivateReferenceView() }
+            } footer: {
+                Text("Show her pose as a photo: when she describes how she's posing, a photo of it comes with her message (she's an adult; same look, seed and rooms as her other photos). Photos are rendered on this phone and stay inside Hope.")
+            }
+            Section {
+                Toggle("Chat photos: only her, or her and you", isOn: $chatPhotoFix)
+                Toggle("See a chat photo while it's checked", isOn: $seeCheckedPhoto)
+            } header: {
+                Text("Chat photos")
+            } footer: {
+                Text("Only her, or her and you: on, a chat photo is only her, or her and an adult man when the photo is of the two of you. If the picture shows another woman or a broken body, it is drawn once more and the worse one is dropped. Off uses the previous chat photos. See a chat photo while it's checked: on, that picture stays on screen during the check, with Keep and Let it go. Keep holds it even when the check would drop it for another woman or a broken body. Let it go, or no tap, leaves the check to decide. A picture that may show anyone under 18 is dropped, and Keep is not offered for it. Off leaves the picture hidden until the check is done.")
+            }
+            PhotoShapeSection()
+        }
+        .navigationTitle("Photos")
+    }
+}
+
+/// Settings > Studio: the tools outside the chat, and what she brings back from the Found gallery.
+struct StudioSettingsView: View {
+    @AppStorage(FeatureFlags.eroticLiterature) private var eroticLiterature = true
+    @AppStorage(FoundLibrary.frequencyKey) private var foundFrequency = FoundFrequency.default.rawValue
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Erotic literature", isOn: $eroticLiterature)
+            } footer: {
+                Text("Shows Erotic literature in the Studio. She writes an original story of about a five-minute read on this phone. Everyone in it is a fictional adult, never a real person. Off hides the tool. Stories already on this phone stay on this phone.")
+            }
+            StudioPhotoSection()
+            GIFMotionSection()
+            Section {
+                NavigationLink("Nightly comic") { NightlyComicSettingsView() }
+            }
+            Section {
+                Picker("Show me what I've sent her", selection: $foundFrequency) {
+                    ForEach(FoundFrequency.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                }
+            } footer: {
+                Text("Links, files and photos you send her are kept quietly in the Found gallery. She shows you one now and then as her own message, never the same one twice until she has shown you all of them, and only while Hope is open. Sometimes is about once every three hours at most; Often is hourly; Rarely about twice a day. Off keeps them in the gallery only. \"Show me one now\" in the gallery works whatever this says.")
+            }
+        }
+        .navigationTitle("Studio")
+    }
+}
+
+/// Settings > Privacy and Night mode.
+struct PhonePrivacySettingsView: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Section {
+                Toggle("Face ID lock", isOn: $settings.faceIDLock)
+                NavigationLink {
+                    DecoySettingsView()
+                } label: {
+                    LabeledContent("Decoy journal", value: settings.decoyActive ? "On" : "Off")
+                }
+            } footer: {
+                Text("Hope makes no network calls once the model is checked, except the model downloads and update checks you start in Models. It never sends notifications.")
+            }
+            NightModeStartSection(showsFooter: true)
+        }
+        .navigationTitle("Privacy and Night mode")
     }
 }
 
@@ -299,50 +396,123 @@ private struct SummaryEditor: View {
     }
 }
 
+/// Settings > Models: one card each for the chat, photo and vision models, with one status and one
+/// button per card, and the one updates switch. Photo look and behavior live in Settings > Photos.
 struct ModelSettingsView: View {
-    @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
-    @AppStorage("faceTouchUp") private var faceTouchUp = true
-    @AppStorage(FeatureFlags.chatPhotoFix) private var chatPhotoFix = true
-    @AppStorage(FeatureFlags.seeCheckedPhoto) private var seeCheckedPhoto = true
-    @AppStorage(FeatureFlags.autoModelPrep) private var autoModelPrep = true
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("loadedContextTokens") private var loadedContext = 0
-    @State private var confirmReplace = false
-    @State private var importing = false
+    @State private var photoBytes: Int64 = 0
+    @State private var previousBytes: Int64 = 0
+    @State private var confirmRemovePrevious = false
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Download and prepare new models", isOn: $autoModelPrep)
-            } footer: {
-                Text("When a build adds a model that is not on this phone yet, Hope downloads it while the app is open. That is the chat model, the photo model you are using, her character model, the portrait and landscape packs, and the vision model. It does not load those into memory just to prepare them, and it does not change which photo model is in use. A model loads when you use it: a reply, a photo, or a picture you attach. Off leaves downloads as they are now.")
-            }
-            .onChange(of: autoModelPrep) { _, _ in
-                modelStore.kickModelPrep(isBusy: false, becameActive: true)
-            }
-            Section("Chat model") {
-                LabeledContent("State", value: stateText)
-                if let installed = modelStore.installed {
-                    LabeledContent("Model", value: installed.displayName)
-                    LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: installed.sizeBytes, countStyle: .file))
-                    LabeledContent("Checked", value: installed.checkedAt.formatted(date: .abbreviated, time: .shortened))
-                }
-                LabeledContent("This phone gets", value: modelStore.recommended.displayName)
-                if loadedContext > 0 {
-                    LabeledContent("Context", value: "\(loadedContext) tokens")
-                }
-                if let progress = modelStore.upgradeProgress {
-                    LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
-                }
-            }
+            updatesSection
+            chatSection
             if ChatModelChoice.offered(physicalMemory: ProcessInfo.processInfo.physicalMemory).count > 1 {
                 ChatModelChoiceSection()
             }
+            photoSection
+            visionSection
             Section {
-                LabeledContent("State", value: text(for: modelStore.imageState))
-                LabeledContent("Model", value: modelStore.imageSpec.displayName)
-                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.imageSpec.sizeBytes, countStyle: .file))
-                if modelStore.canUseSDXL {
+                NavigationLink("Advanced") { AdvancedModelSettingsView() }
+            } footer: {
+                Text("Your GitHub token and repository, importing a chat model from Files, replacing the chat model, and the photo prompt log.")
+            }
+        }
+        .navigationTitle("Models")
+        .onAppear(perform: measure)
+        .onChange(of: modelStore.imageKind) { _, _ in measure() }
+        .confirmationDialog("Remove the previous photo model?", isPresented: $confirmRemovePrevious, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) {
+                modelStore.removePreviousPhotoModel()
+                measure()
+            }
+        } message: {
+            Text("Switching back after this means downloading it again.")
+        }
+    }
+
+    // MARK: Updates
+
+    private var updatesSection: some View {
+        Section {
+            Picker("Updates", selection: Binding(get: { modelStore.updateMode }, set: { modelStore.updateMode = $0 })) {
+                ForEach(ModelUpdates.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            Button {
+                modelStore.checkForUpdates()
+            } label: {
+                HStack {
+                    Text(modelStore.checkingForUpdates ? "Checking…" : "Check for updates")
+                    if modelStore.checkingForUpdates { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(modelStore.checkingForUpdates)
+            if let note = modelStore.updateCheckNote {
+                Text(note).font(.footnote).foregroundStyle(.secondary)
+            }
+        } footer: {
+            Text("Downloading is light. Preparing a new model for this phone is the heavy step, so with \"while charging\" it waits for the charger and a cool phone, and pauses if the phone gets hot. Photos keep using the current model the whole time. Nothing is loaded just to prepare it: your next photo does the one warm-up it needs.")
+        }
+    }
+
+    // MARK: Chat
+
+    private var chatSection: some View {
+        Section("Chat model") {
+            LabeledContent("Status", value: text(for: modelStore.state))
+            if let installed = modelStore.installed {
+                LabeledContent("Model", value: installed.displayName)
+                LabeledContent("On this phone", value: ByteCountFormatter.string(fromByteCount: installed.sizeBytes, countStyle: .file))
+            }
+            if loadedContext > 0 {
+                LabeledContent("Context", value: "\(loadedContext) tokens")
+            }
+            if let progress = modelStore.upgradeProgress {
+                LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
+            }
+        }
+    }
+
+    // MARK: Photo
+
+    private var photoSection: some View {
+        let status = photoStatus
+        return Section {
+            LabeledContent("Model", value: photoName)
+            LabeledContent("Status", value: status.words)
+            if photoBytes > 0 {
+                LabeledContent("On this phone", value: ByteCountFormatter.string(fromByteCount: photoBytes, countStyle: .file))
+            }
+            if case .working(let what, let fraction) = activeInstall {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(what).font(.caption).foregroundStyle(.secondary)
+                    if fraction < 1 { ProgressView(value: fraction) }
+                }
+            }
+            primaryButton(for: status)
+            if status != .ready, ModelUpdates.primaryAction(status) == .prepareNow {
+                Button("Stop", role: .destructive) { stopPhotoWork() }
+            }
+            if let old = modelStore.previousPhotoModel {
+                Button("Switch back to \(ImageModelCatalog.spec(old).displayName)") {
+                    Task {
+                        await modelStore.switchBackPhotoModel()
+                        measure()
+                    }
+                }
+                .disabled(isWorking)
+                Button("Remove \(ImageModelCatalog.spec(old).displayName)\(previousBytes > 0 ? " (" + ByteCountFormatter.string(fromByteCount: previousBytes, countStyle: .file) + ")" : "")", role: .destructive) {
+                    confirmRemovePrevious = true
+                }
+                .disabled(isWorking)
+            }
+            if let note = modelStore.imageFallbackNote {
+                Text(note).font(.footnote).foregroundStyle(.secondary)
+            }
+            if modelStore.canUseSDXL {
+                DisclosureGroup("Other photo models") {
                     Picker("Photo model", selection: imageKind) {
                         Text("Standard (SD 1.5)").tag(ImageModelSpec.Kind.sd15)
                         Text("SDXL (larger, slower)").tag(ImageModelSpec.Kind.sdxl)
@@ -353,81 +523,117 @@ struct ModelSettingsView: View {
                         Text("Her character model (illustrated, \(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))")
                             .tag(ImageModelSpec.Kind.character)
                     }
-                    .disabled(isImageBusy)
-                    CharacterModelRow()
+                    .disabled(isWorking)
+                    if modelStore.imageKind != .character {
+                        CharacterModelRow()
+                    }
                 }
-                if let progress = modelStore.defaultImageProgress {
-                    LabeledContent("Getting the photo model in the background", value: progress.formatted(.percent.precision(.fractionLength(0))))
-                }
-                if case .failed = modelStore.imageState {
-                    Button("Try the photo download again") { modelStore.retryImage() }
-                }
-                Picker("Photo style", selection: $imageStyle) {
-                    ForEach(ImagePrompt.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
-                }
-                Toggle("Face touch-up and film grain", isOn: $faceTouchUp)
-                Toggle("Chat photos: only her, or her and you", isOn: $chatPhotoFix)
-                Toggle("See a chat photo while it's checked", isOn: $seeCheckedPhoto)
-                NavigationLink("Intimate reference") { PrivateReferenceView() }
-                NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
-                if let note = modelStore.imageFallbackNote {
-                    Text(note).font(.footnote).foregroundStyle(.secondary)
-                }
-                if let old = modelStore.fallbackKind {
-                    Text("\(ImageModelCatalog.spec(old).displayName) stays on the phone until the new model has made its first photo, in case it doesn't work here.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Photos")
-            } footer: {
-                Text("Switching downloads the other photo model once, then removes the old one; only one is ever loaded. Photos are rendered on this phone and stay inside Hope. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download. Chat photos: only her, or her and you. On, a chat photo is only her, or her and an adult man when the photo is of the two of you. If the picture shows another woman or a broken body, it is drawn once more and the worse one is dropped. Off uses the previous chat photos. See a chat photo while it's checked. On, that picture stays on screen during the check, with Keep and Let it go. Keep holds it even when the check would drop it for another woman or a broken body. Let it go, or no tap, leaves the check to decide. A picture that may show anyone under 18 is dropped, and Keep is not offered for it. Off leaves the picture hidden until the check is done.")
             }
-            PhotoShapeSection()
-            GIFMotionSection()
-            if modelStore.canUseSDXL {
-                PrivateModelSection()
-            }
-            Section {
-                LabeledContent("State", value: text(for: modelStore.visionState))
-                LabeledContent("Model", value: modelStore.visionSpec.displayName)
-                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.visionSpec.sizeBytes, countStyle: .file))
-                switch modelStore.visionState {
-                case .missing:
-                    Button("Download") { modelStore.startVisionDownload() }
-                case .failed:
-                    Button("Try the download again") { modelStore.retryVision() }
-                case .ready:
-                    Button("Remove", role: .destructive) { modelStore.removeVision() }
-                case .downloading, .checking:
-                    EmptyView()
-                }
-            } header: {
-                Text("Seeing your photos")
-            } footer: {
-                Text("Optional. Lets her look at photos you attach. The photo is described on this phone, then she replies. Your photos stay inside Hope and are never saved to Photos.")
-            }
-            Section {
-                Button("Replace model", role: .destructive) { confirmReplace = true }
-                Button("Import a model from Files") { importing = true }
-            } footer: {
-                Text("Replace deletes the model on this phone and shows the download screen again.")
+        } header: {
+            Text("Photo model")
+        } footer: {
+            Text("Only one photo model is ever loaded. The one you switch away from stays on the phone so Switch back needs no download; remove it to free the space. WAI-Illustrious is under the Fair AI Public License 1.0-SD, which comes with the download.")
+        }
+    }
+
+    /// The private or character install that belongs to the photo model in use (or is replacing it).
+    private var activeInstall: PrivateModelInstall.Status? {
+        if let status = modelStore.privateInstall { return status }
+        if modelStore.imageKind == .character, let status = modelStore.characterInstall { return status }
+        return nil
+    }
+
+    private var photoStatus: ModelUpdates.CardStatus {
+        if let install = activeInstall {
+            switch install {
+            case .working(_, let fraction):
+                if let wait = modelStore.prepareWait { return .waiting(wait) }
+                return fraction >= 1 ? .preparing : .downloading(fraction)
+            case .failed(let why):
+                return .failed(why)
+            case .installed:
+                return .ready
             }
         }
-        .navigationTitle("Model")
-        .confirmationDialog("Delete the model and download it again?", isPresented: $confirmReplace, titleVisibility: .visible) {
-            Button("Replace model", role: .destructive) {
-                Task {
-                    await LLMEngine.shared.unload()
-                    modelStore.replace()
-                }
-            }
+        if modelStore.photoUpdateReady { return .updateReady(max(photoBytes, 1)) }
+        if modelStore.imageKind == .character, modelStore.characterModelNeedsUpdate {
+            return .updateReady(CharacterModel.downloadBytes)
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .item]) { result in
-            if case .success(let url) = result {
-                Task {
-                    await LLMEngine.shared.unload()
-                    await modelStore.importFromFiles(url)
-                }
+        if let progress = modelStore.defaultImageProgress { return .downloading(progress) }
+        switch modelStore.imageState {
+        case .ready: return .ready
+        case .missing: return .notInstalled
+        case .downloading(let f): return .downloading(f)
+        case .checking: return .preparing
+        case .failed(let why): return .failed(why)
+        }
+    }
+
+    private var photoName: String {
+        if modelStore.imageKind == .privateModel, let name = modelStore.privateModelName { return name }
+        return modelStore.imageSpec.displayName
+    }
+
+    private var isWorking: Bool {
+        switch photoStatus {
+        case .downloading, .preparing, .waiting: true
+        default: false
+        }
+    }
+
+    @ViewBuilder
+    private func primaryButton(for status: ModelUpdates.CardStatus) -> some View {
+        switch ModelUpdates.primaryAction(status) {
+        case .download:
+            Button("Download") { modelStore.retryImage() }
+        case .update:
+            Button("Update") { startPhotoUpdate() }
+        case .stop:
+            Button("Stop", role: .destructive) { stopPhotoWork() }
+        case .prepareNow:
+            Button("Prepare now") { modelStore.prepareNow() }
+        case .retry:
+            Button("Try again") { retryPhotoWork() }
+        case .none:
+            EmptyView()
+        }
+    }
+
+    private func startPhotoUpdate() {
+        if modelStore.photoUpdateReady {
+            modelStore.installPrivateModel()
+        } else {
+            modelStore.updateCharacterModel()
+        }
+    }
+
+    private func stopPhotoWork() {
+        if case .working = modelStore.privateInstall {
+            modelStore.cancelPrivateInstall()
+        } else if case .working = modelStore.characterInstall {
+            modelStore.cancelCharacterInstall()
+        }
+    }
+
+    private func retryPhotoWork() {
+        if case .failed = modelStore.privateInstall {
+            modelStore.installPrivateModel()
+        } else if modelStore.imageKind == .character, case .failed = modelStore.characterInstall {
+            modelStore.installCharacterModel()
+        } else {
+            modelStore.retryImage()
+        }
+    }
+
+    private func measure() {
+        let current = ModelStore.imageFolder(modelStore.imageKind)
+        let old = modelStore.previousPhotoModel.map { ModelStore.imageFolder($0) }
+        Task.detached(priority: .utility) {
+            let current = ModelStore.bytesAlreadyStaged(current)
+            let previous = old.map { ModelStore.bytesAlreadyStaged($0) } ?? 0
+            await MainActor.run {
+                photoBytes = current
+                previousBytes = previous
             }
         }
     }
@@ -447,10 +653,27 @@ struct ModelSettingsView: View {
         })
     }
 
-    private var isImageBusy: Bool {
-        switch modelStore.imageState {
-        case .downloading, .checking: true
-        default: false
+    // MARK: Vision
+
+    private var visionSection: some View {
+        Section {
+            LabeledContent("Model", value: modelStore.visionSpec.displayName)
+            LabeledContent("Status", value: text(for: modelStore.visionState))
+            LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.visionSpec.sizeBytes, countStyle: .file))
+            switch modelStore.visionState {
+            case .missing:
+                Button("Download") { modelStore.startVisionDownload() }
+            case .failed:
+                Button("Try again") { modelStore.retryVision() }
+            case .ready:
+                Button("Remove", role: .destructive) { modelStore.removeVision() }
+            case .downloading, .checking:
+                EmptyView()
+            }
+        } header: {
+            Text("Seeing your photos")
+        } footer: {
+            Text("Optional. Lets her look at photos you attach. The photo is described on this phone, then she replies. Your photos stay inside Hope and are never saved to Photos.")
         }
     }
 
@@ -463,14 +686,51 @@ struct ModelSettingsView: View {
         case .failed(let m): m
         }
     }
+}
 
-    private var stateText: String {
-        switch modelStore.state {
-        case .ready: "Ready"
-        case .missing: "Not installed"
-        case .downloading(let f): "Downloading \(Int(f * 100))%"
-        case .checking: "Checking"
-        case .failed(let m): m
+/// Settings > Models > Advanced: setup and repair tools that aren't needed day to day.
+struct AdvancedModelSettingsView: View {
+    @Environment(ModelStore.self) private var modelStore
+    @State private var confirmReplace = false
+    @State private var importing = false
+
+    var body: some View {
+        Form {
+            if modelStore.canUseSDXL {
+                PrivateModelSection()
+            }
+            Section {
+                LabeledContent("This phone gets", value: modelStore.recommended.displayName)
+                if let installed = modelStore.installed {
+                    LabeledContent("Checked", value: installed.checkedAt.formatted(date: .abbreviated, time: .shortened))
+                }
+                Button("Import a chat model from Files") { importing = true }
+                Button("Replace the chat model", role: .destructive) { confirmReplace = true }
+            } header: {
+                Text("Chat model")
+            } footer: {
+                Text("Replace deletes the chat model on this phone and shows the download screen again. Photo and vision models are not touched.")
+            }
+            Section {
+                NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
+            }
+        }
+        .navigationTitle("Advanced")
+        .confirmationDialog("Delete the chat model and download it again?", isPresented: $confirmReplace, titleVisibility: .visible) {
+            Button("Replace the chat model", role: .destructive) {
+                Task {
+                    await LLMEngine.shared.unload()
+                    modelStore.replace()
+                }
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .item]) { result in
+            if case .success(let url) = result {
+                Task {
+                    await LLMEngine.shared.unload()
+                    await modelStore.importFromFiles(url)
+                }
+            }
         }
     }
 }
@@ -524,7 +784,7 @@ struct PrivateModelSection: View {
             case .installed:
                 Text("Installed. Photos now use it.").font(.footnote)
             case nil:
-                installButton(title: modelStore.imageKind == .privateModel ? "Check for a newer version" : "Download and use")
+                installButton(title: modelStore.imageKind == .privateModel ? "Download the latest release now" : "Download and use")
             }
         } header: {
             Text("Private model")

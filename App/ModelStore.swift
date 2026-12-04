@@ -511,11 +511,15 @@ final class ModelStore {
     private var consecutiveImageFailures = 0
 
     /// A photo came out: the new model works, so the old one is no longer needed.
+    ///
+    /// The previous model stays on the phone so Settings > Models can switch back without a download;
+    /// it is removed when he taps Remove there. A fallback whose files are gone is forgotten.
     func imageRenderSucceeded() {
         consecutiveImageFailures = 0
-        guard let old = fallbackKind, old != imageKind else { fallbackKind = nil; return }
-        try? FileManager.default.removeItem(at: Self.imageFolder(old))
-        fallbackKind = nil
+        guard let old = fallbackKind, old != imageKind, Self.imageFilesPresent(ImageModelCatalog.spec(old)) else {
+            fallbackKind = nil
+            return
+        }
     }
 
     /// A photo failed (an error or a model that never started). Returns true when the photo model
@@ -672,6 +676,151 @@ final class ModelStore {
         imageTask = nil
     }
 
+    // MARK: Model updates (Settings > Models)
+
+    /// The one updates switch. Writing it also sets the older automatic-download flag the prep queue reads.
+    var updateMode: ModelUpdates.Mode {
+        get {
+            _ = updateModeVersion
+            return ModelUpdates.Mode.stored(UserDefaults.standard.string(forKey: ModelUpdates.modeKey),
+                                            legacyAutoPrep: FeatureFlags.autoModelPrepOn)
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: ModelUpdates.modeKey)
+            UserDefaults.standard.set(newValue.downloadsOnItsOwn, forKey: FeatureFlags.autoModelPrep)
+            updateModeVersion &+= 1
+            kickModelPrep(isBusy: false, becameActive: true)
+        }
+    }
+    private var updateModeVersion = 0
+
+    /// The newest private release tag seen by the last check. Nil before any check.
+    private(set) var privateLatestTag: String? = UserDefaults.standard.string(forKey: "privateLatestTag") {
+        didSet { UserDefaults.standard.set(privateLatestTag, forKey: "privateLatestTag") }
+    }
+    /// A short line from the last update check, for the Models screen.
+    private(set) var updateCheckNote: String?
+    private(set) var checkingForUpdates = false
+    /// Set by Prepare now; cleared when a prepare starts.
+    private(set) var prepareNowRequested = false
+    /// What a downloaded update is waiting on before it is prepared. Nil when it isn't waiting.
+    private(set) var prepareWait: ModelUpdates.PrepareGate?
+
+    /// True when a newer private photo model is out than the one on the phone, and that model is in use.
+    var photoUpdateReady: Bool {
+        guard imageKind == .privateModel, privateInstall == nil else { return false }
+        return ModelUpdates.isNewRelease(latest: privateLatestTag, installed: UserDefaults.standard.string(forKey: "privateModelTag"))
+    }
+
+    /// A newer model of any kind is ready to download (the Settings badge).
+    var anyUpdateReady: Bool { photoUpdateReady || (imageKind == .character && characterModelNeedsUpdate && characterInstall == nil) }
+
+    /// Reads only the latest release's name from his private repository (one small request, when he
+    /// taps Check for updates). Downloads nothing.
+    func checkForUpdates() {
+        guard !checkingForUpdates else { return }
+        guard let token = PrivateModelToken.read() else {
+            updateCheckNote = PrivateModelInstaller.InstallError.noToken.localizedDescription
+            return
+        }
+        checkingForUpdates = true
+        updateCheckNote = nil
+        let installer = PrivateModelInstaller(repo: privateRepo, token: token)
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.checkingForUpdates = false }
+            do {
+                let (tag, _) = try await installer.latestAssets()
+                self.privateLatestTag = tag
+                if self.photoUpdateReady || self.characterModelNeedsUpdate {
+                    self.updateCheckNote = "A newer model is ready to download."
+                } else {
+                    self.updateCheckNote = "Everything is up to date."
+                }
+            } catch {
+                self.updateCheckNote = error.localizedDescription
+            }
+        }
+    }
+
+    /// Prepare now: a downloaded update is prepared without waiting for the charger (never on a hot phone).
+    func prepareNow() { prepareNowRequested = true }
+
+    static var currentHeat: ModelUpdates.Heat {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: .nominal
+        case .fair: .fair
+        case .serious: .serious
+        case .critical: .critical
+        @unknown default: .serious
+        }
+    }
+
+    static var isCharging: Bool {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        switch UIDevice.current.batteryState {
+        case .charging, .full: return true
+        default: return false
+        }
+    }
+
+    /// Holds the prepare step until the rules allow it, reporting what it waits on.
+    private func waitUntilPrepareAllowed(update: Bool,
+                                         report: @escaping @MainActor @Sendable (PrivateModelInstall.Status) -> Void) async throws {
+        defer { prepareWait = nil }
+        while true {
+            try Task.checkCancellation()
+            let gate = ModelUpdates.prepareGate(update: update, mode: updateMode, heat: Self.currentHeat,
+                                                charging: Self.isCharging, prepareNow: prepareNowRequested)
+            if gate == .go { prepareWait = nil; return }
+            prepareWait = gate
+            report(.working(ModelUpdates.CardStatus.waiting(gate).words + ". Photos keep using the current model.", 1))
+            try await Task.sleep(for: .seconds(10))
+        }
+    }
+
+    /// Bytes an earlier, stopped try already left in the staging folders (they count toward the room needed).
+    nonisolated static func bytesAlreadyStaged(_ folders: URL...) -> Int64 {
+        var total: Int64 = 0
+        for folder in folders {
+            guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey]) else { continue }
+            for case let url as URL in walker {
+                total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
+        }
+        return total
+    }
+
+    /// The previous photo model, when it is still on the phone to switch back to.
+    var previousPhotoModel: ImageModelSpec.Kind? {
+        guard let old = fallbackKind, old != imageKind, Self.imageFilesPresent(ImageModelCatalog.spec(old)) else { return nil }
+        return old
+    }
+
+    /// Switch back: the previous model becomes the photo model again, with no download. Waits for a
+    /// picture that is drawing. The model he leaves stays as the one to switch back to.
+    func switchBackPhotoModel() async {
+        guard let old = previousPhotoModel else { return }
+        try? await unloadImageEngineWhenIdle()
+        let current = imageKind
+        imageKind = old
+        UserDefaults.standard.set(old.rawValue, forKey: "imageKind")
+        try? old.rawValue.write(to: Self.imageMarkerURL, atomically: true, encoding: .utf8)
+        Storage.protectModel(Self.imageMarkerURL)
+        fallbackKind = Self.imageFilesPresent(ImageModelCatalog.spec(current)) ? current : nil
+        imageFallbackNote = nil
+        imageState = .ready
+    }
+
+    /// Removes the previous photo model to free its space.
+    func removePreviousPhotoModel() {
+        guard let old = previousPhotoModel else { fallbackKind = nil; return }
+        try? FileManager.default.removeItem(at: Self.imageFolder(old))
+        shapes.remove(old)
+        fallbackKind = nil
+    }
+
+
     // MARK: Private model (his private GitHub release)
 
     /// Where the private model install is, for Settings. Nil when none is running.
@@ -722,6 +871,15 @@ final class ModelStore {
         guard !PrivateModelRelease.broken.contains(tag) else {
             throw PrivateModelInstaller.InstallError.badManifest("release \(tag) is the old one that made textured photos; a fixed release is needed")
         }
+        privateLatestTag = tag
+        // The same release is already prepared on the phone: nothing to download or compile.
+        if Self.imageFilesPresent(ImageModelCatalog.privateModel), !privateModelNeedsUpdate,
+           !ModelUpdates.isNewRelease(latest: tag, installed: UserDefaults.standard.string(forKey: "privateModelTag")) {
+            if imageKind != .privateModel { useImageModel(.privateModel) }
+            privateInstall = nil
+            updateCheckNote = "You already have the newest photo model (\(tag))."
+            return
+        }
         try await runPrivateInstall(installer, tag: tag, assets: assets, kind: .privateModel) { [weak self] in self?.privateInstall = $0 }
     }
 
@@ -738,6 +896,14 @@ final class ModelStore {
         Storage.protectModel(staging)
         Storage.protectModel(building)
         let total = Double(max(1, manifest.totalBytes))
+        // An update runs beside a photo model that already works, so it is held to the heat rules.
+        let isUpdate = imageState == .ready && Self.imageFilesPresent(imageSpec)
+        let freeNow = PrivateModelInstaller.freeSpace
+        let staged = Self.bytesAlreadyStaged(staging, building)
+        let free = freeNow > Int64.max - staged ? Int64.max : freeNow + staged
+        if let problem = ModelUpdates.spaceProblem(free: free, downloadBytes: Int64(manifest.totalBytes)) {
+            throw PrivateModelInstaller.InstallError.badManifest(problem)
+        }
         var done: Int64 = 0
         let background = UIApplication.shared.beginBackgroundTask(withName: "private-model") {}
         defer { UIApplication.shared.endBackgroundTask(background) }
@@ -755,8 +921,12 @@ final class ModelStore {
             done += file.size
         }
         // Compile each Core ML package for this phone; each package is removed once compiled.
+        prepareNowRequested = false
         for (index, package) in manifest.packages.enumerated() {
             try Task.checkCancellation()
+            // The heavy step: only while charging and cool for an update (or after Prepare now), and
+            // it stops between packages when the phone gets hot.
+            try await waitUntilPrepareAllowed(update: isUpdate, report: report)
             report(.working("Preparing the model for this phone (\(index + 1) of \(manifest.packages.count)). This can take a few minutes…", 1))
             try await PrivateModelInstaller.compile(package: package, in: staging, to: building)
         }
@@ -776,8 +946,10 @@ final class ModelStore {
             if imageKind == kind { imageState = .ready }
             return
         }
-        // Swap it in. The model that worked before stays as the fallback until this one makes a photo.
-        await ImageEngine.shared.unload()
+        // Swap it in once no picture is drawing: `unload()` does nothing while a draw holds the
+        // pipeline, and removing the folder under that draw broke it. The model that worked before
+        // stays on the phone (Switch back) until he removes it.
+        try await unloadImageEngineWhenIdle()
         let final = Self.imageFolder(kind)
         try? FileManager.default.removeItem(at: final)
         try FileManager.default.moveItem(at: building, to: final)
