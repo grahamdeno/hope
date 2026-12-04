@@ -24,11 +24,14 @@ public enum CacheHygiene {
     /// How long a specialization or a download temp file has to sit before it can be removed.
     public static let minimumAge: TimeInterval = 10 * 60
 
+    /// `protected` holds specialization roots, relative to `caches`, that an installed photo model
+    /// folder still uses (`SpecializationLedger`). They are never removed, whatever their size.
     public static func prune(
         caches: URL,
         temporary: URL,
         now: Date = Date(),
-        minimumAge: TimeInterval = CacheHygiene.minimumAge
+        minimumAge: TimeInterval = CacheHygiene.minimumAge,
+        protected: Set<String> = []
     ) -> Report {
         let caches = caches.standardizedFileURL
         let temporary = temporary.standardizedFileURL
@@ -62,6 +65,7 @@ public enum CacheHygiene {
             let keeper = group.filter { !$0.staging }.max { $0.modified < $1.modified }
             for copy in group {
                 if let keeper, copy.root.standardizedFileURL.path == keeper.root.standardizedFileURL.path { continue }
+                if let relative = SpecializationLedger.relative(copy.root, to: caches), protected.contains(relative) { continue }
                 if now.timeIntervalSince(copy.modified) < minimumAge { continue }
                 deleteRoots.append(copy.root)
             }
@@ -93,6 +97,25 @@ public enum CacheHygiene {
             }
         }
         return Report(removed: removed)
+    }
+
+    /// Every specialization under `caches`, relative to it, with the size of its largest
+    /// `weights1.bin`. Taken before and after a picture so `SpecializationLedger` can tell which
+    /// copies that picture's model folder made.
+    public static func snapshot(caches: URL) -> [String: Int64] {
+        let caches = caches.standardizedFileURL
+        var roots: [String: Int64] = [:]
+        for file in weightFiles(under: caches) {
+            guard let root = specializationRoot(of: file, under: caches), contained(root, in: caches),
+                  let relative = SpecializationLedger.relative(root, to: caches) else { continue }
+            guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey]),
+                  values.isSymbolicLink != true,
+                  let size = values.fileSize else { continue }
+            // A staging copy is still being written; it is not a finished specialization yet.
+            if root.lastPathComponent.contains(".tmp.") { continue }
+            roots[relative] = max(roots[relative] ?? 0, Int64(size))
+        }
+        return roots
     }
 
     /// A finished download task moves its temp file out of temporary storage. One still named with
