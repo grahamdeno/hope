@@ -405,6 +405,18 @@ struct ModelSettingsView: View {
     @State private var photoBytes: Int64 = 0
     @State private var previousBytes: Int64 = 0
     @State private var confirmRemovePrevious = false
+    /// A switch to a photo model without her training, waiting for his yes (`PrivateModelLikeness`).
+    @State private var pendingUntrained: PendingSwitch?
+
+    private enum PendingSwitch: Identifiable {
+        case pick(ImageModelSpec.Kind), switchBack
+        var id: String {
+            switch self {
+            case .pick(let kind): "pick-\(kind.rawValue)"
+            case .switchBack: "switchBack"
+            }
+        }
+    }
 
     var body: some View {
         Form {
@@ -431,6 +443,39 @@ struct ModelSettingsView: View {
             }
         } message: {
             Text("Switching back after this means downloading it again.")
+        }
+        .confirmationDialog(PrivateModelLikeness.confirmTitle, isPresented: Binding(
+            get: { pendingUntrained != nil }, set: { if !$0 { pendingUntrained = nil } }
+        ), titleVisibility: .visible, presenting: pendingUntrained) { pending in
+            Button(PrivateModelLikeness.confirmButton, role: .destructive) {
+                switch pending {
+                case .pick(let kind): switchPhotoModel(to: kind)
+                case .switchBack: switchBack()
+                }
+                pendingUntrained = nil
+            }
+            Button("Cancel", role: .cancel) { pendingUntrained = nil }
+        } message: { _ in
+            Text(PrivateModelLikeness.confirmMessage)
+        }
+    }
+
+    /// Leaving her character model for one without her training asks first.
+    private func needsUntrainedConfirm(_ kind: ImageModelSpec.Kind) -> Bool {
+        modelStore.imageKind == .character && PrivateModelLikeness.isUntrained(kind, hasHer: modelStore.privateLatestHasHer)
+    }
+
+    private func switchPhotoModel(to kind: ImageModelSpec.Kind) {
+        Task {
+            await ImageEngine.shared.unload()
+            modelStore.useImageModel(kind)
+        }
+    }
+
+    private func switchBack() {
+        Task {
+            await modelStore.switchBackPhotoModel()
+            measure()
         }
     }
 
@@ -488,6 +533,11 @@ struct ModelSettingsView: View {
             if status != .ready, ModelUpdates.primaryAction(status) == .prepareNow {
                 Button("Stop", role: .destructive) { stopPhotoWork() }
             }
+            // His GitHub model may be a plain base with no training of her: say so on its card.
+            if modelStore.imageKind == .privateModel, let warning = PrivateModelLikeness.cardWarning(hasHer: modelStore.privateLatestHasHer) {
+                Label(warning, systemImage: "info.circle")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             // His own model from his private release: the update check lives here, on its card.
             if modelStore.imageKind == .privateModel, !isWorking {
                 Button {
@@ -508,10 +558,7 @@ struct ModelSettingsView: View {
             }
             if let old = modelStore.previousPhotoModel {
                 Button("Switch back to \(ImageModelCatalog.spec(old).displayName)") {
-                    Task {
-                        await modelStore.switchBackPhotoModel()
-                        measure()
-                    }
+                    if needsUntrainedConfirm(old) { pendingUntrained = .switchBack } else { switchBack() }
                 }
                 .disabled(isWorking)
                 Button("Remove \(ImageModelCatalog.spec(old).displayName)\(previousBytes > 0 ? " (" + ByteCountFormatter.string(fromByteCount: previousBytes, countStyle: .file) + ")" : "")", role: .destructive) {
@@ -653,10 +700,11 @@ struct ModelSettingsView: View {
             return modelStore.imageKind
         }, set: { kind in
             if kind == .character, case .working = modelStore.characterInstall { return }
-            Task {
-                await ImageEngine.shared.unload()
-                modelStore.useImageModel(kind)
+            if kind != modelStore.imageKind, needsUntrainedConfirm(kind) {
+                pendingUntrained = .pick(kind)
+                return
             }
+            switchPhotoModel(to: kind)
         })
     }
 
@@ -749,6 +797,7 @@ struct PrivateModelTokenView: View {
     @State private var token = ""
     @State private var saved = PrivateModelToken.isSaved
     @State private var saveFailed = false
+    @State private var confirmUntrained = false
 
     var body: some View {
         Form {
@@ -795,10 +844,10 @@ struct PrivateModelTokenView: View {
                     case .installed:
                         Text("Installed. Photos now use it.").font(.footnote)
                     case nil:
-                        installButton(title: "Download your private model and use it")
+                        installButton(title: modelStore.privateLatestHasHer == true ? "Download your GitHub model and use it" : "Download your GitHub model (not her character model)")
                     }
                 } footer: {
-                    Text("Downloads the latest release of your private model (about 3 GB; keep Hope open), checks every file and prepares it on this phone. The model in use now stays for Switch back.")
+                    Text(PrivateModelLikeness.downloadNote(hasHer: modelStore.privateLatestHasHer))
                 }
             }
         }
@@ -806,8 +855,22 @@ struct PrivateModelTokenView: View {
     }
 
     private func installButton(title: String) -> some View {
-        Button(title) { modelStore.installPrivateModel() }
-            .disabled(!saved || !PrivateModelManifest.isValidRepo(modelStore.privateRepo))
+        Button(title) {
+            // Leaving her character model for a release without her training asks first.
+            if modelStore.imageKind == .character,
+               PrivateModelLikeness.isUntrained(.privateModel, hasHer: modelStore.privateLatestHasHer) {
+                confirmUntrained = true
+            } else {
+                modelStore.installPrivateModel()
+            }
+        }
+        .disabled(!saved || !PrivateModelManifest.isValidRepo(modelStore.privateRepo))
+        .confirmationDialog(PrivateModelLikeness.confirmTitle, isPresented: $confirmUntrained, titleVisibility: .visible) {
+            Button(PrivateModelLikeness.confirmButton, role: .destructive) { modelStore.installPrivateModel() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(PrivateModelLikeness.confirmMessage)
+        }
     }
 }
 

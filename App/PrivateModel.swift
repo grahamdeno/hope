@@ -84,7 +84,7 @@ struct PrivateModelInstaller {
     }
 
     struct Asset: Decodable { let id: Int; let name: String; let size: Int64 }
-    private struct Release: Decodable { let tag_name: String; let assets: [Asset] }
+    private struct Release: Decodable { let tag_name: String; let name: String?; let body: String?; let assets: [Asset] }
 
     let repo: String
     let token: String
@@ -108,12 +108,14 @@ struct PrivateModelInstaller {
         }
     }
 
-    func latestAssets() async throws -> (tag: String, assets: [Asset]) {
+    /// `hasHer`: the release's tag, name or notes carry her trigger word (`PrivateModelLikeness`).
+    func latestAssets() async throws -> (tag: String, assets: [Asset], hasHer: Bool) {
         guard PrivateModelManifest.isValidRepo(repo) else { throw InstallError.badRepo }
         let (data, response) = try await URLSession.shared.data(for: apiRequest("/releases/latest"))
         try Self.check(response)
         let release = try JSONDecoder().decode(Release.self, from: data)
-        return (release.tag_name, release.assets)
+        return (release.tag_name, release.assets,
+                PrivateModelLikeness.hasHer(tag: release.tag_name, name: release.name, notes: release.body))
     }
 
     /// A release by its fixed tag (shape packs, chat models), never "latest".
