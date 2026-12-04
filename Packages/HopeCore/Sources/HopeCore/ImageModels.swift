@@ -308,8 +308,9 @@ public enum CharacterModel {
     /// UserDefaults key written when a character install finishes. The app builds the same string
     /// as `character` + `ModelTag`.
     public static let installedTagKey = "characterModelTag"
-    /// The short look from her training captions (no tags that name an age group other than adult).
-    public static let look = "hopechar, adult woman, mid 30s, long dark-brown wavy hair, brown eyes"
+    /// Her short look: trigger, adult marker and age only. Hair and eye words came from caption sets
+    /// that described the wrong person, so the trigger carries her look on its own.
+    public static let look = "hopechar, adult woman, mid 30s"
     /// Her age tag from the training captions. With her character model it stands in for the
     /// illustrated "mature female" tag, which the captions never used and which pulls the base model
     /// toward a heavier build. The adult marker ("adult woman") and every adult check stay.
