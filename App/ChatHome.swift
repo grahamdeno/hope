@@ -252,11 +252,12 @@ struct HerDetailsView: View {
                 NavigationLink { PersonaEditor() } label: { Label("Persona", systemImage: "person.text.rectangle") }
                 NavigationLink { MemoryView() } label: { Label("Memory", systemImage: "brain") }
             }
-            Section("Photos") {
+            Section("Made together") {
                 NavigationLink {
                     ChatGalleryView(showsDone: false) { id in navigation.showInChat(id) }
                 } label: { Label("Her photos", systemImage: "photo.on.rectangle") }
-                NavigationLink { CaptionedPhotosView() } label: { Label("Captioned", systemImage: "text.below.photo") }
+                NavigationLink { CaptionedPhotosView(shelf: .stills) } label: { Label("Captioned", systemImage: "text.below.photo") }
+                NavigationLink { CaptionedPhotosView(shelf: .gifs) } label: { Label("GIFs", systemImage: "square.stack.3d.forward.dottedline") }
             }
             Section {
                 NavigationLink {

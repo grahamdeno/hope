@@ -45,8 +45,51 @@ struct SetupView: View {
 struct ComposerAction: Identifiable {
     let title: String
     let systemImage: String
+    var subtitle: String = ""
     let action: () -> Void
     var id: String { title }
+}
+
+/// The + by the text box: one sheet of large tiles for everything you can make or send, grouped
+/// by what it makes. Picking one closes the sheet first, then starts it.
+struct CreateSheet: View {
+    let items: [ComposerAction]
+    let onPick: (ComposerAction) -> Void
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(items) { item in
+                        Button { onPick(item) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Image(systemName: item.systemImage)
+                                    .font(.title2)
+                                    .foregroundStyle(.pink)
+                                    .frame(height: 30)
+                                Text(item.title).font(.headline).foregroundStyle(.primary)
+                                if !item.subtitle.isEmpty {
+                                    Text(item.subtitle).font(.caption).foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+                            .padding(14)
+                            .background(Color(white: 0.14), in: .rect(cornerRadius: 16))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Create")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
 }
 
 struct Composer: View {
@@ -65,6 +108,20 @@ struct Composer: View {
     var allowsDictation = false
     private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
+    @State private var showCreate = false
+
+    /// The Create sheet's tiles: a photo for her to see first (when he can attach one now), then
+    /// the things to make.
+    private var createTiles: [ComposerAction] {
+        var tiles: [ComposerAction] = []
+        if let attach, allowsQueue || !isGenerating,
+           attach.visionState != .checking, !isDownloading(attach.visionState) {
+            tiles.append(ComposerAction(title: "Photo for her", systemImage: "photo", subtitle: "Show her one of yours") {
+                attachTapped(attach)
+            })
+        }
+        return tiles + create
+    }
     @State private var askVision = false
 
     private var hasPhoto: Bool { attach?.pendingPhoto.wrappedValue != nil }
@@ -98,6 +155,13 @@ struct Composer: View {
             row
         }
         .onDisappear { dictation.stop() }
+        .sheet(isPresented: $showCreate) {
+            CreateSheet(items: createTiles) { item in
+                showCreate = false
+                // After the sheet has gone, so whatever it opens (another sheet or a page) can show.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { item.action() }
+            }
+        }
         .confirmationDialog("Let her see your photos?", isPresented: $askVision, titleVisibility: .visible) {
             Button("Download (\(attach?.visionSizeText ?? ""), Wi-Fi)") { attach?.onNeedVision() }
         } message: {
@@ -155,16 +219,7 @@ struct Composer: View {
     private var row: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if !create.isEmpty {
-                Menu {
-                    if let attach, allowsQueue || !isGenerating {
-                        Button("Photo for her to see", systemImage: "photo") { attachTapped(attach) }
-                            .disabled(attach.visionState == .checking || isDownloading(attach.visionState))
-                        Divider()
-                    }
-                    ForEach(create) { item in
-                        Button(item.title, systemImage: item.systemImage, action: item.action)
-                    }
-                } label: {
+                Button { showCreate = true } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(width: 34, height: 34)

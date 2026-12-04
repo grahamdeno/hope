@@ -17,6 +17,9 @@ struct CaptionedPhotosView: View {
     @State private var makingGIF = false
     @State private var linkingGIF = false
     @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var photos: [CaptionedPhoto]
+    /// Which shelf this gallery shows: captioned stills, GIFs, or both.
+    var shelf: CaptionShelf = .all
+    private var shown: [CaptionedPhoto] { photos.filter { shelf.includes($0) } }
     @State private var editing: CaptionedPhoto?
     @State private var creating = false
     @State private var picking = false
@@ -46,13 +49,19 @@ struct CaptionedPhotosView: View {
             if let status {
                 Text(status).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
             }
-            if photos.isEmpty {
-                ContentUnavailableView("No captioned photos yet", systemImage: "text.below.photo",
-                                       description: Text("Describe a photo of her and the words to put on it, or bring in one of yours with +."))
-                    .padding(.top, 80)
+            if shown.isEmpty {
+                if shelf == .gifs {
+                    ContentUnavailableView("No GIFs yet", systemImage: "square.stack.3d.forward.dottedline",
+                                           description: Text("Make one from her photos or from a link with +."))
+                        .padding(.top, 80)
+                } else {
+                    ContentUnavailableView("No captioned photos yet", systemImage: "text.below.photo",
+                                           description: Text("Describe a photo of her and the words to put on it, or bring in one of yours with +."))
+                        .padding(.top, 80)
+                }
             }
             LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(photos) { photo in
+                ForEach(shown) { photo in
                     Button {
                         if selecting {
                             if selected.contains(photo.id) { selected.remove(photo.id) } else { selected.insert(photo.id) }
@@ -99,10 +108,10 @@ struct CaptionedPhotosView: View {
             }
             .padding(6)
         }
-        .navigationTitle("Captioned photos")
+        .navigationTitle(shelf.title)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if !photos.isEmpty {
+                if !shown.isEmpty {
                     Button(selecting ? "Cancel" : "Select") {
                         selecting.toggle()
                         if !selecting { selected = [] }
@@ -111,21 +120,29 @@ struct CaptionedPhotosView: View {
                 }
                 if !selecting {
                     Menu {
-                        Button("Make a photo of her", systemImage: "sparkles") { creating = true }
-                        Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true }
-                        Button("GIF from a link", systemImage: "link") { linkingGIF = true }
-                        Button("From Photos", systemImage: "photo.on.rectangle") { picking = true }
-                        Button("From Files", systemImage: "folder") { importingFiles = true }
-                        if zipPhotoImport {
-                            Button("From a zip", systemImage: "archivebox") { importingZip = true }
-                                .disabled(addingZip)
+                        if shelf != .gifs {
+                            Button("Make a photo of her", systemImage: "sparkles") { creating = true }
+                            Menu("Bring in your own", systemImage: "square.and.arrow.down") {
+                                Button("From Photos", systemImage: "photo.on.rectangle") { picking = true }
+                                Button("From Files", systemImage: "folder") { importingFiles = true }
+                                if zipPhotoImport {
+                                    Button("From a zip", systemImage: "archivebox") { importingZip = true }
+                                        .disabled(addingZip)
+                                }
+                                Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+                                    .disabled(!UIPasteboard.general.hasImages && !UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
+                            }
                         }
-                        Button("Paste", systemImage: "doc.on.clipboard") { paste() }
-                            .disabled(!UIPasteboard.general.hasImages && !UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
+                        if shelf != .stills {
+                            Button("GIF from her photos", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true }
+                            Button("GIF from a link", systemImage: "link") { linkingGIF = true }
+                            Button("Paste a GIF", systemImage: "doc.on.clipboard") { paste() }
+                                .disabled(!UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
+                        }
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("New captioned photo")
+                    .accessibilityLabel(shelf == .gifs ? "New GIF" : "New captioned photo")
                 }
             }
         }
@@ -133,11 +150,11 @@ struct CaptionedPhotosView: View {
             if selecting {
                 GallerySelectionBar(
                     count: selected.count,
-                    total: photos.count,
+                    total: shown.count,
                     actionTitle: galleryCaptionPick ? "Make captions" : nil,
                     actionHint: "Opens the caption editor for the photos you picked",
                     onToggleAll: {
-                        if selected.count == photos.count { selected = [] } else { selected = Set(photos.map(\.id)) }
+                        if selected.count == shown.count { selected = [] } else { selected = Set(shown.map(\.id)) }
                     },
                     onAction: makeCaptions,
                     onDelete: { pendingDelete = selected }
@@ -148,7 +165,7 @@ struct CaptionedPhotosView: View {
                             isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
                             titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
-                for photo in photos where pendingDelete.contains(photo.id) {
+                for photo in shown where pendingDelete.contains(photo.id) {
                     CaptionedPhotoFiles.delete(photo, context: context)
                 }
                 selected.subtract(pendingDelete)
@@ -160,7 +177,7 @@ struct CaptionedPhotosView: View {
             Text("They're removed from this phone.")
         }
         .fullScreenCover(item: $viewing) { start in
-            CaptionPhotoPager(startID: start.id, allowsEditing: true) { viewing = nil }
+            CaptionPhotoPager(startID: start.id, allowsEditing: true, shelf: shelf) { viewing = nil }
         }
         .photosPicker(isPresented: $picking, selection: $items, maxSelectionCount: 10, matching: .images)
         .onChange(of: items) {
@@ -262,7 +279,7 @@ extension CaptionedPhotosView {
     }
 
     private func makeCaptions() {
-        let chosen = photos.filter { selected.contains($0.id) }
+        let chosen = shown.filter { selected.contains($0.id) }
         selected = []
         selecting = false
         guard !chosen.isEmpty else { return }
@@ -557,6 +574,26 @@ enum StudioThumbCache {
     }
 }
 
+/// The captioned-photo store holds stills and GIFs; each has its own gallery.
+enum CaptionShelf {
+    case all, stills, gifs
+
+    func includes(_ photo: CaptionedPhoto) -> Bool {
+        switch self {
+        case .all: true
+        case .stills: !photo.isAnimated
+        case .gifs: photo.isAnimated
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .all, .stills: "Captioned photos"
+        case .gifs: "GIFs"
+        }
+    }
+}
+
 /// Which photo the full-screen viewer opens on.
 struct CaptionViewerStart: Identifiable {
     let id: UUID
@@ -580,6 +617,8 @@ enum CaptionedPhotoFiles {
 struct CaptionPhotoPager: View {
     let startID: UUID
     var allowsEditing = false
+    /// Swipes only through the shelf it was opened from (captioned stills or GIFs).
+    var shelf: CaptionShelf = .all
     let onClose: () -> Void
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
@@ -592,7 +631,7 @@ struct CaptionPhotoPager: View {
     @State private var confirmDelete = false
 
     private var pages: [CaptionedPhoto] {
-        photos.filter { ($0.fileName ?? $0.plainFileName) != nil }
+        photos.filter { ($0.fileName ?? $0.plainFileName) != nil && shelf.includes($0) }
     }
 
     private var current: CaptionedPhoto? {

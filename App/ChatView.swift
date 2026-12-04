@@ -37,6 +37,10 @@ struct ChatView: View {
     @State private var makingGIF = false
     @State private var creatingComic = false
     @State private var creatingStory = false
+    /// GIF from the Create sheet: from her photos, from a link, or his GIFs gallery.
+    @State private var askGIF = false
+    @State private var linkingGIF = false
+    @State private var showGIFs = false
     @State private var openedCaption: CaptionedPhoto?
     @State private var openedComic: Comic?
     @State private var openedStory: LiteratureStory?
@@ -500,6 +504,19 @@ struct ChatView: View {
                 }
             }
             .navigationDestination(item: $openedCaption) { CaptionEditor(photo: $0) }
+            .navigationDestination(isPresented: $linkingGIF) {
+                GIFFromLinkView { made in
+                    linkingGIF = false
+                    openedCaption = made
+                }
+            }
+            .navigationDestination(isPresented: $showGIFs) { CaptionedPhotosView(shelf: .gifs) }
+            .confirmationDialog("Make a GIF", isPresented: $askGIF, titleVisibility: .visible) {
+                Button("From her photos") { makingGIF = true }
+                Button("From a link") { linkingGIF = true }
+                Button("Your GIFs") { showGIFs = true }
+                Button("Cancel", role: .cancel) {}
+            }
             .navigationDestination(item: $openedComic) { ComicEditor(comic: $0) }
             .navigationDestination(item: $openedStory) { LiteratureReader(story: $0) }
             .sheet(isPresented: $creatingComic) {
@@ -713,14 +730,14 @@ struct ChatView: View {
     /// The + menu by the text box, under "Photo for her to see": things made outside the chat.
     private var createActions: [ComposerAction] {
         var actions = [
-            ComposerAction(title: "Captioned photo", systemImage: "text.below.photo") { creatingCaption = true },
-            ComposerAction(title: "Comic", systemImage: "rectangle.split.2x2") { creatingComic = true },
+            ComposerAction(title: "Captioned photo", systemImage: "text.below.photo", subtitle: "A photo of her with your words") { creatingCaption = true },
+            ComposerAction(title: "GIF", systemImage: "square.stack.3d.forward.dottedline", subtitle: "From her photos or a link") { askGIF = true },
+            ComposerAction(title: "Comic", systemImage: "rectangle.split.2x2", subtitle: "A story in panels") { creatingComic = true },
         ]
         if eroticLiterature {
-            actions.append(ComposerAction(title: "Story", systemImage: "text.book.closed") { creatingStory = true })
+            actions.append(ComposerAction(title: "Story", systemImage: "text.book.closed", subtitle: "About a five-minute read") { creatingStory = true })
         }
-        actions.append(ComposerAction(title: "GIF", systemImage: "square.stack.3d.forward.dottedline") { makingGIF = true })
-        actions.append(ComposerAction(title: "Share a link", systemImage: "link") { linkPrefill = ""; showLinkSheet = true })
+        actions.append(ComposerAction(title: "Share a link", systemImage: "link", subtitle: "She saves what's in it") { linkPrefill = ""; showLinkSheet = true })
         return actions
     }
 
