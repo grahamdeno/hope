@@ -1852,8 +1852,23 @@ final class ChatController {
         UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
         // The decoder finished: this shape's pack has made a picture on this phone (build 30).
         modelStore.shapes.pictureFinished(spec.kind, shape)
+        // The upscaler (Settings > Photos > Sharper photos), with the photo model already let go and
+        // the chat model not yet back: one model in memory at a time. Comics keep their panel size.
+        var finished = image
+        if !comic {
+            let stop = UpscaleStop()
+            finished = await withTaskCancellationHandler {
+                await UpscalerModel.sharpen(image, shouldStop: { stop.isStopped }, progress: { [weak self] tile, total in
+                    guard !inBackground else { return }
+                    Task { @MainActor [weak self] in self?.notePicture(.sharpening(tile: tile, of: total)) }
+                })
+            } onCancel: {
+                stop.stop()
+            }
+            try Task.checkCancellation()
+        }
         let touchUp = !comic && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
-        return (touchUp ? PhotoFinish.apply(image, grain: !spec.illustrated) : image, useSeed)
+        return (touchUp ? PhotoFinish.apply(finished, grain: !spec.illustrated) : finished, useSeed)
     }
 
     /// With the chat-photo switch on, the vision judge looks at the finished picture. More than one

@@ -2,6 +2,7 @@
 """CI only (image smoke test): puts one photo model in a folder the way the app installs it.
 
     smoke_fetch.py <kind> <folder> [release tag]
+    smoke_fetch.py upscaler <folder>          (the photo upscaler, private upscaler-v1 release)
     smoke_fetch.py shapes <folder> <kind>     (portrait and landscape packs, private shapes-v1 release)
 
 Public models (sd15, sdxl, wai17) come file by file from Hugging Face, using the app's own catalog
@@ -82,6 +83,37 @@ def private(folder, tag):
     return True
 
 
+def upscaler(folder):
+    """The photo upscaler from the private upscaler-v1 release, checked against upscaler.json and
+    compiled into `folder` (Upscaler.mlmodelc), as the app does."""
+    token = os.environ.get("HOPE_MODELS_TOKEN", "")
+    if not token:
+        sys.exit("No HOPE_MODELS_TOKEN: can't fetch the upscaler.")
+    auth = f"Authorization: Bearer {token}"
+    req = urllib.request.Request(f"{API}/releases/tags/upscaler-v1",
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    assets = {a["name"]: a["id"] for a in json.load(urllib.request.urlopen(req))["assets"]}
+
+    def fetch(name, target):
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        curl(f"{API}/releases/assets/{assets[name]}", target, [auth, "Accept: application/octet-stream"])
+
+    staging = folder + "-staging"
+    fetch("upscaler.json", os.path.join(staging, "upscaler.json"))
+    manifest = json.load(open(os.path.join(staging, "upscaler.json")))
+    for f in manifest["files"]:
+        target = os.path.join(staging, f["path"])
+        fetch(f["asset"], target)
+        if sha256(target) != f["sha256"]:
+            sys.exit(f"{f['asset']} didn't match its checksum")
+    os.makedirs(folder, exist_ok=True)
+    subprocess.run(["xcrun", "coremlcompiler", "compile", os.path.join(staging, "Upscaler.mlpackage"), folder], check=True,
+                   stdout=subprocess.DEVNULL)
+    subprocess.run(["rm", "-rf", staging], check=True)
+    print(f"upscaler: {manifest['name']}")
+    return True
+
+
 def shapes(kind, root):
     """The portrait and landscape packs for `kind` from the shapes-v1 release, checked against
     shapes.json and compiled, one folder per shape under `root`. Prints "shape<TAB>WxH<TAB>folder"."""
@@ -120,7 +152,9 @@ def shapes(kind, root):
 if __name__ == "__main__":
     kind, folder = sys.argv[1], sys.argv[2]
     os.makedirs(folder, exist_ok=True)
-    if kind == "shapes":
+    if kind == "upscaler":
+        upscaler(folder)
+    elif kind == "shapes":
         shapes(sys.argv[3], folder)
     elif kind == "private":
         ok = private(folder, sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else "latest")

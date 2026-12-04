@@ -13,6 +13,7 @@ on:
       - App/ShapeView.swift
       - Packages/HopeCore/Sources/HopeCore/ImageShapes.swift
       - scripts/smoke_fetch.py
+      - App/UpscaleRun.swift
       - .github/workflows/image-smoke.yml
   workflow_dispatch:
     inputs:
@@ -82,6 +83,14 @@ jobs:
       - name: Make a GIF from that picture (the chat's Make a GIF)
         if: matrix.kind == 'private' && steps.fetch.outputs.skip != 'true' && !matrix.broken
         run: Tools/ImageSmoke/.build/release/ImageSmoke gif private "$RUNNER_TEMP/model" "$RUNNER_TEMP/smoke-start.png" "${{ inputs.steps }}"
+      - name: Sharpen that picture (the app's photo upscaler, private upscaler-v1 release)
+        if: matrix.kind == 'private' && !matrix.tag && steps.fetch.outputs.skip != 'true' && !matrix.broken
+        env:
+          HOPE_MODELS_TOKEN: ${{ secrets.HOPE_MODELS_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/smoke_fetch.py upscaler "$RUNNER_TEMP/upscaler"
+          Tools/ImageSmoke/.build/release/ImageSmoke upscale private "$RUNNER_TEMP/upscaler" "$RUNNER_TEMP/smoke-start.png"
       - name: Portrait and landscape (shape packs from the private shapes-v1 release)
         if: always() && matrix.shapes && steps.fetch.outcome == 'success' && steps.fetch.outputs.skip != 'true'
         env:
@@ -103,4 +112,4 @@ jobs:
         run: Tools/ImageSmoke/.build/release/ImageSmoke probe ${{ matrix.kind }} "$RUNNER_TEMP/model"
       - name: Delete the model
         if: always()
-        run: rm -rf "$RUNNER_TEMP/shapes" "$RUNNER_TEMP"/view-* "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging" "$RUNNER_TEMP/wai-te" "$RUNNER_TEMP/smoke-start.png"
+        run: rm -rf "$RUNNER_TEMP/upscaler" "$RUNNER_TEMP/shapes" "$RUNNER_TEMP"/view-* "$RUNNER_TEMP/model" "$RUNNER_TEMP/model-staging" "$RUNNER_TEMP/wai-te" "$RUNNER_TEMP/smoke-start.png"
