@@ -14,6 +14,10 @@ struct MoodChip: Codable, Hashable, Identifiable {
         MoodChip(label: "Playful", text: "playful and lighthearted"),
         MoodChip(label: "Romantic", text: "romantic and affectionate"),
         MoodChip(label: "Calm", text: "calm and quiet"),
+        MoodChip(label: "Cheeky", text: "cheeky and full of banter"),
+        MoodChip(label: "Flirty", text: "flirty and a little bold"),
+        MoodChip(label: "Teasing", text: "teasing and mischievous"),
+        MoodChip(label: "Tired", text: "tired and low-key"),
     ]
 
     private static let key = "roomMoodChips"
