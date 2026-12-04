@@ -22,6 +22,9 @@ struct FoundGalleryView: View {
     var showsDone = true
 
     @State private var opened: FoundOpen?
+    @State private var trimming: FoundItem?
+    /// Bumped after a trim so the grid shows the new first frame.
+    @State private var trimmedAt = Date()
     /// On every time he comes in: tapping one plays the whole gallery through, shuffled.
     @State private var shuffle = true
     @State private var pendingDelete: FoundItem?
@@ -41,11 +44,14 @@ struct FoundGalleryView: View {
                     playBar
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(items) { item in
-                            Button { open(item) } label: { FoundCell(item: item) }
+                            Button { open(item) } label: { FoundCell(item: item).id("\(item.id)-\(trimmedAt.timeIntervalSince1970)") }
                                 .buttonStyle(.plain)
                                 .contextMenu {
                                     if let source = item.sourceURL {
                                         Button("Copy link", systemImage: "link") { UIPasteboard.general.string = source }
+                                    }
+                                    if FoundTrim.canTrim(item) {
+                                        Button("Trim", systemImage: "scissors") { trimming = item }
                                     }
                                     Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item }
                                 }
@@ -72,6 +78,12 @@ struct FoundGalleryView: View {
             FoundMediaViewer(item: open.item, ids: items.map(\.id), playback: open.playback) { opened = nil }
                 // Clear, so swiping a video or GIF down shows this page coming back underneath.
                 .presentationBackground(.clear)
+        }
+        .fullScreenCover(item: $trimming) { item in
+            FoundTrimSheet(item: item) {
+                trimming = nil
+                trimmedAt = Date()
+            }
         }
         .confirmationDialog("Delete this?", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
@@ -269,7 +281,9 @@ private struct FoundGridVideoFrame: View {
             }
         }
         .task(id: url) {
-            let key = url.lastPathComponent as NSString
+            // Keyed by the file's date too, so a trimmed video shows its new first frame.
+            let changed = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            let key = "\(url.lastPathComponent)-\(changed)" as NSString
             if let hit = Self.cache.object(forKey: key) { image = hit; return }
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true

@@ -184,6 +184,9 @@ struct FoundMediaViewer: View {
     /// The play order (empty: newest first, as the gallery shows them).
     @State private var order: [UUID] = []
     @State private var index = 0
+    @State private var trimming: FoundItem?
+    /// Bumped after a trim so the page loads the trimmed file.
+    @State private var trimCount = 0
     @State private var zoomed = false
     /// Swipe-down-to-close progress (points pulled down); the close button fades with it.
     @State private var dismissDrag: CGFloat = 0
@@ -212,7 +215,7 @@ struct FoundMediaViewer: View {
 
     /// Playing through: the next item, or close after the last. Not while he has zoomed in.
     private func next(after finished: Int, count: Int) {
-        guard playback != .browse, finished == index, !zoomed else { return }
+        guard playback != .browse, finished == index, !zoomed, trimming == nil else { return }
         if index + 1 < count {
             withAnimation { index += 1 }
         } else {
@@ -225,11 +228,12 @@ struct FoundMediaViewer: View {
         TabView(selection: $index) {
             ForEach(Array(pages.enumerated()), id: \.element.id) { offset, item in
                 FoundStripPage(item: item, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
-                               playing: offset == index, resetZoom: offset != index, onClose: onClose,
+                               playing: offset == index && trimming == nil, resetZoom: offset != index, onClose: onClose,
                                onZoomed: { if offset == index { zoomed = $0 } },
                                onDismissDrag: { if offset == index { dismissDrag = $0 } },
                                autoAdvance: playback != .browse,
                                onFinished: { next(after: offset, count: pages.count) })
+                    .id("\(item.id)-\(trimCount)")
                     .tag(offset)
             }
         }
@@ -259,7 +263,20 @@ struct FoundMediaViewer: View {
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(.white.opacity(0.85))
                 Spacer()
-                Color.clear.frame(width: 44, height: 44)
+                if let item = pages[safe: index], FoundTrim.canTrim(item) {
+                    Menu {
+                        Button("Trim", systemImage: "scissors") { trimming = item }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.white.opacity(0.15), in: .circle)
+                    }
+                    .accessibilityLabel("More")
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
+                }
             }
             .padding(.horizontal)
             .padding(.top, 12)
@@ -284,6 +301,12 @@ struct FoundMediaViewer: View {
             dismissDrag = 0
         }
         .statusBarHidden()
+        .fullScreenCover(item: $trimming) { item in
+            FoundTrimSheet(item: item) {
+                trimming = nil
+                trimCount += 1
+            }
+        }
     }
 
 }

@@ -76,7 +76,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   her adult check passes). Saving posts nothing in the chat. The Found gallery (`App/FoundGalleryView.swift`) lists all
   of it, shared or not; she shows one at a time as her own message (`ChatMessage.found*`, shuffled so nothing repeats
   until all have been shown, paced by the "Show me what I've sent her" setting, only while Hope is open). No share,
-  save or export button, no AirPlay, never in her photo gallery. The App Group container is only the hand-off
+  save or export button, no AirPlay, never in her photo gallery. Trim (videos and GIFs, `App/FoundTrim.swift`) works on a
+  temporary file inside the app and replaces the original under the same name only after he confirms. The App Group container is only the hand-off
   between the extension and the app.
   The chat's photo gallery (`App/ChatGallery.swift`, his request) has Share and Save to Files for one of her photos at a
   time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.

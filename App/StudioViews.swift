@@ -512,6 +512,11 @@ enum StudioThumbCache {
         return cache
     }()
 
+    /// A file changed in place (a trimmed GIF): its next thumbnail is made again.
+    static func forget(_ fileName: String) {
+        cache.removeObject(forKey: fileName as NSString)
+    }
+
     static func thumbnail(_ fileName: String) async -> UIImage? {
         let url = Storage.imagesDirectory.appending(path: fileName)
         #if DEBUG
