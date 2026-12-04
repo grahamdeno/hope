@@ -18,7 +18,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - `.github/workflows/image-smoke.yml` runs on pull requests that touch the image engine, the image model catalog,
   the shape code, `Tools/ImageSmoke/**`, `scripts/smoke_fetch.py` or the workflow, and by hand. On Mac runners it
   downloads each photo model (and his private model and the portrait and landscape packs from the private
-  `grahamdeno/hope-models` releases with the `HOPE_MODELS_TOKEN` secret), renders a neutral test picture and fails
+  `grahamdeno/hope-models` releases with the `HOPE_MODELS_TOKEN` secret: shapes-v1, plus her character model
+  `illustrated-v2-premium-e06` with its shapes-v2 packs), renders a neutral test picture and fails
   on a flat or broken one. Pictures are never saved as artifacts; it uploads and deploys nothing.
 - `.github/workflows/chat-bench.yml` runs on pull requests that touch `App/LLMEngine.swift`, `Tools/ChatBench/**`,
   `scripts/bench_fetch.py` or the workflow itself, and by hand (`workflow_dispatch`). On a Mac runner it downloads
