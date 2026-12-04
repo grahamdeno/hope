@@ -61,6 +61,12 @@ struct FoundGalleryView: View {
                                     if let source = item.sourceURL {
                                         Button("Copy link", systemImage: "link") { UIPasteboard.general.string = source }
                                     }
+                                    if item.kind == .video {
+                                        Button(item.muted ? "Turn sound on" : "Mute", systemImage: item.muted ? "speaker.wave.2" : "speaker.slash") {
+                                            item.muted.toggle()
+                                            try? context.save()
+                                        }
+                                    }
                                     if FoundTrim.canTrim(item) {
                                         Button("Trim", systemImage: "scissors") { trimming = item }
                                     }

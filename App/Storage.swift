@@ -225,6 +225,8 @@ final class FoundItem {
     var fromHim: Bool = false
     /// For `fromHim`: the chat message it was copied from, so deleting that message removes the copy.
     var originMessageID: UUID?
+    /// A video he muted stays muted every time it plays (his request).
+    var muted: Bool = false
 
     init(kind: FoundMedia.Kind, fileName: String, sourceURL: String?, hasAudio: Bool, savedAt: Date = Date()) {
         self.kindRaw = kind.rawValue
