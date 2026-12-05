@@ -30,12 +30,24 @@ struct RootView: View {
             && modelStore.state == .ready && setupComplete
     }
 
+    /// The real app is on screen: in front, past Face ID and the decoy.
+    private var realAppVisible: Bool {
+        scenePhase == .active && !(settings.faceIDLock && !unlocked) && !showDecoy
+    }
+
     var body: some View {
         ZStack {
             content
                 .environment(chat)
                 .environment(navigation)
                 .modifier(ModelGuideHost(inSettings: false))
+            // Someone was photographed at the lock or the decoy since he last looked.
+            if realAppVisible {
+                VStack {
+                    IntruderBanner()
+                    Spacer()
+                }
+            }
             if settings.faceIDLock && !unlocked {
                 LockView(unlock: authenticate)
             }
@@ -69,6 +81,11 @@ struct RootView: View {
             ModelGuideCenter.shared.store = modelStore
             ModelGuideCenter.shared.canPresent = allowed
             if allowed { ModelGuideCenter.shared.announceIfNeeded() }
+        }
+        // Intruder photos need camera access; it is asked for only here, on the real app, never
+        // from the lock or the decoy.
+        .onChange(of: realAppVisible, initial: true) { _, visible in
+            if visible { IntruderLog.requestAccessIfNeeded() }
         }
         .onChange(of: modelStore.anyUpdateReady) { _, ready in
             if ready { ModelGuideCenter.shared.announceIfNeeded() }
@@ -150,8 +167,13 @@ struct RootView: View {
             unlocked = true
             return
         }
-        laContext.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Hope") { success, _ in
-            Task { @MainActor in unlocked = success }
+        laContext.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Hope") { success, error in
+            Task { @MainActor in
+                unlocked = success
+                // Intruder photo (Settings > Privacy > Intruder photos): only a real failure, never
+                // the system closing the sheet because Hope left the screen.
+                if !success, IntruderLog.countsAsIntruder(error) { IntruderLog.shared.capture(.lock) }
+            }
         }
     }
 }
