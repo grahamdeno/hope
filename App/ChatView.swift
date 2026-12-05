@@ -490,6 +490,20 @@ struct ChatView: View {
                 navigation.jumpTo = nil
                 jumpTo = id
             }
+            // A round action on her details sheet, done once the sheet has gone.
+            .onChange(of: navigation.detailsAction) { _, action in
+                guard let action else { return }
+                navigation.detailsAction = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    switch action {
+                    case .askPhoto:
+                        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = "Send me a photo" }
+                        focused = true
+                    case .story:
+                        creatingStory = true
+                    }
+                }
+            }
             // Her photo model finished downloading: the newest photo asked for meanwhile is drawn now.
             .onChange(of: modelStore.imageState == .ready) { _, ready in
                 guard ready, let waiting = messages.last(where: {

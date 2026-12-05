@@ -162,6 +162,7 @@ struct Composer: View {
                 // After the sheet has gone, so whatever it opens (another sheet or a page) can show.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { item.action() }
             }
+            .presentationBackground(.ultraThinMaterial)
         }
         .confirmationDialog("Let her see your photos?", isPresented: $askVision, titleVisibility: .visible) {
             Button("Download (\(attach?.visionSizeText ?? ""), Wi-Fi)") { attach?.onNeedVision() }
@@ -254,8 +255,7 @@ struct Composer: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
                 .frame(minHeight: 44)
-                .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 22))
-                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Color(.separator), lineWidth: 0.5))
+                .modifier(GlassField())
             trailingButton
         }
         .tint(ChatColors.outgoing(scheme))
