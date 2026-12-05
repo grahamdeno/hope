@@ -41,9 +41,13 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Only if you turn it on in What she notices. Where you are: she knows only whether you're home, at work, out or traveling, worked out on this phone. Weather: a rough location (about 11 km) is sent to Apple's weather service. Nothing else leaves the phone.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Only if you turn it on in What she notices: she can see reminders due today. They are read on this phone and never sent anywhere.</string>
+	<string>Only if you turn it on in What she notices: she can see reminders due today, and with Let her add reminders and events on, a reminder she suggests is added only after you tap Add. Nothing is sent anywhere.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Only if you turn it on in What she notices: she can see last night's sleep, today's steps and workouts. Read on this phone only, never sent anywhere. Hope never writes to Health.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Hope never writes to Health. It only reads sleep, steps and workouts, and only if you turn it on in What she notices.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>Only if you turn on Let her add reminders and events: an event she suggests is added to your calendar only after you tap Add.</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Only if you turn it on in What she notices: she can see the song playing in the Music app. Read on this phone only.</string>
 	<key>NSFaceIDUsageDescription</key>
