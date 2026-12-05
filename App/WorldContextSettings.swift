@@ -6,6 +6,7 @@ import HopeCore
 struct WorldContextSettingsView: View {
     @State private var center = WorldContextCenter.shared
     @State private var hockey = HockeyFeed.shared
+    @State private var readLinks = LinkReader.enabled
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -156,6 +157,12 @@ struct WorldContextSettingsView: View {
             }
 
             Section {
+                Toggle("Read links I send", isOn: Binding(get: { readLinks }, set: { readLinks = $0; LinkReader.enabled = $0 }))
+            } footer: {
+                Text("Off by default. When on, a web page you send her (+ > Link, or Share > Hope on a page with no photo or video) is fetched once, only that page, so she can read it and talk about it. Nothing about you is sent; a short opening stays in her mind for two hours.")
+            }
+
+            Section {
                 Toggle("Capitals games", isOn: Binding(
                     get: { hockey.isOn },
                     set: { on in
@@ -184,7 +191,7 @@ struct WorldContextSettingsView: View {
             }
 
             Section {
-                Text("To have her react to a picture from your library, tap + in the chat, then Photo for her > Photos. Only the picture you pick is used, and it stays inside Hope.")
+                Text("To have her react to a picture from your library, tap + in the chat, then Photos. Only the picture you pick is used, and it stays inside Hope.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

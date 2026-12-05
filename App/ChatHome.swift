@@ -27,6 +27,10 @@ final class AppNavigation {
         case askPhoto
         /// Opens a new story.
         case story
+        /// Studio: a captioned photo or a GIF.
+        case studio
+        /// Opens a new comic.
+        case comic
     }
 
     /// Back to the chat (closing her details and anything opened from it), scrolled to `id`.
@@ -344,7 +348,7 @@ private struct RoomListRow: View {
 /// Behind her name, like a Messages contact page: who she is, then everything already made.
 /// Browsing here never loads a model; new things start from the + by the text box.
 /// Her details, laid out like a contact in Messages: her large photo and name, round glass actions
-/// (Ask for a photo, Write me a story, Mood), then a row of tab pills over rounded cards. It opens as
+/// (Ask for a photo, Studio, Story, Comic, Mood), then a row of tab pills over rounded cards. It opens as
 /// a frosted glass sheet over the chat; each card opens the screen it names.
 struct HerDetailsView: View {
     @Environment(ChatController.self) private var chat
@@ -405,11 +409,13 @@ struct HerDetailsView: View {
         VStack(spacing: 10) {
             HerAvatar(size: 96)
             Text(herName).font(.title2.bold())
-            HStack(spacing: 18) {
+            HStack(spacing: 12) {
                 action("Ask for a photo", symbol: "camera.fill") { close(then: .askPhoto) }
+                action("Studio", symbol: "paintpalette.fill") { close(then: .studio) }
                 if eroticLiterature {
-                    action("Write me a story", symbol: "text.book.closed.fill") { close(then: .story) }
+                    action("Story", symbol: "text.book.closed.fill") { close(then: .story) }
                 }
+                action("Comic", symbol: "rectangle.split.2x2.fill") { close(then: .comic) }
                 if let room = currentRoom {
                     action("Mood", symbol: "theatermasks.fill") { moodRoom = room }
                 }
@@ -427,8 +433,8 @@ struct HerDetailsView: View {
                 Image(systemName: symbol)
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .frame(width: 60, height: 60)
-                    .modifier(GlassField(cornerRadius: 30))
+                    .frame(width: 56, height: 56)
+                    .modifier(GlassField(cornerRadius: 28))
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -482,6 +488,7 @@ struct HerDetailsView: View {
     @ViewBuilder private var cards: some View {
         switch tab {
         case .info:
+            HerInfoCards()
             Section {
                 NavigationLink { PersonaEditor() } label: { Label("Persona", systemImage: "person.text.rectangle") }
             }
