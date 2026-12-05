@@ -109,6 +109,11 @@ struct PhotoSettingsView: View {
     @AppStorage("showPose") private var showPose = true
     @AppStorage("hisLook") private var hisLook = ""
     @AppStorage(ChatController.photoCheckKey) private var photoCheck = false
+    @AppStorage(ChatController.lookKeptKey) private var lookKept = false
+    @AppStorage(ChatController.heartHintsKey) private var heartHints = true
+    @Environment(\.modelContext) private var context
+    @State private var confirmForget = false
+    @State private var forgotten = false
 
     var body: some View {
         Form {
@@ -150,6 +155,25 @@ struct PhotoSettingsView: View {
                 Toggle("Check each photo", isOn: $photoCheck)
             } footer: {
                 Text("On: after each chat photo the vision model looks at it and redraws it once if it's wrong. That's another model load, so it adds heat and waiting. Off: long-press a photo and tap Redraw when you want another.")
+            }
+            Section {
+                Button("Forget kept look") { ChatController.forgetLook(context: context) }
+                    .disabled(!lookKept)
+                Toggle("Hints from hearted photos", isOn: $heartHints)
+                Button(forgotten ? "Redraws forgotten" : "Forget redraws and deletes") { confirmForget = true }
+                    .disabled(forgotten)
+                    .confirmationDialog("Forget which photos you redrew or deleted?", isPresented: $confirmForget, titleVisibility: .visible) {
+                        Button("Forget them", role: .destructive) {
+                            ChatController.forgetRejected(context: context)
+                            forgotten = true
+                        }
+                    } message: {
+                        Text("Photos stay as they are. Only the \"less of this\" words go.")
+                    }
+            } header: {
+                Text("Start fresh")
+            } footer: {
+                Text("Forget kept look: after Keep this look, every photo starts from that photo's seed. This goes back to a new random seed for each photo. Hints from hearted photos: off, the words from photos you hearted are no longer added (your hearts stay). Forget redraws and deletes: clears the \"less of this\" words learned from photos you redrew or deleted.")
             }
             PhotoShapeSection()
         }
@@ -244,11 +268,7 @@ struct PersonaEditor: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            Button("Reset her photo look") {
-                Relationship.current(in: context).lookSeed = nil
-                UserDefaults.standard.set(false, forKey: ChatController.lookKeptKey)
-                try? context.save()
-            }
+            Button("Reset her photo look") { ChatController.forgetLook(context: context) }
             .font(.footnote)
             .padding(.bottom, 8)
         }

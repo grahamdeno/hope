@@ -240,6 +240,11 @@ struct ChatView: View {
                                                             chat.keepLook(message, context: context)
                                                         }
                                                     }
+                                                    if ChatController.lookKept {
+                                                        Button("Forget kept look", systemImage: "person.crop.circle.badge.xmark") {
+                                                            ChatController.forgetLook(context: context)
+                                                        }
+                                                    }
                                                     Button("Redraw", systemImage: "arrow.clockwise") {
                                                         chat.newLook(message, context: context, modelStore: modelStore)
                                                     }
