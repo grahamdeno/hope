@@ -210,8 +210,13 @@ public enum ChatPhotoRecipe {
             var words: Set<String> = [part.lowercased(), DetailFraming.focusTag(part).replacingOccurrences(of: " focus", with: "")]
             if DetailFraming.isLowerFace(part) { words.formUnion(DetailFraming.lowerFace) }
             for word in words {
-                let pattern = "\\b\(NSRegularExpression.escapedPattern(for: word)) focus\\b"
-                t = t.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
+                let w = NSRegularExpression.escapedPattern(for: word)
+                // "knee focus", "focus on knee", and the "of knee" left when "close-up" was taken out.
+                for pattern in ["\\b\(w) focus\\b", "\\b(?:zoom(?:ed)? in|focus(?:ed)?) on (?:the |her |your |my )?\(w)\\b"] {
+                    t = t.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
+                }
+                t = t.replacingOccurrences(of: "(^|,)\\s*(?:close[ -]?up )?of (?:the |her |your |my )?\(w)\\b", with: "$1 ",
+                                           options: [.regularExpression, .caseInsensitive])
             }
         }
         t = t.replacingOccurrences(of: "\\s+,", with: ",", options: .regularExpression)

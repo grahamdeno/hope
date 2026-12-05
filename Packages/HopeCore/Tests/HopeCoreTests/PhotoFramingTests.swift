@@ -240,6 +240,20 @@ final class PhotoFramingTests: XCTestCase {
             appearance: longLook, scene: plain, request: plain, enabled: true, illustrated: true, trigger: "NAME_T"
         ) else { return XCTFail("refused") }
         XCTAssertTrue(other.contains("tank top"), other)
+        // His third try's wording: "close-up of knee", "focus on Knee", "wearing a ...".
+        let worded = "close-up of knee, focus on Knee, 1leg, head out of frame, in the kitchen, wearing a skirt, wearing a tank top"
+        let wordedPlan = ChatPhotoRecipe.plan(scene: worded, request: worded)
+        XCTAssertEqual(wordedPlan.shot.crop, .part)
+        XCTAssertEqual(wordedPlan.shot.part, "knee")
+        XCTAssertFalse(wordedPlan.scene.lowercased().contains("focus on"), wordedPlan.scene)
+        XCTAssertFalse(wordedPlan.scene.lowercased().contains("of knee"), wordedPlan.scene)
+        guard case .ok(let wordedPrompt, _) = ChatPhotoRecipe.outcome(
+            appearance: longLook, scene: worded, request: worded, enabled: true, illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        for tag in ["knee focus", "head out of frame", "kitchen", "skirt", "tank top"] {
+            XCTAssertTrue(wordedPrompt.contains(tag), "\(tag): \(wordedPrompt)")
+        }
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(wordedPrompt), ImagePrompt.clipBudget)
         // "On her knees" is a pose, not a knee close-up.
         XCTAssertNotEqual(ChatPhotoRecipe.plan(scene: "", request: "kneeling on your knees by the bed").shot.crop, .part)
     }
