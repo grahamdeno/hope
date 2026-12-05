@@ -1704,6 +1704,9 @@ final class ChatController {
     static let photoCheckKey = "chatPhotoCheck"
     static var photoCheckOn: Bool { UserDefaults.standard.bool(forKey: photoCheckKey) }
     static var lookKept: Bool { UserDefaults.standard.bool(forKey: lookKeptKey) }
+    /// Settings > Photos "Hints from hearted photos" (on by default): words from hearted photos steer new ones.
+    static let heartHintsKey = "heartHints"
+    static var heartHintsOn: Bool { UserDefaults.standard.object(forKey: heartHintsKey) as? Bool ?? true }
 
     static var hisLook: String {
         UserDefaults.standard.string(forKey: "hisLook") ?? ""
@@ -1881,7 +1884,7 @@ final class ChatController {
             extraParts: extraParts,
             // A Studio caption or GIF is only his typed words (request and scene are the same text): hearted
             // words would add an outfit or place he didn't type.
-            favored: typedOnly ? [] : HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
+            favored: typedOnly || !Self.heartHintsOn ? [] : HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
             avoid: comic ? [] : HeartBias.disfavored(rejected: Self.rejectedPrompts(in: context), hearted: hearted.map(\.prompt),
                                         current: setScene + ", " + (request ?? "")),
             style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly,
@@ -2534,6 +2537,19 @@ final class ChatController {
         guard let seed = message.imageSeed else { return }
         Relationship.current(in: context).lookSeed = seed
         UserDefaults.standard.set(true, forKey: Self.lookKeptKey)
+        try? context.save()
+    }
+
+    /// Back to a new random seed for each photo (Settings > Photos > Forget kept look, the chat's long-press menu).
+    static func forgetLook(context: ModelContext) {
+        Relationship.current(in: context).lookSeed = nil
+        UserDefaults.standard.set(false, forKey: lookKeptKey)
+        try? context.save()
+    }
+
+    /// Clears the "less of this" words learned from photos he redrew or deleted. The photos themselves stay.
+    static func forgetRejected(context: ModelContext) {
+        try? context.delete(model: RejectedPhoto.self)
         try? context.save()
     }
 
