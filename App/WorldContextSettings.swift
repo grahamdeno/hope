@@ -5,6 +5,7 @@ import HopeCore
 /// Everything except Weather is read on the phone and never sent anywhere.
 struct WorldContextSettingsView: View {
     @State private var center = WorldContextCenter.shared
+    @State private var hockey = HockeyFeed.shared
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -110,6 +111,34 @@ struct WorldContextSettingsView: View {
                 Text("Uses the internet")
             } footer: {
                 Text("Off by default. When on, Hope sends only a rough location (about 11 km) to Apple's weather service, about once an hour while Hope is open. Your chats, photos and anything else never leave the phone.")
+            }
+
+            Section {
+                Toggle("Capitals games", isOn: Binding(
+                    get: { hockey.isOn },
+                    set: { on in
+                        hockey.isOn = on
+                        if on { Task { await hockey.refreshIfStale(force: true) } }
+                    }))
+                if hockey.isOn, let games = hockey.schedule?.games {
+                    let now = Date()
+                    if let last = HockeyContext.lastFinal(games, now: now, within: 7 * 24 * 3600) {
+                        if let result = HockeyContext.resultText(last) {
+                            Text(result).font(.footnote)
+                        }
+                        if let url = hockey.highlightsURL(last) {
+                            Button { openURL(url) } label: {
+                                Label("Watch highlights", systemImage: "play.rectangle")
+                            }
+                        }
+                    }
+                    if let next = HockeyContext.next(games, now: now), let start = next.start {
+                        Text("Next game: " + start.formatted(date: .abbreviated, time: .shortened))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("Off by default. When on, Hope reads the Capitals' public schedule and scores from the NHL a few times a day (more often around game time), so she knows the results and the next game. Nothing about you is sent. Highlights open on nhl.com in Safari.")
             }
 
             Section {

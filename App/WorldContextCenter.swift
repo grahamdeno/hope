@@ -133,6 +133,7 @@ final class WorldContextCenter: NSObject {
             focusOn ? WorldContext.focusLine(focus) : nil,
             placeOn ? WorldContext.placeLine(place) : nil,
             weatherOn ? WorldContext.weatherLine(lastWeather, now: now, fahrenheit: Self.usesFahrenheit) : nil,
+            HockeyFeed.shared.noteLine(now: now),
             calendarOn ? WorldContext.calendarLine(upcomingEvents(now: now), now: now, intimate: intimate) : nil,
             remindersOn ? WorldContext.remindersLine(reminderTitles, intimate: intimate) : nil,
             healthOn ? healthLineCache : nil,
@@ -156,6 +157,7 @@ final class WorldContextCenter: NSObject {
             if remindersOn { await refreshReminders() }
             if placeOn { await refreshPlace() }
         }
+        await HockeyFeed.shared.refreshIfStale(force: force)
         if weatherOn, force || lastWeather.map({ Date().timeIntervalSince($0.fetchedAt) >= Self.weatherRefresh }) ?? true {
             await refreshWeather()
         }

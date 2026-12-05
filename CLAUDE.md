@@ -124,7 +124,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   goes only into the hidden turn note. During a Work, Sleep or Driving focus her own messages wait.
   With "Let her add reminders and events" on (off by default), she may end a reply with a hidden
   `[reminder: …]` / `[event: …]` line (`PhoneAction` in HopeCore); the chat shows it as a card
-  (`App/PhoneActionCard.swift`) and EventKit saves it only after he taps Add. Nothing is ever saved on its own. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
+  (`App/PhoneActionCard.swift`) and EventKit saves it only after he taps Add. Nothing is ever saved on its own.
+  And, only when he turns on Capitals games in What she notices (off by default), the Washington Capitals' public
+  schedule and scores from the NHL's web API (`App/HockeyFeed.swift`: one plain HTTPS GET to api-web.nhle.com, no
+  key or account, ephemeral session, no cookies, size-capped, a few times a day and every 15 minutes around game
+  time; nothing about him is sent). The highlights link opens nhl.com in Safari only when he taps it. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone
