@@ -39,7 +39,7 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
@@ -47,6 +47,8 @@ URL_ALLOWED = {
     # Capitals games (opt-in): the NHL's public schedule API, and nhl.com for the highlights link he taps.
     "App/HockeyFeed.swift": {"api-web.nhle.com", "www.nhl.com"},
     # Opt-in public feeds: holidays, on this day, air quality (rounded location), book search and covers.
+    # Classics he searches for in the Literature shelf: Gutendex search and the book's text.
+    "App/GutenbergFetch.swift": {"gutendex.com"},
     "App/PublicFeeds.swift": {"date.nager.at", "en.wikipedia.org", "air-quality-api.open-meteo.com", "openlibrary.org", "covers.openlibrary.org"},
     # CI-only image smoke test: its one package, the app's pinned ml-stable-diffusion.
     "Tools/ImageSmoke/Package.swift": {"github.com"},

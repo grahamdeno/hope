@@ -134,7 +134,13 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Open-Meteo air quality for a location rounded to about 11 km (at most hourly), and Open Library search with only
   the words he types, plus its covers. Plain GETs, ephemeral session, no cookies, size-capped; nothing about him is
   sent. Sunrise, sunset and the moon are worked out on the phone. The weather adds feels-like, UV and rain timing
-  from the same WeatherKit answer. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
+  from the same WeatherKit answer.
+  The Literature shelf can also hold books he brings in: his own DRM-free PDF (text pulled out with PDFKit on the
+  phone; scanned PDFs have no text), EPUB and TXT picked from Files, and public-domain classics he searches for on
+  Project Gutenberg (`App/GutenbergFetch.swift`: Gutendex search with only his words, then that book's text from
+  gutenberg.org when he taps it). Only the text is kept, in the on-device store. `LibraryImport.adultOnly` leaves out
+  any paragraph that puts a minor in a sexual context and refuses a book with many. "Talk about it with her" puts
+  the title and about 120 words of where he is into her turn note for two hours. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone

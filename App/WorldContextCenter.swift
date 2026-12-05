@@ -75,6 +75,8 @@ final class WorldContextCenter: NSObject {
     private(set) var todayEvent: DailyContext.OnThisDay.Event?
     @ObservationIgnored private var todayEventDay: String?
     private(set) var airQuality: Int?
+    /// A book from the Literature shelf he asked to talk about, for two hours.
+    @ObservationIgnored private var readingAlong: (line: String, until: Date)?
     @ObservationIgnored private var airFetchedAt: Date?
 
     private func flag(_ key: String, default value: Bool = false) -> Bool {
@@ -184,6 +186,7 @@ final class WorldContextCenter: NSObject {
             healthOn ? healthLineCache : nil,
             musicOn ? nowPlayingLine() : nil,
             DailyContext.readingLine(book),
+            readingAlong.flatMap { $0.until > now ? $0.line : nil },
             onThisDayOn ? DailyContext.onThisDayLine(todayEvent) : nil,
             batteryOn ? batteryLine() : nil,
         ])
@@ -501,6 +504,13 @@ final class WorldContextCenter: NSObject {
         placeError = preciseLocation ? nil : "Precise Location is off for Hope, so home and work may be hard to tell apart."
         place = WorldContext.place(distanceToHome: home.map { here.distance(from: $0) },
                                    distanceToWork: work.map { here.distance(from: $0) })
+    }
+
+    // MARK: Reading along (Literature shelf)
+
+    func startReadingAlong(title: String, author: String, passage: String) {
+        guard let line = LibraryImport.alongLine(title: title, author: author, passage: passage) else { return }
+        readingAlong = (line, Date().addingTimeInterval(2 * 3600))
     }
 
     // MARK: Sun, moon, holidays, on this day, air quality

@@ -53,6 +53,12 @@ final class LiteratureStory {
     var request: String = ""
     var body: String = ""
     var wordCount: Int = 0
+    /// For a book he brought in: its author, and where it came from ("pdf", "epub", "txt", "gutenberg").
+    /// Empty for her own stories.
+    var author: String = ""
+    var source: String = ""
+    /// The paragraph he last reached, so the reader opens where he left off.
+    var readParagraph: Int = 0
 
     init(title: String, request: String, body: String) {
         self.title = title
