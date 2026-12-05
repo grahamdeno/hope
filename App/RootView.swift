@@ -24,11 +24,18 @@ struct RootView: View {
         settings.decoyActive && !decoyPassed && (!settings.faceIDLock || unlocked)
     }
 
+    /// The model guide pops up only on the real, unlocked app in front, once setup is done.
+    private var guideAllowed: Bool {
+        scenePhase == .active && !(settings.faceIDLock && !unlocked) && !showDecoy
+            && modelStore.state == .ready && setupComplete
+    }
+
     var body: some View {
         ZStack {
             content
                 .environment(chat)
                 .environment(navigation)
+                .modifier(ModelGuideHost(inSettings: false))
             if settings.faceIDLock && !unlocked {
                 LockView(unlock: authenticate)
             }
@@ -55,6 +62,16 @@ struct RootView: View {
                 DuplicateCacheCleanup.runIfEnabled()
                 modelStore.kickModelPrep(isBusy: chat.isBusy, becameActive: true)
             }
+        }
+        // The step-by-step model guide: allowed only on the unlocked app, and opened once on its
+        // own for a new chat model in this build or a newer photo model.
+        .onChange(of: guideAllowed, initial: true) { _, allowed in
+            ModelGuideCenter.shared.store = modelStore
+            ModelGuideCenter.shared.canPresent = allowed
+            if allowed { ModelGuideCenter.shared.announceIfNeeded() }
+        }
+        .onChange(of: modelStore.anyUpdateReady) { _, ready in
+            if ready { ModelGuideCenter.shared.announceIfNeeded() }
         }
         .onAppear {
             modelStore.chatIsActive = { [chat] in chat.isBusy || chat.isLoadingModel }

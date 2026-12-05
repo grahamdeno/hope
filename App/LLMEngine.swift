@@ -112,6 +112,7 @@ actor LLMEngine {
         }
         loadedURL = modelURL
         loadedSettings = settings
+        ModelProof.mark(.chatLoaded, modelURL.lastPathComponent)
         contextTokens = settings.contextTokens
         if keepsPlace, let runner {
             ChatPlace.restore(runner, key: ChatPlace.key(model: modelURL, settings: settings))
@@ -236,6 +237,7 @@ actor LLMEngine {
         stats.drafted = runner.draftedCount
         stats.accepted = runner.acceptedCount
         lastStats = stats
+        if produced > 0, let loadedURL { ModelProof.mark(.chatReplied, loadedURL.lastPathComponent) }
         return whole
     }
 }

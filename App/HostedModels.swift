@@ -23,7 +23,11 @@ final class HostedModelStore {
 
     /// The chat model she runs on. Wren unless he picks another one that's downloaded.
     var choice: ChatModelChoice {
-        didSet { UserDefaults.standard.set(choice.rawValue, forKey: "chatModelChoice") }
+        didSet {
+            UserDefaults.standard.set(choice.rawValue, forKey: "chatModelChoice")
+            // The model guide checks "loaded" and "test reply" only after this switch.
+            if choice != oldValue, let file = choice.hosted?.fileName { ModelProof.mark(.chatSwitched, file) }
+        }
     }
     /// Speculative decoding with the draft model (default on; it only loads when memory allows).
     var fasterReplies: Bool {
@@ -158,6 +162,8 @@ final class HostedModelStore {
                 self?.details[model.id] = nil
                 self?.pending.remove(model.id)
                 produced = true
+                // Next step for him (switch to it): the guide comes back if he's working through it.
+                ModelGuideCenter.shared.milestone(.chat(model.id))
             } catch is CancellationError {
                 if self?.pausedByHim.contains(model.id) == true {
                     self?.states[model.id] = .missing

@@ -144,7 +144,10 @@ struct ChatModelChoiceSection: View {
     /// "Use" on a Wren row (Wren 1 and Wren 2 switch back and forth); other fallbacks only offer Remove.
     private func useAction(_ model: HostedModel) -> (() -> Void)? {
         guard Self.wrens.contains(model) else { return nil }
-        return { switchTo(model) }
+        return {
+            switchTo(model)
+            ModelGuideCenter.shared.open(.chat(model.id))
+        }
     }
 
     private func fallbackRow(name: String, bytes: Int64, detail: String, use: (() -> Void)? = nil,
@@ -195,7 +198,11 @@ struct ChatModelChoiceSection: View {
             switch hosted.state(model) {
             case .missing:
                 if let detail = hosted.detail(model) { Text(detail).font(.caption).foregroundStyle(.secondary) }
-                Button("Download") { hosted.download(model) }.buttonStyle(.borderless)
+                Button("Download") {
+                    hosted.download(model)
+                    // Step-by-step guide for a chat model (not the small speed helper).
+                    if model != HostedCatalog.draft { ModelGuideCenter.shared.open(.chat(model.id)) }
+                }.buttonStyle(.borderless)
             case .downloading(let fraction):
                 ProgressView(value: fraction)
                 Text("\(Int(fraction * 100))% · \(hosted.detail(model) ?? "Starting…")").font(.caption).foregroundStyle(.secondary)
@@ -215,7 +222,10 @@ struct ChatModelChoiceSection: View {
                 }
             case .failed(let message):
                 Text(message).font(.caption).foregroundStyle(.red)
-                Button("Try again") { hosted.download(model) }.buttonStyle(.borderless)
+                Button("Try again") {
+                    hosted.download(model)
+                    if model != HostedCatalog.draft { ModelGuideCenter.shared.open(.chat(model.id)) }
+                }.buttonStyle(.borderless)
             }
             Text(model.source).font(.caption2).foregroundStyle(.secondary)
         }
