@@ -503,7 +503,7 @@ struct QuickLinkGrab: ViewModifier {
             break
         }
         onLink(url)
-        show("Saved for \(herName). It's in Found (18+ only).")
+        show("Saved to Found")
     }
 
     private func show(_ text: String) {
