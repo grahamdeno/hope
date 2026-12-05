@@ -53,6 +53,12 @@ final class LiteratureStory {
     var request: String = ""
     var body: String = ""
     var wordCount: Int = 0
+    /// For a book he brought in: its author, and where it came from ("pdf", "epub", "txt", "gutenberg").
+    /// Empty for her own stories.
+    var author: String = ""
+    var source: String = ""
+    /// The paragraph he last reached, so the reader opens where he left off.
+    var readParagraph: Int = 0
 
     init(title: String, request: String, body: String) {
         self.title = title
@@ -157,6 +163,8 @@ final class ChatMessage {
     var embeddingData: Data?
     /// Everything her photo was made with (PhotoRecipe JSON), so it can be made again or varied.
     var recipeData: Data?
+    /// A reminder or calendar event she offered in this reply (`PhoneAction`), saved only after he taps Add.
+    var phoneActionData: Data?
     /// She wrote this first, unprompted.
     var initiative: Bool = false
     /// Her photo is an animated GIF (made from one of the chat's photos).
@@ -186,6 +194,11 @@ final class ChatMessage {
     var sceneState: SceneState? {
         get { sceneStateData.flatMap { try? JSONDecoder().decode(SceneState.self, from: $0) } }
         set { sceneStateData = newValue.flatMap { try? JSONEncoder().encode($0) } }
+    }
+
+    var phoneAction: PhoneAction? {
+        get { phoneActionData.flatMap { try? JSONDecoder().decode(PhoneAction.self, from: $0) } }
+        set { phoneActionData = newValue.flatMap { try? JSONEncoder().encode($0) } }
     }
 
     init(role: ChatRole, text: String, isSetup: Bool = false, createdAt: Date = Date()) {

@@ -116,7 +116,33 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   pastes into the chat's text box or saves with Paste a link / Found's Paste button), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post (and, when
   Reddit only has a still of a link post, the page it links to), an X post's public embed answer, a RedGIFs clip
   through RedGIFs' public API with a guest token (no account), or a page's shared image or video tags or a direct
-  file; ephemeral session, https only, size-capped). The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
+  file; ephemeral session, https only, size-capped). And, only when he turns on Weather in Settings > Her > What she notices (off by default), the weather from Apple
+  WeatherKit (`App/WorldContextCenter.swift`, entitlement `com.apple.developer.weatherkit`): the only thing sent is a
+  rough location rounded to about 11 km (`WorldContext.coarse`), never chat text, photos or anything else, and the
+  location is not stored. The rest of what she notices (each its own switch; Focus through Hope's Focus filter
+  `App/HopeFocusFilter.swift`, not a Siri or Shortcuts action; home/work/out/traveling against spots saved on the
+  phone, rounded to about 100 m and never sent; calendar and reminders through EventKit; sleep, steps and workouts
+  read-only from HealthKit, never written; the Music app's current song; the battery) is read on the phone only and
+  goes only into the hidden turn note. During a Work, Sleep or Driving focus her own messages wait.
+  With "Let her add reminders and events" on (off by default), she may end a reply with a hidden
+  `[reminder: …]` / `[event: …]` line (`PhoneAction` in HopeCore); the chat shows it as a card
+  (`App/PhoneActionCard.swift`) and EventKit saves it only after he taps Add. Nothing is ever saved on its own.
+  And, only when he turns on Capitals games in What she notices (off by default), the Washington Capitals' public
+  schedule and scores from the NHL's web API (`App/HockeyFeed.swift`: one plain HTTPS GET to api-web.nhle.com, no
+  key or account, ephemeral session, no cookies, size-capped, a few times a day and every 15 minutes around game
+  time; nothing about him is sent). The highlights link opens nhl.com in Safari only when he taps it.
+  And, each only while its switch is on (off by default), small public feeds in `App/PublicFeeds.swift`: US public
+  holidays (Nager.Date, once a year), Wikipedia's on-this-day events (once a day; grim or violent ones are skipped),
+  Open-Meteo air quality for a location rounded to about 11 km (at most hourly), and Open Library search with only
+  the words he types, plus its covers. Plain GETs, ephemeral session, no cookies, size-capped; nothing about him is
+  sent. Sunrise, sunset and the moon are worked out on the phone. The weather adds feels-like, UV and rain timing
+  from the same WeatherKit answer.
+  The Literature shelf can also hold books he brings in: his own DRM-free PDF (text pulled out with PDFKit on the
+  phone; scanned PDFs have no text), EPUB and TXT picked from Files, and public-domain classics he searches for on
+  Project Gutenberg (`App/GutenbergFetch.swift`: Gutendex search with only his words, then that book's text from
+  gutenberg.org when he taps it). Only the text is kept, in the on-device store. `LibraryImport.adultOnly` leaves out
+  any paragraph that puts a minor in a sexual context and refuses a book with many. "Talk about it with her" puts
+  the title and about 120 words of where he is into her turn note for two hours. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone

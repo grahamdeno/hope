@@ -38,6 +38,8 @@ public struct PromptBuilder: Sendable {
     /// When set and there is a running summary, the recent turns get at most this many tokens
     /// (`ContextTrim.turnTokensWithSummary` in the app); older ones are covered by the summary.
     public var turnTokenCap: Int?
+    /// Adds the instruction for offering a reminder or calendar event (he confirms each with a tap).
+    public var phoneActionsEnabled = false
     /// Most tokens the voice examples may take.
     public static let voiceBudget = 250
 
@@ -106,6 +108,10 @@ public struct PromptBuilder: Sendable {
         if photosEnabled {
             lines.append("")
             lines.append(ImagePrompt.markerInstruction)
+        }
+        if phoneActionsEnabled {
+            lines.append("")
+            lines.append(PhoneAction.instruction)
         }
         return lines.joined(separator: "\n")
     }

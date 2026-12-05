@@ -1040,8 +1040,11 @@ final class ChatController {
         watchdog.cancel()
         self.setStage(nil)
         live.text += await batcher.flush()
-        let (text, photo) = ImagePrompt.extractMarker(live.text)
+        let (markerless, photo) = ImagePrompt.extractMarker(live.text)
+        // A reminder or event she offers: kept as a card he confirms, never saved on its own.
+        let (text, action) = PhoneAction.extract(markerless, now: Date())
         answer.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        answer.phoneAction = WorldContextCenter.shared.actionsReady ? action : nil
         // Intimate guard: while the chat is intimate, a reply that brings in his family or a child is
         // written once more (the prompt already carries the intimate rule), then replaced by a short line.
         if !failed, !answer.text.isEmpty, !Task.isCancelled,
@@ -3187,6 +3190,7 @@ extension ChatController {
         builder.coreSheet = relationship.coreSheet
         builder.voiceExamples = relationship.voiceExamples
         builder.turnTokenCap = ContextTrim.turnTokensWithSummary
+        builder.phoneActionsEnabled = WorldContextCenter.shared.actionsReady
         return builder
     }
 
@@ -3244,7 +3248,11 @@ extension ChatController {
         // The room he picked at the top of the chat: she knows where they are, and its mood.
         let picked = selectedRoomID.flatMap { Self.room(id: $0, context: context) }
         let roomLine = Rooms.noteLine(name: picked?.name, mood: picked?.mood ?? "").map { "\n" + $0 } ?? ""
-        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
+        // What she notices (Focus, place, weather, calendar, reminders, health, music, battery), each behind its own switch.
+        let world = WorldContextCenter.shared.noteLines(now: message.createdAt, intimate: intimate)
+        var worldLine = world.isEmpty ? "" : "\n" + world.joined(separator: "\n")
+        if WorldContextCenter.shared.actionsReady { worldLine += "\n" + PhoneAction.todayLine(now: message.createdAt) }
+        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 
     /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.
@@ -3567,6 +3575,8 @@ extension ChatController {
 
     /// Moves what's due into the chat, timestamped when it was meant to arrive.
     func deliverDue(context: ModelContext) {
+        // During a Work, Sleep or Driving focus her own messages wait until it ends.
+        if WorldContextCenter.shared.holdsInitiative { return }
         let now = Date()
         let due = ((try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []).filter { $0.deliverAt <= now }
         guard !due.isEmpty else { return }

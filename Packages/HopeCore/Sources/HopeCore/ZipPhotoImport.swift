@@ -143,6 +143,35 @@ enum ZipDirectory {
         var kind: Kind
     }
 
+    /// Every safe file entry (any extension), each up to `maxEntryBytes`, for books (EPUB) rather than photos.
+    /// Same rules as for photos: no `..`, absolute paths, directories, `__MACOSX` or AppleDouble files.
+    static func files(_ data: Data, maxEntryBytes: Int) throws -> [Entry] {
+        try read(data, maxImageBytes: maxEntryBytes).compactMap { entry in
+            guard isSafeFile(entry.name, external: 0) else { return nil }
+            guard entry.uncompressedSize > 0, entry.uncompressedSize <= maxEntryBytes else { return nil }
+            return entry
+        }
+    }
+
+    /// One entry's bytes, checked against its checksum.
+    static func bytes(_ entry: Entry, in data: Data) -> Data? {
+        let end = entry.dataOffset + entry.compressedSize
+        guard entry.compressedSize >= 0, entry.dataOffset >= 0, end >= entry.dataOffset, end <= data.count else { return nil }
+        let payload = data.subdata(in: entry.dataOffset..<end)
+        let raw: Data
+        switch entry.method {
+        case 0:
+            guard payload.count == entry.uncompressedSize else { return nil }
+            raw = payload
+        case 8:
+            guard let inflated = InflateRaw.bytes(payload, size: entry.uncompressedSize) else { return nil }
+            raw = inflated
+        default:
+            return nil
+        }
+        return CRC32.checksum(raw) == entry.crc ? raw : nil
+    }
+
     static func read(_ data: Data, maxImageBytes: Int) throws -> [Entry] {
         guard let eocd = findEOCD(data) else { throw ZipPhotoImport.Problem.notAZip }
         let count = Int(u16(data, eocd + 10))
