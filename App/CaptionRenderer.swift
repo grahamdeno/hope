@@ -16,11 +16,27 @@ enum CaptionRenderer {
         let maxWidth = CaptionLayout.textWidth(imageWidth: size.width)
         let maxHeight = size.height * CaptionOverlay.maxHeightShare
         let floor = size.width * 0.035
+        // Measured with the exact font, weight and width it is drawn with. The band used to be measured in the
+        // condensed outline font but drawn in the wider heavy one, so the words wrapped onto a line the band
+        // didn't have and the end of the caption was cut off.
+        func drawn(_ size: CGFloat) -> NSAttributedString {
+            if placement.isOffPhoto { return string(caption, fontSize: size, outline: false, weight: .heavy) }
+            switch style {
+            case .outline: return string(caption, fontSize: size, outline: true)
+            case .bar: return string(caption, fontSize: size * 0.85, outline: false, weight: .semibold)
+            case .soft: return string(caption, fontSize: size * 0.9, outline: false, weight: .medium, shadow: true)
+            }
+        }
+        func measured(_ size: CGFloat) -> CGRect {
+            let rect = measure(drawn(size), width: maxWidth)
+            // A little room below the last line so no descender or shadow is clipped.
+            return CGRect(x: 0, y: 0, width: rect.width, height: (rect.height + size * 0.12).rounded(.up))
+        }
         var fontSize = CaptionOverlay.startingFontSize(width: size.width, text: caption)
-        var box = measure(caption, fontSize: fontSize, width: maxWidth)
+        var box = measured(fontSize)
         while box.height > maxHeight, fontSize > floor {
             fontSize *= 0.9
-            box = measure(caption, fontSize: fontSize, width: maxWidth)
+            box = measured(fontSize)
         }
         guard !caption.isEmpty else {
             return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
@@ -35,7 +51,7 @@ enum CaptionRenderer {
                 UIRectFill(CGRect(origin: .zero, size: frame.canvas))
                 image.draw(in: frame.image)
                 string(caption, fontSize: fontSize, outline: false, weight: .heavy, color: textColor)
-                    .draw(with: frame.caption, options: .usesLineFragmentOrigin, context: nil)
+                    .draw(with: frame.caption, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
             }
         }
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
@@ -131,8 +147,8 @@ enum CaptionRenderer {
         return NSAttributedString(string: text, attributes: attributes)
     }
 
-    private static func measure(_ text: String, fontSize: CGFloat, width: CGFloat) -> CGRect {
-        string(text, fontSize: fontSize, outline: true).boundingRect(
+    private static func measure(_ text: NSAttributedString, width: CGFloat) -> CGRect {
+        text.boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
         ).integral

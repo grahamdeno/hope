@@ -513,12 +513,15 @@ public enum ImagePrompt {
         let taken = Set(parts.joined(separator: ", ").lowercased().components(separatedBy: ", "))
         let ownLook = opening == nil ? look : look.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !taken.contains($0.lowercased()) }.joined(separator: ", ")
-        add(ownLook, cap: room(min(lookCap, clipBudget - used() - askedRoom - styleRoom - 3)))
+        // On a chat photo or Studio caption the scene (outfit, place, pose; in Studio, his own typed words) keeps
+        // room too: her look used to fill it and his "skirt, tank top" was cut, leaving a hearted outfit instead.
+        let sceneRoom = (photoShot == nil || setScene.isEmpty) ? 0 : min(18, clipCount(setScene)) + 1
+        add(ownLook, cap: room(min(lookCap, clipBudget - used() - askedRoom - sceneRoom - styleRoom - 3)))
         add(asked, cap: room(20))
-        // What he hearted before, lightly: a few words, after his own request.
+        add(setScene, cap: room(22))
+        // What he hearted before, lightly: a few words, after this photo's own words.
         let liked = favored.filter { !mentionsMinor($0) }.joined(separator: ", ")
         add(liked, cap: room(8))
-        add(setScene, cap: room(22))
         // The tone cues, lightly, when the words carried a charge.
         if let director, director.tone.charge != .ordinary { add(DirectorSheet.toneTags(director).joined(separator: ", "), cap: room(8)) }
         if used() + styleRoom <= clipBudget {
@@ -719,6 +722,7 @@ public enum DetailFraming {
         let back = Frame(region: "her back from the shoulders to the waist", angle: "back view")
         let waist = Frame(region: "her waist and hips, from the ribs to the thighs", angle: "front three-quarter angle")
         let tattoo = Frame(region: "her tattoo and the body around it", angle: "natural angle")
+        let knees = Frame(region: "her knees and lower thighs", angle: "low camera angle")
         return [
             "hands": hands, "hand": hands, "fingers": hands, "nails": hands,
             "feet": feet, "foot": feet, "toes": feet,
@@ -727,6 +731,8 @@ public enum DetailFraming {
             "shoulders": shoulders, "neck": neck, "back": back,
             "waist": waist, "hips": waist,
             "tattoo": tattoo,
+            // Only from a typed "knee focus" or "close-up of your knees": "on her knees" is a pose, not a crop.
+            "knees": knees, "knee": knees,
         ]
     }()
 
@@ -739,7 +745,8 @@ public enum DetailFraming {
     static func focusTag(_ part: String) -> String {
         let p = part.lowercased().trimmingCharacters(in: .whitespaces)
         let singular: [String: String] = ["feet": "foot", "toes": "foot", "hands": "hand", "fingers": "hand", "nails": "hand",
-                                          "legs": "leg", "arms": "arm", "shoulders": "shoulder", "hips": "hip"]
+                                          "legs": "leg", "arms": "arm", "shoulders": "shoulder", "hips": "hip",
+                                          "knees": "knee"]
         if let one = singular[p] { return one + " focus" }
         return p + " focus"
     }

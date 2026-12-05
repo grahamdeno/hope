@@ -221,6 +221,29 @@ final class PhotoFramingTests: XCTestCase {
         XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "close-up, soft focus, sharp focus").shot.crop, .closeUp)
     }
 
+    func testKneeFocusAndHisOutfitWordsSurvive() {
+        let longLook = (1...20).map { "LOOK_\($0)" }.joined(separator: ", ")
+        let tags = "close-up, knee focus, leg, head out of frame, kitchen, skirt, tank top"
+        let plan = ChatPhotoRecipe.plan(scene: tags, request: tags)
+        XCTAssertEqual(plan.shot.crop, .part)
+        XCTAssertEqual(plan.shot.part, "knee")
+        guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(
+            appearance: longLook, scene: tags, request: tags, enabled: true, illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        for tag in ["close-up", "knee focus", "head out of frame", "kitchen", "skirt", "tank top"] {
+            XCTAssertTrue(prompt.contains(tag), "\(tag): \(prompt)")
+        }
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+        // A waist-up caption keeps his outfit words even with a long look.
+        let plain = "in the kitchen, skirt, tank top, leaning on the counter"
+        guard case .ok(let other, _) = ChatPhotoRecipe.outcome(
+            appearance: longLook, scene: plain, request: plain, enabled: true, illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        XCTAssertTrue(other.contains("tank top"), other)
+        // "On her knees" is a pose, not a knee close-up.
+        XCTAssertNotEqual(ChatPhotoRecipe.plan(scene: "", request: "kneeling on your knees by the bed").shot.crop, .part)
+    }
+
     func testFocusTagsAreTheTrainedSingulars() {
         XCTAssertEqual(DetailFraming.focusTag("feet"), "foot focus")
         XCTAssertEqual(DetailFraming.focusTag("hands"), "hand focus")

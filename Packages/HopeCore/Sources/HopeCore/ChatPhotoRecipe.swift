@@ -192,7 +192,7 @@ public enum ChatPhotoRecipe {
         let lower = text.lowercased()
         guard let regex = try? NSRegularExpression(pattern: "\\b([a-z]+) focus\\b") else { return nil }
         let extras = Set(extraParts.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-        let known = Set(ImagePrompt.detailParts).union(DetailFraming.lowerFace).union(extras)
+        let known = Set(ImagePrompt.detailParts).union(DetailFraming.map.keys).union(DetailFraming.lowerFace).union(extras)
         for match in regex.matches(in: lower, range: NSRange(lower.startIndex..., in: lower)) {
             guard let range = Range(match.range(at: 1), in: lower) else { continue }
             let word = String(lower[range])
