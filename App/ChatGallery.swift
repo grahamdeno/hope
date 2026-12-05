@@ -24,6 +24,7 @@ struct ChatGalleryView: View {
     @State private var selecting = false
     @State private var selected: Set<UUID> = []
     @State private var captioning: CaptionSession?
+    @State private var confirmDeleteMany = false
 
     init(showsDone: Bool = true, onJump: @escaping (UUID) -> Void) {
         self.onJump = onJump
@@ -47,7 +48,6 @@ struct ChatGalleryView: View {
                             if let name = message.imageFileName {
                                 Button {
                                     if selecting {
-                                        guard canCaption(message) else { return }
                                         if selected.contains(message.id) { selected.remove(message.id) } else { selected.insert(message.id) }
                                     } else {
                                         opened = GalleryStart(index: index)
@@ -84,7 +84,7 @@ struct ChatGalleryView: View {
             if showsDone {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             }
-            if galleryCaptionPick, !captionable.isEmpty {
+            if !photos.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Button(selecting ? "Cancel" : "Select") {
                         selecting.toggle()
@@ -95,24 +95,35 @@ struct ChatGalleryView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if selecting {
+                // Select picks any of her photos: Delete removes them (after asking); Send to
+                // Captions (when that setting is on) copies the still ones.
                 GallerySelectionBar(
                     count: selected.count,
-                    total: captionable.count,
-                    actionTitle: "Send to Captions",
-                    actionHint: "Copies the photos you picked into Captioned photos and opens the caption editor",
+                    total: photos.count,
+                    actionTitle: galleryCaptionPick && photos.contains(where: { selected.contains($0.id) && canCaption($0) }) ? "Send to Captions" : nil,
+                    actionHint: "Copies the still photos you picked into Captioned photos and opens the caption editor",
                     onToggleAll: {
-                        if selected.count == captionable.count {
+                        if selected.count == photos.count {
                             selected = []
                         } else {
-                            selected = Set(captionable.map(\.id))
+                            selected = Set(photos.map(\.id))
                         }
                     },
-                    onAction: { sendToCaptions(photos.filter { selected.contains($0.id) }) }
+                    onAction: { sendToCaptions(photos.filter { selected.contains($0.id) }) },
+                    onDelete: { confirmDeleteMany = true }
                 )
             }
         }
-        .onChange(of: galleryCaptionPick) {
-            if !galleryCaptionPick { selecting = false; selected = [] }
+        .confirmationDialog(selected.count == 1 ? GalleryDelete.title : "Delete \(selected.count) photos?",
+                            isPresented: $confirmDeleteMany, titleVisibility: .visible) {
+            Button(selected.count == 1 ? "Delete" : "Delete \(selected.count) photos", role: .destructive) {
+                chat.deleteMany(photos.filter { selected.contains($0.id) }, context: context)
+                selected = []
+                selecting = false
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They're removed from Her photos and from the chat, with their captions. This can't be undone.")
         }
         .sheet(item: $captioning) { session in
             NavigationStack {

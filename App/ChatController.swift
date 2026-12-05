@@ -809,6 +809,23 @@ final class ChatController {
         }
     }
 
+    /// Deletes several messages at once (Her photos > Select > Delete, after he confirms). Same as
+    /// `delete` for each, without an undo: Undo puts back only one message.
+    func deleteMany(_ messages: [ChatMessage], context: ModelContext) {
+        guard !messages.isEmpty else { return }
+        for message in messages {
+            if message.role == .assistant, !message.hearted { Self.recordRejected(message, context: context) }
+            removeImageFile(message)
+            if message.role == .user, message.attachmentFileName != nil {
+                FoundLibrary.shared.removeCopies(ofMessage: message.id, context: context)
+            }
+            context.delete(message)
+        }
+        try? context.save()
+        undoTask?.cancel()
+        undoable = nil
+    }
+
     /// Puts the last deleted message back: same id, same time (so the same place), same picture.
     func undoDelete(context: ModelContext) {
         guard let d = undoable else { return }

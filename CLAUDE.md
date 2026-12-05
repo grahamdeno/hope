@@ -85,7 +85,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.
   Delete, from the grid's long-press menu or the full-screen More menu, asks first. It then removes that photo and its
   chat message together (the caption goes with the picture) and Undo puts both back for a few seconds, the same as
-  deleting the message in the chat.
+  deleting the message in the chat. Select on that grid picks several photos (GIFs too); its trash button asks once,
+  then removes them and their messages together, with no undo. Select is always shown there; the Send to Captions
+  switch below only hides that action.
   Studio > Captioned photos can take a zip (From a zip). Every image in it is kept inside Hope after he confirms
   anyone in them is an adult; nothing is written to Photos. Select on that gallery opens the caption editor for the
   photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
