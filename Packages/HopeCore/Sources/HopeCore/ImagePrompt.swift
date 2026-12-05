@@ -513,12 +513,15 @@ public enum ImagePrompt {
         let taken = Set(parts.joined(separator: ", ").lowercased().components(separatedBy: ", "))
         let ownLook = opening == nil ? look : look.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !taken.contains($0.lowercased()) }.joined(separator: ", ")
-        add(ownLook, cap: room(min(lookCap, clipBudget - used() - askedRoom - styleRoom - 3)))
+        // On a chat photo or Studio caption the scene (outfit, place, pose; in Studio, his own typed words) keeps
+        // room too: her look used to fill it and his "skirt, tank top" was cut, leaving a hearted outfit instead.
+        let sceneRoom = (photoShot == nil || setScene.isEmpty) ? 0 : min(18, clipCount(setScene)) + 1
+        add(ownLook, cap: room(min(lookCap, clipBudget - used() - askedRoom - sceneRoom - styleRoom - 3)))
         add(asked, cap: room(20))
-        // What he hearted before, lightly: a few words, after his own request.
+        add(setScene, cap: room(22))
+        // What he hearted before, lightly: a few words, after this photo's own words.
         let liked = favored.filter { !mentionsMinor($0) }.joined(separator: ", ")
         add(liked, cap: room(8))
-        add(setScene, cap: room(22))
         // The tone cues, lightly, when the words carried a charge.
         if let director, director.tone.charge != .ordinary { add(DirectorSheet.toneTags(director).joined(separator: ", "), cap: room(8)) }
         if used() + styleRoom <= clipBudget {
@@ -719,6 +722,7 @@ public enum DetailFraming {
         let back = Frame(region: "her back from the shoulders to the waist", angle: "back view")
         let waist = Frame(region: "her waist and hips, from the ribs to the thighs", angle: "front three-quarter angle")
         let tattoo = Frame(region: "her tattoo and the body around it", angle: "natural angle")
+        let knees = Frame(region: "her knees and lower thighs", angle: "low camera angle")
         return [
             "hands": hands, "hand": hands, "fingers": hands, "nails": hands,
             "feet": feet, "foot": feet, "toes": feet,
@@ -727,14 +731,41 @@ public enum DetailFraming {
             "shoulders": shoulders, "neck": neck, "back": back,
             "waist": waist, "hips": waist,
             "tattoo": tattoo,
+            // Only from a typed "knee focus" or "close-up of your knees": "on her knees" is a pose, not a crop.
+            "knees": knees, "knee": knees,
         ]
     }()
 
-    /// Prompt words for a detail shot. `zoom` +1 tighter (just the part), -1 wider (more of her body).
+    /// Parts of her lower face that get their own close-up (the rest of her face is an ordinary close-up).
+    public static let lowerFace: Set<String> = ["lips", "lip", "mouth"]
+
+    public static func isLowerFace(_ part: String) -> Bool { lowerFace.contains(part.lowercased().trimmingCharacters(in: .whitespaces)) }
+
+    /// The "<part> focus" tag the illustrated models were trained on ("foot focus", "hand focus", "leg focus").
+    static func focusTag(_ part: String) -> String {
+        let p = part.lowercased().trimmingCharacters(in: .whitespaces)
+        let singular: [String: String] = ["feet": "foot", "toes": "foot", "hands": "hand", "fingers": "hand", "nails": "hand",
+                                          "legs": "leg", "arms": "arm", "shoulders": "shoulder", "hips": "hip",
+                                          "knees": "knee"]
+        if let one = singular[p] { return one + " focus" }
+        return p + " focus"
+    }
+
+    /// Prompt words for a detail shot: the close-up tag, the part's focus tag and "head out of frame" first (the
+    /// tags the models know), so her face doesn't pull the camera up. `zoom` +1 tighter, -1 more of her body.
+    /// (Before: "medium close-up, her X and the body around it", which the models read as a normal portrait.)
     public static func keywords(part: String, zoom: Int = 0) -> String {
-        let frame = map[part.lowercased()] ?? Frame(region: "her \(part) and the body around it", angle: "natural angle")
-        if zoom > 0 { return "close-up of her \(part), \(part) in focus, \(frame.angle)" }
-        if zoom < 0 { return "medium shot of her, \(part) in view, \(frame.angle), more of her body in frame" }
-        return "medium close-up, \(frame.region), \(frame.angle), \(part) in focus"
+        // Her lips or mouth: "head out of frame" would cut away the part itself, and the models answered that
+        // contradiction with a normal head-and-shoulders portrait. "Eyes out of frame" keeps the lower face only.
+        if isLowerFace(part) {
+            if zoom > 0 { return "extreme close-up, lips, eyes out of frame, lower face" }
+            if zoom < 0 { return "lips, eyes out of frame, lower face, chin and neck" }
+            return "close-up, lips, eyes out of frame, lower face"
+        }
+        let frame = map[part.lowercased()] ?? Frame(region: "her \(part)", angle: "natural angle")
+        let focus = focusTag(part)
+        if zoom > 0 { return "extreme close-up, \(focus), \(part), head out of frame" }
+        if zoom < 0 { return "\(focus), head out of frame, \(frame.region), \(frame.angle)" }
+        return "close-up, \(focus), \(part), head out of frame, \(frame.angle)"
     }
 }

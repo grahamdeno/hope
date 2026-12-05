@@ -1847,6 +1847,7 @@ final class ChatController {
             promptLead = []
         }
         if photoPlan != nil, ChatPhotoRecipe.refuses(scene, request) { throw PictureError.refused }
+        let typedOnly = !comic && request.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == scene.trimmingCharacters(in: .whitespacesAndNewlines) } == true
         guard case .ok(let prompt, let negative) = ImagePrompt.build(
             // Her character model: its trigger word and the short trained look lead (t139).
             appearance: CharacterModel.appearance(for: spec.kind, saved: relationship.profile.appearance),
@@ -1855,7 +1856,9 @@ final class ChatController {
             hasReference: reference != nil,
             illustrated: spec.illustrated,
             extraParts: extraParts,
-            favored: HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
+            // A Studio caption or GIF is only his typed words (request and scene are the same text): hearted
+            // words would add an outfit or place he didn't type.
+            favored: typedOnly ? [] : HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
             avoid: comic ? [] : HeartBias.disfavored(rejected: Self.rejectedPrompts(in: context), hearted: hearted.map(\.prompt),
                                         current: setScene + ", " + (request ?? "")),
             style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly,

@@ -177,4 +177,90 @@ final class PhotoFramingTests: XCTestCase {
             if illustrated { XCTAssertFalse(prompt.contains("semi-realistic"), prompt) }
         }
     }
+
+    // MARK: Close-ups of one part
+
+    func testCloseUpOfAnyNamedPartIsAPartShot() {
+        let plan = ChatPhotoRecipe.plan(scene: "", request: "close-up of your PARTWORD in the kitchen")
+        XCTAssertEqual(plan.shot.crop, .part)
+        XCTAssertEqual(plan.shot.part, "partword")
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "zoom in on your hands").shot.crop, .part)
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "a close-up of your smile").shot.crop, .closeUp)
+        guard case .ok(let prompt, let negative) = ChatPhotoRecipe.outcome(
+            appearance: "LOOK_A", scene: "close-up of your PARTWORD", request: "close-up of your PARTWORD", enabled: true,
+            illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        for tag in ["close-up", "partword focus", "head out of frame"] { XCTAssertTrue(prompt.contains(tag), "\(tag): \(prompt)") }
+        XCTAssertTrue(negative.contains("face focus"), negative)
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+    }
+
+    func testTypedFocusTagsPickThePart() {
+        // Studio captions pass his typed tags as both the request and the scene.
+        let tags = "close-up, lips focus, head out of frame, red lipstick, soft light, detailed skin"
+        let plan = ChatPhotoRecipe.plan(scene: tags, request: tags)
+        XCTAssertEqual(plan.shot.crop, .part)
+        XCTAssertEqual(plan.shot.part, "lips")
+        XCTAssertFalse(plan.scene.contains("head out of frame"), plan.scene)
+        XCTAssertFalse(plan.scene.contains("lips focus"), plan.scene)
+        XCTAssertTrue(plan.scene.contains("red lipstick"), plan.scene)
+        guard case .ok(let prompt, let negative) = ChatPhotoRecipe.outcome(
+            appearance: "LOOK_A", scene: tags, request: tags, enabled: true, illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        for tag in ["close-up", "lips", "eyes out of frame", "lower face", "red lipstick"] {
+            XCTAssertTrue(prompt.contains(tag), "\(tag): \(prompt)")
+        }
+        XCTAssertFalse(prompt.contains("head out of frame"), prompt)
+        XCTAssertTrue(negative.contains("face focus"), negative)
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "hand focus, ring, soft light").shot.part, "hand")
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "close-up, PARTWORD focus", extraParts: ["partwords"]).shot.part, "partwords")
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "close-up of your mouth").shot.part, "mouth")
+        // Soft focus and sharp focus aren't parts.
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "close-up, soft focus, sharp focus").shot.crop, .closeUp)
+    }
+
+    func testKneeFocusAndHisOutfitWordsSurvive() {
+        let longLook = (1...20).map { "LOOK_\($0)" }.joined(separator: ", ")
+        let tags = "close-up, knee focus, leg, head out of frame, kitchen, skirt, tank top"
+        let plan = ChatPhotoRecipe.plan(scene: tags, request: tags)
+        XCTAssertEqual(plan.shot.crop, .part)
+        XCTAssertEqual(plan.shot.part, "knee")
+        guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(
+            appearance: longLook, scene: tags, request: tags, enabled: true, illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        for tag in ["close-up", "knee focus", "head out of frame", "kitchen", "skirt", "tank top"] {
+            XCTAssertTrue(prompt.contains(tag), "\(tag): \(prompt)")
+        }
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+        // A waist-up caption keeps his outfit words even with a long look.
+        let plain = "in the kitchen, skirt, tank top, leaning on the counter"
+        guard case .ok(let other, _) = ChatPhotoRecipe.outcome(
+            appearance: longLook, scene: plain, request: plain, enabled: true, illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        XCTAssertTrue(other.contains("tank top"), other)
+        // His third try's wording: "close-up of knee", "focus on Knee", "wearing a ...".
+        let worded = "close-up of knee, focus on Knee, 1leg, head out of frame, in the kitchen, wearing a skirt, wearing a tank top"
+        let wordedPlan = ChatPhotoRecipe.plan(scene: worded, request: worded)
+        XCTAssertEqual(wordedPlan.shot.crop, .part)
+        XCTAssertEqual(wordedPlan.shot.part, "knee")
+        XCTAssertFalse(wordedPlan.scene.lowercased().contains("focus on"), wordedPlan.scene)
+        XCTAssertFalse(wordedPlan.scene.lowercased().contains("of knee"), wordedPlan.scene)
+        guard case .ok(let wordedPrompt, _) = ChatPhotoRecipe.outcome(
+            appearance: longLook, scene: worded, request: worded, enabled: true, illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        for tag in ["knee focus", "head out of frame", "kitchen", "skirt", "tank top"] {
+            XCTAssertTrue(wordedPrompt.contains(tag), "\(tag): \(wordedPrompt)")
+        }
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(wordedPrompt), ImagePrompt.clipBudget)
+        // "On her knees" is a pose, not a knee close-up.
+        XCTAssertNotEqual(ChatPhotoRecipe.plan(scene: "", request: "kneeling on your knees by the bed").shot.crop, .part)
+    }
+
+    func testFocusTagsAreTheTrainedSingulars() {
+        XCTAssertEqual(DetailFraming.focusTag("feet"), "foot focus")
+        XCTAssertEqual(DetailFraming.focusTag("hands"), "hand focus")
+        XCTAssertTrue(DetailFraming.keywords(part: "legs").hasPrefix("close-up, leg focus"))
+    }
 }

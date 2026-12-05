@@ -67,14 +67,16 @@ public enum ChatPhotoRecipe {
         let shot = PhotoShot(crop: crop, part: part, view: view, zoom: zoom)
         let text = asked + " " + scene
         let withHim = includesHim(text) || slots.withHim == true
-        let sceneFill = fill(sceneNoView)
+        let partShot = shot.crop == .part || shot.crop == .waistDown
+        let sceneFill = partShot ? withoutPartTags(fill(sceneNoView), part: shot.part) : fill(sceneNoView)
         // Studio captions and GIF variations pass his typed text as both: it is read for the framing above,
         // then used once (as the scene), so the same words aren't in the prompt twice.
         let sameText = !asked.isEmpty && asked.trimmingCharacters(in: .whitespacesAndNewlines)
             == scene.trimmingCharacters(in: .whitespacesAndNewlines)
-        let askFill = sameText ? "" : fill(withoutZoom(stripFraming(askedNoView)))
+        var askFill = sameText ? "" : fill(withoutZoom(stripFraming(askedNoView)))
             .replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
+        if partShot { askFill = withoutPartTags(askFill, part: shot.part) }
         let row = makeRow(withHim: withHim, framing: shot.framing, scene: sceneFill, text: text, hisLook: hisLook)
         return Plan(framing: shot.framing, part: shot.part, withHim: withHim, scene: sceneFill, request: askFill, row: row, shot: shot)
     }
@@ -165,13 +167,78 @@ public enum ChatPhotoRecipe {
 
     /// The crop his own words name, if any. A body part he names is a close-up of that part.
     static func requestCrop(_ request: String, extraParts: [String]) -> (PhotoCrop, String?)? {
-        let named = ImagePrompt.detailPart(request, extra: extraParts)
+        // A typed tag ("PART focus") names the part first; then a part from the list or his Settings words.
+        let named = focusPart(request, extraParts: extraParts) ?? ImagePrompt.detailPart(request, extra: extraParts)
         if let hit = cropPhrase(request) {
             if hit.0 == .closeUp, let named { return (.part, named) }
+            // "close-up of your X" names a part even when X isn't in the list or his Settings words: a close-up of
+            // that part, not of her face (it fell back to a face close-up before).
+            if hit.0 == .closeUp, let part = closeUpPart(request) { return (.part, part) }
             return hit
         }
         if let named { return (.part, named) }
+        if let part = closeUpPart(request) { return (.part, part) }
         if ImagePrompt.explicitFraming(stripWaistDown(request)) == .closeUp { return (.closeUp, nil) }
+        return nil
+    }
+
+    /// Words that make a close-up of her face, not of another part.
+    /// Her lips and mouth are parts of their own (`DetailFraming.lowerFace`), not a face close-up.
+    static let faceWords: Set<String> = ["face", "eyes", "eye", "smile", "head", "hair", "expression", "nose", "cheeks"]
+
+    /// The part a typed "<part> focus" tag names ("hand focus", "lips focus"), when it is a part the app knows:
+    /// the detail list, her lower face, or his own Settings words. "Soft focus" and "sharp focus" are not parts.
+    static func focusPart(_ text: String, extraParts: [String]) -> String? {
+        let lower = text.lowercased()
+        guard let regex = try? NSRegularExpression(pattern: "\\b([a-z]+) focus\\b") else { return nil }
+        let extras = Set(extraParts.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        let known = Set(ImagePrompt.detailParts).union(DetailFraming.map.keys).union(DetailFraming.lowerFace).union(extras)
+        for match in regex.matches(in: lower, range: NSRange(lower.startIndex..., in: lower)) {
+            guard let range = Range(match.range(at: 1), in: lower) else { continue }
+            let word = String(lower[range])
+            if known.contains(word) { return word }
+            if known.contains(word + "s") { return word + "s" }
+        }
+        return nil
+    }
+
+    /// On a part shot the crop tags already carry "head out of frame" and the focus tag, so his typed copies
+    /// are dropped from the scene (on a lips close-up his "head out of frame" would cut the part away).
+    static func withoutPartTags(_ text: String, part: String?) -> String {
+        var t = text.replacingOccurrences(of: "\\b(head|eyes|face) out of frame\\b", with: " ", options: [.regularExpression, .caseInsensitive])
+        if let part {
+            var words: Set<String> = [part.lowercased(), DetailFraming.focusTag(part).replacingOccurrences(of: " focus", with: "")]
+            if DetailFraming.isLowerFace(part) { words.formUnion(DetailFraming.lowerFace) }
+            for word in words {
+                let w = NSRegularExpression.escapedPattern(for: word)
+                // "knee focus", "focus on knee", and the "of knee" left when "close-up" was taken out.
+                for pattern in ["\\b\(w) focus\\b", "\\b(?:zoom(?:ed)? in|focus(?:ed)?) on (?:the |her |your |my )?\(w)\\b"] {
+                    t = t.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
+                }
+                t = t.replacingOccurrences(of: "(^|,)\\s*(?:close[ -]?up )?of (?:the |her |your |my )?\(w)\\b", with: "$1 ",
+                                           options: [.regularExpression, .caseInsensitive])
+            }
+        }
+        t = t.replacingOccurrences(of: "\\s+,", with: ",", options: .regularExpression)
+        t = t.replacingOccurrences(of: "(,\\s*)+", with: ", ", options: .regularExpression)
+        t = t.replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
+        return t.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;")))
+    }
+
+    /// The part after "close-up of / on", or before "close-up" ("a hands close-up"), unless it's her face.
+    static func closeUpPart(_ text: String) -> String? {
+        let lower = text.lowercased()
+        let patterns = ["\\bclose[ -]?up (?:shot )?(?:of|on) (?:your |her |my |the |those |that )?([a-z][a-z'-]*(?: [a-z][a-z'-]*)?)",
+                        "\\b(?:zoom(?:ed)? in on|focus(?:ed)? on) (?:your |her |my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*)?)"]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: lower, range: NSRange(lower.startIndex..., in: lower)),
+                  let range = Range(match.range(at: 1), in: lower) else { continue }
+            let stop: Set<String> = ["and", "in", "with", "while", "on", "at", "from", "please", "for", "wearing"]
+            let words = lower[range].split(separator: " ").map(String.init).prefix { !stop.contains($0) }
+            guard let first = words.first, !faceWords.contains(first), !ImagePrompt.mentionsMinor(words.joined(separator: " ")) else { return nil }
+            return words.joined(separator: " ")
+        }
         return nil
     }
 
