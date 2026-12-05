@@ -168,10 +168,34 @@ public enum ChatPhotoRecipe {
         let named = ImagePrompt.detailPart(request, extra: extraParts)
         if let hit = cropPhrase(request) {
             if hit.0 == .closeUp, let named { return (.part, named) }
+            // "close-up of your X" names a part even when X isn't in the list or his Settings words: a close-up of
+            // that part, not of her face (it fell back to a face close-up before).
+            if hit.0 == .closeUp, let part = closeUpPart(request) { return (.part, part) }
             return hit
         }
         if let named { return (.part, named) }
+        if let part = closeUpPart(request) { return (.part, part) }
         if ImagePrompt.explicitFraming(stripWaistDown(request)) == .closeUp { return (.closeUp, nil) }
+        return nil
+    }
+
+    /// Words that make a close-up of her face, not of another part.
+    static let faceWords: Set<String> = ["face", "eyes", "eye", "lips", "mouth", "smile", "head", "hair", "expression", "nose", "cheeks"]
+
+    /// The part after "close-up of / on", or before "close-up" ("a hands close-up"), unless it's her face.
+    static func closeUpPart(_ text: String) -> String? {
+        let lower = text.lowercased()
+        let patterns = ["\\bclose[ -]?up (?:shot )?(?:of|on) (?:your |her |my |the |those |that )?([a-z][a-z'-]*(?: [a-z][a-z'-]*)?)",
+                        "\\b(?:zoom(?:ed)? in on|focus(?:ed)? on) (?:your |her |my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*)?)"]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: lower, range: NSRange(lower.startIndex..., in: lower)),
+                  let range = Range(match.range(at: 1), in: lower) else { continue }
+            let stop: Set<String> = ["and", "in", "with", "while", "on", "at", "from", "please", "for", "wearing"]
+            let words = lower[range].split(separator: " ").map(String.init).prefix { !stop.contains($0) }
+            guard let first = words.first, !faceWords.contains(first), !ImagePrompt.mentionsMinor(words.joined(separator: " ")) else { return nil }
+            return words.joined(separator: " ")
+        }
         return nil
     }
 

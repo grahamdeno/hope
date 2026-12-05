@@ -73,7 +73,8 @@ public struct PhotoShot: Equatable, Sendable {
         case .waistUp: crop = "upper body, waist up"
         case .chestUp: crop = "upper body, chest up"
         case .thighsUp: crop = "cowboy shot"
-        case .waistDown, .part: crop = DetailFraming.keywords(part: part ?? "legs", zoom: zoom)
+        case .waistDown: crop = "lower body, legs, head out of frame"
+        case .part: crop = DetailFraming.keywords(part: part ?? "legs", zoom: zoom)
         case .closeUp: crop = "close-up"
         case .fullBody: crop = "full body"
         }

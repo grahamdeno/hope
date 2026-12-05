@@ -730,11 +730,23 @@ public enum DetailFraming {
         ]
     }()
 
-    /// Prompt words for a detail shot. `zoom` +1 tighter (just the part), -1 wider (more of her body).
+    /// The "<part> focus" tag the illustrated models were trained on ("foot focus", "hand focus", "leg focus").
+    static func focusTag(_ part: String) -> String {
+        let p = part.lowercased().trimmingCharacters(in: .whitespaces)
+        let singular: [String: String] = ["feet": "foot", "toes": "foot", "hands": "hand", "fingers": "hand", "nails": "hand",
+                                          "legs": "leg", "arms": "arm", "shoulders": "shoulder", "hips": "hip"]
+        if let one = singular[p] { return one + " focus" }
+        return p + " focus"
+    }
+
+    /// Prompt words for a detail shot: the close-up tag, the part's focus tag and "head out of frame" first (the
+    /// tags the models know), so her face doesn't pull the camera up. `zoom` +1 tighter, -1 more of her body.
+    /// (Before: "medium close-up, her X and the body around it", which the models read as a normal portrait.)
     public static func keywords(part: String, zoom: Int = 0) -> String {
-        let frame = map[part.lowercased()] ?? Frame(region: "her \(part) and the body around it", angle: "natural angle")
-        if zoom > 0 { return "close-up of her \(part), \(part) in focus, \(frame.angle)" }
-        if zoom < 0 { return "medium shot of her, \(part) in view, \(frame.angle), more of her body in frame" }
-        return "medium close-up, \(frame.region), \(frame.angle), \(part) in focus"
+        let frame = map[part.lowercased()] ?? Frame(region: "her \(part)", angle: "natural angle")
+        let focus = focusTag(part)
+        if zoom > 0 { return "extreme close-up, \(focus), \(part), head out of frame" }
+        if zoom < 0 { return "\(focus), head out of frame, \(frame.region), \(frame.angle)" }
+        return "close-up, \(focus), \(part), head out of frame, \(frame.angle)"
     }
 }

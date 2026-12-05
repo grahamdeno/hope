@@ -832,8 +832,8 @@ final class DetailFramingTests: XCTestCase {
         guard case .ok(let prompt, let negative) = ImagePrompt.build(appearance: "LOOK_A", scene: "", request: "send me a pic of your shoulders") else {
             return XCTFail("refused")
         }
-        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix + ", medium close-up"), prompt)
-        XCTAssertTrue(prompt.contains("collarbone"), prompt)
+        XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix + ", close-up, shoulder focus"), prompt)
+        XCTAssertTrue(prompt.contains("head out of frame"), prompt)
         XCTAssertTrue(negative.contains("headshot"))
         XCTAssertTrue(negative.contains("face focus"))
     }

@@ -177,4 +177,27 @@ final class PhotoFramingTests: XCTestCase {
             if illustrated { XCTAssertFalse(prompt.contains("semi-realistic"), prompt) }
         }
     }
+
+    // MARK: Close-ups of one part
+
+    func testCloseUpOfAnyNamedPartIsAPartShot() {
+        let plan = ChatPhotoRecipe.plan(scene: "", request: "close-up of your PARTWORD in the kitchen")
+        XCTAssertEqual(plan.shot.crop, .part)
+        XCTAssertEqual(plan.shot.part, "partword")
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "zoom in on your hands").shot.crop, .part)
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "a close-up of your smile").shot.crop, .closeUp)
+        guard case .ok(let prompt, let negative) = ChatPhotoRecipe.outcome(
+            appearance: "LOOK_A", scene: "close-up of your PARTWORD", request: "close-up of your PARTWORD", enabled: true,
+            illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        for tag in ["close-up", "partword focus", "head out of frame"] { XCTAssertTrue(prompt.contains(tag), "\(tag): \(prompt)") }
+        XCTAssertTrue(negative.contains("face focus"), negative)
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+    }
+
+    func testFocusTagsAreTheTrainedSingulars() {
+        XCTAssertEqual(DetailFraming.focusTag("feet"), "foot focus")
+        XCTAssertEqual(DetailFraming.focusTag("hands"), "hand focus")
+        XCTAssertTrue(DetailFraming.keywords(part: "legs").hasPrefix("close-up, leg focus"))
+    }
 }
