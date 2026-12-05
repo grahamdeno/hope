@@ -19,11 +19,13 @@ struct ChatModelChoiceSection: View {
         case .stheno: "Stheno"
         case .lunaris: "Lunaris"
         case .wren: "Wren"
+        case .wren2: "Wren 2"
         }
     }
 
     private static func plainName(_ model: HostedModel) -> String {
         if model == HostedCatalog.wren { return "Wren" }
+        if model == HostedCatalog.wren2 { return "Wren 2" }
         if model == HostedCatalog.lunaris { return "Lunaris" }
         if model == HostedCatalog.stheno { return "Stheno" }
         return model.displayName
@@ -72,12 +74,17 @@ struct ChatModelChoiceSection: View {
                     confirmRemoveSetup = true
                 }
             }
-            ForEach([HostedCatalog.wren, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
+            ForEach([HostedCatalog.wren, HostedCatalog.wren2, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
                 if model != inUse, HostedModelStore.isReady(model) {
-                    fallbackRow(name: Self.plainName(model), bytes: model.size, detail: model.displayName) {
+                    fallbackRow(name: Self.plainName(model), bytes: model.size, detail: model.displayName,
+                                use: useAction(model)) {
                         hosted.remove(model)
                     }
                 }
+            }
+            // The retrained Wren, to try: download it, then switch. Wren 1 stays on the phone to switch back.
+            if inUse != HostedCatalog.wren2, !HostedModelStore.isReady(HostedCatalog.wren2) {
+                row(HostedCatalog.wren2, inUse: false, title: "Try Wren 2 (retrained)")
             }
 
             Toggle("Faster replies", isOn: Binding(get: { hosted.fasterReplies }, set: { value in
@@ -125,17 +132,36 @@ struct ChatModelChoiceSection: View {
         }
     }
 
-    private func fallbackRow(name: String, bytes: Int64, detail: String, remove: @escaping () -> Void) -> some View {
+    /// The two Wrens he can switch between from their rows.
+    private static let wrens = [HostedCatalog.wren, HostedCatalog.wren2]
+
+    /// Switches her to a downloaded hosted model; the chat model reloads on the next reply.
+    private func switchTo(_ model: HostedModel) {
+        guard let target = ChatModelChoice.allCases.first(where: { $0.hosted == model }) else { return }
+        choice.wrappedValue = target
+    }
+
+    /// "Use" on a Wren row (Wren 1 and Wren 2 switch back and forth); other fallbacks only offer Remove.
+    private func useAction(_ model: HostedModel) -> (() -> Void)? {
+        guard Self.wrens.contains(model) else { return nil }
+        return { switchTo(model) }
+    }
+
+    private func fallbackRow(name: String, bytes: Int64, detail: String, use: (() -> Void)? = nil,
+                             remove: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
-                    Text("Fallback, not in use").font(.caption).foregroundStyle(.secondary)
+                    Text(use == nil ? "Fallback, not in use" : "On this phone, not in use").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Text(size(bytes)).foregroundStyle(.secondary)
             }
-            Button("Remove", role: .destructive, action: remove).buttonStyle(.borderless)
+            HStack(spacing: 16) {
+                if let use { Button("Use \(name)", action: use).buttonStyle(.borderless) }
+                Button("Remove", role: .destructive, action: remove).buttonStyle(.borderless)
+            }
             Text(detail).font(.caption2).foregroundStyle(.secondary)
         }
     }
