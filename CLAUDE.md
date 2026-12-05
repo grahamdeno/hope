@@ -139,6 +139,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   charging and cool, or after Prepare now, and never on a hot phone (`ModelUpdates.prepareGate`). Nothing is loaded
   just to prepare it. The swap waits for any picture still drawing. The previous model stays for Switch back until
   he removes it.
+- The model guide (`App/ModelGuide.swift`, steps in HopeCore `ModelGuide`) walks him through a new chat or photo
+  model step by step: download, checksum, prepare, switch, then a real reply or photo. Its check marks come only
+  from real state (`ModelProof` records loads, replies and photos by model file or kind). It never loads a model
+  or draws a test picture itself. It opens on its own once for each id in `ModelGuide.newChatModelIDs` and each
+  newer photo release; add a new hosted chat model's id there when a build adds one.
 
 ## Version
 

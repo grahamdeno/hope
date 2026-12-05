@@ -996,6 +996,8 @@ final class ModelStore {
             UserDefaults.standard.set(tag, forKey: Self.releaseTagKey(kind))
             UserDefaults.standard.set(false, forKey: "characterAlongsidePending")
             if imageKind == kind { imageState = .ready }
+            ModelProof.mark(.photoInstalled, kind.rawValue)
+            ModelGuideCenter.shared.milestone(.photo(kind.rawValue))
             return
         }
         // Swap it in once no picture is drawing: `unload()` does nothing while a draw holds the
@@ -1020,6 +1022,8 @@ final class ModelStore {
         imageFallbackNote = nil
         imageState = .ready
         report(.installed)
+        ModelProof.mark(.photoInstalled, kind.rawValue)
+        ModelGuideCenter.shared.milestone(.photo(kind.rawValue))
     }
 
     // MARK: Her character model (fixed private release, t139)

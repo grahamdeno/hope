@@ -41,6 +41,10 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+        // While Settings is open, the model guide shows from here (a sheet can't open behind it).
+        .modifier(ModelGuideHost(inSettings: true))
+        .onAppear { ModelGuideCenter.shared.settingsVisible = true }
+        .onDisappear { ModelGuideCenter.shared.settingsVisible = false }
     }
 }
 
@@ -433,6 +437,7 @@ struct ModelSettingsView: View {
 
     var body: some View {
         Form {
+            ModelGuideBanner()
             updatesSection
             ChatModelChoiceSection()
             photoSection
@@ -444,7 +449,10 @@ struct ModelSettingsView: View {
             }
         }
         .navigationTitle("Models")
-        .onAppear(perform: measure)
+        .onAppear {
+            measure()
+            ModelGuideCenter.shared.announceIfNeeded()
+        }
         .onChange(of: modelStore.imageKind) { _, _ in measure() }
         .confirmationDialog("Remove the previous photo model?", isPresented: $confirmRemovePrevious, titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
@@ -633,16 +641,33 @@ struct ModelSettingsView: View {
         case .download:
             Button("Download") { modelStore.retryImage() }
         case .update:
-            Button("Update") { startPhotoUpdate() }
+            Button("Update") {
+                startPhotoUpdate()
+                openPhotoGuide()
+            }
         case .stop:
             Button("Stop", role: .destructive) { stopPhotoWork() }
         case .prepareNow:
-            Button("Prepare now") { modelStore.prepareNow() }
+            Button("Prepare now") {
+                modelStore.prepareNow()
+                openPhotoGuide()
+            }
         case .retry:
-            Button("Try again") { retryPhotoWork() }
+            Button("Try again") {
+                retryPhotoWork()
+                openPhotoGuide()
+            }
         case .none:
             EmptyView()
         }
+    }
+
+    /// The step-by-step guide for the photo model being installed or updated (his own model or
+    /// her character model; the stock models need no guide).
+    private func openPhotoGuide() {
+        let kind = modelStore.imageKind
+        guard kind == .privateModel || kind == .character else { return }
+        ModelGuideCenter.shared.open(.photo(kind.rawValue))
     }
 
     private func startPhotoUpdate() {
