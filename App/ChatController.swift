@@ -407,6 +407,14 @@ final class ChatController {
         var errorDescription: String? { message }
     }
 
+    /// A stop (his Stop, a new message, leaving the chat), not a failure. Its system text
+    /// ("Swift.CancellationError error 1") is never shown to him.
+    nonisolated static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let url = error as? URLError, url.code == .cancelled { return true }
+        return Task.isCancelled
+    }
+
     /// Sets or clears what her reply is waiting on. Unchanged stages keep their start time.
     func setStage(_ next: ChatStage?) {
         guard let next else {
@@ -510,7 +518,7 @@ final class ChatController {
         // The image model and the chat model are never in memory together. A stopped picture whose
         // model load is still finishing is waited for with a time limit, not forever.
         do { try await waitForPictureEngine(preparing: { [weak modelStore] in modelStore?.warmingNow }) } catch {
-            errorText = error.localizedDescription
+            if !Self.isCancellation(error) { errorText = error.localizedDescription }
             return nil
         }
         setStage(.loadingModel)
@@ -523,7 +531,7 @@ final class ChatController {
             errorText = nil
             return tokens
         } catch {
-            errorText = "Could not load the model: \(error.localizedDescription)"
+            if !Self.isCancellation(error) { errorText = "Could not load the model: \(error.localizedDescription)" }
             return nil
         }
     }
@@ -534,6 +542,9 @@ final class ChatController {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         stopBackgroundWork()
+        // A new message clears the old error line (it used to stay when the reply was queued or
+        // was a GIF, until Hope was closed).
+        errorText = nil
         let message = ChatMessage(role: .user, text: clean)
         Self.embed(message)
         context.insert(message)
@@ -692,11 +703,17 @@ final class ChatController {
         stopChat()
     }
 
+    /// Tapping the red line above the composer puts it away.
+    func dismissError() {
+        errorText = nil
+    }
+
     /// The chat's own Stop: her reply or chat photo only. Studio pictures, comics and captions
     /// running in the background keep going (t135u).
     func stopChat() {
         generationTask?.cancel()
         renderTask?.cancel()
+        errorText = nil
         // A chat photo stuck in a model load that can't be interrupted: free the chat now; the engine
         // lets go of the load when it ends (a newer render isn't touched by the old one's cleanup).
         if let id = renderSlot.holder {
@@ -874,9 +891,9 @@ final class ChatController {
                     message.text = text
                     try? context.save()
                 }
-            } catch {
+            } catch let error where !Self.isCancellation(error) {
                 self.errorText = "She couldn't answer: \(error.localizedDescription)"
-            }
+            } catch {}
         }
     }
 
@@ -997,7 +1014,11 @@ final class ChatController {
             }
         } catch {
             failed = true
-            self.errorText = self.readStalled ? ChatWait.stalledMessage(.reading) : "She couldn't answer: \(error.localizedDescription)"
+            if self.readStalled {
+                self.errorText = ChatWait.stalledMessage(.reading)
+            } else if !Self.isCancellation(error) {
+                self.errorText = "She couldn't answer: \(error.localizedDescription)"
+            }
         }
         watchdog.cancel()
         self.setStage(nil)
@@ -1112,7 +1133,7 @@ final class ChatController {
         } catch {
             if pickTimedOut {
                 errorText = "She took too long to pick a photo. Tap Retry."
-            } else if Task.isCancelled {
+            } else if Self.isCancellation(error) {
                 return
             } else {
                 errorText = "She couldn't pick a photo: \(error.localizedDescription)"
@@ -1218,7 +1239,9 @@ final class ChatController {
                 )
             } catch {
                 description = nil
-                self.errorText = "She couldn't look at the photo: \(error.localizedDescription)"
+                if !Self.isCancellation(error) {
+                    self.errorText = "She couldn't look at the photo: \(error.localizedDescription)"
+                }
                 self.canRetry = true
             }
             self.isLooking = false
@@ -3218,11 +3241,18 @@ extension ChatController {
     }
 
     /// Embeds older messages a few at a time while the app is idle, so all of the chat can be recalled.
-    func backfillEmbeddings(context: ModelContext, limit: Int = 60) {
-        var descriptor = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.embeddingData == nil && !$0.isSetup })
+    /// Runs on the main thread, so it embeds a few at a time and lets the chat scroll in between
+    /// (60 in one go froze the chat for a second or more). Photos and shared items have no text and
+    /// are skipped by the fetch itself, so they no longer fill every batch.
+    func backfillEmbeddings(context: ModelContext, limit: Int = 24) async {
+        var descriptor = FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.embeddingData == nil && !$0.isSetup && $0.text != "" })
         descriptor.fetchLimit = limit
         guard let missing = try? context.fetch(descriptor), !missing.isEmpty else { return }
-        for message in missing where !message.text.isEmpty { Self.embed(message) }
+        for (index, message) in missing.enumerated() {
+            if isBusy || Task.isCancelled { break }
+            Self.embed(message)
+            if index % 4 == 3 { try? await Task.sleep(for: .milliseconds(120)) }
+        }
         try? context.save()
     }
 
