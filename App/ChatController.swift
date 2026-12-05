@@ -3211,7 +3211,7 @@ extension ChatController {
         // The room he picked at the top of the chat: she knows where they are, and its mood.
         let picked = selectedRoomID.flatMap { Self.room(id: $0, context: context) }
         let roomLine = Rooms.noteLine(name: picked?.name, mood: picked?.mood ?? "").map { "\n" + $0 } ?? ""
-        // His calendar, battery and the weather, each behind its own switch (What she notices).
+        // What she notices (Focus, place, weather, calendar, reminders, health, music, battery), each behind its own switch.
         let world = WorldContextCenter.shared.noteLines(now: message.createdAt, intimate: intimate)
         let worldLine = world.isEmpty ? "" : "\n" + world.joined(separator: "\n")
         return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
@@ -3537,6 +3537,8 @@ extension ChatController {
 
     /// Moves what's due into the chat, timestamped when it was meant to arrive.
     func deliverDue(context: ModelContext) {
+        // During a Work, Sleep or Driving focus her own messages wait until it ends.
+        if WorldContextCenter.shared.holdsInitiative { return }
         let now = Date()
         let due = ((try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []).filter { $0.deliverAt <= now }
         guard !due.isEmpty else { return }

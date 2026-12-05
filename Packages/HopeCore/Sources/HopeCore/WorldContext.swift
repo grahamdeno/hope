@@ -120,9 +120,7 @@ public enum WorldContext {
 
     /// The lines that go into the turn note, with the hint first. Empty when there is nothing.
     public static func noteLines(calendar: String?, battery: String?, weather: String?) -> [String] {
-        let lines = [weather, calendar, battery].compactMap { $0 }
-        guard !lines.isEmpty else { return [] }
-        return [hint] + lines
+        noteLines([weather, calendar, battery])
     }
 
     /// Rounds a coordinate to one decimal place (about 11 km), so only a rough area ever leaves the phone.

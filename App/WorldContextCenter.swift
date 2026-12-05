@@ -3,18 +3,25 @@ import UIKit
 import EventKit
 import CoreLocation
 import WeatherKit
+import HealthKit
+import MediaPlayer
 import HopeCore
 
 /// Gathers the real-world context for her turn note, each part behind its own switch in
 /// Settings > Her > What she notices:
-/// - Calendar (EventKit, read on the phone, needs his permission; off until he turns it on).
+/// - Focus (Hope's Focus filter, set up by him in iOS Settings > Focus; no permission).
+/// - Where he is: home, work, out or traveling, against places he saved on this phone. Only the kind of
+///   place reaches her; the saved spots stay on the phone (rounded to about 100 m) and are never sent.
+/// - Calendar and Reminders (EventKit, read on the phone, each needs his permission).
+/// - Health (HealthKit, read only: last night's sleep, today's steps and workouts).
+/// - Now playing (the Music app's current song; needs Apple Music library permission).
 /// - Battery (UIDevice, no permission; on by default).
 /// - Weather (Apple WeatherKit, off by default). The ONE network exception for context: only a rough
 ///   location (rounded to about 11 km) goes to Apple's weather service. Never chat text, photos or anything
-///   else. The location is not stored.
+///   else. That location is not stored.
 ///
-/// `noteLines` is synchronous and only reads what's already on the phone; weather is refreshed in the
-/// background (`refreshIfStale`) and read from the last answer.
+/// `noteLines` is synchronous and only reads what's already on the phone; the slower sources are refreshed
+/// in the background while Hope is open (`refreshIfStale`) and read from the last answer.
 @MainActor
 @Observable
 final class WorldContextCenter: NSObject {
@@ -25,38 +32,86 @@ final class WorldContextCenter: NSObject {
         static let battery = "world.battery"
         static let weather = "world.weather"
         static let lastWeather = "world.lastWeather"
+        static let focus = "world.focus"
+        static let focusKind = "world.focusKind"
+        static let place = "world.place"
+        static let home = "world.homeSpot"
+        static let work = "world.workSpot"
+        static let health = "world.health"
+        static let music = "world.music"
+        static let reminders = "world.reminders"
     }
 
-    private let defaults = UserDefaults.standard
-    private let eventStore = EKEventStore()
-    private let locationManager = CLLocationManager()
-    private var locationWaiters: [CheckedContinuation<CLLocation?, Never>] = []
-    private var refreshing = false
+    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private let eventStore = EKEventStore()
+    @ObservationIgnored private let healthStore = HKHealthStore()
+    @ObservationIgnored private let locationManager = CLLocationManager()
+    @ObservationIgnored private var locationWaiters: [CheckedContinuation<CLLocation?, Never>] = []
+    @ObservationIgnored private var refreshing = false
+    @ObservationIgnored private var lastLocalRefresh: Date?
     /// Refetch weather after this long.
     private static let weatherRefresh: TimeInterval = 45 * 60
+    /// Re-read health, reminders and place after this long.
+    private static let localRefresh: TimeInterval = 15 * 60
 
     private(set) var lastWeather: WorldContext.Weather?
     private(set) var weatherError: String?
-    private(set) var attributionMark: URL?
     private(set) var attributionLegal: URL?
+    private(set) var place: WorldContext.Place?
+    private(set) var placeError: String?
+    private(set) var healthLineCache: String?
+    private(set) var reminderTitles: [String] = []
+
+    private func flag(_ key: String, default value: Bool = false) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? value
+    }
 
     var calendarOn: Bool {
-        get { access(keyPath: \.calendarOn); return defaults.bool(forKey: Key.calendar) }
+        get { access(keyPath: \.calendarOn); return flag(Key.calendar) }
         set { withMutation(keyPath: \.calendarOn) { defaults.set(newValue, forKey: Key.calendar) } }
     }
     var batteryOn: Bool {
-        get { access(keyPath: \.batteryOn); return defaults.object(forKey: Key.battery) as? Bool ?? true }
+        get { access(keyPath: \.batteryOn); return flag(Key.battery, default: true) }
         set { withMutation(keyPath: \.batteryOn) { defaults.set(newValue, forKey: Key.battery) } }
     }
     var weatherOn: Bool {
-        get { access(keyPath: \.weatherOn); return defaults.bool(forKey: Key.weather) }
+        get { access(keyPath: \.weatherOn); return flag(Key.weather) }
         set { withMutation(keyPath: \.weatherOn) { defaults.set(newValue, forKey: Key.weather) } }
     }
+    var focusOn: Bool {
+        get { access(keyPath: \.focusOn); return flag(Key.focus, default: true) }
+        set { withMutation(keyPath: \.focusOn) { defaults.set(newValue, forKey: Key.focus) } }
+    }
+    var placeOn: Bool {
+        get { access(keyPath: \.placeOn); return flag(Key.place) }
+        set { withMutation(keyPath: \.placeOn) { defaults.set(newValue, forKey: Key.place); if !newValue { place = nil } } }
+    }
+    var healthOn: Bool {
+        get { access(keyPath: \.healthOn); return flag(Key.health) }
+        set { withMutation(keyPath: \.healthOn) { defaults.set(newValue, forKey: Key.health); if !newValue { healthLineCache = nil } } }
+    }
+    var musicOn: Bool {
+        get { access(keyPath: \.musicOn); return flag(Key.music) }
+        set { withMutation(keyPath: \.musicOn) { defaults.set(newValue, forKey: Key.music) } }
+    }
+    var remindersOn: Bool {
+        get { access(keyPath: \.remindersOn); return flag(Key.reminders) }
+        set { withMutation(keyPath: \.remindersOn) { defaults.set(newValue, forKey: Key.reminders); if !newValue { reminderTitles = [] } } }
+    }
+
+    /// The Focus the system told Hope about (through the Focus filter); nil when none is on.
+    var focus: WorldContext.FocusKind? {
+        get { access(keyPath: \.focus); return defaults.string(forKey: Key.focusKind).flatMap(WorldContext.FocusKind.init(rawValue:)) }
+        set { withMutation(keyPath: \.focus) { defaults.set(newValue?.rawValue, forKey: Key.focusKind) } }
+    }
+
+    /// Her own messages wait while a Work, Sleep or Driving focus is on.
+    var holdsInitiative: Bool { focusOn && WorldContext.holdsInitiative(focus) }
 
     override init() {
         super.init()
         locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyReduced
+        locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
         if let data = defaults.data(forKey: Key.lastWeather) {
             lastWeather = try? JSONDecoder().decode(WorldContext.Weather.self, from: data)
         }
@@ -64,21 +119,45 @@ final class WorldContextCenter: NSObject {
 
     // MARK: The note
 
-    /// The context lines for his newest message. Reads only what's on the phone; never waits on the network.
+    /// The context lines for his newest message, in priority order. Reads only what's on the phone; never
+    /// waits on the network.
     func noteLines(now: Date, intimate: Bool) -> [String] {
-        let calendar = calendarOn ? WorldContext.calendarLine(upcomingEvents(now: now), now: now, intimate: intimate) : nil
-        let battery = batteryOn ? batteryLine() : nil
-        let weather = weatherOn ? WorldContext.weatherLine(lastWeather, now: now, fahrenheit: Self.usesFahrenheit) : nil
-        return WorldContext.noteLines(calendar: calendar, battery: battery, weather: weather)
+        WorldContext.noteLines([
+            focusOn ? WorldContext.focusLine(focus) : nil,
+            placeOn ? WorldContext.placeLine(place) : nil,
+            weatherOn ? WorldContext.weatherLine(lastWeather, now: now, fahrenheit: Self.usesFahrenheit) : nil,
+            calendarOn ? WorldContext.calendarLine(upcomingEvents(now: now), now: now, intimate: intimate) : nil,
+            remindersOn ? WorldContext.remindersLine(reminderTitles, intimate: intimate) : nil,
+            healthOn ? healthLineCache : nil,
+            musicOn ? nowPlayingLine() : nil,
+            batteryOn ? batteryLine() : nil,
+        ])
     }
 
     static var usesFahrenheit: Bool {
         Locale.current.measurementSystem == .us
     }
 
-    // MARK: Calendar
+    /// Re-reads the slower sources when they're old. Cheap to call often.
+    func refreshIfStale(force: Bool = false) async {
+        guard !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        if force || lastLocalRefresh.map({ Date().timeIntervalSince($0) >= Self.localRefresh }) ?? true {
+            lastLocalRefresh = Date()
+            if healthOn { await refreshHealth() }
+            if remindersOn { await refreshReminders() }
+            if placeOn { await refreshPlace() }
+        }
+        if weatherOn, force || lastWeather.map({ Date().timeIntervalSince($0.fetchedAt) >= Self.weatherRefresh }) ?? true {
+            await refreshWeather()
+        }
+    }
+
+    // MARK: Calendar and Reminders
 
     var calendarAuthorized: Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
+    var remindersAuthorized: Bool { EKEventStore.authorizationStatus(for: .reminder) == .fullAccess }
 
     /// Asks for calendar access (once; iOS shows its own prompt). Returns whether it's allowed.
     func requestCalendar() async -> Bool {
@@ -86,6 +165,15 @@ final class WorldContextCenter: NSObject {
         let granted = (try? await eventStore.requestFullAccessToEvents()) ?? false
         if !granted { calendarOn = false }
         return granted
+    }
+
+    func requestReminders() async -> Bool {
+        if !remindersAuthorized {
+            let granted = (try? await eventStore.requestFullAccessToReminders()) ?? false
+            if !granted { remindersOn = false; return false }
+        }
+        await refreshReminders()
+        return true
     }
 
     private func upcomingEvents(now: Date) -> [WorldContext.Event] {
@@ -96,6 +184,109 @@ final class WorldContextCenter: NSObject {
         return eventStore.events(matching: predicate)
             .filter { $0.status != .canceled }
             .map { WorldContext.Event(title: $0.title ?? "", start: $0.startDate, end: $0.endDate, allDay: $0.isAllDay) }
+    }
+
+    private func refreshReminders() async {
+        guard remindersAuthorized else { reminderTitles = []; return }
+        let endOfToday = Calendar.current.startOfDay(for: Date()).addingTimeInterval(24 * 3600)
+        let predicate = eventStore.predicateForIncompleteReminders(withDueDateStarting: nil, ending: endOfToday, calendars: nil)
+        let titles: [String] = await withCheckedContinuation { continuation in
+            eventStore.fetchReminders(matching: predicate) { reminders in
+                let sorted = (reminders ?? []).sorted {
+                    ($0.dueDateComponents?.date ?? .distantFuture) < ($1.dueDateComponents?.date ?? .distantFuture)
+                }
+                continuation.resume(returning: sorted.compactMap { $0.title })
+            }
+        }
+        reminderTitles = titles
+    }
+
+    // MARK: Health (read only)
+
+    var healthAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
+
+    private var healthReadTypes: Set<HKObjectType> {
+        [HKCategoryType(.sleepAnalysis), HKQuantityType(.stepCount), HKObjectType.workoutType()]
+    }
+
+    /// Asks to read sleep, steps and workouts (iOS shows its own sheet). Hope never writes to Health.
+    func requestHealth() async {
+        guard healthAvailable else { healthOn = false; return }
+        do {
+            try await healthStore.requestAuthorization(toShare: [], read: healthReadTypes)
+            await refreshHealth()
+        } catch {
+            healthOn = false
+        }
+    }
+
+    private func refreshHealth() async {
+        guard healthAvailable else { return }
+        let now = Date()
+        let calendar = Calendar.current
+        let startOfDay = calendar.startOfDay(for: now)
+        // Last night: from 6 PM yesterday until now.
+        let nightStart = calendar.date(byAdding: .hour, value: -6, to: startOfDay) ?? startOfDay
+        var sleep: TimeInterval?
+        let sleepDescriptor = HKSampleQueryDescriptor(
+            predicates: [.categorySample(type: HKCategoryType(.sleepAnalysis),
+                                         predicate: HKQuery.predicateForSamples(withStart: nightStart, end: now))],
+            sortDescriptors: [])
+        if let samples = try? await sleepDescriptor.result(for: healthStore) {
+            let asleep = HKCategoryValueSleepAnalysis.allAsleepValues.map(\.rawValue)
+            let intervals = samples.filter { asleep.contains($0.value) }.map { DateInterval(start: $0.startDate, end: $0.endDate) }
+            if !intervals.isEmpty { sleep = WorldContext.mergedDuration(intervals) }
+        }
+        let today = HKQuery.predicateForSamples(withStart: startOfDay, end: now)
+        var steps: Int?
+        let stepsDescriptor = HKStatisticsQueryDescriptor(
+            predicate: .quantitySample(type: HKQuantityType(.stepCount), predicate: today), options: .cumulativeSum)
+        if let stats = try? await stepsDescriptor.result(for: healthStore), let sum = stats.sumQuantity() {
+            steps = Int(sum.doubleValue(for: .count()))
+        }
+        var workouts: [WorldContext.Workout] = []
+        let workoutDescriptor = HKSampleQueryDescriptor(predicates: [.workout(today)],
+                                                        sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)])
+        if let found = try? await workoutDescriptor.result(for: healthStore) {
+            workouts = found.map { WorldContext.Workout(name: Self.name(of: $0.workoutActivityType), minutes: Int(($0.duration / 60).rounded())) }
+        }
+        healthLineCache = WorldContext.healthLine(sleep: sleep, steps: steps, workouts: workouts)
+    }
+
+    private static func name(of type: HKWorkoutActivityType) -> String {
+        switch type {
+        case .running: "run"
+        case .walking: "walk"
+        case .hiking: "hike"
+        case .cycling: "bike ride"
+        case .swimming: "swim"
+        case .yoga: "yoga session"
+        case .traditionalStrengthTraining, .functionalStrengthTraining: "strength workout"
+        case .highIntensityIntervalTraining: "HIIT workout"
+        case .rowing: "row"
+        case .elliptical: "elliptical session"
+        case .golf: "round of golf"
+        default: "workout"
+        }
+    }
+
+    // MARK: Now playing
+
+    var musicAuthorized: Bool { MPMediaLibrary.authorizationStatus() == .authorized }
+
+    func requestMusic() async {
+        if musicAuthorized { return }
+        let status = await withCheckedContinuation { continuation in
+            MPMediaLibrary.requestAuthorization { continuation.resume(returning: $0) }
+        }
+        if status != .authorized { musicOn = false }
+    }
+
+    private func nowPlayingLine() -> String? {
+        guard musicAuthorized else { return nil }
+        let player = MPMusicPlayerController.systemMusicPlayer
+        guard player.playbackState == .playing, let item = player.nowPlayingItem else { return nil }
+        return WorldContext.nowPlayingLine(title: item.title, artist: item.artist)
     }
 
     // MARK: Battery
@@ -114,28 +305,101 @@ final class WorldContextCenter: NSObject {
         return WorldContext.batteryLine(level: level, state: state)
     }
 
-    // MARK: Weather (WeatherKit, opt-in)
+    // MARK: Location (shared by place and weather)
 
     var locationAuthorized: Bool {
         let status = locationManager.authorizationStatus
         return status == .authorizedWhenInUse || status == .authorizedAlways
     }
 
-    /// Turning weather on asks for (approximate) location and fetches once.
-    func enableWeather() async {
-        weatherOn = true
+    var preciseLocation: Bool { locationManager.accuracyAuthorization == .fullAccuracy }
+
+    private func askLocationIfNeeded() {
         if locationManager.authorizationStatus == .notDetermined {
             locationManager.requestWhenInUseAuthorization()
         }
-        await refreshIfStale(force: true)
     }
 
-    /// Fetches weather when it's on and the last answer is old. Cheap to call often.
-    func refreshIfStale(force: Bool = false) async {
-        guard weatherOn, !refreshing else { return }
-        if !force, let lastWeather, Date().timeIntervalSince(lastWeather.fetchedAt) < Self.weatherRefresh { return }
-        refreshing = true
-        defer { refreshing = false }
+    private func currentLocation() async -> CLLocation? {
+        guard locationAuthorized else { return nil }
+        return await withCheckedContinuation { continuation in
+            locationWaiters.append(continuation)
+            if locationWaiters.count == 1 { locationManager.requestLocation() }
+        }
+    }
+
+    fileprivate func finishLocation(_ location: CLLocation?) {
+        let waiters = locationWaiters
+        locationWaiters = []
+        waiters.forEach { $0.resume(returning: location) }
+    }
+
+    // MARK: Place (home, work, out, traveling; never sent)
+
+    struct Spot: Codable { var latitude: Double; var longitude: Double }
+
+    /// Bumped when a spot is saved or forgotten, so Settings redraws.
+    private(set) var spotsVersion = 0
+
+    func hasSpot(_ kind: WorldContext.Place) -> Bool { _ = spotsVersion; return spot(kind) != nil }
+
+    private func spot(_ kind: WorldContext.Place) -> CLLocation? {
+        guard let data = defaults.data(forKey: kind == .home ? Key.home : Key.work),
+              let spot = try? JSONDecoder().decode(Spot.self, from: data) else { return nil }
+        return CLLocation(latitude: spot.latitude, longitude: spot.longitude)
+    }
+
+    func enablePlace() async {
+        placeOn = true
+        askLocationIfNeeded()
+        await refreshPlace()
+    }
+
+    /// Saves where he is now as home or work, on this phone only, rounded to about 100 m.
+    func saveSpot(_ kind: WorldContext.Place) async {
+        askLocationIfNeeded()
+        guard let here = await currentLocation() else {
+            placeError = "Hope needs location to save this place. Allow it in Settings > Hope > Location."
+            return
+        }
+        let round = { (d: Double) in (d * 1000).rounded() / 1000 }
+        let spot = Spot(latitude: round(here.coordinate.latitude), longitude: round(here.coordinate.longitude))
+        defaults.set(try? JSONEncoder().encode(spot), forKey: kind == .home ? Key.home : Key.work)
+        spotsVersion += 1
+        placeError = nil
+        await refreshPlace()
+    }
+
+    func forgetSpot(_ kind: WorldContext.Place) {
+        defaults.removeObject(forKey: kind == .home ? Key.home : Key.work)
+        spotsVersion += 1
+        Task { await refreshPlace() }
+    }
+
+    private func refreshPlace() async {
+        guard placeOn else { return }
+        let home = spot(.home), work = spot(.work)
+        guard home != nil || work != nil else { place = nil; return }
+        guard let here = await currentLocation() else {
+            placeError = locationAuthorized ? nil : "Location is off for Hope. Allow it in Settings > Hope > Location."
+            place = nil
+            return
+        }
+        placeError = preciseLocation ? nil : "Precise Location is off for Hope, so home and work may be hard to tell apart."
+        place = WorldContext.place(distanceToHome: home.map { here.distance(from: $0) },
+                                   distanceToWork: work.map { here.distance(from: $0) })
+    }
+
+    // MARK: Weather (WeatherKit, opt-in)
+
+    /// Turning weather on asks for location and fetches once.
+    func enableWeather() async {
+        weatherOn = true
+        askLocationIfNeeded()
+        await refreshWeather()
+    }
+
+    private func refreshWeather() async {
         guard let location = await currentLocation() else {
             weatherError = locationAuthorized ? "Couldn't find your rough location." : "Location is off for Hope. Allow it in Settings > Hope > Location (Approximate is enough)."
             return
@@ -157,7 +421,6 @@ final class WorldContextCenter: NSObject {
             weatherError = nil
             if let data = try? JSONEncoder().encode(weather) { defaults.set(data, forKey: Key.lastWeather) }
             if attributionLegal == nil, let attribution = try? await WeatherService.shared.attribution {
-                attributionMark = attribution.combinedMarkLightURL
                 attributionLegal = attribution.legalPageURL
             }
         } catch {
@@ -171,20 +434,6 @@ final class WorldContextCenter: NSObject {
         lastWeather = nil
         weatherError = nil
         defaults.removeObject(forKey: Key.lastWeather)
-    }
-
-    private func currentLocation() async -> CLLocation? {
-        guard locationAuthorized else { return nil }
-        return await withCheckedContinuation { continuation in
-            locationWaiters.append(continuation)
-            if locationWaiters.count == 1 { locationManager.requestLocation() }
-        }
-    }
-
-    fileprivate func finishLocation(_ location: CLLocation?) {
-        let waiters = locationWaiters
-        locationWaiters = []
-        waiters.forEach { $0.resume(returning: location) }
     }
 }
 
@@ -200,7 +449,8 @@ extension WorldContextCenter: CLLocationManagerDelegate {
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
-            if self.weatherOn, self.locationAuthorized { await self.refreshIfStale(force: self.lastWeather == nil) }
+            guard self.locationAuthorized, self.weatherOn || self.placeOn else { return }
+            await self.refreshIfStale(force: true)
         }
     }
 }

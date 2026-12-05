@@ -117,8 +117,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   file; ephemeral session, https only, size-capped). And, only when he turns on Weather in Settings > Her > What she notices (off by default), the weather from Apple
   WeatherKit (`App/WorldContextCenter.swift`, entitlement `com.apple.developer.weatherkit`): the only thing sent is a
   rough location rounded to about 11 km (`WorldContext.coarse`), never chat text, photos or anything else, and the
-  location is not stored. The rest of what she notices (his calendar through EventKit with his permission, the
-  battery) is read on the phone only and goes only into the hidden turn note. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
+  location is not stored. The rest of what she notices (each its own switch; Focus through Hope's Focus filter
+  `App/HopeFocusFilter.swift`, not a Siri or Shortcuts action; home/work/out/traveling against spots saved on the
+  phone, rounded to about 100 m and never sent; calendar and reminders through EventKit; sleep, steps and workouts
+  read-only from HealthKit, never written; the Music app's current song; the battery) is read on the phone only and
+  goes only into the hidden turn note. During a Work, Sleep or Driving focus her own messages wait. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone

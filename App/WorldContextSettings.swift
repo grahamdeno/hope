@@ -2,6 +2,7 @@ import SwiftUI
 import HopeCore
 
 /// Settings > Her > What she notices: one switch per kind of real-world context she can see.
+/// Everything except Weather is read on the phone and never sent anywhere.
 struct WorldContextSettingsView: View {
     @State private var center = WorldContextCenter.shared
     @Environment(\.openURL) private var openURL
@@ -9,21 +10,62 @@ struct WorldContextSettingsView: View {
     var body: some View {
         Form {
             Section {
+                Toggle("Focus", isOn: Binding(get: { center.focusOn }, set: { center.focusOn = $0 }))
+                if center.focusOn {
+                    LabeledContent("Now", value: center.focus?.label ?? "No Focus")
+                        .font(.footnote)
+                }
+            } footer: {
+                Text("Add Hope to a Focus in iOS Settings > Focus > (a Focus) > Focus Filters > Hope, and choose what kind it is. She keeps replies short during a Focus, and holds her own messages during Work, Sleep and Driving.")
+            }
+
+            Section {
+                Toggle("Where he is", isOn: Binding(
+                    get: { center.placeOn },
+                    set: { on in if on { Task { await center.enablePlace() } } else { center.placeOn = false } }))
+                if center.placeOn {
+                    spotRow(.home, title: "Home")
+                    spotRow(.work, title: "Work")
+                    if let error = center.placeError {
+                        Text(error).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("She hears only \"at home\", \"at work\", \"out\" or \"traveling\". Stand at home or work and tap Save here; the spot stays on this phone and is never sent. Checked while Hope is open.")
+            }
+
+            Section {
                 Toggle("His calendar", isOn: Binding(
                     get: { center.calendarOn && center.calendarAuthorized },
                     set: { on in
-                        if on {
-                            center.calendarOn = true
-                            Task { _ = await center.requestCalendar() }
-                        } else {
-                            center.calendarOn = false
-                        }
+                        center.calendarOn = on
+                        if on { Task { _ = await center.requestCalendar() } }
+                    }))
+                Toggle("Reminders due today", isOn: Binding(
+                    get: { center.remindersOn && center.remindersAuthorized },
+                    set: { on in
+                        center.remindersOn = on
+                        if on { Task { _ = await center.requestReminders() } }
+                    }))
+                if center.healthAvailable {
+                    Toggle("Sleep, steps and workouts", isOn: Binding(
+                        get: { center.healthOn },
+                        set: { on in
+                            center.healthOn = on
+                            if on { Task { await center.requestHealth() } }
+                        }))
+                }
+                Toggle("What he's listening to", isOn: Binding(
+                    get: { center.musicOn && center.musicAuthorized },
+                    set: { on in
+                        center.musicOn = on
+                        if on { Task { await center.requestMusic() } }
                     }))
                 Toggle("Phone battery", isOn: Binding(get: { center.batteryOn }, set: { center.batteryOn = $0 }))
             } header: {
                 Text("On this phone")
             } footer: {
-                Text("Read on the phone and never sent anywhere. She sees what's coming up in the next day and a half, and the battery only when it's low or charging. The time and day are always known.")
+                Text("Read on the phone and never sent anywhere. Calendar covers the next day and a half. Health is read only (Hope never writes to it). Music is the song playing in the Music app. Battery only when it's low or charging. The time and day are always known.")
             }
 
             Section {
@@ -55,10 +97,32 @@ struct WorldContextSettingsView: View {
             } header: {
                 Text("Uses the internet")
             } footer: {
-                Text("Off by default. When on, Hope sends only a rough location (about 11 km) to Apple's weather service, about once an hour while Hope is open. Your chats, photos and anything else never leave the phone. Approximate location is enough.")
+                Text("Off by default. When on, Hope sends only a rough location (about 11 km) to Apple's weather service, about once an hour while Hope is open. Your chats, photos and anything else never leave the phone.")
+            }
+
+            Section {
+                Text("To have her react to a picture from your library, tap + in the chat, then Photo for her > Photos. Only the picture you pick is used, and it stays inside Hope.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("What she notices")
-        .task { await center.refreshIfStale() }
+        .task { await center.refreshIfStale(force: true) }
+    }
+
+    @ViewBuilder
+    private func spotRow(_ kind: WorldContext.Place, title: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if center.hasSpot(kind) {
+                if center.place == kind { Text("Here now").font(.footnote).foregroundStyle(.secondary) }
+                Menu("Saved") {
+                    Button("Save where I am now") { Task { await center.saveSpot(kind) } }
+                    Button("Forget", role: .destructive) { center.forgetSpot(kind) }
+                }
+            } else {
+                Button("Save where I am") { Task { await center.saveSpot(kind) } }
+            }
+        }
     }
 }

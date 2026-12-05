@@ -39,9 +39,13 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Only if you turn it on in What she notices: she can see what's coming up in your calendar. It is read on this phone and never sent anywhere.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Only if you turn on Weather in What she notices: a rough location (about 11 km) is sent to Apple's weather service so she knows the weather where you are. Nothing else leaves the phone.</string>
-	<key>NSLocationDefaultAccuracyReduced</key>
-	<true/>
+	<string>Only if you turn it on in What she notices. Where you are: she knows only whether you're home, at work, out or traveling, worked out on this phone. Weather: a rough location (about 11 km) is sent to Apple's weather service. Nothing else leaves the phone.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Only if you turn it on in What she notices: she can see reminders due today. They are read on this phone and never sent anywhere.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Only if you turn it on in What she notices: she can see last night's sleep, today's steps and workouts. Read on this phone only, never sent anywhere. Hope never writes to Health.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Only if you turn it on in What she notices: she can see the song playing in the Music app. Read on this phone only.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Hope can ask for Face ID when it opens, so only you can read it.</string>
 	<key>UIBackgroundModes</key>
