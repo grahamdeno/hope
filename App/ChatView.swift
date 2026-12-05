@@ -375,6 +375,8 @@ struct ChatView: View {
                 if let error = chat.errorText {
                     HStack(alignment: .firstTextBaseline) {
                         Text(error).font(.footnote).foregroundStyle(.red)
+                            .onTapGesture { chat.dismissError() }
+                            .accessibilityHint("Tap to dismiss")
                         Spacer()
                         if chat.canRetry, !chat.isBusy, messages.last?.role == .user {
                             Button {
@@ -674,7 +676,7 @@ struct ChatView: View {
                 if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
                 while !Task.isCancelled {
                     chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
-                    if !chat.isBusy { chat.backfillEmbeddings(context: context) }
+                    if !chat.isBusy { await chat.backfillEmbeddings(context: context) }
                     try? await Task.sleep(for: .seconds(60))
                 }
             }
