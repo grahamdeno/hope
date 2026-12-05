@@ -65,6 +65,20 @@ public enum VideoZoom {
 
     /// `magnification` is the pinch distance now divided by the distance when the pinch began.
     /// The content under `startCentroid` follows `centroid`, so the zoom stays under the fingers.
+    /// Thumb zoom: after a press and hold, a move this far up or down (and mostly vertical) zooms.
+    public static let thumbZoomDistance: Double = 20
+
+    public static func thumbZoomStarts(dx: Double, dy: Double) -> Bool {
+        guard dx.isFinite, dy.isFinite else { return false }
+        return abs(dy) > thumbZoomDistance && abs(dy) > 2 * abs(dx)
+    }
+
+    /// Up (negative dy) zooms in, down zooms out: 180 points up is about 2.7x the starting scale.
+    public static func thumbMagnification(dy: Double) -> Double {
+        guard dy.isFinite else { return 1 }
+        return exp(-dy / 180)
+    }
+
     public static func pinch(start: Transform, magnification: Double, startCentroid: Point, centroid: Point,
                              viewport: Size) -> Transform {
         guard start.scale.isFinite, start.scale > 0, magnification.isFinite, magnification > 0,
