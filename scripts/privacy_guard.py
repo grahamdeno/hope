@@ -12,6 +12,9 @@
   video tags or a direct file; only for that link, saved inside the app only, and it holds no URL literals.
 - The Share extension (ShareExtension/) makes no network calls: it only leaves the shared link or file in the
   App Group inbox for the app.
+- Weather (opt-in, off by default): WeatherKit and location appear only in App/WorldContextCenter.swift, and
+  the location it hands to WeatherService is always rounded with WorldContext.coarse (about 11 km). Nothing
+  else (no chat text, photos or calendar) is sent.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift, and only for the optional "She writes first" setting (they say only "Hope";
   never message text, and never a ready-notice for a picture, GIF, comic or download).
@@ -55,6 +58,8 @@ BANNED_IMPORTS = re.compile(
 )
 BANNED_CALLS = re.compile(r"\b(UNUserNotificationCenter|registerForRemoteNotifications|CKContainer|NSUbiquitous)\b")
 LOCAL_NOTIFICATIONS_ALLOWED = {"App/Initiative.swift"}
+WEATHER_ALLOWED = {"App/WorldContextCenter.swift"}
+WEATHER = re.compile(r"^\s*import\s+(WeatherKit|CoreLocation)\b|\b(WeatherService|CLLocationManager)\b", re.M)
 REMOTE_NOTIFICATIONS = re.compile(r"\b(registerForRemoteNotifications|CKContainer|NSUbiquitous|UNNotificationServiceExtension)\b")
 
 
@@ -75,6 +80,11 @@ def check(root):
         text = open(path, encoding="utf-8").read()
         if "SFSpeech" in text and "RecognitionRequest" in text and "requiresOnDeviceRecognition = true" not in text:
             problems.append(f"{rel}: speech recognition must set requiresOnDeviceRecognition = true")
+        if WEATHER.search(text):
+            if rel not in WEATHER_ALLOWED:
+                problems.append(f"{rel}: weather or location API outside App/WorldContextCenter.swift")
+            elif "WorldContext.coarse(" not in text:
+                problems.append(f"{rel}: the location sent for weather must be rounded with WorldContext.coarse")
         if NETWORK.search(text) and rel not in NETWORK_ALLOWED:
             problems.append(f"{rel}: network API outside the model download")
         for host in WEB_URL.findall(text):
@@ -185,7 +195,9 @@ def self_test():
         open(os.path.join(tmp, "App", "Mic.swift"), "w").write(
             "import Speech\nlet r = SFSpeechAudioBufferRecognitionRequest()\n"
         )
+        open(os.path.join(tmp, "App", "Sky.swift"), "w").write("import WeatherKit\nlet w = WeatherService.shared\n")
         problems = check(tmp)
+        assert any("weather or location API" in p for p in problems), problems
         assert any("requiresOnDeviceRecognition" in p for p in problems), problems
         assert any("network API" in p for p in problems), problems
         assert any("web URL" in p for p in problems), problems

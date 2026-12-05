@@ -676,6 +676,7 @@ struct ChatView: View {
                 if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
                 while !Task.isCancelled {
                     chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
+                    await WorldContextCenter.shared.refreshIfStale()
                     if !chat.isBusy { await chat.backfillEmbeddings(context: context) }
                     try? await Task.sleep(for: .seconds(60))
                 }
@@ -683,6 +684,7 @@ struct ChatView: View {
             .onChange(of: scenePhase) {
                 if scenePhase == .active {
                     ComicJobs.shared.appBack()
+                    Task { await WorldContextCenter.shared.refreshIfStale() }
                     modelStore.hosted.resumePending(); modelStore.resumeCharacterIfPending()
                     chat.resumeAfterBackground(context: context, modelStore: modelStore, settings: settings)
                     chat.deliverDue(context: context)

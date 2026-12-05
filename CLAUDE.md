@@ -114,7 +114,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   pastes into the chat's text box or saves with Paste a link / Found's Paste button), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post (and, when
   Reddit only has a still of a link post, the page it links to), an X post's public embed answer, a RedGIFs clip
   through RedGIFs' public API with a guest token (no account), or a page's shared image or video tags or a direct
-  file; ephemeral session, https only, size-capped). The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
+  file; ephemeral session, https only, size-capped). And, only when he turns on Weather in Settings > Her > What she notices (off by default), the weather from Apple
+  WeatherKit (`App/WorldContextCenter.swift`, entitlement `com.apple.developer.weatherkit`): the only thing sent is a
+  rough location rounded to about 11 km (`WorldContext.coarse`), never chat text, photos or anything else, and the
+  location is not stored. The rest of what she notices (his calendar through EventKit with his permission, the
+  battery) is read on the phone only and goes only into the hidden turn note. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone

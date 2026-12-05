@@ -36,6 +36,12 @@
 	<string>The mic by the text box turns what you say into text on this phone. Nothing is recorded or kept.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Speech is turned into text on this phone only, never on a server.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Only if you turn it on in What she notices: she can see what's coming up in your calendar. It is read on this phone and never sent anywhere.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Only if you turn on Weather in What she notices: a rough location (about 11 km) is sent to Apple's weather service so she knows the weather where you are. Nothing else leaves the phone.</string>
+	<key>NSLocationDefaultAccuracyReduced</key>
+	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Hope can ask for Face ID when it opens, so only you can read it.</string>
 	<key>UIBackgroundModes</key>

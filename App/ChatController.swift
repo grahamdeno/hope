@@ -3211,7 +3211,10 @@ extension ChatController {
         // The room he picked at the top of the chat: she knows where they are, and its mood.
         let picked = selectedRoomID.flatMap { Self.room(id: $0, context: context) }
         let roomLine = Rooms.noteLine(name: picked?.name, mood: picked?.mood ?? "").map { "\n" + $0 } ?? ""
-        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
+        // His calendar, battery and the weather, each behind its own switch (What she notices).
+        let world = WorldContextCenter.shared.noteLines(now: message.createdAt, intimate: intimate)
+        let worldLine = world.isEmpty ? "" : "\n" + world.joined(separator: "\n")
+        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 
     /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.
