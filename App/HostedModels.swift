@@ -240,7 +240,7 @@ final class HostedModelStore {
         let need = (model.size - already) + (model.parts.count > 1 ? model.size : 0) + (1 << 30)
         guard PrivateModelInstaller.freeSpace >= need else { throw HostedError.space(need) }
         let installer = PrivateModelInstaller(repo: PrivateReleases.repo, token: token)
-        let assets = try await installer.assets(tag: PrivateReleases.chatTag)
+        let assets = try await installer.assets(tag: model.releaseTag)
         let target = url(model)
         let total = Double(model.size)
         var done: Int64 = 0

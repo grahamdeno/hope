@@ -22,6 +22,9 @@ public struct HostedModel: Sendable, Equatable, Identifiable {
     /// Where the weights come from (fine-tune author and GGUF quantizer on Hugging Face).
     public let source: String
     public let parts: [Part]
+    /// The hope-models release that holds the parts. `chat-v1` for the first models; each retrain gets its own
+    /// release, so a new model never replaces files an older build still downloads.
+    public var releaseTag: String = PrivateReleases.chatTag
 
     /// The parts add up to the whole file.
     public var partsAddUp: Bool { parts.reduce(0) { $0 + $1.size } == size && !parts.isEmpty }
@@ -36,6 +39,9 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
     case lunaris
     /// Lunaris with the Wren LoRA (pass 3, Dec 2 2026) merged in: the default from build 30 (the next TestFlight build after 29).
     case wren
+    /// Wren retrained (Dec 5 2026): new generated chats in the app's own prompt layout, judged against Wren 1.
+    /// Offered to try from Settings; Wren 1 stays the default until he picks this one.
+    case wren2
 
     public var id: String { rawValue }
 
@@ -45,6 +51,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
         case .stheno: "Stheno 3.2"
         case .lunaris: "Lunaris"
         case .wren: "Wren (Lunaris)"
+        case .wren2: "Wren 2"
         }
     }
 
@@ -54,6 +61,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
         case .stheno: "Sao10K's Llama 3 8B roleplay fine-tune, known for staying in character."
         case .lunaris: "Sao10K's Llama 3 8B merge, known for creative, varied replies."
         case .wren: "Lunaris trained on her own voice, family and history (Wren LoRA, pass 3), merged."
+        case .wren2: "Lunaris retrained to follow whatever her details say, with sharper banter, photo lines, stories and memory notes."
         }
     }
 
@@ -63,6 +71,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
         case .stheno: HostedCatalog.stheno
         case .lunaris: HostedCatalog.lunaris
         case .wren: HostedCatalog.wren
+        case .wren2: HostedCatalog.wren2
         }
     }
 
@@ -122,6 +131,24 @@ public enum HostedCatalog {
         ]
     )
 
+    /// Wren 2 (Dec 5 2026): Sao10K L3 8B Lunaris v1 with a fresh bf16 LoRA (r32, 3 epochs) trained on generated
+    /// chats in the app's prompt layout, merged, then quantized to IQ4_XS with its own importance matrix.
+    /// About 4.45 GB, three parts, in its own release. Same Llama 3 template and tokenizer; stops on <|eot_id|>.
+    public static let wren2 = HostedModel(
+        id: "wren-lunaris-2",
+        displayName: "Wren 2 (Lunaris L3 8B, retrained, IQ4_XS)",
+        fileName: "L3-8B-Lunaris-v1-Wren2-IQ4_XS.gguf",
+        size: 4447662880,
+        sha256: "b0d2c2a4b164f3886b6d6d7ac93366543ac5da108a12a0145780d96566c7c07e",
+        source: "Sao10K/L3-8B-Lunaris-v1 + Wren 2 LoRA, merged, IQ4_XS",
+        parts: [
+                .init(asset: "L3-8B-Lunaris-v1-Wren2-IQ4_XS.gguf.part00", size: 1992294400, sha256: "cde7344c9ba10106066ddc91e580b4c6b48b0ecda16342b0cd96708c80664f7f"),
+                .init(asset: "L3-8B-Lunaris-v1-Wren2-IQ4_XS.gguf.part01", size: 1992294400, sha256: "01c634008c3deba06f39c1c0993d21b6091f6f5b17a804ed9130ac206c1a495b"),
+                .init(asset: "L3-8B-Lunaris-v1-Wren2-IQ4_XS.gguf.part02", size: 463074080, sha256: "2d34b3d1152d46a2c8efa57d34505aa67aec4b4c544ad3ddee47374270b6fb18"),
+        ],
+        releaseTag: "wren2-chat-2026-12-05"
+    )
+
     /// Llama 3.2 1B Instruct, Q4_0 (bartowski), about 0.77 GB: the draft model for speculative decoding.
     /// Same tokenizer as every Llama 3 / 3.1 8B above (128,256 tokens), so its guesses can be checked directly.
     public static let draft = HostedModel(
@@ -136,7 +163,7 @@ public enum HostedCatalog {
         ]
     )
 
-    public static let all = [wren, lunaris, stheno, draft]
+    public static let all = [wren, wren2, lunaris, stheno, draft]
 }
 
 /// Speculative decoding: the small draft model guesses a few tokens, the chat model checks them all in
