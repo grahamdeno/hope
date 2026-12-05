@@ -522,7 +522,9 @@ private struct SeekTouchView: UIViewRepresentable {
         private let doubleTap = UITapGestureRecognizer()
         private var holdDirection: VideoSeek.Direction?
         private var holdStart: CGPoint = .zero
-        private var dismissingHold = false
+        /// A hold that moved up or down: thumb zoom (up zooms in, down zooms out) instead of seeking.
+        private var zoomingHold = false
+        private var holdZoomBase = VideoZoom.Transform.identity
         private var pinchBase = VideoZoom.Transform.identity
         private var pinchAnchor = VideoZoom.Point.zero
         private var panOrigin = VideoZoom.Point.zero
@@ -550,14 +552,13 @@ private struct SeekTouchView: UIViewRepresentable {
 
         func cancelAll() {
             if holdDirection != nil { onHoldEnd() }
-            if dismissingHold { onDismissEnded(0, 0) }
             holdDirection = nil
-            dismissingHold = false
+            zoomingHold = false
         }
 
         /// A clearly sideways drag is left for the gallery pager. This pan only dismisses, or pans while zoomed.
         override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            if gesture === holdGesture { return !zoom().isZoomed }
+            if gesture === holdGesture { return true }
             guard gesture === panGesture else { return true }
             let t = panGesture.translation(in: self)
             if zoom().isZoomed { return true }
@@ -567,36 +568,42 @@ private struct SeekTouchView: UIViewRepresentable {
             return t.y > abs(t.x) && t.y > 8
         }
 
+        /// Press and hold: on the sides it seeks (left back, right forward) while not zoomed. Moving
+        /// the thumb up or down during the hold zooms instead (his request): up zooms in, down zooms
+        /// out, around the spot he pressed, 1x to 4x. A quick swipe never starts a hold.
         @objc private func hold(_ gesture: UILongPressGestureRecognizer) {
             let point = gesture.location(in: self)
             switch gesture.state {
             case .began:
+                holdStart = point
+                zoomingHold = false
+                holdZoomBase = zoom()
                 let zone = VideoSeek.zone(x: Double(point.x), width: Double(bounds.width))
                 guard let direction = VideoSeek.direction(for: zone), !zoom().isZoomed else { return }
                 holdDirection = direction
-                holdStart = point
-                dismissingHold = false
                 onHoldStart(direction)
             case .changed:
                 let dx = point.x - holdStart.x
                 let dy = point.y - holdStart.y
-                if !dismissingHold, VideoSeek.holdBecomesDismiss(dx: Double(dx), dy: Double(dy)) {
-                    dismissingHold = true
-                    onHoldEnd()
-                    holdDirection = nil
-                    onDismissChanged(max(0, dy))
-                } else if dismissingHold {
-                    onDismissChanged(max(0, dy))
+                if !zoomingHold, VideoZoom.thumbZoomStarts(dx: Double(dx), dy: Double(dy)) {
+                    zoomingHold = true
+                    if holdDirection != nil { onHoldEnd(); holdDirection = nil }
+                }
+                if zoomingHold {
+                    let viewport = VideoZoom.Size(width: Double(bounds.width), height: Double(bounds.height))
+                    let anchor = VideoZoom.Point(x: Double(holdStart.x), y: Double(holdStart.y))
+                    let next = VideoZoom.pinch(start: holdZoomBase, magnification: VideoZoom.thumbMagnification(dy: Double(dy)),
+                                               startCentroid: anchor, centroid: anchor, viewport: viewport)
+                    onZoom(next, false)
                 }
             case .ended, .cancelled, .failed:
-                if dismissingHold {
-                    let dy = point.y - holdStart.y
-                    onDismissEnded(max(0, dy), max(0, dy))
+                if zoomingHold {
+                    if !zoom().isZoomed { onZoom(.identity, true) }
                 } else if holdDirection != nil {
                     onHoldEnd()
                 }
                 holdDirection = nil
-                dismissingHold = false
+                zoomingHold = false
             default:
                 break
             }

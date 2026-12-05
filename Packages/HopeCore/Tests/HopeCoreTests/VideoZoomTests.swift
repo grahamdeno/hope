@@ -86,4 +86,14 @@ final class VideoZoomTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(zoomed.offset.x), limit.x + 0.001)
         XCTAssertLessThanOrEqual(abs(zoomed.offset.y), limit.y + 0.001)
     }
+
+    func testThumbZoomIsProportionalAndVertical() {
+        XCTAssertFalse(VideoZoom.thumbZoomStarts(dx: 0, dy: 10))
+        XCTAssertTrue(VideoZoom.thumbZoomStarts(dx: 5, dy: -30))
+        XCTAssertFalse(VideoZoom.thumbZoomStarts(dx: 40, dy: 30))
+        XCTAssertEqual(VideoZoom.thumbMagnification(dy: 0), 1, accuracy: 1e-9)
+        XCTAssertGreaterThan(VideoZoom.thumbMagnification(dy: -200), VideoZoom.thumbMagnification(dy: -100))
+        XCTAssertGreaterThan(VideoZoom.thumbMagnification(dy: -100), 1)
+        XCTAssertLessThan(VideoZoom.thumbMagnification(dy: 100), 1)
+    }
 }
