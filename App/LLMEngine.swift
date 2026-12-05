@@ -192,6 +192,9 @@ actor LLMEngine {
     /// Returns the whole reply as well as streaming it.
     private func generate(_ runner: ChatRunner, _ messages: [PromptMessage], maxTokens: Int, tighten: Int,
                           onToken: @Sendable (String) async -> Void) async throws -> String {
+        // Never beside her voice: wait while speech is being made (VoiceGate).
+        if VoiceGate.shared.enterHeavy() { await VoiceGate.shared.waitForVoice("her reply") }
+        defer { VoiceGate.shared.endHeavy() }
         let started = Date()
         let limit = PromptFit.promptLimit(contextTokens: runner.contextTokens, replyTokens: maxTokens) - tighten
         guard let fitted = PromptFit.fit(messages, limit: limit, count: { runner.tokens(for: $0).count }) else {

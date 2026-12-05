@@ -26,6 +26,8 @@ public enum ModelGuide {
         case download, stop, retry, use, prepareNow
         /// Close the guide and use the app normally (send a message, ask for a photo).
         case gotIt
+        /// Open her voice list (play samples, pick one).
+        case chooseVoice
     }
 
     public struct Step: Sendable, Equatable, Identifiable {

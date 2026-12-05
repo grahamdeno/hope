@@ -102,11 +102,15 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `App/PrivateModel.swift`: a kept `.partial` file, Range requests, a stall watchdog, real byte progress).
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
   before another loads. The small draft model for faster replies loads only beside the chat model it speeds up.
+  Her voice (Kokoro, about 82M parameters, `App/HerVoiceEngine.swift`) never makes speech while her chat model is
+  writing or a photo is drawing (`VoiceGate`: whichever starts first, the other waits; her chat model or a photo
+  waits at most 20 s before speech is stopped), and its model is let go before every photo.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
-  `tattn/LocalLLMClient` and `apple/ml-stable-diffusion`, each pinned to a commit in `Hope.xcodeproj`. The only
+  `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
+  Face downloader is never called), each pinned to a commit in `Hope.xcodeproj`. The only
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
-  private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, the hosted chat
+  private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, her voice `voice-v1` (only when he taps Download), the hosted chat
   models from `chat-v1` and Wren 2 from `wren2-chat-2026-12-05` (only when he taps Download), and the draft model) through
   `App/PrivateModel.swift` (plus Settings > Models > Check for updates, which reads only the latest release's name,
   only when he taps it) (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he

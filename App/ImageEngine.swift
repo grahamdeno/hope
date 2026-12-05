@@ -97,6 +97,8 @@ actor ImageEngine {
     /// the next picture writes another. A picture loads the chunk and holds it for the draw, which
     /// is long enough for that specialized copy to be the one later pictures reuse.
     func warmUp(spec: ImageModelSpec, folder: URL) async throws {
+        await VoiceGate.shared.beginHeavy("warming up the photo model", releaseVoiceModel: true)
+        defer { VoiceGate.shared.endHeavy() }
         try await claimPipeline()
         defer { pipelineBusy = false }
         activity.begin(owner: nil, label: "warming up the photo model")
@@ -144,6 +146,9 @@ actor ImageEngine {
         handDetail: Bool = false,
         detailProgress: (@Sendable (Int, Int) -> Void)? = nil
     ) async throws -> CGImage {
+        // Never beside her voice: wait while speech is being made, and let the voice model go first.
+        await VoiceGate.shared.beginHeavy(label, releaseVoiceModel: true)
+        defer { VoiceGate.shared.endHeavy() }
         if pipelineBusy { EngineLog.add("\(label) waits for the engine to be free" + EngineLog.tag(owner, attempt)) }
         try await claimPipeline()
         defer { pipelineBusy = false }

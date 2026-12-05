@@ -1117,6 +1117,11 @@ final class ChatController {
         }
         self.isGenerating = false
         self.generationTask = nil
+        // Read aloud when he turned that on (Settings > Her voice). Speech and the upkeep or photo
+        // below never run together: whichever starts first, the other waits (VoiceGate).
+        if convertedCaption == nil, !Task.isCancelled {
+            VoiceCenter.shared.replyFinished(answer, inBackground: Self.inBackground)
+        }
         // Memory upkeep is queued first; the render waits for it, so the chat model is never unloaded
         // in the middle of it and two models are never in memory together.
         self.scheduleUpkeep(context: context, tokens: tokens, deferred: scene != nil)
