@@ -195,6 +195,32 @@ final class PhotoFramingTests: XCTestCase {
         XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
     }
 
+    func testTypedFocusTagsPickThePart() {
+        // Studio captions pass his typed tags as both the request and the scene.
+        let tags = "close-up, lips focus, head out of frame, red lipstick, soft light, detailed skin"
+        let plan = ChatPhotoRecipe.plan(scene: tags, request: tags)
+        XCTAssertEqual(plan.shot.crop, .part)
+        XCTAssertEqual(plan.shot.part, "lips")
+        XCTAssertFalse(plan.scene.contains("head out of frame"), plan.scene)
+        XCTAssertFalse(plan.scene.contains("lips focus"), plan.scene)
+        XCTAssertTrue(plan.scene.contains("red lipstick"), plan.scene)
+        guard case .ok(let prompt, let negative) = ChatPhotoRecipe.outcome(
+            appearance: "LOOK_A", scene: tags, request: tags, enabled: true, illustrated: true, trigger: "NAME_T"
+        ) else { return XCTFail("refused") }
+        for tag in ["close-up", "lips", "eyes out of frame", "lower face", "red lipstick"] {
+            XCTAssertTrue(prompt.contains(tag), "\(tag): \(prompt)")
+        }
+        XCTAssertFalse(prompt.contains("head out of frame"), prompt)
+        XCTAssertTrue(negative.contains("face focus"), negative)
+        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
+
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "hand focus, ring, soft light").shot.part, "hand")
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "close-up, PARTWORD focus", extraParts: ["partwords"]).shot.part, "partwords")
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "close-up of your mouth").shot.part, "mouth")
+        // Soft focus and sharp focus aren't parts.
+        XCTAssertEqual(ChatPhotoRecipe.plan(scene: "", request: "close-up, soft focus, sharp focus").shot.crop, .closeUp)
+    }
+
     func testFocusTagsAreTheTrainedSingulars() {
         XCTAssertEqual(DetailFraming.focusTag("feet"), "foot focus")
         XCTAssertEqual(DetailFraming.focusTag("hands"), "hand focus")

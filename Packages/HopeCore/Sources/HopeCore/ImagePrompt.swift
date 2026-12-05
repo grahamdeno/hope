@@ -730,6 +730,11 @@ public enum DetailFraming {
         ]
     }()
 
+    /// Parts of her lower face that get their own close-up (the rest of her face is an ordinary close-up).
+    public static let lowerFace: Set<String> = ["lips", "lip", "mouth"]
+
+    public static func isLowerFace(_ part: String) -> Bool { lowerFace.contains(part.lowercased().trimmingCharacters(in: .whitespaces)) }
+
     /// The "<part> focus" tag the illustrated models were trained on ("foot focus", "hand focus", "leg focus").
     static func focusTag(_ part: String) -> String {
         let p = part.lowercased().trimmingCharacters(in: .whitespaces)
@@ -743,6 +748,13 @@ public enum DetailFraming {
     /// tags the models know), so her face doesn't pull the camera up. `zoom` +1 tighter, -1 more of her body.
     /// (Before: "medium close-up, her X and the body around it", which the models read as a normal portrait.)
     public static func keywords(part: String, zoom: Int = 0) -> String {
+        // Her lips or mouth: "head out of frame" would cut away the part itself, and the models answered that
+        // contradiction with a normal head-and-shoulders portrait. "Eyes out of frame" keeps the lower face only.
+        if isLowerFace(part) {
+            if zoom > 0 { return "extreme close-up, lips, eyes out of frame, lower face" }
+            if zoom < 0 { return "lips, eyes out of frame, lower face, chin and neck" }
+            return "close-up, lips, eyes out of frame, lower face"
+        }
         let frame = map[part.lowercased()] ?? Frame(region: "her \(part)", angle: "natural angle")
         let focus = focusTag(part)
         if zoom > 0 { return "extreme close-up, \(focus), \(part), head out of frame" }
