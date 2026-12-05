@@ -1023,8 +1023,11 @@ final class ChatController {
         watchdog.cancel()
         self.setStage(nil)
         live.text += await batcher.flush()
-        let (text, photo) = ImagePrompt.extractMarker(live.text)
+        let (markerless, photo) = ImagePrompt.extractMarker(live.text)
+        // A reminder or event she offers: kept as a card he confirms, never saved on its own.
+        let (text, action) = PhoneAction.extract(markerless, now: Date())
         answer.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        answer.phoneAction = WorldContextCenter.shared.actionsReady ? action : nil
         // Intimate guard: while the chat is intimate, a reply that brings in his family or a child is
         // written once more (the prompt already carries the intimate rule), then replaced by a short line.
         if !failed, !answer.text.isEmpty, !Task.isCancelled,
@@ -3154,6 +3157,7 @@ extension ChatController {
         builder.coreSheet = relationship.coreSheet
         builder.voiceExamples = relationship.voiceExamples
         builder.turnTokenCap = ContextTrim.turnTokensWithSummary
+        builder.phoneActionsEnabled = WorldContextCenter.shared.actionsReady
         return builder
     }
 
@@ -3213,7 +3217,8 @@ extension ChatController {
         let roomLine = Rooms.noteLine(name: picked?.name, mood: picked?.mood ?? "").map { "\n" + $0 } ?? ""
         // What she notices (Focus, place, weather, calendar, reminders, health, music, battery), each behind its own switch.
         let world = WorldContextCenter.shared.noteLines(now: message.createdAt, intimate: intimate)
-        let worldLine = world.isEmpty ? "" : "\n" + world.joined(separator: "\n")
+        var worldLine = world.isEmpty ? "" : "\n" + world.joined(separator: "\n")
+        if WorldContextCenter.shared.actionsReady { worldLine += "\n" + PhoneAction.todayLine(now: message.createdAt) }
         return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 

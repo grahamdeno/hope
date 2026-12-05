@@ -86,7 +86,7 @@ struct MessageBubble: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let shown = isStreaming ? ImagePrompt.visibleWhileStreaming(text) : ImagePrompt.extractMarker(text).text
+        let shown = PhoneAction.strip(isStreaming ? ImagePrompt.visibleWhileStreaming(text) : ImagePrompt.extractMarker(text).text)
         if shown.isEmpty && isStreaming {
             // Before the first words (model loading, warm-up, a queued reply): only the three
             // typing dots, never a spinner.
@@ -148,6 +148,9 @@ struct TextRow: View {
             }
             if isStreaming || !message.text.isEmpty {
                 MessageBubble(text: isStreaming ? live.text : message.text, role: message.role, isStreaming: isStreaming, tail: tail)
+            }
+            if !isStreaming, message.role == .assistant, message.phoneAction != nil {
+                PhoneActionCard(message: message)
             }
         }
         .onChange(of: isStreaming ? live.text.count : -1) { onGrow() }

@@ -121,7 +121,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `App/HopeFocusFilter.swift`, not a Siri or Shortcuts action; home/work/out/traveling against spots saved on the
   phone, rounded to about 100 m and never sent; calendar and reminders through EventKit; sleep, steps and workouts
   read-only from HealthKit, never written; the Music app's current song; the battery) is read on the phone only and
-  goes only into the hidden turn note. During a Work, Sleep or Driving focus her own messages wait. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
+  goes only into the hidden turn note. During a Work, Sleep or Driving focus her own messages wait.
+  With "Let her add reminders and events" on (off by default), she may end a reply with a hidden
+  `[reminder: …]` / `[event: …]` line (`PhoneAction` in HopeCore); the chat shows it as a card
+  (`App/PhoneActionCard.swift`) and EventKit saves it only after he taps Add. Nothing is ever saved on its own. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone

@@ -69,6 +69,18 @@ struct WorldContextSettingsView: View {
             }
 
             Section {
+                Toggle("Let her add reminders and events", isOn: Binding(
+                    get: { center.actionsReady },
+                    set: { on in
+                        if on { Task { await center.requestActions() } } else { center.actionsOn = false }
+                    }))
+            } header: {
+                Text("What she can do")
+            } footer: {
+                Text("When you ask, she offers a reminder or calendar event as a card in the chat. Nothing is saved until you tap Add. Saved only on this phone, in your own Reminders and Calendar.")
+            }
+
+            Section {
                 Toggle("Weather", isOn: Binding(
                     get: { center.weatherOn },
                     set: { on in

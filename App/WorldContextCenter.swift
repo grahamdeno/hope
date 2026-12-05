@@ -40,6 +40,7 @@ final class WorldContextCenter: NSObject {
         static let health = "world.health"
         static let music = "world.music"
         static let reminders = "world.reminders"
+        static let actions = "world.actions"
     }
 
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -97,6 +98,12 @@ final class WorldContextCenter: NSObject {
     var remindersOn: Bool {
         get { access(keyPath: \.remindersOn); return flag(Key.reminders) }
         set { withMutation(keyPath: \.remindersOn) { defaults.set(newValue, forKey: Key.reminders); if !newValue { reminderTitles = [] } } }
+    }
+
+    /// Lets her offer reminders and calendar events, which he confirms with a tap before anything is saved.
+    var actionsOn: Bool {
+        get { access(keyPath: \.actionsOn); return flag(Key.actions) }
+        set { withMutation(keyPath: \.actionsOn) { defaults.set(newValue, forKey: Key.actions) } }
     }
 
     /// The Focus the system told Hope about (through the Focus filter); nil when none is on.
@@ -199,6 +206,60 @@ final class WorldContextCenter: NSObject {
             }
         }
         reminderTitles = titles
+    }
+
+    // MARK: Reminders and events she offers (saved only after he taps Add)
+
+    var eventsWritable: Bool {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        return status == .fullAccess || status == .writeOnly
+    }
+
+    /// On, and allowed to save at least one of the two.
+    var actionsReady: Bool { actionsOn && (remindersAuthorized || eventsWritable) }
+
+    /// Asks to add reminders (full access; Reminders has no add-only level) and calendar events (add-only
+    /// unless calendar reading is already allowed).
+    func requestActions() async {
+        actionsOn = true
+        if !remindersAuthorized { _ = try? await eventStore.requestFullAccessToReminders() }
+        if !eventsWritable { _ = try? await eventStore.requestWriteOnlyAccessToEvents() }
+        if !remindersAuthorized && !eventsWritable { actionsOn = false }
+    }
+
+    struct ActionError: LocalizedError {
+        let errorDescription: String?
+    }
+
+    /// Saves one action he confirmed. Throws a short reason he can act on.
+    func save(_ action: PhoneAction) throws {
+        switch action.kind {
+        case .reminder:
+            guard remindersAuthorized else { throw ActionError(errorDescription: "Allow Reminders for Hope in Settings > Hope.") }
+            guard let list = eventStore.defaultCalendarForNewReminders() else { throw ActionError(errorDescription: "No Reminders list to add to.") }
+            let reminder = EKReminder(eventStore: eventStore)
+            reminder.title = action.title
+            reminder.calendar = list
+            if let date = action.date {
+                let parts: Set<Calendar.Component> = action.allDay ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute]
+                reminder.dueDateComponents = Calendar.current.dateComponents(parts, from: date)
+                if !action.allDay { reminder.addAlarm(EKAlarm(absoluteDate: date)) }
+            }
+            try eventStore.save(reminder, commit: true)
+        case .event:
+            guard eventsWritable else { throw ActionError(errorDescription: "Allow Calendars for Hope in Settings > Hope.") }
+            guard let date = action.date, let calendar = eventStore.defaultCalendarForNewEvents else {
+                throw ActionError(errorDescription: "No calendar to add to.")
+            }
+            let event = EKEvent(eventStore: eventStore)
+            event.title = action.title
+            event.calendar = calendar
+            event.isAllDay = action.allDay
+            event.startDate = date
+            event.endDate = action.allDay ? date.addingTimeInterval(24 * 3600) : date.addingTimeInterval(TimeInterval(action.minutes * 60))
+            try eventStore.save(event, span: .thisEvent, commit: true)
+        }
+        if action.kind == .reminder, remindersOn { Task { await refreshReminders() } }
     }
 
     // MARK: Health (read only)
