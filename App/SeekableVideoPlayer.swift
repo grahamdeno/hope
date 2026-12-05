@@ -19,19 +19,23 @@ struct SeekableVideoPlayer: View {
     var onDismissDrag: (CGFloat) -> Void
     /// True while pinched in, so a gallery pager stops turning pages.
     var onZoomed: (Bool) -> Void
+    /// False in a vertical pager (Found), where up and down turn the pages: a plain swipe down
+    /// then doesn't close (press and hold, then pull down, still does).
+    var swipeDownCloses: Bool
     @StateObject private var controller: VideoSeekController
 
     init(player: AVPlayer, onClose: @escaping () -> Void, onDismissDrag: @escaping (CGFloat) -> Void = { _ in },
-         onZoomed: @escaping (Bool) -> Void = { _ in }) {
+         onZoomed: @escaping (Bool) -> Void = { _ in }, swipeDownCloses: Bool = true) {
         self.player = player
         self.onClose = onClose
         self.onDismissDrag = onDismissDrag
         self.onZoomed = onZoomed
+        self.swipeDownCloses = swipeDownCloses
         _controller = StateObject(wrappedValue: VideoSeekController(player: player))
     }
 
     var body: some View {
-        SeekableVideoPlayerBody(controller: controller, onClose: onClose, onZoomed: onZoomed)
+        SeekableVideoPlayerBody(controller: controller, onClose: onClose, onZoomed: onZoomed, swipeDownCloses: swipeDownCloses)
             .onChange(of: controller.dismissDrag) { _, drag in onDismissDrag(drag) }
     }
 }
@@ -268,6 +272,7 @@ private struct SeekableVideoPlayerBody: View {
     @ObservedObject var controller: VideoSeekController
     var onClose: () -> Void
     var onZoomed: (Bool) -> Void
+    var swipeDownCloses = true
     @State private var zoom = VideoZoom.Transform.identity
     /// Fill the screen (his request): a landscape video is zoomed on its center until it fills the
     /// screen top to bottom (aspect fill). Kept for every video until he taps it again.
@@ -290,6 +295,7 @@ private struct SeekableVideoPlayerBody: View {
                 onTap: { controller.tapToggle() },
                 onZoom: { transform, animated in setZoom(transform, animated: animated) },
                 zoom: { zoom },
+                swipeDownCloses: swipeDownCloses,
                 onDismissChanged: { controller.updateDismiss($0) },
                 onDismissEnded: { drag, predicted in controller.finishDismiss(drag: drag, predicted: predicted) }
             )
@@ -315,8 +321,12 @@ private struct SeekableVideoPlayerBody: View {
             bottomChrome.opacity(controller.dismissDrag > 0 ? 0 : 1)
         }
         .statusBarHidden()
-        .onAppear { controller.onCloseIfNeeded = onClose }
+        .onAppear {
+            controller.onCloseIfNeeded = onClose
+            OrientationLock.videoAppeared()
+        }
         .onDisappear {
+            OrientationLock.videoDisappeared()
             controller.endHoldIfNeeded()
             controller.onCloseIfNeeded = {}
             zoom = .identity
@@ -463,6 +473,7 @@ private struct SeekTouchView: UIViewRepresentable {
     var onTap: () -> Void
     var onZoom: (VideoZoom.Transform, Bool) -> Void
     var zoom: () -> VideoZoom.Transform
+    var swipeDownCloses = true
     var onDismissChanged: (CGFloat) -> Void
     var onDismissEnded: (CGFloat, CGFloat) -> Void
 
@@ -485,6 +496,7 @@ private struct SeekTouchView: UIViewRepresentable {
         view.onTap = onTap
         view.onZoom = onZoom
         view.zoom = zoom
+        view.swipeDownCloses = swipeDownCloses
         view.onDismissChanged = onDismissChanged
         view.onDismissEnded = onDismissEnded
     }
@@ -499,6 +511,7 @@ private struct SeekTouchView: UIViewRepresentable {
         var onTap: () -> Void = {}
         var onZoom: (VideoZoom.Transform, Bool) -> Void = { _, _ in }
         var zoom: () -> VideoZoom.Transform = { .identity }
+        var swipeDownCloses = true
         var onDismissChanged: (CGFloat) -> Void = { _ in }
         var onDismissEnded: (CGFloat, CGFloat) -> Void = { _, _ in }
 
@@ -548,6 +561,8 @@ private struct SeekTouchView: UIViewRepresentable {
             guard gesture === panGesture else { return true }
             let t = panGesture.translation(in: self)
             if zoom().isZoomed { return true }
+            // In a vertical pager a plain drag belongs to the pager.
+            if !swipeDownCloses { return false }
             if MediaStrip.turnsPage(dx: Double(t.x), dy: Double(t.y), zoomed: false, minimum: 8) { return false }
             return t.y > abs(t.x) && t.y > 8
         }

@@ -184,6 +184,8 @@ struct FoundMediaViewer: View {
     /// The play order (empty: newest first, as the gallery shows them).
     @State private var order: [UUID] = []
     @State private var index = 0
+    /// The page the vertical pager rests on (kept in step with `index`).
+    @State private var position: Int?
     @State private var trimming: FoundItem?
     @Environment(\.modelContext) private var modelContext
     /// Bumped after a trim so the page loads the trimmed file.
@@ -226,19 +228,27 @@ struct FoundMediaViewer: View {
 
     var body: some View {
         let pages = pages
-        TabView(selection: $index) {
-            ForEach(Array(pages.enumerated()), id: \.element.id) { offset, item in
-                FoundStripPage(item: item, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
-                               playing: offset == index && trimming == nil, resetZoom: offset != index, onClose: onClose,
-                               onZoomed: { if offset == index { zoomed = $0 } },
-                               onDismissDrag: { if offset == index { dismissDrag = $0 } },
-                               autoAdvance: playback != .browse,
-                               onFinished: { next(after: offset, count: pages.count) })
-                    .id("\(item.id)-\(trimCount)")
-                    .tag(offset)
+        // Swipe up for the next one, down for the one before (his request), one page at a time.
+        // Close with the X (or press and hold a video, then pull down).
+        ScrollView(.vertical) {
+            LazyVStack(spacing: 0) {
+                ForEach(pages.indices, id: \.self) { offset in
+                    let item = pages[offset]
+                    FoundStripPage(item: item, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
+                                   playing: offset == index && trimming == nil, resetZoom: offset != index, onClose: onClose,
+                                   onZoomed: { if offset == index { zoomed = $0 } },
+                                   onDismissDrag: { if offset == index { dismissDrag = $0 } },
+                                   autoAdvance: playback != .browse,
+                                   onFinished: { next(after: offset, count: pages.count) })
+                        .id("\(item.id)-\(trimCount)")
+                        .containerRelativeFrame([.horizontal, .vertical])
+                }
             }
+            .scrollTargetLayout()
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $position)
+        .scrollIndicators(.hidden)
         .scrollDisabled(zoomed)
         .background(Color.black.opacity(VideoSeek.dismissBackdropOpacity(drag: Double(dismissDrag))).ignoresSafeArea())
         .ignoresSafeArea()
@@ -306,13 +316,18 @@ struct FoundMediaViewer: View {
             } else if let startURL, let found = pages.firstIndex(where: { $0.url == startURL }) {
                 index = found
             }
+            position = index
+        }
+        .onChange(of: position) { _, new in
+            if let new, new != index { index = new }
         }
         .onDisappear {
             try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
         }
-        .onChange(of: index) { _, _ in
+        .onChange(of: index) { _, new in
             zoomed = false
             dismissDrag = 0
+            if position != new { withAnimation { position = new } }
         }
         .statusBarHidden()
         .fullScreenCover(item: $trimming) { item in
@@ -350,27 +365,19 @@ private struct FoundStripPage: View {
                 switch item.kind {
                 case .video:
                     if playing, let player {
-                        SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: onDismissDrag, onZoomed: onZoomed)
+                        SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: onDismissDrag, onZoomed: onZoomed,
+                                            swipeDownCloses: false)
                     }
                 case .gif:
                     if let gif {
-                        ZoomableImage(image: gif, onZoomed: onZoomed,
-                                      onDismissChanged: onDismissDrag,
-                                      onDismissEnded: { drag, predicted in
-                                          if drag > 120 || predicted > 300 { onClose() } else { onDismissDrag(0) }
-                                      },
-                                      resetZoom: resetZoom)
+                        // No swipe-down close here: up and down turn the pages.
+                        ZoomableImage(image: gif, onZoomed: onZoomed, resetZoom: resetZoom)
                     } else {
                         ProgressView().tint(.white)
                     }
                 case .image:
                     if let still {
-                        ZoomableImage(image: still, onZoomed: onZoomed,
-                                      onDismissChanged: onDismissDrag,
-                                      onDismissEnded: { drag, predicted in
-                                          if drag > 120 || predicted > 300 { onClose() } else { onDismissDrag(0) }
-                                      },
-                                      resetZoom: resetZoom)
+                        ZoomableImage(image: still, onZoomed: onZoomed, resetZoom: resetZoom)
                     } else {
                         ProgressView().tint(.white)
                     }

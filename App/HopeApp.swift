@@ -6,6 +6,7 @@ import UIKit
 
 @main
 struct HopeApp: App {
+    @UIApplicationDelegateAdaptor(HopeAppDelegate.self) private var appDelegate
     let container: ModelContainer
     @State private var modelStore = ModelStore()
     @State private var settings = AppSettings()
