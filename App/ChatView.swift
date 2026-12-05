@@ -510,7 +510,6 @@ struct ChatView: View {
                         .accessibilityLabel("Back")
                 }
                 // Her picture, centered. Tapping it (or the name pill) opens her details page.
-                ToolbarItem(placement: .principal) { ChatTitle() }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")

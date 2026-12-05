@@ -123,10 +123,13 @@ struct ChatNamePill: View {
 
     var body: some View {
         let room = PickedRoom.of(rooms, id: chat.selectedRoomID)
-        // Messages-style name card: bold name with a chevron, the room under it, in a rounded glass
-        // card. The whole strip across the top is the button (his request: a wide target, so a tap
+        // Messages-style header: her photo, then a name card (bold name with a chevron, the room
+        // under it) in rounded glass. The whole strip across the top is the button (his request: a wide target, so a tap
         // near the card never falls through to a photo underneath).
         Button { navigation.path.append(.details) } label: {
+          // Her large photo, centered, with the name card overlapping its bottom edge (as in Messages).
+          VStack(spacing: -14) {
+            HerAvatar(size: 76)
             VStack(spacing: 2) {
                 HStack(spacing: 5) {
                     Text(HerName.of(relationships))
@@ -148,7 +151,9 @@ struct ChatNamePill: View {
             .padding(.vertical, 9)
             .frame(minWidth: 160)
             .modifier(PillBackground())
-            .padding(.vertical, 6)
+          }
+            .padding(.top, 2)
+            .padding(.bottom, 6)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
