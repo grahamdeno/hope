@@ -183,20 +183,34 @@ struct Composer: View {
         return false
     }
 
+    /// A 44-point round button, the size of the + (his request: big tap targets).
+    private func roundButton(_ symbol: String, fill: Color, tint: Color, size: CGFloat = 19) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: 44, height: 44)
+            .background(fill, in: Circle())
+    }
+
+    /// Right of the text box: Stop while she's busy (and nothing new to queue), Send once there's
+    /// text, otherwise the mic (on-device dictation).
     @ViewBuilder
     private var trailingButton: some View {
         if isGenerating && !(allowsQueue && canSend) {
             Button(action: onStop) {
-                Image(systemName: "stop.circle.fill").font(.system(size: 28))
+                roundButton("stop.fill", fill: Color(.tertiarySystemFill), tint: .primary, size: 16)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Stop")
         } else if canSend || !allowsDictation {
             Button {
                 dictation.stop()
                 onSend()
             } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+                roundButton("arrow.up", fill: canSend ? ChatColors.outgoing(scheme) : Color(.tertiarySystemFill),
+                            tint: canSend ? .white : .secondary)
             }
+            .buttonStyle(.plain)
             .disabled(!canSend)
             .accessibilityLabel("Send")
         } else {
@@ -207,12 +221,12 @@ struct Composer: View {
                     dictation.start(prefix: text) { heard in text = heard }
                 }
             } label: {
-                Image(systemName: dictation.isListening ? "waveform.circle.fill" : "waveform")
-                    .font(.system(size: dictation.isListening ? 28 : 19))
+                roundButton(dictation.isListening ? "waveform" : "mic",
+                            fill: dictation.isListening ? ChatColors.outgoing(scheme) : Color(.tertiarySystemFill),
+                            tint: dictation.isListening ? .white : .primary)
                     .symbolEffect(.pulse, isActive: dictation.isListening)
-                    .foregroundStyle(dictation.isListening ? ChatColors.outgoing(scheme) : Color.secondary)
-                    .frame(width: 28, height: 28)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
         }
     }
@@ -221,35 +235,28 @@ struct Composer: View {
         HStack(alignment: .bottom, spacing: 8) {
             if !create.isEmpty {
                 Button { showCreate = true } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 38, height: 38)
-                        .background(Color(.tertiarySystemFill), in: Circle())
+                    roundButton("plus", fill: Color(.tertiarySystemFill), tint: .primary, size: 20)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Add")
             } else if let attach, allowsQueue || !isGenerating {
                 Button { attachTapped(attach) } label: {
-                    Image(systemName: "paperclip").font(.system(size: 20))
+                    roundButton("paperclip", fill: Color(.tertiarySystemFill), tint: .primary)
                 }
-                .padding(.bottom, 6)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Attach a photo")
             }
-            // The pill, Messages-style: the send arrow (or the mic, or Stop) sits inside it.
-            HStack(alignment: .bottom, spacing: 4) {
-                TextField("Message", text: $text, axis: .vertical)
-                    .lineLimit(1...6)
-                    .focused(focused)
-                    .padding(.leading, 14)
-                    .padding(.vertical, 8)
-                trailingButton
-                    .padding(.trailing, 4)
-                    .padding(.bottom, 4)
-            }
-            .frame(minHeight: 38)
-            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 19))
-            .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Color(.separator), lineWidth: 0.5))
+            // One line that grows as he types (up to six), Messages-style.
+            TextField("Message", text: $text, axis: .vertical)
+                .font(.body)
+                .lineLimit(1...6)
+                .focused(focused)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .frame(minHeight: 44)
+                .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 22))
+                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Color(.separator), lineWidth: 0.5))
+            trailingButton
         }
         .tint(ChatColors.outgoing(scheme))
         .padding(.horizontal)
