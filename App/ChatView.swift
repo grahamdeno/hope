@@ -53,7 +53,6 @@ struct ChatView: View {
     /// Paste a link: the clipboard text, handled by `quickLinkGrab` (one tap, no sheet).
     @State private var pastedLink: String?
     /// He typed a message that's only a link to a post or media file: offer to have her grab it.
-    @State private var offeredLink: URL?
     private var found: FoundMediaCenter { FoundMediaCenter.shared }
 
     private var herName: String {
@@ -456,9 +455,10 @@ struct ChatView: View {
                 }
                 photoDownloadNote
                 Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
-                    if pendingPhoto == nil, let link = FoundMedia.loneMediaLink(draft) {
-                        // Only a link to a post or a media file: offer to have her grab it.
-                        offeredLink = link
+                    if pendingPhoto == nil, FoundMedia.loneMediaLink(draft) != nil {
+                        // Only a link to a post or a media file: straight to Found, no question.
+                        pastedLink = draft
+                        draft = ""
                         return
                     }
                     if let photo = pendingPhoto {
@@ -613,23 +613,6 @@ struct ChatView: View {
             .quickLinkGrab(pasted: $pastedLink, herName: herName) { url in
                 found.grab(url, context: context)
             }
-            .confirmationDialog("Have \(herName) save what's in this link?", isPresented: Binding(
-                get: { offeredLink != nil }, set: { if !$0 { offeredLink = nil } }
-            ), titleVisibility: .visible) {
-                Button("Grab it (anyone in it is an adult, 18+)") {
-                    if let link = offeredLink { found.grab(link, context: context) }
-                    offeredLink = nil
-                    draft = ""
-                }
-                Button("Send as a message") {
-                    offeredLink = nil
-                    chat.send(draft, context: context, modelStore: modelStore, settings: settings)
-                    draft = ""
-                }
-                Button("Cancel", role: .cancel) { offeredLink = nil }
-            } message: {
-                Text("She fetches it on this phone, keeps it inside Hope only, and posts it in your chat. Only media where everyone is an adult.")
-            }
             .sheet(item: $captioning) { photo in
                 NavigationStack {
                     CaptionEditor(photo: photo)
@@ -712,7 +695,16 @@ struct ChatView: View {
                     chat.stopBackgroundWork()
                 }
             }
-            .onChange(of: draft) { chat.stopBackgroundWork() }
+            .onChange(of: draft) { old, new in
+                chat.stopBackgroundWork()
+                // A media link pasted into the empty text box goes to Found at once (his request:
+                // no Send tap, no question). Typing never triggers this: only a paste adds a whole link.
+                if pendingPhoto == nil, old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   new.count - old.count > 8, FoundMedia.loneMediaLink(new) != nil {
+                    pastedLink = new
+                    draft = ""
+                }
+            }
     }
 
     /// While her photo model is still downloading (chat opens before it), a small line says how far
