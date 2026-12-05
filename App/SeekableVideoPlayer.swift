@@ -8,7 +8,8 @@ import HopeCore
 /// paused), and swipe down to close. Pinch zooms from 1x to 4x
 /// under the fingers, a one-finger drag pans while zoomed, and a double-tap toggles 1x and 2x at
 /// the tapped point. At 1x a drag or hold seeks as before. The 10-second jump stays on the
-/// accessibility actions. No share, save, AirPlay or sound effects. Used by every full-screen
+/// accessibility actions. A Fill screen button by the clock zooms a landscape video on its center
+/// to fill the screen top to bottom (kept until he taps Fit). No share, save, AirPlay or sound effects. Used by every full-screen
 /// video viewer; inline looping videos in the chat are a different view and stay unchanged.
 struct SeekableVideoPlayer: View {
     let player: AVPlayer
@@ -268,6 +269,9 @@ private struct SeekableVideoPlayerBody: View {
     var onClose: () -> Void
     var onZoomed: (Bool) -> Void
     @State private var zoom = VideoZoom.Transform.identity
+    /// Fill the screen (his request): a landscape video is zoomed on its center until it fills the
+    /// screen top to bottom (aspect fill). Kept for every video until he taps it again.
+    @AppStorage("videoFillScreen") private var fillScreen = false
 
     var body: some View {
         ZStack {
@@ -276,7 +280,7 @@ private struct SeekableVideoPlayerBody: View {
             Color.black
                 .opacity(VideoSeek.dismissBackdropOpacity(drag: Double(controller.dismissDrag)))
                 .ignoresSafeArea()
-            PlayerLayerView(player: controller.player)
+            PlayerLayerView(player: controller.player, fill: fillScreen)
                 .scaleEffect(CGFloat(zoom.scale), anchor: .center)
                 .offset(x: CGFloat(zoom.offset.x), y: CGFloat(zoom.offset.y) + (zoom.isZoomed ? 0 : controller.dismissDrag))
                 .ignoresSafeArea()
@@ -344,6 +348,15 @@ private struct SeekableVideoPlayerBody: View {
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(.white.opacity(0.9))
                     Spacer()
+                    Button {
+                        fillScreen.toggle()
+                    } label: {
+                        Image(systemName: fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.title3)
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(fillScreen ? "Fit to screen" : "Fill screen")
                 }
                 .padding(.horizontal, 20)
             }
@@ -408,12 +421,15 @@ private struct SeekableVideoPlayerBody: View {
 /// AVPlayer shown aspect-fit, filling its container.
 private struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
+    /// Aspect fill (zoomed on the center, edges cropped) instead of aspect fit.
+    var fill = false
 
     func makeUIView(context: Context) -> PlayerView {
         let view = PlayerView()
         view.playerLayer.player = player
-        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         view.isUserInteractionEnabled = false
+        view.clipsToBounds = true
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.defaultLow, for: .vertical)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -423,6 +439,13 @@ private struct PlayerLayerView: UIViewRepresentable {
 
     func updateUIView(_ view: PlayerView, context: Context) {
         if view.playerLayer.player !== player { view.playerLayer.player = player }
+        let gravity: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
+        if view.playerLayer.videoGravity != gravity {
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.25)
+            view.playerLayer.videoGravity = gravity
+            CATransaction.commit()
+        }
     }
 
     final class PlayerView: UIView {
