@@ -42,9 +42,9 @@ jobs:
           - { kind: sdxl, runner_limited: true }
           - { kind: wai17, shapes: true }
           - { kind: private, shapes: true }
-          # Her character model as the app pins it, with its portrait and landscape packs from shapes-v2
-          # (rebuilt from this model). Its text encoders carry the LoRA, so the WAI v17 check is skipped.
-          - { kind: private, tag: illustrated-v2-premium-e06, shapes: true, shape_kind: character, shape_tag: shapes-v2, skip_te: true }
+          # Her character model as the app pins it (photo-real, CyberRealistic XL text encoders, so the WAI v17
+          # check is skipped), with the portrait and landscape packs from its own release.
+          - { kind: private, tag: wren-photo-v1, shapes: true, shape_kind: character, shape_tag: wren-photo-v1, skip_te: true }
           # The broken release, kept as a check that the test catches it (only its text encoder is read).
           - { kind: private, tag: illustrated-v1, broken: true }
     steps:
