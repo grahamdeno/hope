@@ -128,7 +128,13 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   And, only when he turns on Capitals games in What she notices (off by default), the Washington Capitals' public
   schedule and scores from the NHL's web API (`App/HockeyFeed.swift`: one plain HTTPS GET to api-web.nhle.com, no
   key or account, ephemeral session, no cookies, size-capped, a few times a day and every 15 minutes around game
-  time; nothing about him is sent). The highlights link opens nhl.com in Safari only when he taps it. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
+  time; nothing about him is sent). The highlights link opens nhl.com in Safari only when he taps it.
+  And, each only while its switch is on (off by default), small public feeds in `App/PublicFeeds.swift`: US public
+  holidays (Nager.Date, once a year), Wikipedia's on-this-day events (once a day; grim or violent ones are skipped),
+  Open-Meteo air quality for a location rounded to about 11 km (at most hourly), and Open Library search with only
+  the words he types, plus its covers. Plain GETs, ephemeral session, no cookies, size-capped; nothing about him is
+  sent. Sunrise, sunset and the moon are worked out on the phone. The weather adds feels-like, UV and rain timing
+  from the same WeatherKit answer. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone

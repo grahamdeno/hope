@@ -28,13 +28,23 @@ public enum WorldContext {
         /// 0...1, today's chance of rain or snow.
         public var precipitationChance: Double?
         public var fetchedAt: Date
-        public init(condition: String, temperatureC: Double, highC: Double?, lowC: Double?, precipitationChance: Double?, fetchedAt: Date) {
+        /// Feels-like temperature now.
+        public var feelsLikeC: Double?
+        /// UV index now.
+        public var uvIndex: Int?
+        /// The first hour in the next six with a 50% or higher chance of rain or snow, when it isn't already.
+        public var rainFrom: Date?
+        public init(condition: String, temperatureC: Double, highC: Double?, lowC: Double?, precipitationChance: Double?, fetchedAt: Date,
+                    feelsLikeC: Double? = nil, uvIndex: Int? = nil, rainFrom: Date? = nil) {
             self.condition = condition
             self.temperatureC = temperatureC
             self.highC = highC
             self.lowC = lowC
             self.precipitationChance = precipitationChance
             self.fetchedAt = fetchedAt
+            self.feelsLikeC = feelsLikeC
+            self.uvIndex = uvIndex
+            self.rainFrom = rainFrom
         }
     }
 
@@ -106,10 +116,20 @@ public enum WorldContext {
     }
 
     /// "Weather where he is: Light Rain, 48°F (high 52°F, low 41°F, 70% chance of rain)." Nil when stale.
-    public static func weatherLine(_ weather: Weather?, now: Date, fahrenheit: Bool) -> String? {
+    public static func weatherLine(_ weather: Weather?, now: Date, fahrenheit: Bool, calendar: Calendar = .current) -> String? {
         guard let weather, now.timeIntervalSince(weather.fetchedAt) <= weatherMaxAge else { return nil }
         let condition = clean(weather.condition)
         var line = "Weather where he is: " + (condition.isEmpty ? "" : condition + ", ") + degrees(weather.temperatureC, fahrenheit)
+        if let feels = weather.feelsLikeC, abs(feels - weather.temperatureC) >= 3 { line += ", feels like " + degrees(feels, fahrenheit) }
+        if let uv = weather.uvIndex, uv >= 6 { line += ", UV \(uv) (\(uv >= 8 ? "very high" : "high"))" }
+        if let rain = weather.rainFrom, rain > now {
+            let f = DateFormatter()
+            f.calendar = calendar
+            f.timeZone = calendar.timeZone
+            f.locale = Locale(identifier: "en_US")
+            f.dateFormat = "h a"
+            line += ", rain likely from \(f.string(from: rain))"
+        }
         var extra: [String] = []
         if let high = weather.highC { extra.append("high " + degrees(high, fahrenheit)) }
         if let low = weather.lowC { extra.append("low " + degrees(low, fahrenheit)) }

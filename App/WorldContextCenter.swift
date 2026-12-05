@@ -41,6 +41,13 @@ final class WorldContextCenter: NSObject {
         static let music = "world.music"
         static let reminders = "world.reminders"
         static let actions = "world.actions"
+        static let sun = "world.sun"
+        static let holidays = "world.holidays"
+        static let holidayCache = "world.holidayCache"
+        static let onThisDay = "world.onThisDay"
+        static let onThisDayCache = "world.onThisDayCache"
+        static let air = "world.air"
+        static let book = "world.book"
     }
 
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -62,6 +69,13 @@ final class WorldContextCenter: NSObject {
     private(set) var placeError: String?
     private(set) var healthLineCache: String?
     private(set) var reminderTitles: [String] = []
+    private(set) var sunTimes: (rise: Date, set: Date)?
+    private(set) var holidayList: [DailyContext.Holiday] = []
+    @ObservationIgnored private var holidayYears: Set<Int> = []
+    private(set) var todayEvent: DailyContext.OnThisDay.Event?
+    @ObservationIgnored private var todayEventDay: String?
+    private(set) var airQuality: Int?
+    @ObservationIgnored private var airFetchedAt: Date?
 
     private func flag(_ key: String, default value: Bool = false) -> Bool {
         defaults.object(forKey: key) as? Bool ?? value
@@ -106,6 +120,28 @@ final class WorldContextCenter: NSObject {
         set { withMutation(keyPath: \.actionsOn) { defaults.set(newValue, forKey: Key.actions) } }
     }
 
+    var sunOn: Bool {
+        get { access(keyPath: \.sunOn); return flag(Key.sun) }
+        set { withMutation(keyPath: \.sunOn) { defaults.set(newValue, forKey: Key.sun); if !newValue { sunTimes = nil } } }
+    }
+    var holidaysOn: Bool {
+        get { access(keyPath: \.holidaysOn); return flag(Key.holidays) }
+        set { withMutation(keyPath: \.holidaysOn) { defaults.set(newValue, forKey: Key.holidays) } }
+    }
+    var onThisDayOn: Bool {
+        get { access(keyPath: \.onThisDayOn); return flag(Key.onThisDay) }
+        set { withMutation(keyPath: \.onThisDayOn) { defaults.set(newValue, forKey: Key.onThisDay) } }
+    }
+    var airOn: Bool {
+        get { access(keyPath: \.airOn); return flag(Key.air) }
+        set { withMutation(keyPath: \.airOn) { defaults.set(newValue, forKey: Key.air); if !newValue { airQuality = nil; airFetchedAt = nil } } }
+    }
+    /// The book he picked in What he's reading (Open Library); nil when none.
+    var book: DailyContext.Book? {
+        get { access(keyPath: \.book); return defaults.data(forKey: Key.book).flatMap { try? JSONDecoder().decode(DailyContext.Book.self, from: $0) } }
+        set { withMutation(keyPath: \.book) { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Key.book) } }
+    }
+
     /// The Focus the system told Hope about (through the Focus filter); nil when none is on.
     var focus: WorldContext.FocusKind? {
         get { access(keyPath: \.focus); return defaults.string(forKey: Key.focusKind).flatMap(WorldContext.FocusKind.init(rawValue:)) }
@@ -122,6 +158,11 @@ final class WorldContextCenter: NSObject {
         if let data = defaults.data(forKey: Key.lastWeather) {
             lastWeather = try? JSONDecoder().decode(WorldContext.Weather.self, from: data)
         }
+        if let data = defaults.data(forKey: Key.holidayCache),
+           let cached = try? JSONDecoder().decode([DailyContext.Holiday].self, from: data) {
+            holidayList = cached
+            holidayYears = Set(cached.compactMap { Int($0.date.prefix(4)) })
+        }
     }
 
     // MARK: The note
@@ -134,10 +175,16 @@ final class WorldContextCenter: NSObject {
             placeOn ? WorldContext.placeLine(place) : nil,
             weatherOn ? WorldContext.weatherLine(lastWeather, now: now, fahrenheit: Self.usesFahrenheit) : nil,
             HockeyFeed.shared.noteLine(now: now),
+            holidaysOn ? DailyContext.holidayLine(holidayList, now: now) : nil,
+            airOn ? DailyContext.airQualityLine(usAQI: airQuality) : nil,
+            sunOn ? DailyContext.sunLine(rise: sunTimes?.rise, set: sunTimes?.set, now: now) : nil,
+            sunOn ? DailyContext.moonLine(now) : nil,
             calendarOn ? WorldContext.calendarLine(upcomingEvents(now: now), now: now, intimate: intimate) : nil,
             remindersOn ? WorldContext.remindersLine(reminderTitles, intimate: intimate) : nil,
             healthOn ? healthLineCache : nil,
             musicOn ? nowPlayingLine() : nil,
+            DailyContext.readingLine(book),
+            onThisDayOn ? DailyContext.onThisDayLine(todayEvent) : nil,
             batteryOn ? batteryLine() : nil,
         ])
     }
@@ -156,7 +203,10 @@ final class WorldContextCenter: NSObject {
             if healthOn { await refreshHealth() }
             if remindersOn { await refreshReminders() }
             if placeOn { await refreshPlace() }
+            if sunOn || airOn { await refreshSunAndAir() }
         }
+        if holidaysOn { await refreshHolidays() }
+        if onThisDayOn { await refreshOnThisDay() }
         await HockeyFeed.shared.refreshIfStale(force: force)
         if weatherOn, force || lastWeather.map({ Date().timeIntervalSince($0.fetchedAt) >= Self.weatherRefresh }) ?? true {
             await refreshWeather()
@@ -453,6 +503,60 @@ final class WorldContextCenter: NSObject {
                                    distanceToWork: work.map { here.distance(from: $0) })
     }
 
+    // MARK: Sun, moon, holidays, on this day, air quality
+
+    /// Sunrise and sunset are worked out on the phone; air quality asks Open-Meteo for a rough area only.
+    private func refreshSunAndAir() async {
+        askLocationIfNeeded()
+        guard let here = await currentLocation() else { return }
+        let now = Date()
+        if sunOn {
+            sunTimes = DailyContext.sunTimes(on: now, latitude: here.coordinate.latitude, longitude: here.coordinate.longitude)
+        }
+        if airOn, airFetchedAt.map({ now.timeIntervalSince($0) >= 3600 }) ?? true {
+            let lat = WorldContext.coarse(here.coordinate.latitude), lon = WorldContext.coarse(here.coordinate.longitude)
+            if let aqi = await PublicFeeds.airQuality(latitude: lat, longitude: lon) {
+                airQuality = aqi
+                airFetchedAt = now
+            }
+        }
+    }
+
+    private func refreshHolidays() async {
+        let now = Date()
+        let calendar = Calendar.current
+        let year = calendar.component(.year, from: now)
+        var wanted: Set<Int> = [year]
+        if calendar.component(.month, from: now) == 12 { wanted.insert(year + 1) }
+        let missing = wanted.subtracting(holidayYears)
+        guard !missing.isEmpty else { return }
+        var list = holidayList.filter { wanted.contains(Int($0.date.prefix(4)) ?? 0) }
+        for year in missing.sorted() {
+            guard let fetched = await PublicFeeds.holidays(year: year) else { continue }
+            list += fetched
+            holidayYears.insert(year)
+        }
+        holidayList = list
+        defaults.set(try? JSONEncoder().encode(list), forKey: Key.holidayCache)
+    }
+
+    private func refreshOnThisDay() async {
+        let now = Date()
+        let parts = Calendar.current.dateComponents([.month, .day], from: now)
+        let key = "\(parts.month ?? 0)-\(parts.day ?? 0)"
+        if todayEventDay == key, todayEvent != nil { return }
+        if let data = defaults.data(forKey: Key.onThisDayCache),
+           let cached = try? JSONDecoder().decode([String: DailyContext.OnThisDay.Event].self, from: data), let event = cached[key] {
+            todayEvent = event
+            todayEventDay = key
+            return
+        }
+        guard let feed = await PublicFeeds.onThisDay(month: parts.month ?? 1, day: parts.day ?? 1) else { return }
+        todayEvent = DailyContext.pick(feed, now: now)
+        todayEventDay = key
+        if let todayEvent { defaults.set(try? JSONEncoder().encode([key: todayEvent]), forKey: Key.onThisDayCache) }
+    }
+
     // MARK: Weather (WeatherKit, opt-in)
 
     /// Turning weather on asks for location and fetches once.
@@ -471,15 +575,21 @@ final class WorldContextCenter: NSObject {
         let rough = CLLocation(latitude: WorldContext.coarse(location.coordinate.latitude),
                                longitude: WorldContext.coarse(location.coordinate.longitude))
         do {
-            let (current, daily) = try await WeatherService.shared.weather(for: rough, including: .current, .daily)
+            let (current, daily, hourly) = try await WeatherService.shared.weather(for: rough, including: .current, .daily, .hourly)
             let today = daily.forecast.first
+            let now = Date()
+            let rainFrom = current.precipitationIntensity.value > 0 ? nil : hourly.forecast
+                .first { $0.date > now && $0.date < now.addingTimeInterval(6 * 3600) && $0.precipitationChance >= 0.5 }?.date
             let weather = WorldContext.Weather(
                 condition: current.condition.description,
                 temperatureC: current.temperature.converted(to: .celsius).value,
                 highC: today?.highTemperature.converted(to: .celsius).value,
                 lowC: today?.lowTemperature.converted(to: .celsius).value,
                 precipitationChance: today?.precipitationChance,
-                fetchedAt: Date())
+                fetchedAt: Date(),
+                feelsLikeC: current.apparentTemperature.converted(to: .celsius).value,
+                uvIndex: current.uvIndex.value,
+                rainFrom: rainFrom)
             lastWeather = weather
             weatherError = nil
             if let data = try? JSONEncoder().encode(weather) { defaults.set(data, forKey: Key.lastWeather) }
@@ -512,7 +622,7 @@ extension WorldContextCenter: CLLocationManagerDelegate {
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
-            guard self.locationAuthorized, self.weatherOn || self.placeOn else { return }
+            guard self.locationAuthorized, self.weatherOn || self.placeOn || self.sunOn || self.airOn else { return }
             await self.refreshIfStale(force: true)
         }
     }

@@ -17,6 +17,9 @@
   else (no chat text, photos or calendar) is sent.
 - Capitals games (opt-in, off by default): App/HockeyFeed.swift does one plain GET of the team's public
   schedule from api-web.nhle.com (ephemeral session, no cookies, size-capped); nothing about him is sent.
+- Public feeds (each opt-in, off by default): App/PublicFeeds.swift reads US public holidays (Nager.Date), Wikipedia's
+  on-this-day events, Open-Meteo air quality for a location already rounded to ~11 km, and Open Library search (only
+  the words he types) and covers. Plain GETs, ephemeral session, size-capped.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift, and only for the optional "She writes first" setting (they say only "Hope";
   never message text, and never a ready-notice for a picture, GIF, comic or download).
@@ -36,13 +39,15 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},
     # Capitals games (opt-in): the NHL's public schedule API, and nhl.com for the highlights link he taps.
     "App/HockeyFeed.swift": {"api-web.nhle.com", "www.nhl.com"},
+    # Opt-in public feeds: holidays, on this day, air quality (rounded location), book search and covers.
+    "App/PublicFeeds.swift": {"date.nager.at", "en.wikipedia.org", "air-quality-api.open-meteo.com", "openlibrary.org", "covers.openlibrary.org"},
     # CI-only image smoke test: its one package, the app's pinned ml-stable-diffusion.
     "Tools/ImageSmoke/Package.swift": {"github.com"},
     # CI-only motion bench: its one package, the app's pinned ml-stable-diffusion.

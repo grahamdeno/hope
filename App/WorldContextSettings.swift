@@ -62,6 +62,12 @@ struct WorldContextSettingsView: View {
                         center.musicOn = on
                         if on { Task { await center.requestMusic() } }
                     }))
+                Toggle("Sunrise, sunset and moon", isOn: Binding(
+                    get: { center.sunOn },
+                    set: { on in
+                        center.sunOn = on
+                        if on { Task { await center.refreshIfStale(force: true) } }
+                    }))
                 Toggle("Phone battery", isOn: Binding(get: { center.batteryOn }, set: { center.batteryOn = $0 }))
             } header: {
                 Text("On this phone")
@@ -111,6 +117,42 @@ struct WorldContextSettingsView: View {
                 Text("Uses the internet")
             } footer: {
                 Text("Off by default. When on, Hope sends only a rough location (about 11 km) to Apple's weather service, about once an hour while Hope is open. Your chats, photos and anything else never leave the phone.")
+            }
+
+            Section {
+                NavigationLink {
+                    BookPickerView()
+                } label: {
+                    LabeledContent("What he's reading", value: center.book?.title ?? "None")
+                }
+                Toggle("Public holidays", isOn: Binding(
+                    get: { center.holidaysOn },
+                    set: { on in
+                        center.holidaysOn = on
+                        if on { Task { await center.refreshIfStale(force: true) } }
+                    }))
+                Toggle("On this day in history", isOn: Binding(
+                    get: { center.onThisDayOn },
+                    set: { on in
+                        center.onThisDayOn = on
+                        if on { Task { await center.refreshIfStale(force: true) } }
+                    }))
+                if center.onThisDayOn, let line = DailyContext.onThisDayLine(center.todayEvent) {
+                    Text(line).font(.footnote).foregroundStyle(.secondary)
+                }
+                Toggle("Air quality", isOn: Binding(
+                    get: { center.airOn },
+                    set: { on in
+                        center.airOn = on
+                        if on { Task { await center.refreshIfStale(force: true) } }
+                    }))
+                if center.airOn, let aqi = center.airQuality {
+                    Text("US AQI \(aqi) now").font(.footnote).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Public information")
+            } footer: {
+                Text("Each is off by default and asks a free public service, with nothing about you: US holidays (Nager.Date, once a year), one gentle moment from history each day (Wikipedia; violent or grim events are skipped), air quality for a rough area of about 11 km (Open-Meteo, at most hourly, mentioned only when it's poor), and book search on Open Library with only the words you type.")
             }
 
             Section {
