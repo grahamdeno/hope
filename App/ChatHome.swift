@@ -123,26 +123,34 @@ struct ChatNamePill: View {
 
     var body: some View {
         let room = PickedRoom.of(rooms, id: chat.selectedRoomID)
+        // Messages-style name card: bold name with a chevron, the room under it, in a rounded glass
+        // card. The whole strip across the top is the button (his request: a wide target, so a tap
+        // near the card never falls through to a photo underneath).
         Button { navigation.path.append(.details) } label: {
-            VStack(spacing: 1) {
-                HStack(spacing: 3) {
+            VStack(spacing: 2) {
+                HStack(spacing: 5) {
                     Text(HerName.of(relationships))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 21, weight: .bold))
                         .foregroundStyle(.primary)
+                        .lineLimit(1)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.tertiary)
                 }
                 if let room {
                     Text(room.name)
-                        .font(.system(size: 13))
+                        .font(.system(size: 16))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 26)
+            .padding(.vertical, 9)
+            .frame(minWidth: 160)
             .modifier(PillBackground())
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // Long-press: set the current room's mood in one tap, or open the mood sheet.
@@ -164,8 +172,6 @@ struct ChatNamePill: View {
             }
         }
         .sheet(item: $editingMood) { room in RoomMoodSheet(room: room) }
-        .frame(maxWidth: .infinity)
-        .padding(.bottom, 4)
         .accessibilityLabel(HerName.of(relationships) + (room.map { ", " + $0.name } ?? "") + ". Opens her details.")
         .accessibilityHint("Touch and hold to set the room's mood.")
     }
@@ -173,11 +179,17 @@ struct ChatNamePill: View {
 
 /// Liquid Glass on iOS 26, a material capsule before it.
 private struct PillBackground: ViewModifier {
+    private let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: .capsule)
+            content
+                .glassEffect(.regular, in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
         } else {
-            content.background(.ultraThinMaterial, in: .capsule)
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
         }
     }
 }
