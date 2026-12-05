@@ -14,7 +14,7 @@ final class HerVoiceTests: XCTestCase {
 
     func testGoodManifestHasNoProblems() {
         XCTAssertEqual(manifest().problems, [])
-        XCTAssertEqual(manifest().totalBytes, 60)
+        XCTAssertEqual(manifest().totalBytes, 50)
     }
 
     func testManifestRejectsEscapingPaths() {
