@@ -22,3 +22,46 @@ public enum HeatPacing {
         shouldWait(heat) && waited < maxWait
     }
 }
+
+/// Heat backoff for plain chat (his report: "the phone gets really hot during just chat").
+///
+/// Her chat model runs on the GPU, the draft model beside it doubles the models at work, and a long
+/// reply keeps both busy for a minute. As iOS reports the phone hotter, a reply does less: no draft
+/// model and a short pause between tokens at serious, a shorter reply cap too, and at critical the reply
+/// waits (at most `maxCoolWait`) for the phone to drop back before it starts. Her voice and her own
+/// idle writing already stop at serious (`HerVoice.autoRead`, `callPrepTick`).
+public enum ChatHeat {
+    public struct Plan: Equatable, Sendable {
+        /// Whether the draft model may speed this reply up (it is a second model working beside hers).
+        public var useDraft: Bool
+        /// Seconds of rest between tokens, so the GPU isn't held flat out for the whole reply.
+        public var tokenPause: TimeInterval
+        /// The most tokens a chat reply may have, or nil for the usual limit.
+        public var replyCap: Int?
+        /// Whether the reply waits for the phone to cool before it starts.
+        public var waitFirst: Bool
+    }
+
+    /// The longest a reply waits for a critically hot phone, then it goes ahead (paced).
+    public static let maxCoolWait: TimeInterval = 3 * 60
+    /// How often the heat is checked while waiting.
+    public static let checkEvery: TimeInterval = 5
+
+    public static func plan(_ heat: ModelUpdates.Heat) -> Plan {
+        switch heat {
+        case .nominal, .fair: Plan(useDraft: true, tokenPause: 0, replyCap: nil, waitFirst: false)
+        case .serious: Plan(useDraft: false, tokenPause: 0.03, replyCap: 260, waitFirst: false)
+        case .critical: Plan(useDraft: false, tokenPause: 0.06, replyCap: 180, waitFirst: true)
+        }
+    }
+
+    /// Whether to keep waiting after `waited` seconds at `heat`.
+    public static func keepWaiting(_ heat: ModelUpdates.Heat, waited: TimeInterval) -> Bool {
+        plan(heat).waitFirst && waited < maxCoolWait
+    }
+
+    /// The reply limit for this heat: the usual one, or the hot cap when it is lower.
+    public static func replyTokens(_ usual: Int, heat: ModelUpdates.Heat) -> Int {
+        min(usual, plan(heat).replyCap ?? usual)
+    }
+}

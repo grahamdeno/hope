@@ -947,6 +947,22 @@ final class ChatController {
             self.generationTask = nil
             return
         }
+        // A critically hot phone: wait a little for it to cool before her model starts (ChatHeat).
+        if !Self.inBackground, ChatHeat.plan(ModelStore.currentHeat).waitFirst {
+            self.setStage(.coolingDown)
+            let start = Date()
+            while ChatHeat.keepWaiting(ModelStore.currentHeat, waited: Date().timeIntervalSince(start)) {
+                if Task.isCancelled { break }
+                try? await Task.sleep(for: .seconds(ChatHeat.checkEvery))
+            }
+            EngineLog.add("her reply waited \(Int(Date().timeIntervalSince(start)))s for a critically hot phone")
+            if Task.isCancelled {
+                self.setStage(nil)
+                self.isGenerating = false
+                self.generationTask = nil
+                return
+            }
+        }
         guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else {
             self.canRetry = true
             self.isGenerating = false
