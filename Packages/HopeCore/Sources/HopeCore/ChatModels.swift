@@ -42,6 +42,9 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
     /// Wren retrained (Dec 5 2026): new generated chats in the app's own prompt layout, judged against Wren 1.
     /// Offered to try from Settings; Wren 1 stays the default until he picks this one.
     case wren2
+    /// Wren 2.2 (Dec 6 2026): Wren 2 plus preference training (bolder banter) and safety pairs (a clear no on any
+    /// hint of someone under 18). Offered to try from Settings; Wren 1 stays the default until he picks it.
+    case wren22
 
     public var id: String { rawValue }
 
@@ -52,6 +55,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
         case .lunaris: "Lunaris"
         case .wren: "Wren (Lunaris)"
         case .wren2: "Wren 2"
+        case .wren22: "Wren 2.2"
         }
     }
 
@@ -62,6 +66,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
         case .lunaris: "Sao10K's Llama 3 8B merge, known for creative, varied replies."
         case .wren: "Lunaris trained on her own voice, family and history (Wren LoRA, pass 3), merged."
         case .wren2: "Lunaris retrained to follow whatever her details say, with sharper banter, photo lines, stories and memory notes."
+        case .wren22: "Wren 2 tuned toward her best-rated lines: bolder, more specific banter. Sends photos more often."
         }
     }
 
@@ -72,6 +77,7 @@ public enum ChatModelChoice: String, CaseIterable, Sendable, Identifiable, Codab
         case .lunaris: HostedCatalog.lunaris
         case .wren: HostedCatalog.wren
         case .wren2: HostedCatalog.wren2
+        case .wren22: HostedCatalog.wren22
         }
     }
 
@@ -149,6 +155,24 @@ public enum HostedCatalog {
         releaseTag: "wren2-chat-2026-12-05"
     )
 
+    /// Wren 2.2 (Dec 6 2026): Wren 2's LoRA after one epoch of preference training on judged best-of-six replies
+    /// plus safety pairs, merged into Lunaris, IQ4_XS with its own importance matrix. About 4.45 GB, three parts, in its
+    /// own release. Same Llama 3 template and tokenizer; stops on <|eot_id|>.
+    public static let wren22 = HostedModel(
+        id: "wren-lunaris-2-2",
+        displayName: "Wren 2.2 (Lunaris L3 8B, preference-tuned, IQ4_XS)",
+        fileName: "L3-8B-Lunaris-v1-Wren22-IQ4_XS.gguf",
+        size: 4447662880,
+        sha256: "649f518434c607f88b461f98450523563d8679d79ee4e62179c9e48c635016ca",
+        source: "Sao10K/L3-8B-Lunaris-v1 + Wren 2.2 LoRA, merged, IQ4_XS",
+        parts: [
+                .init(asset: "L3-8B-Lunaris-v1-Wren22-IQ4_XS.gguf.part00", size: 1992294400, sha256: "06506bbda5d2ff12be7d4af4caa44da317451d807113bfd3732022047de599dd"),
+                .init(asset: "L3-8B-Lunaris-v1-Wren22-IQ4_XS.gguf.part01", size: 1992294400, sha256: "5884e718b7c3affd6485a3e0ac897800fb98d789e80934ab54a680a4c804f3a8"),
+                .init(asset: "L3-8B-Lunaris-v1-Wren22-IQ4_XS.gguf.part02", size: 463074080, sha256: "06668d805ee38e4ce38b6f2fa7d31b0af38fd07ca2904b02981833c2649d21dc"),
+        ],
+        releaseTag: "wren22c-chat-2026-12-06"
+    )
+
     /// Llama 3.2 1B Instruct, Q4_0 (bartowski), about 0.77 GB: the draft model for speculative decoding.
     /// Same tokenizer as every Llama 3 / 3.1 8B above (128,256 tokens), so its guesses can be checked directly.
     public static let draft = HostedModel(
@@ -163,7 +187,7 @@ public enum HostedCatalog {
         ]
     )
 
-    public static let all = [wren, wren2, lunaris, stheno, draft]
+    public static let all = [wren, wren2, wren22, lunaris, stheno, draft]
 }
 
 /// Speculative decoding: the small draft model guesses a few tokens, the chat model checks them all in
