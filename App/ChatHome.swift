@@ -179,6 +179,8 @@ struct ChatTopBar<Trailing: View>: View {
 }
 
 struct ChatNamePill: View {
+    /// How far the pill's top edge tucks up behind her photo.
+    static let tuck: CGFloat = 12
     @Environment(AppNavigation.self) private var navigation
     @Environment(ChatController.self) private var chat
     @Environment(\.modelContext) private var context
@@ -192,10 +194,12 @@ struct ChatNamePill: View {
         // under it) in rounded glass. The whole strip across the top is the button (his request: a wide target, so a tap
         // near the card never falls through to a photo underneath).
         Button { navigation.showingDetails = true } label: {
-          // Her large photo, centered, with the name card overlapping its bottom edge (as in Messages).
-          VStack(spacing: -14) {
+          // Her large photo, centered, with the name card tucked behind its bottom edge (as in Messages:
+          // the photo is layered on top of the pill, so the pill's top edge hides under it).
+          VStack(spacing: -Self.tuck) {
             // About one and a half times the round buttons beside it, its top level with theirs.
             HerAvatar(size: 64)
+                .zIndex(1)
             VStack(spacing: 2) {
                 HStack(spacing: 5) {
                     Text(HerName.of(relationships))
@@ -214,9 +218,12 @@ struct ChatNamePill: View {
                 }
             }
             .padding(.horizontal, 26)
-            .padding(.vertical, 9)
+            // Extra room on top for the part of the photo that sits over the pill, so the name stays clear.
+            .padding(.top, 9 + Self.tuck)
+            .padding(.bottom, 9)
             .frame(minWidth: 160)
             .modifier(PillBackground())
+            .zIndex(0)
           }
             .padding(.bottom, 6)
             .frame(maxWidth: .infinity)
