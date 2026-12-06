@@ -29,4 +29,52 @@ final class PromptTidyTests: XCTestCase {
         XCTAssertFalse(prompt.contains(ImagePrompt.referenceStyle))
         XCTAssertTrue(prompt.hasPrefix(ImagePrompt.adultPrefix))
     }
+
+    /// A plain face request leaves her photo line's intimate words out; her expression stays as written.
+    /// The intimate word is taken from the app's own list, so no such word is written here.
+    func testPlainFaceRequestDropsIntimateScenePieces() {
+        let term = ChildrenGuard.sexualTerms.first { !$0.contains(" ") }!
+        let scene = "close-up, SCENE_A, eyes closed, \(term) FACT_A"
+        guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(appearance: "LOOK_A", scene: scene,
+                                                               request: "send me a photo of your face", enabled: true) else {
+            return XCTFail("refused")
+        }
+        XCTAssertFalse(prompt.lowercased().contains(term), prompt)
+        XCTAssertTrue(prompt.lowercased().contains("scene_a"), prompt)
+        XCTAssertTrue(prompt.contains("eyes closed"), prompt)
+    }
+
+    func testIntimateFaceRequestKeepsHerScene() {
+        let term = ChildrenGuard.sexualTerms.first { !$0.contains(" ") }!
+        guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(appearance: "LOOK_A", scene: "close-up, SCENE_A, \(term) FACT_A",
+                                                               request: "send me a photo of your face \(term)", enabled: true) else {
+            return XCTFail("refused")
+        }
+        XCTAssertTrue(prompt.lowercased().contains(term), prompt)
+    }
+
+    func testTyposAndHerOwnWordsAreCleaned() {
+        XCTAssertEqual(ImagePrompt.requestTerms("Send em a photo of your face"), "face")
+        XCTAssertEqual(ImagePrompt.inHerWords("of my smiling face, in this room"), "her smiling face, in this room")
+    }
+
+    /// A learned negative never contradicts the prompt.
+    func testLearnedNegativesNeverOverlapThePrompt() {
+        XCTAssertEqual(ImagePrompt.withoutOverlap(["fact_a", "FACT_B coat"], prompt: "in this FACT_A"), ["FACT_B coat"])
+        guard case .ok(_, let negative) = ImagePrompt.build(appearance: "", scene: "in this FACT_A", avoid: ["FACT_A", "FACT_C"]) else {
+            return XCTFail("refused")
+        }
+        XCTAssertFalse(negative.lowercased().contains("fact_a"), negative)
+        XCTAssertTrue(negative.contains("FACT_C"), negative)
+    }
+
+    /// A close-up's negative doesn't push away "cropped" and keeps the under-18 terms first.
+    func testCloseUpNegativeKeepsMinorTermsFirstAndNoCropped() {
+        let row = DirectorRow(people: [.her()], camera: .init(shot: .closeUp))
+        let negative = ImagePrompt.negative(for: .closeUp, director: DirectorSheet.negativeTerms(row))
+        XCTAssertTrue(negative.hasPrefix("child, children, kid, teen"), negative)
+        XCTAssertFalse(negative.contains("cropped"), negative)
+        XCTAssertFalse(negative.contains("2girls"), negative)
+        XCTAssertTrue(negative.contains("bad anatomy"), negative)
+    }
 }
