@@ -23,6 +23,8 @@ struct ChatView: View {
     @State private var showGallery = false
     /// The Found gallery: everything he sent her, shown or not.
     @State private var showFound = false
+    /// The silent slideshow opened from the reading player.
+    @State private var showListeningSlides = false
     @State private var showJobs = false
     /// A message to scroll to (from the gallery's "Show in chat").
     @State private var jumpTo: UUID?
@@ -615,6 +617,7 @@ struct ChatView: View {
                 NavigationStack {
                     FoundGalleryView(herName: herName) { showFound = false }
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) { ReadAloudBar() }
             }
             .sheet(isPresented: $showGallery) {
                 NavigationStack {
@@ -622,6 +625,18 @@ struct ChatView: View {
                         showGallery = false
                         jumpTo = id
                     }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { ReadAloudBar() }
+            }
+            .fullScreenCover(isPresented: $showListeningSlides) { ListeningSlideshow() }
+            .onChange(of: ReadAloudCenter.shared.lookRequest) {
+                // The reading player's eye button, from the chat or the reader: she keeps reading.
+                guard let look = ReadAloudCenter.shared.lookRequest else { return }
+                ReadAloudCenter.shared.lookRequest = nil
+                switch look {
+                case .found: showFound = true
+                case .photos: showGallery = true
+                case .slideshow: showListeningSlides = true
                 }
             }
     }

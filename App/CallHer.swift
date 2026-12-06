@@ -26,7 +26,9 @@ final class CallCenter {
     }
 
     /// Voice call: her photo drifting. Video call: the slideshow (`CallSlideshow`).
-    enum Mode: String { case voice, video }
+    /// Reading: Read to me plays on this same screen, as her (Graham, 2026-12-06), and drops into
+    /// Picture in Picture when he leaves for the chat, Settings or another app.
+    enum Mode: String { case voice, video, reading }
 
     private(set) var phase: Phase = .idle
     private(set) var mode: Mode = .voice
@@ -220,9 +222,60 @@ final class CallCenter {
 
     func closed() {
         if isActive { hangUp() }
+        if mode == .reading {
+            // The red button while reading: the reading stops (and with it this screen).
+            ReadAloudCenter.shared.stop()
+            pip.end()
+            mode = .voice
+        }
         presented = false
         phase = .idle
     }
+
+    // MARK: Reading on the call screen
+
+    /// Read to me started: show it on the call screen with her photo, ready for Picture in Picture.
+    func showReading(context: ModelContext?) {
+        guard !isActive else { return }
+        mode = .reading
+        if let context { photo = Self.herPhoto(context: context) }
+        pip.stopIfActive()
+        if let photo {
+            if !pip.isRunning { pip.begin(photo) }
+            pip.onSetPlaying = { playing in
+                Task { @MainActor in playing ? ReadAloudCenter.shared.resume() : ReadAloudCenter.shared.pause() }
+            }
+            pip.isPausedNow = { MainActor.assumeIsolated { !ReadAloudCenter.shared.isPlaying } }
+        }
+        presented = true
+    }
+
+    /// Back to the chat or elsewhere in Hope while she keeps reading: the screen shrinks to Picture in
+    /// Picture (when the phone allows it; otherwise the small player in the chat brings it back).
+    func minimizeReading() {
+        guard mode == .reading else { presented = false; return }
+        if pip.isAvailable {
+            pip.startNow()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(450))
+                self.presented = false
+            }
+        } else {
+            presented = false
+        }
+    }
+
+    /// The reading ended (finished or stopped): the screen and Picture in Picture go too.
+    func readingEnded() {
+        guard mode == .reading else { return }
+        pip.end()
+        pip.onSetPlaying = nil
+        pip.isPausedNow = nil
+        mode = .voice
+        presented = false
+    }
+
+    var isReadingScreen: Bool { mode == .reading }
 
     /// Her latest photo in the chat, else her first reference photo.
     static func herPhoto(context: ModelContext) -> UIImage? {
@@ -293,6 +346,12 @@ final class CallPictureInPicture: NSObject, AVPictureInPictureControllerDelegate
         image = nil
     }
 
+    var isRunning: Bool { timer != nil }
+
+    func stopIfActive() {
+        if controller?.isPictureInPictureActive == true { controller?.stopPictureInPicture() }
+    }
+
     /// The call screen's Picture in Picture button.
     func startNow() {
         controller?.startPictureInPicture()
@@ -355,13 +414,22 @@ final class CallPictureInPicture: NSObject, AVPictureInPictureControllerDelegate
 
     // MARK: Picture in Picture playback (a live picture: no seeking, never paused)
 
-    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {}
+    /// While reading: Picture in Picture's play/pause works the reading.
+    var onSetPlaying: ((Bool) -> Void)?
+    var isPausedNow: (() -> Bool)?
+
+    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {
+        onSetPlaying?(playing)
+        controller?.invalidatePlaybackState()
+    }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ pictureInPictureController: AVPictureInPictureController) -> CMTimeRange {
         CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
     }
 
-    func pictureInPictureControllerIsPlaybackPaused(_ pictureInPictureController: AVPictureInPictureController) -> Bool { false }
+    func pictureInPictureControllerIsPlaybackPaused(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
+        isPausedNow?() ?? false
+    }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
 
@@ -397,7 +465,7 @@ struct CallView: View {
                 DriftingPhoto(view: call.pip.view)
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
-            } else if call.mode == .voice {
+            } else if call.mode != .video {
                 HerAvatar(size: 180)
             }
             if call.mode == .video {
@@ -406,6 +474,9 @@ struct CallView: View {
             LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+            if call.mode == .reading {
+                ReadingCallControls(name: HerName.of(relationships))
+            } else {
             VStack(spacing: 6) {
                 Text(HerName.of(relationships))
                     .font(.system(size: 32, weight: .semibold))
@@ -427,6 +498,7 @@ struct CallView: View {
                 .padding(.bottom, 40)
             }
             .padding(.top, 60)
+            }
         }
         .statusBarHidden()
     }

@@ -29,6 +29,30 @@ final class ReadAloudCenter {
 
     var isActive: Bool { storyID != nil }
 
+    /// Something to look at while she reads (the player's eye button); the chat opens it and clears this.
+    enum Look: String, Identifiable { case found, photos, slideshow; var id: String { rawValue } }
+    var lookRequest: Look?
+
+    /// Who reads to him: one of the voices, for reading only (his request). Nil = her own voice from
+    /// Settings > Her voice, which this never changes.
+    var readerVoiceID: String? = UserDefaults.standard.string(forKey: "readerVoiceID") {
+        didSet { UserDefaults.standard.set(readerVoiceID, forKey: "readerVoiceID") }
+    }
+
+    /// The voice reading now.
+    var readerVoice: String {
+        let installed = VoiceModelStore.installedVoices
+        if let readerVoiceID, installed.contains(readerVoiceID) { return readerVoiceID }
+        return VoiceCenter.shared.voiceID
+    }
+
+    /// Switches the reader; a reading in progress goes on from the piece playing now, in the new voice.
+    func setReader(_ id: String?) {
+        readerVoiceID = id
+        guard isActive else { return }
+        play(from: playingIndex)
+    }
+
     @ObservationIgnored private var units: [ReadAloudPlan.Unit] = []
     /// Next piece to make.
     @ObservationIgnored private var nextToMake = 0
@@ -67,6 +91,8 @@ final class ReadAloudCenter {
         units = planned
         status = "Getting her voice ready…"
         play(from: 0)
+        // It plays on her call screen, as her (drops into Picture in Picture when he leaves).
+        CallCenter.shared.showReading(context: story.modelContext)
     }
 
     /// Clears a leftover note (a problem, or "download her voice first") from the player.
@@ -128,6 +154,7 @@ final class ReadAloudCenter {
         units = []
         bufferedSeconds = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        CallCenter.shared.readingEnded()
         if !CallCenter.shared.isActive {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
@@ -195,7 +222,7 @@ final class ReadAloudCenter {
             var audio: KokoroAudio?
             do {
                 let tts = try await VoiceCenter.shared.speechModel()
-                let voice = KokoroVoiceID(VoiceCenter.shared.voiceID)
+                let voice = KokoroVoiceID(readerVoice)
                 let options = KokoroSynthesisOptions(speed: VoiceCenter.shared.speed)
                 audio = try await VoiceMLX.onCPU { try await tts.synthesize(unit.text, voice: voice, options: options) }
             } catch {
