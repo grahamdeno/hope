@@ -65,3 +65,25 @@ public enum ChatHeat {
         min(usual, plan(heat).replyCap ?? usual)
     }
 }
+
+/// When her own idle work (a message or photo she sends first) may be prepared while Hope sits open.
+///
+/// His report: Hope open, nothing being made or read, and the phone hot. Idle prep ran her chat model,
+/// then the photo model and the vision check, every time he paused for two minutes, and threw the
+/// result away to start again whenever the chat moved on. Now: never unless the phone is cool
+/// (nominal); a photo only on the charger; a text on the charger, or off it only in the last
+/// `textLeadOffCharger` before it is due, so it isn't written again and again.
+public enum IdlePrep {
+    public enum Kind: Sendable { case text, photo }
+
+    /// Off the charger, a text is written only this close to when it is due.
+    public static let textLeadOffCharger: TimeInterval = 45 * 60
+
+    public static func allowed(_ kind: Kind, heat: ModelUpdates.Heat, charging: Bool, dueIn: TimeInterval) -> Bool {
+        guard heat == .nominal, dueIn > 0 else { return false }
+        switch kind {
+        case .photo: return charging
+        case .text: return charging || dueIn <= textLeadOffCharger
+        }
+    }
+}

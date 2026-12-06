@@ -3505,6 +3505,11 @@ extension ChatController {
         guard backgroundTask == nil, !isBusy, Date().timeIntervalSince(lastActivity) > 120,
               !ReadAloudCenter.shared.isPlaying, !CallCenter.shared.isActive,
               let next = pending.first(where: { !$0.ready && $0.deliverAt > Date() }) else { return }
+        // Idle heat (his report: hot with Hope open and nothing happening): only on a cool phone, a photo
+        // only on the charger, a text off the charger only shortly before it's due (IdlePrep).
+        let kind: IdlePrep.Kind = next.kindRaw == "photo" ? .photo : .text
+        guard IdlePrep.allowed(kind, heat: ModelStore.currentHeat, charging: ModelStore.isCharging,
+                               dueIn: next.deliverAt.timeIntervalSinceNow) else { return }
         let id = next.id
         backgroundTask = Task { [weak self] in
             guard let self else { return }

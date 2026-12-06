@@ -57,4 +57,25 @@ final class HeatPacingTests: XCTestCase {
         XCTAssertFalse(ChatHeat.keepWaiting(.critical, waited: ChatHeat.maxCoolWait + 1))
         XCTAssertFalse(ChatHeat.keepWaiting(.serious, waited: 0))
     }
+
+    // MARK: IdlePrep
+
+    func testIdlePrepNeedsACoolPhone() {
+        for heat in [ModelUpdates.Heat.fair, .serious, .critical] {
+            XCTAssertFalse(IdlePrep.allowed(.text, heat: heat, charging: true, dueIn: 60))
+            XCTAssertFalse(IdlePrep.allowed(.photo, heat: heat, charging: true, dueIn: 60))
+        }
+    }
+
+    func testIdlePhotoOnlyOnTheCharger() {
+        XCTAssertFalse(IdlePrep.allowed(.photo, heat: .nominal, charging: false, dueIn: 60))
+        XCTAssertTrue(IdlePrep.allowed(.photo, heat: .nominal, charging: true, dueIn: 6 * 3600))
+    }
+
+    func testIdleTextOffChargerOnlyCloseToDue() {
+        XCTAssertFalse(IdlePrep.allowed(.text, heat: .nominal, charging: false, dueIn: 3 * 3600))
+        XCTAssertTrue(IdlePrep.allowed(.text, heat: .nominal, charging: false, dueIn: 20 * 60))
+        XCTAssertTrue(IdlePrep.allowed(.text, heat: .nominal, charging: true, dueIn: 3 * 3600))
+        XCTAssertFalse(IdlePrep.allowed(.text, heat: .nominal, charging: true, dueIn: -1))
+    }
 }
