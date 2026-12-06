@@ -298,12 +298,28 @@ struct LiteratureReader: View {
                 DispatchQueue.main.async { proxy.scrollTo(target, anchor: .top) }
             }
         }
+        .onChange(of: ReadAloudCenter.shared.currentBlock) {
+            // Follows her voice through the book while she reads this one.
+            guard ReadAloudCenter.shared.storyID == story.id, let block = ReadAloudCenter.shared.currentBlock else { return }
+            withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(block, anchor: .top) }
+        }
         }
         .onDisappear { try? context.save() }
+        .safeAreaInset(edge: .bottom, spacing: 0) { ReadAloudBar() }
         .background(Color(white: 0.06))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    let reading = ReadAloudCenter.shared
+                    if reading.storyID == story.id { reading.togglePause() } else { reading.start(story) }
+                } label: {
+                    Image(systemName: ReadAloudCenter.shared.storyID == story.id && ReadAloudCenter.shared.isPlaying
+                          ? "pause.circle" : "headphones")
+                }
+                .accessibilityLabel(ReadAloudCenter.shared.storyID == story.id ? "Pause or play reading" : "Read it to me")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Larger text", systemImage: "textformat.size.larger") { textSize = min(3, textSize + 1) }

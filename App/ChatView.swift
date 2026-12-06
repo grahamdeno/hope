@@ -19,6 +19,8 @@ struct ChatView: View {
     @State private var editing: ChatMessage?
     @State private var editText = ""
     @State private var showSettings = false
+    /// Read to me (call menu): which shelf to pick from.
+    @State private var readToMe: ReadToMeSheet.Shelf?
     @State private var showGallery = false
     /// The Found gallery: everything he sent her, shown or not.
     @State private var showFound = false
@@ -526,7 +528,12 @@ struct ChatView: View {
             // right, and her name in a pill under the picture. Our own back button keeps the chevron
             // alone; swiping back still works (ChatHome.swift re-enables the edge swipe).
             .navigationBarBackButtonHidden(true)
-            .safeAreaInset(edge: .top, spacing: 0) { ChatNamePill() }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    ChatNamePill()
+                    ReadAloudBar()
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: { Image(systemName: "chevron.left") }
@@ -534,12 +541,36 @@ struct ChatView: View {
                 }
                 // Her picture, centered. Tapping it (or the name pill) opens her details page.
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    // Call her (takes the gear's place once Settings moves to her details page).
+                    // Laid out like the FaceTime menu in Messages.
+                    Menu {
+                        Section {
+                            Button("Voice call", systemImage: "phone") {
+                                CallCenter.shared.start(.voice, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                            }
+                            Button("Video call", systemImage: "video") {
+                                CallCenter.shared.start(.video, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                            }
+                        }
+                        Section("Read to me") {
+                            Button("Read a story", systemImage: "book") { readToMe = .stories }
+                            Button("Read from her library", systemImage: "books.vertical") { readToMe = .library }
+                        }
+                    } label: { Image(systemName: "video.fill") }
+                        .accessibilityLabel("Call her")
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+            }
+            .sheet(item: $readToMe) { shelf in ReadToMeSheet(shelf: shelf) }
+            .fullScreenCover(isPresented: Binding(
+                get: { CallCenter.shared.presented },
+                set: { if !$0 { CallCenter.shared.closed() } }
+            )) {
+                CallView()
             }
             // The + by the text box: what used to start in Studio.
         }
@@ -713,6 +744,7 @@ struct ChatView: View {
                 while !Task.isCancelled {
                     sendDueLater()
                     chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
+                    chat.callPrepTick(context: context, modelStore: modelStore, settings: settings)
                     await WorldContextCenter.shared.refreshIfStale()
                     if !chat.isBusy { await chat.backfillEmbeddings(context: context) }
                     try? await Task.sleep(for: .seconds(60))

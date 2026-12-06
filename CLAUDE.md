@@ -114,6 +114,19 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Her voice (Kokoro, about 82M parameters, `App/HerVoiceEngine.swift`) never makes speech while her chat model is
   writing or a photo is drawing (`VoiceGate`: whichever starts first, the other waits; her chat model or a photo
   waits at most 20 s before speech is stopped), and its model is let go before every photo.
+  Her voice runs on the CPU and Neural Engine only (never the GPU), so it keeps reading with the screen locked
+  (`UIBackgroundModes` has `audio` for that and for Picture in Picture). Call her (`App/CallHer.swift`, chat top
+  bar menu: Voice call, Video call, Read a story, Read from her library): a short voice message she writes with
+  her chat model and the same hidden turn note as her own texts. One is kept ready, written only in an idle minute
+  while her chat model is already loaded (`ChatController.callPrepTick`); its text and audio stay on the phone
+  (UserDefaults `callReady`, Application Support/Hope/Voice) and her words go into the chat after the call. The
+  video call's slideshow (`App/CallSlideshow.swift`) shows only pictures already in Hope: Her (his own album,
+  Images/HerAlbum, picked from Photos by hand after an 18+ confirmation, complete file protection, never written
+  to Photos), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
+  videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
+  it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off; the lock screen shows only
+  "Reading aloud" / "Hope", never a title or text. While she reads she prepares nothing on her own; a photo he
+  asks for still draws, and the reading plays on from what's already made.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
   Face downloader is never called), each pinned to a commit in `Hope.xcodeproj`. The only
