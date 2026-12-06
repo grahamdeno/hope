@@ -38,8 +38,10 @@ final class StoryCategoryTests: XCTestCase {
         let base = c.draft(pick: { _ in 0 })
         XCTAssertEqual(c.applying(.differentSetting, to: base, pick: { _ in 0 }).setting, "SET_B")
         let longer = c.applying(.longer, to: base)
-        XCTAssertEqual(longer.minutes, EroticLiterature.ReadLength.eight.rawValue)
-        XCTAssertEqual(c.applying(.longer, to: longer).minutes, 12)
+        // The category is guided by default, so it starts at eight minutes.
+        XCTAssertEqual(c.length, .eight)
+        XCTAssertEqual(longer.minutes, EroticLiterature.ReadLength.twelve.rawValue)
+        XCTAssertEqual(c.applying(.longer, to: longer).minutes, 15)
         let teased = c.applying(.teasing, to: c.applying(.teasing, to: base))
         XCTAssertEqual(teased.tweaks, [.teasing])
     }
