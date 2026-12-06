@@ -503,7 +503,8 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true)
+                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true,
+                         onPasteLink: pasteLinkTapped)
             }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {
@@ -808,6 +809,18 @@ struct ChatView: View {
     /// Send later: whatever's due goes now, in order.
     private func sendDueLater() {
         for item in SendLater.takeDue() { sendText(item.text) }
+    }
+
+    /// The link button beside the +: one tap, no sheet. Same routing as + > Link: a photo, GIF or video
+    /// link goes to Found (one-time 18+ confirm, duplicates skipped, "Saved to Found" note); any other
+    /// page she reads when Read links I send is on, otherwise it goes to Found too (its shared picture).
+    private func pasteLinkTapped(_ text: String) {
+        if FoundMedia.loneMediaLink(text) == nil, LinkReader.enabled,
+           let url = LinkPage.readableURL(text) ?? FoundMedia.firstLink(in: text) {
+            readSharedPage(url)
+            return
+        }
+        pastedLink = text
     }
 
     /// A page he shared to Hope with no photo or video in it: she reads it (Read links I send is on).

@@ -68,6 +68,9 @@ struct Composer: View {
     var create: [ComposerAction] = []
     /// The mic inside the text box when it's empty: speech to text on this phone only.
     var allowsDictation = false
+    /// The main chat's link button beside the + (his request: one tap, no sheet). A system PasteButton,
+    /// so iOS never asks "Allow Paste"; it hands over the copied text and the chat does the rest.
+    var onPasteLink: ((String) -> Void)? = nil
     private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
     @State private var showCreate = false
@@ -235,6 +238,19 @@ struct Composer: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Add")
+                if let onPasteLink {
+                    PasteButton(payloadType: String.self) { strings in
+                        let text = strings.first ?? ""
+                        Task { @MainActor in onPasteLink(text) }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .tint(.blue)
+                    .frame(height: 44)
+                    .accessibilityLabel("Paste a link")
+                    .accessibilityHint("Saves the link you copied in one tap")
+                }
             } else if let attach, allowsQueue || !isGenerating {
                 Button { attachTapped(attach) } label: {
                     roundButton("paperclip", fill: Color(.tertiarySystemFill), tint: .primary)
