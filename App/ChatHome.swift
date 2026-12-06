@@ -129,6 +129,55 @@ struct ChatTitle: View {
 
 /// Under her picture, Messages-style: her name with a chevron in a rounded glass pill, and the room
 /// he picked on a second line. Tapping it opens her details page. The chat scrolls under it.
+/// A round glass button face, the size of the system's iOS 26 bar buttons.
+struct ChatRoundIcon: View {
+    let name: String
+    static let size: CGFloat = 44
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: Self.size, height: Self.size)
+            .modifier(GlassField(cornerRadius: Self.size / 2))
+            .contentShape(Circle())
+    }
+}
+
+/// The chat's top row, Messages-style: round back button, her picture and name card in the middle,
+/// round call button. No bar behind it: the chat shows through a blur that fades out downward.
+struct ChatTopBar<Trailing: View>: View {
+    let back: () -> Void
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            // Middle first, full width, so the whole strip stays one wide tap target for her details.
+            ChatNamePill()
+            HStack(alignment: .top) {
+                Button(action: back) { ChatRoundIcon(name: "chevron.left") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                Spacer(minLength: 0)
+                trailing()
+                    .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.top, 4)
+        .background(alignment: .top) {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask(LinearGradient(
+                    stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55), .init(color: .clear, location: 1)],
+                    startPoint: .top, endPoint: .bottom
+                ))
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 struct ChatNamePill: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(ChatController.self) private var chat
@@ -145,7 +194,8 @@ struct ChatNamePill: View {
         Button { navigation.showingDetails = true } label: {
           // Her large photo, centered, with the name card overlapping its bottom edge (as in Messages).
           VStack(spacing: -14) {
-            HerAvatar(size: 76)
+            // About one and a half times the round buttons beside it, its top level with theirs.
+            HerAvatar(size: 64)
             VStack(spacing: 2) {
                 HStack(spacing: 5) {
                     Text(HerName.of(relationships))
@@ -168,7 +218,6 @@ struct ChatNamePill: View {
             .frame(minWidth: 160)
             .modifier(PillBackground())
           }
-            .padding(.top, 2)
             .padding(.bottom, 6)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
@@ -211,9 +260,52 @@ struct ChatNamePill: View {
 struct GlassSheet: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .presentationBackground(.ultraThinMaterial)
+            // The thinnest frost, with a soft glow in her photo's own color behind the header, like
+            // the contact card in Messages (his reference).
+            .presentationBackground { HerGlowBackground() }
             .presentationCornerRadius(28)
             .presentationDragIndicator(.visible)
+    }
+}
+
+/// Frosted glass with a glow taken from her photo's average color, strongest at the top.
+struct HerGlowBackground: View {
+    @Query private var relationships: [Relationship]
+    @State private var tint: Color?
+
+    private var fileName: String? { relationships.first?.lookRefs.first?.fileName }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Rectangle().fill(.ultraThinMaterial)
+            if let tint {
+                RadialGradient(colors: [tint.opacity(0.55), tint.opacity(0.18), .clear],
+                               center: .init(x: 0.5, y: 0.12), startRadius: 10, endRadius: 520)
+                    .blendMode(.plusLighter)
+                    .allowsHitTesting(false)
+            }
+        }
+        .ignoresSafeArea()
+        .task(id: fileName) {
+            guard let fileName else { tint = nil; return }
+            let url = Storage.imagesDirectory.appending(path: fileName)
+            let rgb = await Task.detached(priority: .utility) { Self.average(url) }.value
+            tint = rgb.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
+        }
+    }
+
+    /// Her photo drawn into one pixel: its average color, a little brighter so the glow reads.
+    nonisolated static func average(_ url: URL) -> (Double, Double, Double)? {
+        guard let image = UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 24, height: 24)),
+              let cg = image.cgImage else { return nil }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        func lift(_ v: UInt8) -> Double { min(1, Double(v) / 255 * 1.25 + 0.05) }
+        return (lift(pixel[0]), lift(pixel[1]), lift(pixel[2]))
     }
 }
 
@@ -389,10 +481,13 @@ struct HerDetailsView: View {
                     .listRowInsets(EdgeInsets())
             }
             cards
+                // Glass on glass in the sheet: rows are a faint light layer, not opaque gray.
+                .listRowBackground(inSheet ? Rectangle().fill(.white.opacity(0.08)) : nil)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
         .scrollContentBackground(inSheet ? .hidden : .automatic)
+        .modifier(ClearNavigationBackground(on: inSheet))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -549,6 +644,19 @@ struct HerDetailsView: View {
             } icon: {
                 Image(systemName: "paintbrush.pointed")
             }
+        }
+    }
+}
+
+/// Lets the sheet's frosted background show through the navigation stack (iOS 18+).
+struct ClearNavigationBackground: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on, #available(iOS 18.0, *) {
+            content.containerBackground(.clear, for: .navigation)
+        } else {
+            content
         }
     }
 }
