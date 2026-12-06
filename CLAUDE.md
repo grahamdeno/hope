@@ -116,8 +116,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `PendingRenders` and runs again, same seed, when he's back (comics draw only their missing cover and panels). The
   system banner is generic for every job ("Working" / "Processing…" or "Almost done…") and never names the work. No
   "ready" notification is posted. iOS 27 blocks the Neural Engine in the background unless the app has
-  `com.apple.developer.background-tasks.continued-processing.inference` (in `App/Hope.entitlements`; keep it, or
-  photos and her voice stop when the screen is off). iPhones get no background GPU at all, so in the background
+  `com.apple.developer.background-tasks.continued-processing.inference`. Not in `App/Hope.entitlements` yet:
+  automatic signing on Xcode 26.3 can't add it (build 89 failed at Archive). Add it back only once the capability
+  is enabled on the `com.grahamdeno.hope` App ID in the Developer portal or builds use an Xcode that knows it. iPhones get no background GPU at all, so in the background
   the finishing filters run on the CPU (`App/CIRender.swift`), the photo check waits until he's back (never
   skipped), a background failure or stall never switches his photo model (it is redrawn, same seed, on return),
   and the Neural Engine's prepared copies in Library/Caches get the model protection class
