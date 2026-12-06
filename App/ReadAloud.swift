@@ -29,6 +29,10 @@ final class ReadAloudCenter {
 
     var isActive: Bool { storyID != nil }
 
+    /// Something to look at while she reads (the player's eye button); the chat opens it and clears this.
+    enum Look: String, Identifiable { case found, photos, slideshow; var id: String { rawValue } }
+    var lookRequest: Look?
+
     /// Who reads to him: one of the voices, for reading only (his request). Nil = her own voice from
     /// Settings > Her voice, which this never changes.
     var readerVoiceID: String? = UserDefaults.standard.string(forKey: "readerVoiceID") {

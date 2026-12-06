@@ -22,6 +22,13 @@ struct ReadAloudBar: View {
                 }
                 Spacer(minLength: 4)
                 if reading.isActive {
+                    // Keep listening while looking at something else.
+                    Menu {
+                        Button("Found", systemImage: "square.grid.2x2") { reading.lookRequest = .found }
+                        Button("Her photos", systemImage: "photo.on.rectangle") { reading.lookRequest = .photos }
+                        Button("Slideshow", systemImage: "play.rectangle") { reading.lookRequest = .slideshow }
+                    } label: { Image(systemName: "eye") }
+                        .accessibilityLabel("Look at something while she reads")
                     ReaderVoiceMenu()
                     Button { reading.skip(-1) } label: { Image(systemName: "backward.fill") }
                         .accessibilityLabel("Back a paragraph")
@@ -132,5 +139,28 @@ struct ReaderVoiceMenu: View {
             Image(systemName: "person.wave.2")
         }
         .accessibilityLabel("Reader voice")
+    }
+}
+
+/// The video call's slideshow on its own, silent, with the reading player on top (he keeps listening).
+struct ListeningSlideshow: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            CallSlideshow()
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .padding(.leading, 16)
+            .padding(.top, 8)
+            .accessibilityLabel("Close")
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { ReadAloudBar() }
+        .statusBarHidden()
     }
 }
