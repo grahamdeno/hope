@@ -9,7 +9,7 @@ import KokoroTTS
 
 /// "Read it to me": one of her stories or a book from her library, read aloud with her voice from
 /// the paragraph he last reached. It keeps going with the screen locked (background audio), with
-/// play, pause and skip on the lock screen. The lock screen shows only "Reading aloud", never the title.
+/// play, pause and skip on the lock screen. The lock screen shows only "Audio": no title, name or artwork.
 ///
 /// Speech is made a paragraph at a time through `VoiceGate`, so it never runs beside her chat model
 /// or a photo. About three minutes are made ahead, so a photo drawing in between doesn't stop the
@@ -260,8 +260,7 @@ final class ReadAloudCenter {
         guard isActive else { return }
         let done = units.isEmpty ? 0 : Double(playingIndex) / Double(units.count)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-            MPMediaItemPropertyTitle: "Reading aloud",
-            MPMediaItemPropertyArtist: "Hope",
+            MPMediaItemPropertyTitle: "Audio",
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyPlaybackProgress: done,
         ]

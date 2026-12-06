@@ -38,6 +38,8 @@ struct RootView: View {
     var body: some View {
         ZStack {
             content
+                // Auto-lock's idle clock: every touch on the app's window starts it again.
+                .background(AutoLockTouchWatcher())
                 .environment(chat)
                 .environment(navigation)
                 .modifier(ModelGuideHost(inSettings: false))
@@ -47,6 +49,10 @@ struct RootView: View {
                     IntruderBanner()
                     Spacer()
                 }
+            }
+            // Auto-lock's 10-second warning, and Resume after headphones were unplugged.
+            if realAppVisible {
+                AutoLockOverlay()
             }
             if settings.faceIDLock && !unlocked {
                 LockView(unlock: authenticate)
@@ -66,6 +72,8 @@ struct RootView: View {
             if phase == .background {
                 unlocked = false
                 decoyPassed = false
+                // Leaving Hope locks it: on the phone's speaker its audio pauses until the unlock.
+                if settings.faceIDLock || settings.decoyActive { MediaHold.shared.locked() }
             }
             if phase == .active {
                 if showDecoy { DecoyWindow.shared.show { decoyPassed = true } }
@@ -86,7 +94,12 @@ struct RootView: View {
         // from the lock or the decoy.
         .onChange(of: realAppVisible, initial: true) { _, visible in
             if visible { IntruderLog.requestAccessIfNeeded() }
+            MediaHold.shared.appVisible = visible
+            if visible { MediaHold.shared.unlocked() }
+            updateAutoLock()
         }
+        .onChange(of: settings.faceIDLock) { updateAutoLock() }
+        .onChange(of: settings.decoyActive) { updateAutoLock() }
         .onChange(of: modelStore.anyUpdateReady) { _, ready in
             if ready { ModelGuideCenter.shared.announceIfNeeded() }
         }
@@ -156,6 +169,16 @@ struct RootView: View {
             Task { @MainActor in finish(success) }
         }
         return true
+    }
+
+    /// Auto-lock (Settings > Between us) runs only on the real app, and only with a lock to go back to.
+    private func updateAutoLock() {
+        AutoLock.shared.onLock = {
+            MediaHold.shared.locked()
+            unlocked = false
+            decoyPassed = false
+        }
+        AutoLock.shared.setArmed(realAppVisible && (settings.faceIDLock || settings.decoyActive))
     }
 
     private func authenticate() {

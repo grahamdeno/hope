@@ -401,6 +401,7 @@ private struct FoundStripPage: View {
                 let next = AVPlayer(url: item.url)
                 next.allowsExternalPlayback = false
                 next.isMuted = item.muted
+                MediaHold.shared.track(next)
                 player = next
                 next.play()
                 if autoAdvance, let current = next.currentItem {
