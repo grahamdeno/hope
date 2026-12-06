@@ -34,6 +34,8 @@ public enum ImagePrompt {
     static let negativeCountCap = 22
     static let negativeCoreCap = 12
     static let negativeFramingCap = 6
+    /// His learned soft negatives get only a few tokens, after quality and anatomy.
+    static let negativeAvoidCap = 8
 
     /// Who-is-in-the-frame terms from a director row: the people count ("2girls", "1boy", "multiple girls",
     /// "extra person", "solo", "female") and, with more than one person, the scale terms ("size difference",
@@ -42,6 +44,13 @@ public enum ImagePrompt {
         let lower = term.lowercased()
         return ["extra person", "solo", "female", "male", "multiple girls", "multiple boys",
                 "size difference", "giantess", "miniature person"].contains(lower)
+            || lower.range(of: "^\\d+\\+?\\s?(girls?|boys?)$", options: .regularExpression) != nil
+    }
+
+    /// Booru people-count tags ("2girls", "1boy", "multiple girls"), which only illustrated models know.
+    static func isBooruCount(_ term: String) -> Bool {
+        let lower = term.lowercased()
+        return ["multiple girls", "multiple boys", "solo"].contains(lower)
             || lower.range(of: "^\\d+\\+?\\s?(girls?|boys?)$", options: .regularExpression) != nil
     }
 
@@ -89,14 +98,20 @@ public enum ImagePrompt {
         }
         // 1. Minor terms always first, whole.
         slot(youth, cap: clipBudget)
-        // 2. Who is in the frame.
-        slot(director.filter(isCountTerm) + lead, cap: negativeCountCap)
+        // 2. Who is in the frame. Photo models weren't trained on the booru count tags ("2girls", "1boy"),
+        // so they get only the plain words ("extra person", and the chat photo's "duplicate", "two heads").
+        let count = director.filter(isCountTerm).filter { illustrated || !isBooruCount($0) }
+        slot(count + lead, cap: negativeCountCap)
         // 3. Quality and anatomy.
         slot(core, cap: negativeCoreCap)
         // 4. Framing.
         slot(framingTerms, cap: negativeFramingCap)
-        // 5. Everything else, as many as fit.
-        slot(avoid + director.filter { !isCountTerm($0) } + style + negativeQualityTerms, cap: clipBudget)
+        // 5. His learned soft negatives, a few tokens only.
+        slot(avoid, cap: negativeAvoidCap)
+        // 6. Everything else: the row's other terms (what must not show), the style's own negatives (the comic
+        // look), then quality and anatomy, as many as fit. "cropped" never fights a close-up.
+        let others = director.filter { !isCountTerm($0) && !(framing == .closeUp && $0.lowercased() == "cropped") }
+        slot(others + style + negativeQualityTerms, cap: clipBudget)
         return kept.joined(separator: ", ")
     }
 
@@ -254,6 +269,40 @@ public enum ImagePrompt {
         return nil
     }
 
+    /// Extra words (beyond the chat's short intimate list) that read as a body or act word in a photo line.
+    static let intimatePhotoTerms: [String] = ["ecstasy", "climax", "legs spread", "spread legs"]
+
+    /// True when the text carries an intimate word (whole words, same short list the chat's family rule uses).
+    public static func readsIntimate(_ text: String) -> Bool {
+        let lower = " " + text.lowercased().replacingOccurrences(of: "[^a-z ]", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression) + " "
+        return ChildrenGuard.containsAny(lower, ChildrenGuard.sexualTerms + intimatePhotoTerms)
+    }
+
+    /// Her photo line in the third person: "my" becomes "her" and a piece that starts with "of" loses it.
+    public static func inHerWords(_ scene: String) -> String {
+        scene.split(separator: ",").map { piece -> String in
+            var p = piece.trimmingCharacters(in: .whitespaces)
+            p = p.replacingOccurrences(of: "\\bmy\\b", with: "her", options: [.regularExpression, .caseInsensitive])
+            p = p.replacingOccurrences(of: "^of\\s+", with: "", options: [.regularExpression, .caseInsensitive])
+            return p
+        }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    /// The learned soft negatives never fight the prompt: a piece sharing a word with it is left out
+    /// ("bedroom" while the prompt says "in this bedroom").
+    public static func withoutOverlap(_ avoid: [String], prompt: String) -> [String] {
+        let words = Set(contentWords(prompt))
+        // Style words never become a negative either ("photorealistic" in the negative fought the photo model).
+        return avoid.filter { Set(contentWords($0)).isDisjoint(with: words)
+            && $0.lowercased().range(of: "\\b(photo\\w*|realistic|realism|raw photo|dslr)\\b", options: .regularExpression) == nil }
+    }
+
+    static func contentWords(_ text: String) -> [String] {
+        text.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "_") }.map(String.init)
+            .filter { $0.count > 2 && !connectives.contains($0) }
+    }
+
     /// Little words that can't end a prompt piece, or make one on their own.
     static let connectives: Set<String> = ["and", "or", "with", "of", "the", "a", "an",
                                            "to", "in", "on", "at", "this", "that", "from", "for", "by"]
@@ -322,6 +371,8 @@ public enum ImagePrompt {
             "want", "wanna", "see", "let", "lemme", "now", "right", "just", "so", "and", "maybe", "love", "id", "i'd",
             "like", "babe", "baby", "hun", "honey", "darling", "sweetie", "hey", "ok", "okay", "is", "are", "be",
             "what", "how", "do", "don't", "that", "this", "it", "too", "really", "?", "!", ".", ",",
+            // Common typos of the words above ("send em a photo").
+            "em", "ne", "mw", "yu", "ya", "yr", "plz", "plez", "sned", "snd", "shwo", "pci", "phot", "fo", "teh",
         ]
         let words = request.lowercased()
             .replacingOccurrences(of: "[^a-z0-9' -]", with: " ", options: .regularExpression)
@@ -460,7 +511,19 @@ public enum ImagePrompt {
         // Unless he asked for her face, words that pull the camera onto it are dropped from her look
         // and her scene (vision-written looks often say "portrait").
         let look = shot == .closeUp ? appearance : withoutFaceFraming(appearance)
-        let setScene = shot == .closeUp ? scene : withoutFaceFraming(scene)
+        var setScene = shot == .closeUp ? scene : withoutFaceFraming(scene)
+        // On a chat photo the scene is her own photo line: "my" is her, and a piece left as "of …" loses the "of".
+        if photoShot != nil { setScene = inHerWords(setScene) }
+        // A plain face request (he asked for her face, in words with nothing intimate) keeps her photo line's
+        // and the hearted nudges' intimate body or act words out. Her expression is left as written.
+        let plainFace = shot == .closeUp && !readsIntimate(request)
+            && request.lowercased().range(of: "\\b(face|portrait|headshot|head shot)\\b", options: .regularExpression) != nil
+        var favored = favored
+        if plainFace {
+            setScene = setScene.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && !readsIntimate($0) }.joined(separator: ", ")
+            favored = favored.filter { !readsIntimate($0) }
+        }
 
         // Order: adult descriptors, then the framing he asked for (first, so it carries the most weight),
         // then her look, his own words, her scene, and style. CLIP's cut always falls on the scene.
@@ -496,7 +559,7 @@ public enum ImagePrompt {
             let styleTerms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             let styleFit = fit(styleTerms, budget: clipBudget - used() - 1)
             if !styleFit.isEmpty { parts.append(styleFit) }
-            return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
+            return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: withoutOverlap(avoid.filter { !mentionsMinor($0) }, prompt: parts.joined(separator: ", ")), director: directorNegative, lead: lead, style: styleNegative))
         }
         parts.append(framingWords)
         // The row's placement and angle (when it has more than her alone at eye level), right after the framing.
@@ -555,7 +618,7 @@ public enum ImagePrompt {
             let fitted = fit(terms, budget: clipBudget - used() - 1)
             if !fitted.isEmpty { parts.append(fitted) }
         }
-        return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
+        return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: withoutOverlap(avoid.filter { !mentionsMinor($0) }, prompt: parts.joined(separator: ", ")), director: directorNegative, lead: lead, style: styleNegative))
     }
 
     /// A comic panel (or cover) drawn from its director row: the opening, placement and scale, camera,
@@ -575,7 +638,7 @@ public enum ImagePrompt {
             .trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
         if !liked.isEmpty { style = liked + ", " + style }
         let prompt = DirectorSheet.prompt(row, illustrated: illustrated, trigger: trigger, style: style)
-        let terms = negative(for: row.camera.shot.framing, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) },
+        let terms = negative(for: row.camera.shot.framing, illustrated: illustrated, avoid: withoutOverlap(avoid.filter { !mentionsMinor($0) }, prompt: prompt + ", " + scene),
                              director: DirectorSheet.negativeTerms(row, holdOrdinary: true), lead: lead, style: styleNegative)
         return .ok(prompt: prompt, negative: terms)
     }

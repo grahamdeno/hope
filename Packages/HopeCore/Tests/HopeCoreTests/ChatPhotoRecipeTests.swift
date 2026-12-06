@@ -32,7 +32,7 @@ final class ChatPhotoRecipeTests: XCTestCase {
         XCTAssertFalse(prompt.lowercased().contains("another"))
         XCTAssertFalse(prompt.lowercased().contains("friend"))
         XCTAssertFalse(prompt.contains("adult man"))
-        XCTAssertTrue(negative.contains("2girls"), negative)
+        XCTAssertTrue(negative.contains("extra person"), negative)
         XCTAssertTrue(negative.contains("duplicate"), negative)
         XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
         XCTAssertLessThanOrEqual(ImagePrompt.clipCount(negative), ImagePrompt.clipBudget)
