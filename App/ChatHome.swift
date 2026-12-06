@@ -129,30 +129,33 @@ struct ChatTitle: View {
 
 /// Under her picture, Messages-style: her name with a chevron in a rounded glass pill, and the room
 /// he picked on a second line. Tapping it opens her details page. The chat scrolls under it.
+/// A round glass button face, the size of the system's iOS 26 bar buttons.
+struct ChatRoundIcon: View {
+    let name: String
+    static let size: CGFloat = 44
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: Self.size, height: Self.size)
+            .modifier(GlassField(cornerRadius: Self.size / 2))
+            .contentShape(Circle())
+    }
+}
+
 /// The chat's top row, Messages-style: round back button, her picture and name card in the middle,
 /// round call button. No bar behind it: the chat shows through a blur that fades out downward.
 struct ChatTopBar<Trailing: View>: View {
     let back: () -> Void
     @ViewBuilder var trailing: () -> Trailing
 
-    static var buttonSize: CGFloat { 44 }
-
-    /// A round glass button face, the size of the system's iOS 26 bar buttons.
-    @ViewBuilder static func roundIcon(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(.primary)
-            .frame(width: buttonSize, height: buttonSize)
-            .modifier(GlassField(cornerRadius: buttonSize / 2))
-            .contentShape(Circle())
-    }
-
     var body: some View {
         ZStack(alignment: .top) {
             // Middle first, full width, so the whole strip stays one wide tap target for her details.
             ChatNamePill()
             HStack(alignment: .top) {
-                Button(action: back) { Self.roundIcon("chevron.left") }
+                Button(action: back) { ChatRoundIcon(name: "chevron.left") }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Back")
                 Spacer(minLength: 0)

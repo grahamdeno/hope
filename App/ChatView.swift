@@ -557,7 +557,7 @@ struct ChatView: View {
                         Button("Read a story", systemImage: "book") { readToMe = .stories }
                         Button("Read from her library", systemImage: "books.vertical") { readToMe = .library }
                     }
-                } label: { ChatTopBar.roundIcon("video") }
+                } label: { ChatRoundIcon(name: "video") }
                     .accessibilityLabel("Call her")
             }
             ReadAloudBar()
