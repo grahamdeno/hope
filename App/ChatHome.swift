@@ -348,7 +348,7 @@ private struct RoomListRow: View {
 /// Behind her name, like a Messages contact page: who she is, then everything already made.
 /// Browsing here never loads a model; new things start from the + by the text box.
 /// Her details, laid out like a contact in Messages: her large photo and name, round glass actions
-/// (Ask for a photo, Studio, Story, Comic, Mood), then a row of tab pills over rounded cards. It opens as
+/// (Ask for a photo, Studio, After Dark, Comic, Mood), then a row of tab pills over rounded cards. It opens as
 /// a frosted glass sheet over the chat; each card opens the screen it names.
 struct HerDetailsView: View {
     @Environment(ChatController.self) private var chat
@@ -413,7 +413,7 @@ struct HerDetailsView: View {
                 action("Ask for a photo", symbol: "camera.fill") { close(then: .askPhoto) }
                 action("Studio", symbol: "paintpalette.fill") { close(then: .studio) }
                 if eroticLiterature {
-                    action("Story", symbol: "text.book.closed.fill") { close(then: .story) }
+                    action("After Dark", symbol: "moon.stars.fill") { close(then: .story) }
                 }
                 action("Comic", symbol: "rectangle.split.2x2.fill") { close(then: .comic) }
                 if let room = currentRoom {
@@ -516,6 +516,7 @@ struct HerDetailsView: View {
                 NavigationLink {
                     FoundGalleryView(herName: herName, onShared: { jump(nil) }, showsDone: false)
                 } label: { Label("Found", systemImage: "tray.and.arrow.down") }
+                NavigationLink { LiteratureLibraryView() } label: { Label("Her bookshelf", systemImage: "books.vertical") }
             }
         case .memories:
             Section {
@@ -525,7 +526,7 @@ struct HerDetailsView: View {
             Section {
                 NavigationLink { ComicsListView() } label: { Label("Comics", systemImage: "rectangle.split.2x2") }
                 if eroticLiterature {
-                    NavigationLink { LiteratureLibraryView() } label: { Label("Stories", systemImage: "text.book.closed") }
+                    NavigationLink { LiteratureLibraryView(filter: .afterDark) } label: { Label("After Dark", systemImage: "moon.stars") }
                 }
             }
         }
