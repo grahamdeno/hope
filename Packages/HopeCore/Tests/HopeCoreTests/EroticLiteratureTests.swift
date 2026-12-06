@@ -76,11 +76,26 @@ final class EroticLiteratureTests: XCTestCase {
     }
 
     func testTheRequestIsClippedInThePromptAndStillCheckedWhole() {
-        let long = Array(repeating: "WORD", count: 200).joined(separator: " ")
+        let long = Array(repeating: "WORD", count: 400).joined(separator: " ")
+        let cap = EroticLiterature.requestWordCap
         let text = EroticLiterature.instruction(request: long, part: 1, words: 400, soFar: "", closing: false)
-        XCTAssertTrue(text.contains(Array(repeating: "WORD", count: 120).joined(separator: " ")))
-        XCTAssertFalse(text.contains(Array(repeating: "WORD", count: 121).joined(separator: " ")))
+        XCTAssertTrue(text.contains(Array(repeating: "WORD", count: cap).joined(separator: " ")))
+        XCTAssertFalse(text.contains(Array(repeating: "WORD", count: cap + 1).joined(separator: " ")))
         XCTAssertFalse(EroticLiterature.rejectsRequest(long))
+    }
+
+    func testAllThreeHundredOfHisWordsReachHerWithTheLongestSteering() {
+        XCTAssertEqual(EroticLiterature.promptWordLimit, 300)
+        XCTAssertEqual(EroticLiterature.promptWords("  WORD_A  WORD_B\nWORD_C "), 3)
+        let mine = (1...300).map { "W\($0)" }.joined(separator: " ")
+        for voice in EroticLiterature.Voice.allCases {
+            let ask = EroticLiterature.steered(mine, tone: .slowBurn, heat: .suggestive, voice: voice)
+            let text = voice == .guided
+                ? EroticLiterature.guidedInstruction(request: ask, part: 1, words: 450, soFar: "", closing: false)
+                : EroticLiterature.instruction(request: ask, part: 1, words: 400, soFar: "", closing: false)
+            XCTAssertTrue(text.contains("W1 "), voice.rawValue)
+            XCTAssertTrue(text.contains(" W300"), voice.rawValue)
+        }
     }
 
     func testAMinorOrAPrivateNameIsRejected() {
