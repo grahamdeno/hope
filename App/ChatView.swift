@@ -526,30 +526,7 @@ struct ChatView: View {
             // status bar; her name card overlaps the picture's bottom edge. The chat scrolls under a
             // soft, blurred top. Swiping back still works (ChatHome.swift re-enables the edge swipe).
             .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    ChatTopBar(back: { dismiss() }) {
-                        // Call her, in the gear's old place (Settings now lives on her details page).
-                        // Laid out like the FaceTime menu in Messages.
-                        Menu {
-                            Section {
-                                Button("Voice call", systemImage: "phone") {
-                                    CallCenter.shared.start(.voice, chat: chat, context: context, modelStore: modelStore, settings: settings)
-                                }
-                                Button("Video call", systemImage: "video") {
-                                    CallCenter.shared.start(.video, chat: chat, context: context, modelStore: modelStore, settings: settings)
-                                }
-                            }
-                            Section("Read to me") {
-                                Button("Read a story", systemImage: "book") { readToMe = .stories }
-                                Button("Read from her library", systemImage: "books.vertical") { readToMe = .library }
-                            }
-                        } label: { ChatTopBar.roundIcon("video") }
-                            .accessibilityLabel("Call her")
-                    }
-                    ReadAloudBar()
-                }
-            }
+            .safeAreaInset(edge: .top, spacing: 0) { topInset }
             .sheet(item: $readToMe) { shelf in ReadToMeSheet(shelf: shelf) }
             .fullScreenCover(isPresented: Binding(
                 get: { CallCenter.shared.presented },
@@ -559,6 +536,33 @@ struct ChatView: View {
             }
             // The + by the text box: what used to start in Studio.
         }
+    }
+
+    /// The header row and the reading bar, kept out of the body so it type-checks quickly.
+    private var topInset: some View {
+        VStack(spacing: 0) {
+            ChatTopBar(back: { dismiss() }) {
+                // Call her, in the gear's old place (Settings now lives on her details page).
+                // Laid out like the FaceTime menu in Messages.
+                Menu {
+                    Section {
+                        Button("Voice call", systemImage: "phone") {
+                            CallCenter.shared.start(.voice, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                        }
+                        Button("Video call", systemImage: "video") {
+                            CallCenter.shared.start(.video, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                        }
+                    }
+                    Section("Read to me") {
+                        Button("Read a story", systemImage: "book") { readToMe = .stories }
+                        Button("Read from her library", systemImage: "books.vertical") { readToMe = .library }
+                    }
+                } label: { ChatTopBar.roundIcon("video") }
+                    .accessibilityLabel("Call her")
+            }
+            ReadAloudBar()
+        }
+
     }
 
     /// Everything he can make from the + sheet, and her galleries.
