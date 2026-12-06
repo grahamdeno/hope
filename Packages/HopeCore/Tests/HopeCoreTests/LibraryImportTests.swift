@@ -122,4 +122,38 @@ final class LibraryImportTests: XCTestCase {
                        "Tone: tender. Told in the first person. REQUEST_A")
         XCTAssertEqual(EroticLiterature.steered("REQUEST_A", tone: .any, heat: .any, voice: .any), "REQUEST_A")
     }
+
+    // MARK: Pasted stories
+
+    func testPastedKeepsShortTextAndDefaultsTitle() throws {
+        let book = try LibraryImport.pasted(title: "  ", text: "FACT_A goes here and stays put.")
+        XCTAssertEqual(book.title, LibraryImport.pastedTitle)
+        XCTAssertEqual(book.text, "FACT_A goes here and stays put.")
+        XCTAssertEqual(book.leftOut, 0)
+    }
+
+    func testPastedLeavesOutNeverMentionNames() throws {
+        ChildrenGuard.privateNames = ["NAME_A"]
+        defer { ChildrenGuard.privateNames = [] }
+        let book = try LibraryImport.pasted(title: "NAME_A title",
+                                            text: "First FACT_A line stays here.\n\nThen NAME_A walks in today.\n\nLast FACT_A line stays too.")
+        XCTAssertEqual(book.title, LibraryImport.pastedTitle)
+        XCTAssertFalse(book.text.contains("NAME_A"))
+        XCTAssertEqual(book.leftOut, 1)
+        XCTAssertTrue(book.text.contains("Last FACT_A"))
+    }
+
+    func testPastedOnlyNamesIsRefusedAsEmpty() {
+        ChildrenGuard.privateNames = ["NAME_A"]
+        defer { ChildrenGuard.privateNames = [] }
+        XCTAssertThrowsError(try LibraryImport.pasted(title: "", text: "NAME_A NAME_A NAME_A NAME_A NAME_A")) {
+            XCTAssertEqual($0 as? LibraryImport.Problem, .noText)
+        }
+    }
+
+    func testPastedTooShortIsNoText() {
+        XCTAssertThrowsError(try LibraryImport.pasted(title: "T", text: "two words")) {
+            XCTAssertEqual($0 as? LibraryImport.Problem, .noText)
+        }
+    }
 }

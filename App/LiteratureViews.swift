@@ -29,6 +29,7 @@ struct LiteratureLibraryView: View {
     @State private var reading: LiteratureStory?
     @State private var importing = false
     @State private var findingClassic = false
+    @State private var pasting = false
     @State private var importNote: String?
     @State private var importBusy = false
     @State private var filter: ShelfFilter
@@ -62,7 +63,7 @@ struct LiteratureLibraryView: View {
         case .all: true
         case .reading: BookProgress.state(story) == .reading
         case .finished: BookProgress.state(story) == .finished
-        case .imported: ["pdf", "epub", "txt"].contains(story.source)
+        case .imported: ["pdf", "epub", "txt", "pasted"].contains(story.source)
         case .gutenberg: story.source == "gutenberg"
         case .afterDark: story.source.isEmpty
         }
@@ -114,6 +115,7 @@ struct LiteratureLibraryView: View {
                     if afterDark {
                         Button("She writes an After Dark story", systemImage: "moon.stars") { creating = true }
                     }
+                    Button("Paste a story", systemImage: "doc.on.clipboard") { pasting = true }
                     Button("Import a book (PDF, EPUB, text)", systemImage: "doc.badge.plus") { importing = true }
                     Button("Find a classic (Project Gutenberg)", systemImage: "books.vertical") { findingClassic = true }
                 } label: { Image(systemName: "plus") }
@@ -157,6 +159,13 @@ struct LiteratureLibraryView: View {
                 case .failed(let message):
                     importNote = message
                 }
+            }
+        }
+        .sheet(isPresented: $pasting) {
+            PasteStoryView { story, leftOut in
+                pasting = false
+                importNote = leftOut > 0 ? "Added. \(leftOut) passage\(leftOut == 1 ? " was" : "s were") left out (adult-only rule or Never mention)." : nil
+                reading = story
             }
         }
         .sheet(isPresented: $findingClassic) {
