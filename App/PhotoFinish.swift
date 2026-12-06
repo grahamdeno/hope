@@ -23,7 +23,8 @@ enum PhotoFinish {
                 .intersection(extent)
             guard !box.isEmpty else { continue }
             let denoise = CIFilter.noiseReduction()
-            denoise.inputImage = output.cropped(to: box)
+            // Clamped first, so the filters near the box edge don't sample transparent pixels.
+            denoise.inputImage = output.clampedToExtent().cropped(to: box)
             denoise.noiseLevel = 0.015
             denoise.sharpness = 0.5
             let sharpen = CIFilter.unsharpMask()
@@ -35,8 +36,10 @@ enum PhotoFinish {
             let radius = min(box.width, box.height) / 2
             let mask = CIFilter.radialGradient()
             mask.center = CGPoint(x: box.midX, y: box.midY)
-            mask.radius0 = Float(radius * 0.75)
-            mask.radius1 = Float(radius * 1.05)
+            // The fade ends inside the box: past its edge the touched copy is empty, so a mask still above
+            // zero there drew a hard rectangle (lines across her forehead and neck).
+            mask.radius0 = Float(radius * 0.55)
+            mask.radius1 = Float(radius * 0.95)
             mask.color0 = CIColor.white
             mask.color1 = CIColor.black
             let blend = CIFilter.blendWithMask()
