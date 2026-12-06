@@ -87,6 +87,11 @@ public enum InitiativePlanner {
 
 /// Hearts: what he loved and what he threw away, turned into gentle nudges for future photos.
 public enum HeartBias {
+    /// Her character model's own words (trigger, trained look, age, the reference style) are never a nudge:
+    /// a deleted photo carried them too, and as a negative they fought her look ("brown eyes" gave grey ones).
+    static let herOwnLook: Set<String> = Set(pieces([CharacterModel.look, CharacterModel.trigger, CharacterModel.ageTag,
+                                                     ImagePrompt.referenceStyle].joined(separator: ", ")))
+
     /// Comma pieces of a prompt, normalized.
     static func pieces(_ prompt: String) -> [String] {
         prompt.lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -95,12 +100,12 @@ public enum HeartBias {
     /// Pieces that appear in at least two hearted prompts and aren't already in the new prompt
     /// (and aren't the fixed adult or framing words), most common first.
     public static func favored(hearted: [String], excluding current: String, limit: Int = 4) -> [String] {
-        let fixed = Set(pieces(ImagePrompt.adultPrefix + ", " + ImagePrompt.illustratedAdultTags)).union(DirectorSheet.fixedTags)
+        let fixed = Set(pieces(ImagePrompt.adultPrefix + ", " + ImagePrompt.illustratedAdultTags)).union(DirectorSheet.fixedTags).union(herOwnLook)
         let present = Set(pieces(current))
         var counts: [String: Int] = [:]
         for prompt in hearted { for piece in Set(pieces(prompt)) { counts[piece, default: 0] += 1 } }
         return counts
-            .filter { $0.value >= 2 && !present.contains($0.key) && !fixed.contains($0.key) && !isFraming($0.key) && !DirectorSheet.isDirectorTag($0.key) }
+            .filter { $0.value >= 2 && !present.contains($0.key) && !fixed.contains($0.key) && !isFraming($0.key) && !DirectorSheet.isDirectorTag($0.key) && !ImagePrompt.isFragment($0.key) }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(limit)
             .map(\.key)
@@ -114,11 +119,11 @@ public enum HeartBias {
         // The director sheet's own tags (who is in the frame, the adult marker, placement) are never
         // turned into a nudge either way.
         let fixed = Set(pieces(ImagePrompt.adultPrefix + ", " + ImagePrompt.illustratedAdultTags + ", " + ImagePrompt.illustratedStyle + ", " + ImagePrompt.photoStyle + ", " + ImagePrompt.painterlyStyle))
-            .union(DirectorSheet.fixedTags)
+            .union(DirectorSheet.fixedTags).union(herOwnLook)
         var counts: [String: Int] = [:]
         for prompt in rejected { for piece in Set(pieces(prompt)) { counts[piece, default: 0] += 1 } }
         return counts
-            .filter { $0.value >= 2 && !loved.contains($0.key) && !present.contains($0.key) && !fixed.contains($0.key) && !isFraming($0.key) && !DirectorSheet.isDirectorTag($0.key) }
+            .filter { $0.value >= 2 && !loved.contains($0.key) && !present.contains($0.key) && !fixed.contains($0.key) && !isFraming($0.key) && !DirectorSheet.isDirectorTag($0.key) && !ImagePrompt.isFragment($0.key) }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(limit)
             .map(\.key)
