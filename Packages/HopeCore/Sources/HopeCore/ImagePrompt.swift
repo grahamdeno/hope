@@ -260,7 +260,7 @@ public enum ImagePrompt {
 
     /// True when a comma piece is only a fragment: it ends on a connective ("NAME_A and") or is all connectives ("in this").
     public static func isFragment(_ piece: String) -> Bool {
-        let words = piece.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "-" }).map(String.init)
+        let words = piece.lowercased().split(whereSeparator: { $0.isWhitespace }).map { $0.trimmingCharacters(in: .punctuationCharacters.subtracting(CharacterSet(charactersIn: "_-"))) }.filter { !$0.isEmpty }
         guard let last = words.last else { return true }
         return connectives.contains(last) || words.allSatisfy { connectives.contains($0) }
     }
