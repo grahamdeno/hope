@@ -47,6 +47,9 @@ struct HerInfoCards: View {
             herRow("Her camera", detail: "Photo model, photo quality, start fresh", symbol: "camera.fill", tint: .orange) {
                 PhotoSettingsView()
             }
+            herRow("Her voice", detail: "Voice, speed, read aloud", symbol: "waveform", tint: .red) {
+                HerVoiceSettingsView()
+            }
             herRow("Her memory", detail: "Memories, storage, backup and her profile", symbol: "archivebox.fill", tint: .blue) {
                 HerMemoryPage()
             }
