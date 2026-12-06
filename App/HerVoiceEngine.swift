@@ -11,14 +11,20 @@ import MLX
 /// phone, and in the background iOS refuses GPU work and MLX aborts the app (the crash when he left
 /// Hope while she was reading). Everything MLX does in Hope runs on the CPU instead.
 enum VoiceMLX {
-    /// Called once at launch, before anything touches MLX, so its default device starts as the CPU.
+    /// Called before her voice first loads (nothing else in Hope uses MLX), so MLX's default device
+    /// starts as the CPU. Not at launch: touching MLX starts its Metal setup, which aborts where there
+    /// is no usable GPU (the Simulator in CI) and isn't needed until she speaks.
+    private static var pinned = false
     static func useCPUEverywhere() {
+        guard !pinned else { return }
+        pinned = true
         Device.setDefault(device: .cpu)
     }
 
     /// Runs a speech call with MLX on the CPU (also covers tasks that started before launch set it).
     static func onCPU<R>(_ body: () async throws -> R) async rethrows -> R {
-        try await Device.withDefaultDevice(.cpu, body)
+        useCPUEverywhere()
+        return try await Device.withDefaultDevice(.cpu, body)
     }
 }
 
