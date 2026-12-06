@@ -42,6 +42,44 @@ public enum EroticLiterature {
         return wordsSoFar < minWords
     }
 
+    // MARK: Guided ("She walks me through it")
+
+    /// A guided story: she speaks straight to the reader as "you" and talks him through it as one
+    /// flowing, scripted narrative. No numbered steps and no list. About an eight-minute read.
+    public static let guidedPartWordTargets = [450, 450, 450, 400]
+    public static let guidedMaxParts = 5
+    public static let guidedMinWords = 1500
+    public static let guidedMaxWords = 2000
+    public static var guidedTargetWords: Int { guidedPartWordTargets.reduce(0, +) }
+    /// Put first in the saved request, so the reader knows a story is guided without a new stored field.
+    public static let guidedTag = "[Guided]"
+
+    public static func isGuided(_ request: String) -> Bool {
+        request.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(guidedTag)
+    }
+
+    /// The request without the guided tag, for the prompt and the fallback title.
+    public static func withoutGuidedTag(_ request: String) -> String {
+        let clean = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.hasPrefix(guidedTag) else { return clean }
+        return String(clean.dropFirst(guidedTag.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func partTargets(guided: Bool) -> [Int] { guided ? guidedPartWordTargets : partWordTargets }
+
+    public static func wordTarget(part: Int, guided: Bool) -> Int {
+        guard guided else { return wordTarget(part: part) }
+        if (1...guidedPartWordTargets.count).contains(part) { return guidedPartWordTargets[part - 1] }
+        return 300
+    }
+
+    public static func shouldWritePart(_ part: Int, wordsSoFar: Int, guided: Bool) -> Bool {
+        guard guided else { return shouldWritePart(part, wordsSoFar: wordsSoFar) }
+        guard part >= 1, part <= guidedMaxParts else { return false }
+        if part <= guidedPartWordTargets.count { return true }
+        return wordsSoFar < guidedMinWords
+    }
+
     public static func keep(words: Int) -> Bool { words >= minimumKeptWords }
 
     public static func readingMinutes(_ words: Int) -> Int {
@@ -50,8 +88,19 @@ public enum EroticLiterature {
 
     /// The chat model's system prompt for a story. The hard-coded chat rules are included whole.
     /// Her look, history and the conversation are not: a story does not portray a real person.
-    public static func systemPrompt() -> String {
+    public static func systemPrompt(guided: Bool = false) -> String {
         let rules = PromptBuilder.fixedRules.map { "- \($0)" }.joined(separator: "\n")
+        if guided {
+            return """
+            You write original prose for a private reader on this phone. You are not in a chat, and you do not write a text message.
+
+            Rules that always apply:
+            \(rules)
+            - The narrator is an original fictional adult woman over 18. She speaks straight to the reader as "you" and talks him through it in real time.
+            - Never give the reader a name, a job, a home, a family or any real detail. He is only "you". Never portray a real person or a public figure.
+            - Never mention children or his family.
+            """
+        }
         return """
         You write original prose for a private reader on this phone. You are not in a chat, and you do not write a text message.
 
@@ -62,11 +111,48 @@ public enum EroticLiterature {
         """
     }
 
-    public static func messages(request: String, part: Int, words: Int, soFar: String, closing: Bool) -> [PromptMessage] {
+    public static func messages(request: String, part: Int, words: Int, soFar: String, closing: Bool,
+                                guided: Bool = false) -> [PromptMessage] {
         [
-            PromptMessage(role: .system, content: systemPrompt()),
-            PromptMessage(role: .user, content: instruction(request: request, part: part, words: words, soFar: soFar, closing: closing)),
+            PromptMessage(role: .system, content: systemPrompt(guided: guided)),
+            PromptMessage(role: .user, content: guided
+                ? guidedInstruction(request: request, part: part, words: words, soFar: soFar, closing: closing)
+                : instruction(request: request, part: part, words: words, soFar: soFar, closing: closing)),
         ]
+    }
+
+    /// The guided story's instruction: second person, her voice, one flowing scripted narrative.
+    public static func guidedInstruction(request: String, part: Int, words: Int, soFar: String, closing: Bool) -> String {
+        let asked = clip(withoutGuidedTag(request), words: requestWordCap)
+        let place = "This is part \(part). Write about \(words) words of prose in this part."
+        let shape: String
+        if part <= 1 {
+            shape = """
+            Begin with her already talking to him. The first line is exactly TITLE: and a short title. \
+            Then a blank line, then the prose.
+            """
+        } else if closing {
+            shape = """
+            Continue from where the prose stopped and bring it to an end, still in her voice, still talking to "you". \
+            Do not repeat earlier paragraphs and do not write a title.
+            """
+        } else {
+            shape = """
+            Continue from where the prose stopped, still in her voice, still talking to "you". Do not repeat \
+            earlier paragraphs and do not write a title.
+            """
+        }
+        let earlier = soFar.trimmingCharacters(in: .whitespacesAndNewlines)
+        let written = earlier.isEmpty ? "" : "\n\nProse already written (continue after it; do not copy it):\n\(earlier)"
+        return """
+        He asked for an original adult story that she guides him through: \(asked)
+
+        Write one continuous, scripted narrative for adults, about \(guidedTargetWords) words in all, a read of about eight minutes. \(place)
+        \(shape)
+        She speaks straight to him the whole way, in the second person ("you"), and walks him through what to do and what to notice as it happens, as if she were beside him right now. Unhurried, warm and sure. Let each paragraph be one moment, so it can be read aloud with a breath between them.
+        Flowing prose paragraphs only. No numbered steps, no bullet points, no headings, no stage directions, and no chat reply. Do not repeat these rules in the story.
+        She is a fictional adult over 18. Never include anyone under 18, never mention children or his family, never give him a name or any real detail, and never portray a real person.\(written)
+        """
     }
 
     public static func instruction(request: String, part: Int, words: Int, soFar: String, closing: Bool) -> String {

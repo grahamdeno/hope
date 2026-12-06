@@ -41,6 +41,8 @@ final class ReadAloudCenter {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private weak var story: LiteratureStory?
     @ObservationIgnored private var commandsReady = false
+    /// A guided story gets a short quiet after each paragraph.
+    @ObservationIgnored private var guided = false
 
     // MARK: Control
 
@@ -65,6 +67,7 @@ final class ReadAloudCenter {
         storyID = story.id
         title = story.title.isEmpty ? "Story" : story.title
         units = planned
+        guided = EroticLiterature.isGuided(story.request)
         status = "Getting her voice ready…"
         play(from: 0)
     }
@@ -205,7 +208,9 @@ final class ReadAloudCenter {
                 return
             }
             VoiceGate.shared.endVoice()
-            guard generation == mine, let audio, let buffer = try? audio.makePCMBuffer(), let engine, let node else { return }
+            guard generation == mine, let audio, let made = try? audio.makePCMBuffer(), let engine, let node else { return }
+            let quiet = ReadAloudPlan.pauseAfter(index, in: units, guided: guided)
+            let buffer = Self.withSilence(made, seconds: quiet)
             if !connected {
                 engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
                 do { try engine.start() } catch {
@@ -216,13 +221,40 @@ final class ReadAloudCenter {
                 if isPlaying { node.play() }
                 status = nil
             }
-            let seconds = audio.durationSeconds
+            let seconds = audio.durationSeconds + (buffer === made ? 0 : quiet)
             bufferedSeconds += seconds
             nextToMake += 1
             node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
                 Task { @MainActor in ReadAloudCenter.shared.piecePlayed(index, seconds: seconds, generation: mine) }
             }
         }
+    }
+
+    /// `buffer` followed by `seconds` of silence, or `buffer` itself when there is nothing to add.
+    private static func withSilence(_ buffer: AVAudioPCMBuffer, seconds: Double) -> AVAudioPCMBuffer {
+        guard seconds > 0 else { return buffer }
+        let extra = AVAudioFrameCount(seconds * buffer.format.sampleRate)
+        guard let padded = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength + extra) else {
+            return buffer
+        }
+        let frames = Int(buffer.frameLength)
+        let total = Int(buffer.frameLength + extra)
+        let channels = Int(buffer.format.channelCount)
+        if let from = buffer.floatChannelData, let to = padded.floatChannelData {
+            for c in 0..<channels {
+                to[c].update(from: from[c], count: frames)
+                to[c].advanced(by: frames).update(repeating: 0, count: total - frames)
+            }
+        } else if let from = buffer.int16ChannelData, let to = padded.int16ChannelData {
+            for c in 0..<channels {
+                to[c].update(from: from[c], count: frames)
+                to[c].advanced(by: frames).update(repeating: 0, count: total - frames)
+            }
+        } else {
+            return buffer
+        }
+        padded.frameLength = AVAudioFrameCount(total)
+        return padded
     }
 
     private func piecePlayed(_ index: Int, seconds: Double, generation mine: Int) {

@@ -2473,13 +2473,16 @@ final class ChatController {
         var title = ""
         var part = 1
         var words = 0
-        while EroticLiterature.shouldWritePart(part, wordsSoFar: words) {
-            let planned = max(EroticLiterature.partWordTargets.count, part)
+        let guided = EroticLiterature.isGuided(ask)
+        let targets = EroticLiterature.partTargets(guided: guided)
+        while EroticLiterature.shouldWritePart(part, wordsSoFar: words, guided: guided) {
+            let planned = max(targets.count, part)
             literatureNote = "Writing part \(part) of \(planned)"
-            let target = EroticLiterature.wordTarget(part: part)
-            let closing = part >= EroticLiterature.partWordTargets.count
+            let target = EroticLiterature.wordTarget(part: part, guided: guided)
+            let closing = part >= targets.count
             let soFar = EroticLiterature.excerpt(EroticLiterature.join(parts))
-            let messages = EroticLiterature.messages(request: ask, part: part, words: target, soFar: soFar, closing: closing)
+            let messages = EroticLiterature.messages(request: ask, part: part, words: target, soFar: soFar,
+                                                     closing: closing, guided: guided)
             var parsed = try await draftedPart(messages, maxTokens: EroticLiterature.replyTokens(forWords: target),
                                                part: part, modelStore: modelStore, settings: settings)
             if parsed.prose.isEmpty {
@@ -2491,7 +2494,7 @@ final class ChatController {
             parts.append(parsed.prose)
             let body = EroticLiterature.join(parts)
             if EroticLiterature.rejectsDraft(body) { throw StoryProblem.refused }
-            if part == 1 { title = EroticLiterature.displayTitle(parsed.title, request: ask) }
+            if part == 1 { title = EroticLiterature.displayTitle(parsed.title, request: EroticLiterature.withoutGuidedTag(ask)) }
             words = EroticLiterature.wordCount(body)
             part += 1
             try Task.checkCancellation()
@@ -2501,7 +2504,7 @@ final class ChatController {
         guard EroticLiterature.keep(words: words), !EroticLiterature.rejectsDraft(body) else {
             throw EroticLiterature.rejectsDraft(body) ? StoryProblem.refused : StoryProblem.unfinished
         }
-        if title.isEmpty { title = EroticLiterature.displayTitle(nil, request: ask) }
+        if title.isEmpty { title = EroticLiterature.displayTitle(nil, request: EroticLiterature.withoutGuidedTag(ask)) }
         return (title, body, words)
     }
 

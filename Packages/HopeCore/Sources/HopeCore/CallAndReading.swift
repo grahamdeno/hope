@@ -87,6 +87,17 @@ public enum ReadAloudPlan {
     public static let maxUnitCharacters = 600
     /// How much audio is made ahead while reading, so a photo drawing in between doesn't stop it.
     public static let aheadSeconds: Double = 180
+    /// Quiet after each paragraph of a guided story ("She walks me through it"), so he can follow along.
+    public static let guidedPauseSeconds: Double = 2.5
+
+    /// Seconds of quiet to add after `units[index]`: only for a guided story, only at a paragraph's end.
+    public static func pauseAfter(_ index: Int, in units: [Unit], guided: Bool) -> Double {
+        guard guided, units.indices.contains(index) else { return 0 }
+        let next = index + 1
+        guard units.indices.contains(next) else { return 0 }
+        return units[next].block != units[index].block ? guidedPauseSeconds : 0
+    }
+
     /// Kokoro's normal pace, for estimates: about 15 characters a second.
     public static let charactersPerSecond: Double = 15
 
