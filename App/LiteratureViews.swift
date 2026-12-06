@@ -282,63 +282,47 @@ struct LiteratureComposeView: View {
     @AppStorage("storyTone") private var tone = EroticLiterature.Tone.any.rawValue
     @AppStorage("storyHeat") private var heat = EroticLiterature.Heat.any.rawValue
     @AppStorage("storyVoice") private var voice = EroticLiterature.Voice.any.rawValue
+    @AppStorage("storyMinutes") private var minutes = EroticLiterature.ReadLength.five.rawValue
     @State private var job: Task<Void, Never>?
     @State private var error: String?
-    private var promptWords: Int { EroticLiterature.promptWords(request) }
+    /// Categories: the one picked, and the story drafted from it.
+    @State private var categories = StoryCategoryStore.shared
+    @State private var active: StoryCategory?
+    @State private var recipe = StoryRecipe()
+    @State private var editing: EditTarget?
+    @State private var namingFavorite = false
+    @State private var favoriteName = ""
+
+    private struct EditTarget: Identifiable {
+        let category: StoryCategory
+        let isNew: Bool
+        var id: UUID { category.id }
+    }
+
+    private var promptWords: Int { active == nil ? EroticLiterature.promptWords(request) : recipe.words }
+    private var overLimit: Bool { promptWords > EroticLiterature.promptWordLimit }
+    private var canStart: Bool {
+        active == nil ? !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : !recipe.request.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("What the story is about", text: $request, axis: .vertical)
-                        .lineLimit(3...12)
+                categorySection
+                if let category = active {
+                    StoryRecipeSections(recipe: $recipe, category: category)
                         .disabled(job != nil)
-                    HStack {
-                        Spacer()
-                        Text("\(promptWords)/\(EroticLiterature.promptWordLimit) words")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(promptWords > EroticLiterature.promptWordLimit ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                            .accessibilityLabel(promptWords > EroticLiterature.promptWordLimit
-                                ? "\(promptWords - EroticLiterature.promptWordLimit) words over; she reads the first \(EroticLiterature.promptWordLimit)"
-                                : "\(EroticLiterature.promptWordLimit - promptWords) words left")
-                    }
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                    StoryPromptGuide()
-                    if promptWords > EroticLiterature.promptWordLimit {
-                        Text("She reads the first \(EroticLiterature.promptWordLimit) words. Trim the rest or it's left out.")
-                            .foregroundStyle(.orange)
-                    }
-                    Text(voice == EroticLiterature.Voice.guided.rawValue
-                         ? "She talks you through it, start to finish, as one flowing story told to you. About an eight-minute read (around 1,750 words), written on this phone, so it takes a little longer to write. She is a fictional adult and never uses your real details. It stays inside Hope. You can close this page; the finished story is saved in the list."
-                         : "About a five-minute read (around 1,150 words), written on this phone. Everyone in it is a fictional adult, never a real person. It stays inside Hope. You can close this page; the finished story is saved in the list.")
-                    }
-                }
-                Section {
-                    Picker("Tone", selection: $tone) {
-                        ForEach(EroticLiterature.Tone.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
-                    }
-                    Picker("Heat", selection: $heat) {
-                        ForEach(EroticLiterature.Heat.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
-                    }
-                    Picker("Told in", selection: $voice) {
-                        ForEach(EroticLiterature.Voice.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
-                    }
-                }
-                .disabled(job != nil)
-                if let note = chat.literatureNote {
                     Section {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text(note)
-                        }
+                        counter
+                    } footer: {
+                        lengthNote
                     }
+                } else {
+                    freeTextSection
                 }
-                if let error {
-                    Section {
-                        Text(error).foregroundStyle(.orange)
-                    }
-                }
+                pickerSection
+                againSection
+                statusSections
                 Section {
                     Button(job == nil ? "Write the story" : "Stop") {
                         if job != nil {
@@ -348,7 +332,13 @@ struct LiteratureComposeView: View {
                         }
                         start()
                     }
-                    .disabled(job == nil && request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(job == nil && !canStart)
+                    if active != nil, job == nil {
+                        Button("Save as favorite", systemImage: "star") {
+                            favoriteName = active?.displayName ?? ""
+                            namingFavorite = true
+                        }
+                    }
                 }
             }
             .navigationTitle("New After Dark story")
@@ -358,10 +348,190 @@ struct LiteratureComposeView: View {
                     Button("Close") { dismiss() }
                 }
             }
+            .sheet(item: $editing) { target in
+                StoryCategoryEditor(category: target.category, isNew: target.isNew) { saved in
+                    categories.save(saved)
+                    if active?.id == saved.id || target.isNew { pick(saved) }
+                } onDelete: { gone in
+                    categories.delete(gone)
+                    if active?.id == gone.id { active = nil }
+                }
+            }
+            .alert("Save as favorite", isPresented: $namingFavorite) {
+                TextField("Name", text: $favoriteName)
+                Button("Save") { categories.addFavorite(name: favoriteName, recipe: recipe) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("It shows first in your cards. One tap loads it.")
+            }
         }
     }
 
-    private func start() {
+    // MARK: Sections
+
+    private var categorySection: some View {
+        Section {
+            StoryCategoryBar(store: categories, activeID: active?.id,
+                             onPick: { category in
+                                 if active?.id == category.id { active = nil } else { pick(category) }
+                             },
+                             onFavorite: loadFavorite,
+                             onSurprise: surprise,
+                             onNew: { editing = EditTarget(category: StoryCategory(), isNew: true) },
+                             onEdit: { editing = EditTarget(category: $0, isNew: false) })
+                .disabled(job != nil)
+        } header: {
+            Text("Your categories")
+        } footer: {
+            Text(categories.categories.isEmpty
+                 ? "Set up a category once, then start a story from it with one tap."
+                 : "Tap a category to draft a story from it, tap it again to write freely. Press and hold to edit.")
+        }
+    }
+
+    private var freeTextSection: some View {
+        Section {
+            TextField("What the story is about", text: $request, axis: .vertical)
+                .lineLimit(3...12)
+                .disabled(job != nil)
+            counter
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                StoryPromptGuide()
+                lengthNote
+            }
+        }
+    }
+
+    private var counter: some View {
+        HStack {
+            Spacer()
+            Text("\(promptWords)/\(EroticLiterature.promptWordLimit) words")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(overLimit ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .accessibilityLabel(overLimit
+                    ? "\(promptWords - EroticLiterature.promptWordLimit) words over; she reads the first \(EroticLiterature.promptWordLimit)"
+                    : "\(EroticLiterature.promptWordLimit - promptWords) words left")
+        }
+    }
+
+    @ViewBuilder
+    private var lengthNote: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if overLimit {
+                Text("She reads the first \(EroticLiterature.promptWordLimit) words. Trim the rest or it's left out.")
+                    .foregroundStyle(.orange)
+            }
+            Text(lengthText)
+        }
+    }
+
+    /// "About an 8-minute read (around 1,840 words) …", with a rough writing time for long ones.
+    private var lengthText: String {
+        let length = EroticLiterature.ReadLength.nearest(minutes)
+        let parts = EroticLiterature.plan(words: length.words).count
+        let words = length.words.formatted()
+        var text = "About a \(length.rawValue)-minute read (around \(words) words), written on this phone in \(parts) parts"
+        text += parts > 4 ? ", roughly \(parts) to \(parts * 3 / 2) minutes of writing, longer if the phone needs to cool. " : ". "
+        text += "Everyone in it is a fictional adult, never a real person, and it never uses your real details. It stays inside Hope. You can close this page; the finished story is saved in the list."
+        return text
+    }
+
+    private var pickerSection: some View {
+        Section {
+            Picker("Tone", selection: $tone) {
+                ForEach(EroticLiterature.Tone.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            Picker("Heat", selection: $heat) {
+                ForEach(EroticLiterature.Heat.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            Picker("Told in", selection: $voice) {
+                ForEach(EroticLiterature.Voice.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Length")
+                Picker("Length", selection: $minutes) {
+                    ForEach(EroticLiterature.ReadLength.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: minutes) { _, value in
+                    if active != nil { recipe.minutes = value }
+                }
+            }
+        }
+        .disabled(job != nil)
+    }
+
+    /// "Again, but…": one tap rewrites the last story from a category with a change.
+    @ViewBuilder
+    private var againSection: some View {
+        if job == nil, let last = categories.last, let category = categories.category(last.categoryID) {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(StoryTweak.allCases, id: \.self) { tweak in
+                            Button(tweak.rawValue) {
+                                let next = category.applying(tweak, to: last)
+                                pick(category, recipe: next)
+                                start(category: category, recipe: next)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            } header: {
+                Text("Again, but… (\(category.displayName))")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusSections: some View {
+        if let note = chat.literatureNote {
+            Section {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(note)
+                }
+            }
+        }
+        if let error {
+            Section {
+                Text(error).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    /// Picks a category: its Told in, Tone and Heat, and a drafted story (or the one given).
+    private func pick(_ category: StoryCategory, recipe given: StoryRecipe? = nil) {
+        active = category
+        var drafted = given ?? category.draft(avoiding: categories.last)
+        if drafted.minutes == nil { drafted.minutes = category.length.rawValue }
+        recipe = drafted
+        voice = category.voice
+        tone = category.tone
+        heat = category.heat
+        minutes = drafted.minutes ?? category.length.rawValue
+    }
+
+    private func loadFavorite(_ favorite: StoryFavorite) {
+        guard let category = categories.category(favorite.recipe.categoryID) else { return }
+        pick(category, recipe: favorite.recipe)
+    }
+
+    /// One tap: a random category, drafted and started.
+    private func surprise() {
+        guard let category = categories.categories.randomElement() else { return }
+        let drafted = category.draft(avoiding: categories.last)
+        pick(category, recipe: drafted)
+        start(category: category, recipe: drafted)
+    }
+
+    /// Writes the story. A category and recipe passed in win over the screen's (one-tap starts).
+    private func start(category picked: StoryCategory? = nil, recipe given: StoryRecipe? = nil) {
         guard FeatureFlags.eroticLiteratureOn else {
             error = StoryProblem.unavailable.localizedDescription
             return
@@ -370,14 +540,21 @@ struct LiteratureComposeView: View {
             error = "Her chat model isn't on this phone yet."
             return
         }
-        let ask = EroticLiterature.steered(request,
-                                           tone: EroticLiterature.Tone(rawValue: tone) ?? .any,
-                                           heat: EroticLiterature.Heat(rawValue: heat) ?? .any,
-                                           voice: EroticLiterature.Voice(rawValue: voice) ?? .any)
+        let category = picked ?? active
+        let used = given ?? recipe
+        let typed = category == nil ? request : used.request
+        guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let ask = EroticLiterature.steered(typed,
+                                           tone: EroticLiterature.Tone(rawValue: category?.tone ?? tone) ?? .any,
+                                           heat: EroticLiterature.Heat(rawValue: category?.heat ?? heat) ?? .any,
+                                           voice: EroticLiterature.Voice(rawValue: category?.voice ?? voice) ?? .any)
+        let brief = category?.brief ?? ""
+        let length = category == nil ? minutes : (used.minutes ?? category?.length.rawValue ?? minutes)
         error = nil
         job = Task {
             do {
-                let written = try await chat.writeStory(request: ask, modelStore: modelStore, settings: settings)
+                let written = try await chat.writeStory(request: ask, brief: brief, minutes: length,
+                                                        modelStore: modelStore, settings: settings)
                 guard !Task.isCancelled, FeatureFlags.eroticLiteratureOn else { return }
                 let story = LiteratureStory(
                     title: written.title,
@@ -391,6 +568,7 @@ struct LiteratureComposeView: View {
                     context.delete(story)
                     throw error
                 }
+                if category != nil { categories.remember(used) }
                 job = nil
                 onDone(story)
             } catch is CancellationError {
