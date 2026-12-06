@@ -293,7 +293,9 @@ public enum ImagePrompt {
     /// ("bedroom" while the prompt says "in this bedroom").
     public static func withoutOverlap(_ avoid: [String], prompt: String) -> [String] {
         let words = Set(contentWords(prompt))
-        return avoid.filter { Set(contentWords($0)).isDisjoint(with: words) }
+        // Style words never become a negative either ("photorealistic" in the negative fought the photo model).
+        return avoid.filter { Set(contentWords($0)).isDisjoint(with: words)
+            && $0.lowercased().range(of: "\\b(photo\\w*|realistic|realism|raw photo|dslr)\\b", options: .regularExpression) == nil }
     }
 
     static func contentWords(_ text: String) -> [String] {

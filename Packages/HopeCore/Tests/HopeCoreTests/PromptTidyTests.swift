@@ -61,6 +61,7 @@ final class PromptTidyTests: XCTestCase {
     /// A learned negative never contradicts the prompt.
     func testLearnedNegativesNeverOverlapThePrompt() {
         XCTAssertEqual(ImagePrompt.withoutOverlap(["fact_a", "FACT_B coat"], prompt: "in this FACT_A"), ["FACT_B coat"])
+        XCTAssertEqual(ImagePrompt.withoutOverlap(["photorealistic FACT_D", "FACT_E"], prompt: "SCENE_A"), ["FACT_E"])
         guard case .ok(_, let negative) = ImagePrompt.build(appearance: "", scene: "in this FACT_A", avoid: ["FACT_A", "FACT_C"]) else {
             return XCTFail("refused")
         }
