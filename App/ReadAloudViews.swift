@@ -22,6 +22,7 @@ struct ReadAloudBar: View {
                 }
                 Spacer(minLength: 4)
                 if reading.isActive {
+                    ReaderVoiceMenu()
                     Button { reading.skip(-1) } label: { Image(systemName: "backward.fill") }
                         .accessibilityLabel("Back a paragraph")
                     Button { reading.togglePause() } label: {
@@ -98,5 +99,38 @@ struct ReadToMeSheet: View {
         parts.append("\(story.wordCount.formatted()) words")
         if story.readParagraph > 0 { parts.append("Resumes where you left off") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Pick who reads (her voice, or another of the voices), from the player. The reading goes on from
+/// where it is in the new voice. Her own voice in Settings stays as it is.
+struct ReaderVoiceMenu: View {
+    var body: some View {
+        let reading = ReadAloudCenter.shared
+        let installed = Set(VoiceModelStore.installedVoices)
+        Menu {
+            Button {
+                reading.setReader(nil)
+            } label: {
+                let name = HerVoice.option(VoiceCenter.shared.voiceID).name
+                Label("Her voice (\(name))", systemImage: reading.readerVoiceID == nil ? "checkmark" : "person.wave.2")
+            }
+            Section("Another reader") {
+                ForEach(HerVoice.options.filter { installed.contains($0.id) }) { option in
+                    Button {
+                        reading.setReader(option.id)
+                    } label: {
+                        if reading.readerVoiceID == option.id {
+                            Label(option.name, systemImage: "checkmark")
+                        } else {
+                            Text(option.name)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "person.wave.2")
+        }
+        .accessibilityLabel("Reader voice")
     }
 }
