@@ -131,7 +131,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Images/HerAlbum, picked from Photos by hand after an 18+ confirmation, complete file protection, never written
   to Photos), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
   videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
-  it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off; the lock screen shows only
+  it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off, on her call screen (big
+  FaceTime-style controls, a reader voice for reading only, Picture in Picture when he leaves for the chat or another
+  app; the small player in the chat shows no title); the lock screen shows only
   "Audio", never a title, name, artwork or text. While she reads she prepares nothing on her own; a photo he
   asks for still draws, and the reading plays on from what's already made. While she is speaking (reading, a
   message or a call), videos in Hope play without sound, and their sound comes back when she stops

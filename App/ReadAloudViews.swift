@@ -2,49 +2,52 @@ import SwiftData
 import SwiftUI
 import HopeCore
 
-/// The small player while she reads aloud: title, what's happening, back, play/pause, next, stop.
-/// Shown in the chat and in the reader; the lock screen has the same controls.
+/// The small player while she reads aloud and her call screen is put away: tap it to go back to the
+/// call screen (all controls are there, big). Just play/pause and stop here, each a full-size target.
 struct ReadAloudBar: View {
     var body: some View {
         let reading = ReadAloudCenter.shared
         if reading.isActive || reading.status != nil {
-            HStack(spacing: 14) {
-                Image(systemName: "waveform")
-                    .symbolEffect(.variableColor.iterative, isActive: reading.isPlaying)
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(reading.title ?? "Reading aloud")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if let status = reading.status {
-                        Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            HStack(spacing: 6) {
+                Button {
+                    if reading.isActive { CallCenter.shared.showReading(context: nil) }
+                } label: {
+                    HStack(spacing: 12) {
+                        HerAvatar(size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(reading.isActive ? (reading.isPlaying ? "Reading to you" : "Paused") : "Reading")
+                                .font(.subheadline.weight(.semibold))
+                            Text(reading.status ?? "Tap to open")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
                 }
-                Spacer(minLength: 4)
+                .accessibilityLabel("Open the reading")
                 if reading.isActive {
-                    // Keep listening while looking at something else.
-                    Menu {
-                        Button("Found", systemImage: "square.grid.2x2") { reading.lookRequest = .found }
-                        Button("Her photos", systemImage: "photo.on.rectangle") { reading.lookRequest = .photos }
-                        Button("Slideshow", systemImage: "play.rectangle") { reading.lookRequest = .slideshow }
-                    } label: { Image(systemName: "eye") }
-                        .accessibilityLabel("Look at something while she reads")
-                    ReaderVoiceMenu()
-                    Button { reading.skip(-1) } label: { Image(systemName: "backward.fill") }
-                        .accessibilityLabel("Back a paragraph")
                     Button { reading.togglePause() } label: {
-                        Image(systemName: reading.isPlaying ? "pause.fill" : "play.fill").font(.title3)
+                        Image(systemName: reading.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title2)
+                            .frame(width: 52, height: 52)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel(reading.isPlaying ? "Pause" : "Play")
-                    Button { reading.skip(1) } label: { Image(systemName: "forward.fill") }
-                        .accessibilityLabel("Next paragraph")
                 }
-                Button { reading.stop(); reading.clearStatus() } label: { Image(systemName: "xmark") }
-                    .accessibilityLabel("Stop reading")
+                Button { reading.stop(); reading.clearStatus() } label: {
+                    Image(systemName: "xmark")
+                        .font(.title3)
+                        .frame(width: 52, height: 52)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Stop reading")
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .padding(.vertical, 6)
             .background(.regularMaterial, in: Capsule())
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -74,8 +77,12 @@ struct ReadToMeSheet: View {
         NavigationStack {
             List(items) { story in
                 Button {
-                    ReadAloudCenter.shared.start(story)
                     dismiss()
+                    // After this sheet is gone, so her call screen can open for the reading.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(500))
+                        ReadAloudCenter.shared.start(story)
+                    }
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(story.title.isEmpty ? "Story" : story.title).font(.body.weight(.medium))
@@ -109,36 +116,30 @@ struct ReadToMeSheet: View {
     }
 }
 
-/// Pick who reads (her voice, or another of the voices), from the player. The reading goes on from
-/// where it is in the new voice. Her own voice in Settings stays as it is.
-struct ReaderVoiceMenu: View {
+/// The reader voices as menu items: her voice, then every installed voice.
+struct ReaderVoiceChoices: View {
     var body: some View {
         let reading = ReadAloudCenter.shared
         let installed = Set(VoiceModelStore.installedVoices)
-        Menu {
-            Button {
-                reading.setReader(nil)
-            } label: {
-                let name = HerVoice.option(VoiceCenter.shared.voiceID).name
-                Label("Her voice (\(name))", systemImage: reading.readerVoiceID == nil ? "checkmark" : "person.wave.2")
-            }
-            Section("Another reader") {
-                ForEach(HerVoice.options.filter { installed.contains($0.id) }) { option in
-                    Button {
-                        reading.setReader(option.id)
-                    } label: {
-                        if reading.readerVoiceID == option.id {
-                            Label(option.name, systemImage: "checkmark")
-                        } else {
-                            Text(option.name)
-                        }
+        Button {
+            reading.setReader(nil)
+        } label: {
+            let name = HerVoice.option(VoiceCenter.shared.voiceID).name
+            Label("Her voice (\(name))", systemImage: reading.readerVoiceID == nil ? "checkmark" : "person.wave.2")
+        }
+        Section("Another reader") {
+            ForEach(HerVoice.options.filter { installed.contains($0.id) }) { option in
+                Button {
+                    reading.setReader(option.id)
+                } label: {
+                    if reading.readerVoiceID == option.id {
+                        Label(option.name, systemImage: "checkmark")
+                    } else {
+                        Text(option.name)
                     }
                 }
             }
-        } label: {
-            Image(systemName: "person.wave.2")
         }
-        .accessibilityLabel("Reader voice")
     }
 }
 
@@ -162,5 +163,96 @@ struct ListeningSlideshow: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { ReadAloudBar() }
         .statusBarHidden()
+    }
+}
+
+/// Read to me on the call screen (FaceTime-style): her name and what she's reading at the top, big
+/// round controls in a glass panel at the bottom. Leaving shrinks it to Picture in Picture and she
+/// keeps reading.
+struct ReadingCallControls: View {
+    let name: String
+
+    var body: some View {
+        let reading = ReadAloudCenter.shared
+        VStack(spacing: 6) {
+            Text(name)
+                .font(.system(size: 32, weight: .semibold))
+                .foregroundStyle(.white)
+            Text(reading.status ?? (reading.isPlaying ? "Reading to you" : "Paused"))
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.85))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            if let title = reading.title {
+                Text(title)
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+                    .padding(.horizontal, 40)
+            }
+            Spacer()
+            VStack(spacing: 22) {
+                HStack(spacing: 34) {
+                    control("backward.fill", "Back") { reading.skip(-1) }
+                    control(reading.isPlaying ? "pause.fill" : "play.fill", reading.isPlaying ? "Pause" : "Play", big: true) {
+                        reading.togglePause()
+                    }
+                    control("forward.fill", "Next") { reading.skip(1) }
+                }
+                HStack(spacing: 22) {
+                    Menu {
+                        ReaderVoiceChoices()
+                    } label: {
+                        controlFace("person.wave.2", "Reader")
+                    }
+                    Menu {
+                        Button("Found", systemImage: "square.grid.2x2") { look(.found) }
+                        Button("Her photos", systemImage: "photo.on.rectangle") { look(.photos) }
+                        Button("Slideshow", systemImage: "play.rectangle") { look(.slideshow) }
+                    } label: {
+                        controlFace("eye", "Look")
+                    }
+                    control("pip.enter", "Chat") { CallCenter.shared.minimizeReading() }
+                    control("phone.down.fill", "End", tint: .red) { CallCenter.shared.closed() }
+                }
+            }
+            .padding(.vertical, 22)
+            .padding(.horizontal, 18)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 24)
+        }
+        .padding(.top, 60)
+    }
+
+    /// Leave for something to look at; she keeps reading in Picture in Picture.
+    private func look(_ what: ReadAloudCenter.Look) {
+        CallCenter.shared.minimizeReading()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            ReadAloudCenter.shared.lookRequest = what
+        }
+    }
+
+    private func control(_ symbol: String, _ label: String, big: Bool = false, tint: Color = .white.opacity(0.22),
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) { controlFace(symbol, label, big: big, tint: tint) }
+            .buttonStyle(.plain)
+    }
+
+    private func controlFace(_ symbol: String, _ label: String, big: Bool = false, tint: Color = .white.opacity(0.22)) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: big ? 32 : 24, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: big ? 84 : 64, height: big ? 84 : 64)
+                .background(tint, in: Circle())
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.9))
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }

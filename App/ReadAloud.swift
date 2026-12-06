@@ -91,6 +91,8 @@ final class ReadAloudCenter {
         units = planned
         status = "Getting her voice ready…"
         play(from: 0)
+        // It plays on her call screen, as her (drops into Picture in Picture when he leaves).
+        CallCenter.shared.showReading(context: story.modelContext)
     }
 
     /// Clears a leftover note (a problem, or "download her voice first") from the player.
@@ -152,6 +154,7 @@ final class ReadAloudCenter {
         units = []
         bufferedSeconds = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        CallCenter.shared.readingEnded()
         if !CallCenter.shared.isActive {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
