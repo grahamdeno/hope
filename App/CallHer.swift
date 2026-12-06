@@ -43,6 +43,30 @@ final class CallCenter {
     @ObservationIgnored let pip = CallPictureInPicture()
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var player: AVAudioPlayer?
+    /// Paused for auto-lock on the speaker; the call waits instead of ending.
+    @ObservationIgnored private var held = false
+
+    /// Her voice is playing on the call right now.
+    var isSounding: Bool {
+        guard case .talking = phase else { return false }
+        return player?.isPlaying == true
+    }
+
+    /// Auto-lock on the phone's speaker: pause her message where it is. True when paused.
+    func holdForLock() -> Bool {
+        guard isSounding, let player else { return false }
+        player.pause()
+        held = true
+        return true
+    }
+
+    /// Unlocked again: her message carries on from the same spot.
+    func releaseHold() {
+        guard held else { return }
+        held = false
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player?.play()
+    }
 
     // MARK: The message kept ready
 
@@ -148,7 +172,7 @@ final class CallCenter {
             return endCall("Her voice didn't play: \(error.localizedDescription)")
         }
         phase = .talking(Date())
-        while let player, player.isPlaying, !Task.isCancelled {
+        while let player, player.isPlaying || held, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(200))
         }
         guard !Task.isCancelled else { return }
@@ -176,6 +200,7 @@ final class CallCenter {
 
     private func endCall(_ problem: String?) {
         task = nil
+        held = false
         player?.stop()
         player = nil
         pip.end()

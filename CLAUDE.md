@@ -102,6 +102,13 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   or the decoy). Kept in Application Support/Hope/Intruders with complete file protection; never in the chat,
   never given to any model, never written to Photos or sent anywhere. A banner on the unlocked app shows the time
   and the photo until he views or dismisses it.
+  Auto-lock (`App/AutoLock.swift`, Settings > Between us, his request): with Face ID lock or the decoy on, Hope goes
+  back behind them after 1, 2 or 5 minutes without a touch or typing (default 2, or off), at once when the phone
+  lies face down (CoreMotion gravity only; the proximity sensor is never turned on), and whenever he leaves Hope.
+  If her voice, a reading, a call or a Found video with sound is playing at the idle timeout, a 10-second warning
+  with Stay open comes first. After a lock, Hope's audio keeps going only on headphones, Bluetooth or the car; on
+  any speaker it pauses (`MediaHold`) and resumes from the same spot when he unlocks. Unplugging headphones pauses
+  it too (Resume pill on the open app).
 - **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
   `ComicJobs.run` and the Studio caption editor): iOS 26 continued processing (identifier
   `com.grahamdeno.hope.task.*` in Info.plist), the short background time otherwise; an unfinished job is kept in
@@ -125,7 +132,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   to Photos), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
   videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
   it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off; the lock screen shows only
-  "Reading aloud" / "Hope", never a title or text. While she reads she prepares nothing on her own; a photo he
+  "Audio", never a title, name, artwork or text. While she reads she prepares nothing on her own; a photo he
   asks for still draws, and the reading plays on from what's already made.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging

@@ -226,6 +226,7 @@ struct PhonePrivacySettingsView: View {
             } footer: {
                 Text("Hope makes no network calls once the model is checked, except the model downloads and update checks you start in Models, and the weather (a rough location to Apple) if you turn it on in What she notices. It never sends notifications.")
             }
+            AutoLockSection()
         }
         .navigationTitle("Between us")
     }

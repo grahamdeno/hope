@@ -362,6 +362,24 @@ final class VoiceCenter {
         }
     }
 
+    /// Her voice is coming out of the speaker or headphones right now.
+    var isSounding: Bool {
+        if case .speaking = phase { return playback != nil }
+        return false
+    }
+
+    /// Auto-lock on the phone's speaker: pause where she is (making carries on). True when paused.
+    func holdForLock() -> Bool {
+        guard let playback else { return false }
+        playback.hold()
+        return true
+    }
+
+    /// Unlocked again: carry on from the same spot.
+    func releaseHold() {
+        playback?.release()
+    }
+
     func stop() {
         run += 1
         task?.cancel()
@@ -552,6 +570,8 @@ final class VoicePlayback: @unchecked Sendable {
     private var played = 0
     private var makingDone = false
     private var stopped = false
+    /// Paused for auto-lock; new pieces queue up without starting playback.
+    private var held = false
     private var waiter: CheckedContinuation<Bool, Never>?
 
     init() throws {
@@ -577,7 +597,24 @@ final class VoicePlayback: @unchecked Sendable {
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             self?.piecePlayed()
         }
-        if !node.isPlaying { node.play() }
+        if !node.isPlaying, !lock.withLock({ held }) { node.play() }
+    }
+
+    func hold() {
+        lock.withLock { held = true }
+        node.pause()
+    }
+
+    func release() {
+        let wasHeld = lock.withLock { () -> Bool in
+            let was = held
+            held = false
+            return was && !stopped
+        }
+        guard wasHeld else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        if lock.withLock({ connected }), !engine.isRunning { try? engine.start() }
+        node.play()
     }
 
     func makingFinished() {
