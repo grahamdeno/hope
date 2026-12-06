@@ -159,6 +159,7 @@ final class ReadAloudCenter {
         self.engine = engine
         self.node = node
         isPlaying = true
+        MediaHold.shared.watchSpeech()
         setUpRemoteCommands()
         updateNowPlaying()
         maker = Task { [weak self] in await self?.makeAhead(mine) }

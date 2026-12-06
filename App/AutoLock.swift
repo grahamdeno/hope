@@ -189,7 +189,53 @@ final class MediaHold {
     }
 
     /// A video player with sound to look after (Found viewer).
-    func track(_ player: AVPlayer) { players.add(player) }
+    func track(_ player: AVPlayer) {
+        players.add(player)
+        watchSpeech()
+        if speechMuting, !player.isMuted {
+            player.isMuted = true
+            speechMuted.add(player)
+        }
+    }
+
+    // MARK: Her voice over videos (his request)
+
+    /// She's reading, saying a message or on a call: videos play without sound until she stops. Only
+    /// the player is muted for that time; a video's saved mute (`FoundItem.muted`) is never changed.
+    @ObservationIgnored private(set) var speechMuting = false
+    @ObservationIgnored private let speechMuted = NSHashTable<AVPlayer>.weakObjects()
+    @ObservationIgnored private var watchingSpeech = false
+
+    private var speechPlaying: Bool {
+        ReadAloudCenter.shared.isPlaying || VoiceCenter.shared.isSounding || CallCenter.shared.isSounding
+    }
+
+    /// Follows her voice starting and stopping (Observation), muting or restoring the videos.
+    func watchSpeech() {
+        guard !watchingSpeech else { return }
+        watchingSpeech = true
+        observeSpeech()
+    }
+
+    private func observeSpeech() {
+        applySpeech(withObservationTracking { speechPlaying } onChange: {
+            Task { @MainActor in MediaHold.shared.observeSpeech() }
+        })
+    }
+
+    private func applySpeech(_ speaking: Bool) {
+        guard speaking != speechMuting else { return }
+        speechMuting = speaking
+        if speaking {
+            for player in players.allObjects where !player.isMuted {
+                player.isMuted = true
+                speechMuted.add(player)
+            }
+        } else {
+            for player in speechMuted.allObjects { player.isMuted = false }
+            speechMuted.removeAllObjects()
+        }
+    }
 
     var anyPlaying: Bool {
         ReadAloudCenter.shared.isPlaying || VoiceCenter.shared.isSounding || CallCenter.shared.isSounding

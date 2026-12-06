@@ -521,6 +521,7 @@ final class VoiceCenter {
     private func firstAudio(key: String, mine: Int) {
         guard run == mine, case .preparing = phase else { return }
         phase = .speaking(key)
+        MediaHold.shared.watchSpeech()
     }
 
     /// Heavy work waited too long for this speech: stop making it.

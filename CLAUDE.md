@@ -133,7 +133,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
   it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off; the lock screen shows only
   "Audio", never a title, name, artwork or text. While she reads she prepares nothing on her own; a photo he
-  asks for still draws, and the reading plays on from what's already made.
+  asks for still draws, and the reading plays on from what's already made. While she is speaking (reading, a
+  message or a call), videos in Hope play without sound, and their sound comes back when she stops
+  (`MediaHold`; a video's saved mute is never changed).
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
   Face downloader is never called), each pinned to a commit in `Hope.xcodeproj`. `ml-explore/mlx-swift` comes in
