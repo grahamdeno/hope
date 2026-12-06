@@ -54,6 +54,7 @@
 	<string>Hope can ask for Face ID when it opens, so only you can read it.</string>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>audio</string>
 		<string>processing</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>

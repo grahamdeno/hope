@@ -3485,7 +3485,9 @@ extension ChatController {
             item.imageFileName = nil
         }
         try? context.save()
+        // While she reads aloud to him, she doesn't prepare messages or photos on her own.
         guard backgroundTask == nil, !isBusy, Date().timeIntervalSince(lastActivity) > 120,
+              !ReadAloudCenter.shared.isPlaying, !CallCenter.shared.isActive,
               let next = pending.first(where: { !$0.ready && $0.deliverAt > Date() }) else { return }
         let id = next.id
         backgroundTask = Task { [weak self] in
@@ -3498,6 +3500,41 @@ extension ChatController {
             } else {
                 await self.prepareText(item, context: context, modelStore: modelStore, settings: settings)
             }
+            }
+        }
+    }
+
+    /// Writes the short voice message she leaves when he calls: her chat prompt as she last read it, one
+    /// neutral instruction, and the same mood/date/weather/calendar note her own texts use. With
+    /// `onlyIfWarm` it gives up when her chat model isn't already loaded (idle prep never forces a load).
+    func writeCallScript(context: ModelContext, modelStore: ModelStore, settings: AppSettings, onlyIfWarm: Bool) async -> String? {
+        if onlyIfWarm, !(await engine.isWarm) { return nil }
+        guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings), !Task.isCancelled else { return nil }
+        promptCompact = !(await engine.isWarm)
+        let instruction = CallScript.instruction + moodAndDatesNote(context: context, at: Date())
+        guard let written = try? await engine.complete(basePrompt(context: context, tokens: tokens, instruction: instruction), maxTokens: 140),
+              !Task.isCancelled else { return nil }
+        return CallScript.clean(ImagePrompt.extractMarker(written).text)
+    }
+
+    /// Runs every minute while Hope is open: when he's been idle a while and her chat model is already
+    /// loaded, she writes the next call message ahead and it's made into audio, so pressing Call feels
+    /// instant. Never beside a reply, a photo, reading aloud or on a warm phone.
+    func callPrepTick(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        let count = Self.chatMessages(in: context).count
+        guard VoiceModelStore.isInstalled, backgroundTask == nil, !isBusy,
+              Date().timeIntervalSince(lastActivity) > CallScript.idleBeforePreparing,
+              UIApplication.shared.applicationState == .active,
+              ModelStore.currentHeat < .serious,
+              !ReadAloudCenter.shared.isActive, !CallCenter.shared.isActive,
+              !CallCenter.shared.hasFresh(chatCount: count) else { return }
+        backgroundTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.backgroundTask = nil }
+            await Self.$inBackground.withValue(true) {
+                guard let text = await self.writeCallScript(context: context, modelStore: modelStore, settings: settings, onlyIfWarm: true),
+                      !Task.isCancelled else { return }
+                await CallCenter.shared.store(text: text, chatCount: Self.chatMessages(in: context).count)
             }
         }
     }
