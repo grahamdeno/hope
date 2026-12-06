@@ -368,7 +368,7 @@ struct ChatView: View {
                                     .font(.title3.weight(.semibold))
                                     .foregroundStyle(.primary)
                                     .frame(width: 44, height: 44)
-                                    .glassEffect(.regular.interactive(), in: .circle)
+                                    .modifier(GlassField(cornerRadius: 22))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Back to the latest message")
