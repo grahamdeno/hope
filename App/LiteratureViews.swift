@@ -284,18 +284,35 @@ struct LiteratureComposeView: View {
     @AppStorage("storyVoice") private var voice = EroticLiterature.Voice.any.rawValue
     @State private var job: Task<Void, Never>?
     @State private var error: String?
+    private var promptWords: Int { EroticLiterature.promptWords(request) }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     TextField("What the story is about", text: $request, axis: .vertical)
-                        .lineLimit(3...8)
+                        .lineLimit(3...12)
                         .disabled(job != nil)
+                    HStack {
+                        Spacer()
+                        Text("\(promptWords)/\(EroticLiterature.promptWordLimit) words")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(promptWords > EroticLiterature.promptWordLimit ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                            .accessibilityLabel(promptWords > EroticLiterature.promptWordLimit
+                                ? "\(promptWords - EroticLiterature.promptWordLimit) words over; she reads the first \(EroticLiterature.promptWordLimit)"
+                                : "\(EroticLiterature.promptWordLimit - promptWords) words left")
+                    }
                 } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                    StoryPromptGuide()
+                    if promptWords > EroticLiterature.promptWordLimit {
+                        Text("She reads the first \(EroticLiterature.promptWordLimit) words. Trim the rest or it's left out.")
+                            .foregroundStyle(.orange)
+                    }
                     Text(voice == EroticLiterature.Voice.guided.rawValue
                          ? "She talks you through it, start to finish, as one flowing story told to you. About an eight-minute read (around 1,750 words), written on this phone, so it takes a little longer to write. She is a fictional adult and never uses your real details. It stays inside Hope. You can close this page; the finished story is saved in the list."
                          : "About a five-minute read (around 1,150 words), written on this phone. Everyone in it is a fictional adult, never a real person. It stays inside Hope. You can close this page; the finished story is saved in the list.")
+                    }
                 }
                 Section {
                     Picker("Tone", selection: $tone) {
@@ -383,6 +400,37 @@ struct LiteratureComposeView: View {
                 job = nil
             }
         }
+    }
+}
+
+/// How to lay out a story request so the 300 words go furthest. Structure only, no sample text.
+private struct StoryPromptGuide: View {
+    private let rows: [(String, String)] = [
+        ("1", "Setting: where, who she is, the mood."),
+        ("2", "The end it builds to."),
+        ("3", "Beats in order: what happens, then what she does, then any other detail."),
+        ("4", "Repeat beat, action, detail as many times as you like."),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("How to write it")
+                .font(.caption.weight(.semibold))
+            ForEach(rows, id: \.0) { row in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(row.0).font(.caption.monospacedDigit().weight(.semibold))
+                    Text(row.1).font(.caption)
+                }
+            }
+            Text("Setting · End · Beat → action → detail · Beat → action → detail …")
+                .font(.caption2.monospaced())
+                .padding(.top, 2)
+            Text("Short phrases work best. Separate beats with \"then\" or a semicolon.")
+                .font(.caption2)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 

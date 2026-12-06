@@ -19,8 +19,18 @@ public enum EroticLiterature {
     public static let minimumKeptWords = 400
     /// Words of earlier prose sent with a later part. The tail, so the story can continue.
     public static let excerptWords = 700
+    /// Words of his own he can type and have reach her (the counter under the text box shows it).
+    public static let promptWordLimit = 300
+    /// Room for the Tone, Heat and Told in words put in front of his request ("Told in the first
+    /// person." is the longest at 5), so they never eat into his `promptWordLimit`.
+    public static let steeringWordAllowance = 12
     /// His request is clipped to this before it goes into the prompt. The full request is still checked.
-    public static let requestWordCap = 120
+    public static var requestWordCap: Int { promptWordLimit + steeringWordAllowance }
+
+    /// Words he has typed, counted the same way the clip counts them.
+    public static func promptWords(_ text: String) -> Int {
+        text.split { $0.isWhitespace }.count
+    }
     /// Reading speed used only to describe a saved story. 1,150 words is about five minutes.
     public static let wordsPerMinute = 230
 
