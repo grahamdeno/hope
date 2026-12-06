@@ -17,6 +17,7 @@ struct SettingsView: View {
                     NavigationLink("She writes first") { InitiativeSettingsView() }
                     NavigationLink("Rooms") { RoomsView() }
                     NavigationLink("What she notices") { WorldContextSettingsView() }
+                    NavigationLink("Her voice") { HerVoiceSettingsView() }
                 }
                 Section("What she makes") {
                     NavigationLink("Photos") { PhotoSettingsView() }

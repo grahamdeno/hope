@@ -149,6 +149,10 @@ struct TextRow: View {
             if isStreaming || !message.text.isEmpty {
                 MessageBubble(text: isStreaming ? live.text : message.text, role: message.role, isStreaming: isStreaming, tail: tail)
             }
+            if !isStreaming, message.role == .assistant, !message.text.isEmpty {
+                // Her voice (Settings > Her voice): shown only once it's downloaded.
+                SpeakButton(message: message)
+            }
             if !isStreaming, message.role == .assistant, message.phoneAction != nil {
                 PhoneActionCard(message: message)
             }

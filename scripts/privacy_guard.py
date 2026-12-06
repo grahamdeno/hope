@@ -30,7 +30,10 @@
   App/PrivateModel.swift.
 - The encrypted backup (App/Backup.swift) is only written to a temporary file handed to the Files
   sheet; no network.
-- The only remote packages are tattn/LocalLLMClient and apple/ml-stable-diffusion, each pinned to a commit.
+- The only remote packages are tattn/LocalLLMClient, apple/ml-stable-diffusion and mattmireles/kokoro-coreml
+  (her voice, Kokoro on Core ML), each pinned to a commit. kokoro-coreml has its own Hugging Face downloader;
+  Hope never calls it (the guard refuses it): her voice comes from his private release through
+  App/PrivateModel.swift and is loaded only from its folder.
 - No model files, and testflight.yml runs only by hand.
 - No GitHub tokens in the repository: App/ModelsTokenSeed.swift keeps its arrays empty (the
   TestFlight workflow fills them at build time from an Actions secret).
@@ -43,7 +46,7 @@ import sys
 import tempfile
 
 NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift"}
-ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion"]
+ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},
@@ -64,6 +67,7 @@ SMOKE_PACKAGE = "Tools/ImageSmoke/Package.swift"
 MOTION_PACKAGE = "Tools/MotionBench/Package.swift"
 BENCH_PACKAGE = "Tools/ChatBench/Package.swift"
 
+KOKORO_DOWNLOADER = re.compile(r"resources:\s*\.huggingFace\(|KokoroResourceProvider\.huggingFace|KokoroDownloadedModelStore|KokoroHostedModels")
 NETWORK = re.compile(r"\b(URLSession|URLRequest|NWConnection|NWPathMonitor|CFNetwork|dataTask|uploadTask|WKWebView|SFSafariViewController)\b")
 WEB_URL = re.compile(r"https?://([A-Za-z0-9.-]+)")
 BANNED_IMPORTS = re.compile(
@@ -99,6 +103,8 @@ def check(root):
                 problems.append(f"{rel}: weather or location API outside App/WorldContextCenter.swift")
             elif "WorldContext.coarse(" not in text:
                 problems.append(f"{rel}: the location sent for weather must be rounded with WorldContext.coarse")
+        if KOKORO_DOWNLOADER.search(text):
+            problems.append(f"{rel}: her voice is loaded only from its folder, never kokoro-coreml's own downloader")
         if NETWORK.search(text) and rel not in NETWORK_ALLOWED:
             problems.append(f"{rel}: network API outside the model download")
         for host in WEB_URL.findall(text):
@@ -210,7 +216,9 @@ def self_test():
             "import Speech\nlet r = SFSpeechAudioBufferRecognitionRequest()\n"
         )
         open(os.path.join(tmp, "App", "Sky.swift"), "w").write("import WeatherKit\nlet w = WeatherService.shared\n")
+        open(os.path.join(tmp, "App", "Voice.swift"), "w").write("let t = try await KokoroTTS.load(resources: .huggingFace())\n")
         problems = check(tmp)
+        assert any("kokoro-coreml's own downloader" in p for p in problems), problems
         assert any("weather or location API" in p for p in problems), problems
         assert any("requiresOnDeviceRecognition" in p for p in problems), problems
         assert any("network API" in p for p in problems), problems
