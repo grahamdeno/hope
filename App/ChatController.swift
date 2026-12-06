@@ -3517,12 +3517,13 @@ extension ChatController {
         return CallScript.clean(ImagePrompt.extractMarker(written).text)
     }
 
-    /// Runs every minute while Hope is open: when he's been idle a while and her chat model is already
-    /// loaded, she writes the next call message ahead and it's made into audio, so pressing Call feels
-    /// instant. Never beside a reply, a photo, reading aloud or on a warm phone.
+    /// Runs every minute while Hope is open: when he's been idle a while, the phone is charging and her
+    /// chat model is already loaded, she writes the next call message ahead and it's made into audio, so
+    /// pressing Call feels instant. Never on battery (it heated the phone during plain chat), beside a
+    /// reply, a photo, reading aloud or on a warm phone. Off the charger, Call writes it when pressed.
     func callPrepTick(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         let count = Self.chatMessages(in: context).count
-        guard VoiceModelStore.isInstalled, backgroundTask == nil, !isBusy,
+        guard VoiceModelStore.isInstalled, Self.isCharging, backgroundTask == nil, !isBusy,
               Date().timeIntervalSince(lastActivity) > CallScript.idleBeforePreparing,
               UIApplication.shared.applicationState == .active,
               ModelStore.currentHeat < .serious,
@@ -3536,6 +3537,16 @@ extension ChatController {
                       !Task.isCancelled else { return }
                 await CallCenter.shared.store(text: text, chatCount: Self.chatMessages(in: context).count)
             }
+        }
+    }
+
+    /// Plugged in (charging or full). Call prep runs only then.
+    static var isCharging: Bool {
+        let device = UIDevice.current
+        if !device.isBatteryMonitoringEnabled { device.isBatteryMonitoringEnabled = true }
+        switch device.batteryState {
+        case .charging, .full: return true
+        default: return false
         }
     }
 

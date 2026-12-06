@@ -125,7 +125,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   (`UIBackgroundModes` has `audio` for that and for Picture in Picture). Call her (`App/CallHer.swift`, chat top
   bar menu: Voice call, Video call, Read a story, Read from her library): a short voice message she writes with
   her chat model and the same hidden turn note as her own texts. One is kept ready, written only in an idle minute
-  while her chat model is already loaded (`ChatController.callPrepTick`); its text and audio stay on the phone
+  while the phone is charging and her chat model is already loaded (`ChatController.callPrepTick`); its text and audio stay on the phone
   (UserDefaults `callReady`, Application Support/Hope/Voice) and her words go into the chat after the call. The
   video call's slideshow (`App/CallSlideshow.swift`) shows only pictures already in Hope: Her (his own album,
   Images/HerAlbum, picked from Photos by hand after an 18+ confirmation, complete file protection, never written

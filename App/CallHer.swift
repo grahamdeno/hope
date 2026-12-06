@@ -10,7 +10,7 @@ import HopeCore
 
 /// "Call her" (Graham, 2026-12-06): a FaceTime-style screen with her photo slowly drifting while she
 /// speaks a short voice message written for the moment. One message is kept ready, written in an
-/// idle minute while her chat model is already loaded (`ChatController.callPrepTick`) and made into
+/// idle minute on the charger while her chat model is already loaded (`ChatController.callPrepTick`) and made into
 /// audio then, so the call starts at once; otherwise it rings while she writes one. Swiping home
 /// turns it into Picture in Picture and her voice keeps playing. After the call her words are in the chat.
 @MainActor
