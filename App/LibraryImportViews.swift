@@ -173,3 +173,68 @@ struct ClassicsSearchView: View {
         }
     }
 }
+
+/// Paste a story onto her shelf: a title and the text, kept only in the on-device store. The same
+/// adult-only rule as an imported book, and paragraphs naming anyone on his "Never mention" list are left out
+/// (`LibraryImport.pasted`). She can read it aloud like any book on the shelf.
+struct PasteStoryView: View {
+    let onSaved: (LiteratureStory, Int) -> Void
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var text = ""
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Title (optional)", text: $title)
+                }
+                Section {
+                    TextEditor(text: $text)
+                        .frame(minHeight: 260)
+                        .overlay(alignment: .topLeading) {
+                            if text.isEmpty {
+                                Text("Paste the story here").foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                    PasteButton(payloadType: String.self) { strings in
+                        guard let first = strings.first else { return }
+                        Task { @MainActor in text = first }
+                    }
+                    .labelStyle(.titleAndIcon)
+                } footer: {
+                    Text("Kept only on this phone. Blank lines start new paragraphs.")
+                }
+                if let problem {
+                    Section { Text(problem).foregroundStyle(.red).font(.footnote) }
+                }
+            }
+            .navigationTitle("Paste a story")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        do {
+            let book = try LibraryImport.pasted(title: title, text: text)
+            switch BookImporter.save(book, source: "pasted", context: context) {
+            case .saved(let story, let leftOut): onSaved(story, leftOut)
+            case .failed(let message): problem = message
+            }
+        } catch let error as LibraryImport.Problem where error == .noText {
+            problem = "There's not enough text to keep (it needs a few words, and paragraphs that name someone on your Never mention list are left out)."
+        } catch {
+            problem = BookImporter.message(for: error, pdf: false)
+        }
+    }
+}

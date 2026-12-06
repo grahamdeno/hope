@@ -58,14 +58,31 @@ public enum LibraryImport {
     }
 
     /// The title, author and text cleaned up and checked; what the app saves.
-    public static func finish(title: String, author: String, text: String, fallbackTitle: String) throws -> Book {
+    public static func finish(title: String, author: String, text: String, fallbackTitle: String, minWords: Int = 50) throws -> Book {
         var body = tidy(text)
-        guard body.split(whereSeparator: \.isWhitespace).count >= 50 else { throw Problem.noText }
+        guard body.split(whereSeparator: \.isWhitespace).count >= minWords else { throw Problem.noText }
         if body.count > maxCharacters { body = String(body.prefix(maxCharacters)) }
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return try adultOnly(Book(title: String((cleanTitle.isEmpty ? fallbackTitle : cleanTitle).prefix(120)),
                                   author: String(author.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)),
                                   text: body))
+    }
+
+    /// The title a pasted story gets when he leaves it empty, or when his title can't be kept.
+    public static let pastedTitle = "Pasted story"
+
+    /// A story he pastes onto her shelf: the same tidy-up and adult-only rule as a book, a much lower
+    /// length floor, and every paragraph that names someone on his "Never mention" list (or puts family
+    /// with a sexual or illegal word, `ChildrenGuard.blocksText`) left out and counted in `leftOut`.
+    public static func pasted(title: String, text: String) throws -> Book {
+        var book = try finish(title: title, author: "", text: text, fallbackTitle: pastedTitle, minWords: 5)
+        let paragraphs = book.text.components(separatedBy: "\n\n")
+        let kept = paragraphs.filter { !ChildrenGuard.blocksText($0) }
+        guard !kept.isEmpty else { throw Problem.noText }
+        book.leftOut += paragraphs.count - kept.count
+        book.text = kept.joined(separator: "\n\n")
+        if ChildrenGuard.blocksText(book.title) { book.title = pastedTitle }
+        return book
     }
 
     /// Paragraphs separated by one blank line, no runs of spaces, no page furniture lines of only a number.
