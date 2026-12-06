@@ -8,7 +8,6 @@ import Vision
 /// a faint film grain so skin doesn't look airbrushed (realistic models only; illustrated pictures
 /// get no grain). Off in Settings > Photos > "Face touch-up".
 enum PhotoFinish {
-    private static let context = CIContext(options: [.useSoftwareRenderer: false])
 
     static func apply(_ image: CGImage, grain: Bool = true) -> CGImage {
         let input = CIImage(cgImage: image)
@@ -61,6 +60,6 @@ enum PhotoFinish {
             over.backgroundImage = output
             if let grained = over.outputImage?.cropped(to: extent) { output = grained }
         }
-        return context.createCGImage(output, from: extent) ?? image
+        return CIRender.context.createCGImage(output, from: extent) ?? image
     }
 }

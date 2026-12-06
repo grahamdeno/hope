@@ -15,7 +15,6 @@ enum UpscaleRun {
         var errorDescription: String? { text }
     }
 
-    private static let context = CIContext(options: [.useSoftwareRenderer: false])
 
     /// `shouldStop` is asked between tiles; returning true throws CancellationError.
     static func upscale(_ image: CGImage, model folder: URL, computeUnits: MLComputeUnits = .cpuAndNeuralEngine,
@@ -57,7 +56,7 @@ enum UpscaleRun {
                 let tileH = big.extent.height
                 // Core Image's origin is at the bottom left.
                 let ciKeep = CGRect(x: keep.minX, y: tileH - keep.maxY, width: keep.width, height: keep.height)
-                guard let part = context.createCGImage(big, from: ciKeep) else { throw Failure(text: "a tile couldn't be read") }
+                guard let part = CIRender.context.createCGImage(big, from: ciKeep) else { throw Failure(text: "a tile couldn't be read") }
                 // CGContext's origin is at the bottom left too.
                 let target = CGRect(x: x.keepStart * s, y: bigH - y.keepEnd * s, width: Int(keep.width), height: Int(keep.height))
                 canvas.draw(part, in: target)

@@ -86,6 +86,8 @@ final class ModelStore {
             Storage.relaxModelProtection(under: Self.modelsRoot)
             UserDefaults.standard.set(true, forKey: "modelProtectionUntilFirstUnlock")
         }
+        // Prepared Neural Engine copies, so a photo keeps drawing with the screen locked.
+        DispatchQueue.global(qos: .utility).async { Storage.relaxPreparedModelCaches() }
         if let raw = UserDefaults.standard.string(forKey: "imageKind"), let kind = ImageModelSpec.Kind(rawValue: raw) {
             imageKind = kind
         } else if let installedKind = Self.imageMarkerKind() {

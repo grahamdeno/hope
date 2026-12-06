@@ -9,7 +9,6 @@ import HopeCore
 /// The redraw itself runs in `ImageEngine` with the model already loaded. The geometry is
 /// `FaceDetail` in HopeCore.
 enum FaceDetailPass {
-    private static let context = CIContext(options: [.useSoftwareRenderer: false])
 
     enum Target: String {
         case face, hand
@@ -111,7 +110,7 @@ enum FaceDetailPass {
         blend.backgroundImage = base
         blend.maskImage = mask.outputImage?.cropped(to: extent)
         guard let output = blend.outputImage?.cropped(to: extent) else { return nil }
-        return context.createCGImage(output, from: extent)
+        return CIRender.context.createCGImage(output, from: extent)
     }
 
     /// Vision's normalized box (origin bottom left) in pixels with the origin at the top left.

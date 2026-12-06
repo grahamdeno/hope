@@ -15,6 +15,7 @@ struct HopeApp: App {
         NeverMentionSection.apply()
         NightlyComicScheduler.register()
         QueuedJobsBackgroundTask.register()
+        BackgroundRender.watchAppState()
         #if DEBUG
         if let screen = UITestHarness.screen {
             container = UITestHarness.makeContainer(for: screen)

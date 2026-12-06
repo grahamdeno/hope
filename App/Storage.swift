@@ -540,6 +540,33 @@ enum Storage {
         for case let item as URL in items { protectModel(item) }
     }
 
+    /// The Neural Engine's prepared copies of the photo, upscaler and voice models (Core ML writes
+    /// them under Library/Caches). The app's default file protection is complete, so with the phone
+    /// locked those copies can't be read and a photo that was drawing stops. They are model weights,
+    /// never his data, so they get the model class: readable after the first unlock. Their parent
+    /// cache folders named for the Neural Engine get it too, so copies made later start that way.
+    /// Runs while Hope is open (the phone is unlocked). His chat place and every other cache keep
+    /// complete protection.
+    static func relaxPreparedModelCaches() {
+        let caches = URL.cachesDirectory.standardizedFileURL
+        let fm = FileManager.default
+        var folders: Set<URL> = []
+        for relative in CacheHygiene.snapshot(caches: caches).keys {
+            let root = caches.appending(path: relative).standardizedFileURL
+            protectModel(root)
+            if let items = fm.enumerator(at: root, includingPropertiesForKeys: nil) {
+                for case let item as URL in items { protectModel(item) }
+            }
+            var parent = root.deletingLastPathComponent().standardizedFileURL
+            while parent.path.count > caches.path.count, parent.path.hasPrefix(caches.path) {
+                let name = parent.lastPathComponent.lowercased()
+                if name.contains("e5rt") || name.contains("e5bundle") || name.contains("espresso") { folders.insert(parent) }
+                parent = parent.deletingLastPathComponent().standardizedFileURL
+            }
+        }
+        for folder in folders { protectModel(folder) }
+    }
+
     static func makeContainer() -> ModelContainer {
         let schema = Schema([ChatMessage.self, RememberedFact.self, Relationship.self, CaptionedPhoto.self, Comic.self, Room.self,
                              PendingMessage.self, RejectedPhoto.self, DatedMemory.self, FoundItem.self, LiteratureStory.self])

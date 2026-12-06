@@ -29,8 +29,49 @@ final class BackgroundRender {
     private var jobs: [UUID: Job] = [:]
     private static var registered: Set<String> = []
     private static let queueKey = "pendingRenders"
-    /// What the last start did, for the UI test notes.
-    private(set) var lastPlan = "none"
+    /// What the last start did, for the UI test notes and the engine log.
+    private(set) var lastPlan = "none" {
+        didSet { if lastPlan != "none" { EngineLog.add("background plan: \(lastPlan)") } }
+    }
+
+    // MARK: App in front or not
+
+    private static var watching: [NSObjectProtocol] = []
+
+    /// Called once at launch. Keeps `CIRender.inBackground` right (the finishing steps switch to the
+    /// CPU there), and notes in the engine log what was running when he left, so a photo that didn't
+    /// finish with the screen off can be traced (Settings > Models > Advanced).
+    static func watchAppState() {
+        guard watching.isEmpty else { return }
+        let center = NotificationCenter.default
+        watching.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            CIRender.inBackground = true
+            MainActor.assumeIsolated { shared.noteLeft() }
+        })
+        watching.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            CIRender.inBackground = false
+        })
+        watching.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            CIRender.inBackground = false
+        })
+        watching.append(center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                guard !shared.jobs.isEmpty else { return }
+                EngineLog.add("screen locked with \(shared.jobs.count) job(s) running")
+            }
+        })
+    }
+
+    private func noteLeft() {
+        guard !jobs.isEmpty else { return }
+        var gpu = "n/a"
+        if #available(iOS 26.0, *) { gpu = BGTaskScheduler.supportedResources.contains(.gpu) ? "yes" : "no (Neural Engine only)" }
+        let running = jobs.values.map { job in
+            let kind = job.continued != nil ? "continued processing" : (job.shortTime != .invalid ? "short time only" : "no time")
+            return "\(job.work) \(Int((job.fraction * 100).rounded()))% (\(kind))"
+        }.joined(separator: ", ")
+        EngineLog.add("left Hope while running: \(running); background GPU: \(gpu)")
+    }
 
     // MARK: Saved queue
 
@@ -99,9 +140,21 @@ final class BackgroundRender {
         if job.shortTime != .invalid { UIApplication.shared.endBackgroundTask(job.shortTime) }
     }
 
+    /// The drawing part is done but the job still waits for him (the photo check needs the GPU, which
+    /// iOS doesn't give an iPhone app in the background). The system progress is closed as finished,
+    /// so nothing expires and redraws it; the job stays in the saved queue until `end` removes it, so
+    /// a Hope that iOS closes meanwhile shows Try again instead of losing it silently.
+    func drawingDone(job id: UUID) {
+        guard var job = jobs[id], !job.ended else { return }
+        job.fraction = 1
+        jobs[id] = job
+        end(job: id, produced: true, keepQueued: true)
+    }
+
     /// Stops a job whose time ran out, leaving it checkpointed. Safe to call twice.
     private func expire(_ id: UUID) {
         guard var job = jobs[id], !job.ended, !job.expired else { return }
+        EngineLog.add("background time ran out for a \(job.work) at \(Int((job.fraction * 100).rounded()))%; it runs again when you're back")
         job.expired = true
         jobs[id] = job
         Self.updateQueue { $0.checkpoint(id, fraction: job.fraction) }
