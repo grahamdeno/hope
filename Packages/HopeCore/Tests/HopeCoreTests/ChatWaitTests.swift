@@ -9,7 +9,7 @@ final class ChatWaitTests: XCTestCase {
 
     func testEveryStageNamesItselfAndTheClock() {
         let stages: [ChatStage] = [.starting, .finishingOtherWork, .preparing("the picture model"),
-                                   .waitingForPicture(letGo: true), .waitingForPicture(letGo: false), .loadingModel, .reading]
+                                   .waitingForPicture(letGo: true), .waitingForPicture(letGo: false), .loadingModel, .reading, .coolingDown]
         for stage in stages {
             let text = ChatWait.line(stage, elapsed: 75)
             XCTAssertNotNil(text, "\(stage)")
@@ -41,7 +41,7 @@ final class ChatWaitTests: XCTestCase {
     }
 
     func testStalledMessagesAreNeverEmpty() {
-        for stage in [ChatStage.starting, .finishingOtherWork, .preparing("the picture model"), .waitingForPicture(letGo: false), .loadingModel, .reading] {
+        for stage in [ChatStage.starting, .finishingOtherWork, .preparing("the picture model"), .waitingForPicture(letGo: false), .loadingModel, .reading, .coolingDown] {
             XCTAssertFalse(ChatWait.stalledMessage(stage).isEmpty)
         }
         XCTAssertTrue(ChatWait.stalledMessage(.preparing("the picture model")).contains("Download and prepare new models"))

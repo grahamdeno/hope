@@ -94,6 +94,22 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
   (Send to Captions, the one the chat already uses). Both are Settings switches, on by default. Off hides the control.
   Photos already on the phone stay.
+  Intruder photos (`App/IntruderWatch.swift`, his request): one front-camera frame, with no preview and no
+  shutter (a frame from the video feed), when Hope's Face ID or passcode lock fails (failed match, Cancel, Enter
+  Passcode or lockout; never the system closing the sheet) or after 25 seconds of use on the decoy journal without
+  the pattern (counted from the first touch, stopped when Hope leaves the screen). Each has its own switch in
+  Settings > Privacy > Intruder photos, both on by default. Only while Hope is in front, at most one every
+  10 seconds, and only with camera access already allowed (asked only on the unlocked real app, never from the lock
+  or the decoy). Kept in Application Support/Hope/Intruders with complete file protection; never in the chat,
+  never given to any model, never written to Photos or sent anywhere. A banner on the unlocked app shows the time
+  and the photo until he views or dismisses it.
+  Auto-lock (`App/AutoLock.swift`, Settings > Between us, his request): with Face ID lock or the decoy on, Hope goes
+  back behind them after 1, 2 or 5 minutes without a touch or typing (default 2, or off), at once when the phone
+  lies face down (CoreMotion gravity only; the proximity sensor is never turned on), and whenever he leaves Hope.
+  If her voice, a reading, a call or a Found video with sound is playing at the idle timeout, a 10-second warning
+  with Stay open comes first. After a lock, Hope's audio keeps going only on headphones, Bluetooth or the car; on
+  any speaker it pauses (`MediaHold`) and resumes from the same spot when he unlocks. Unplugging headphones pauses
+  it too (Resume pill on the open app).
 - **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
   `ComicJobs.run` and the Studio caption editor): iOS 26 continued processing (identifier
   `com.grahamdeno.hope.task.*` in Info.plist), the short background time otherwise; an unfinished job is kept in
@@ -103,11 +119,34 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `App/PrivateModel.swift`: a kept `.partial` file, Range requests, a stall watchdog, real byte progress).
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
   before another loads. The small draft model for faster replies loads only beside the chat model it speeds up.
+  Her voice (Kokoro, about 82M parameters, `App/HerVoiceEngine.swift`) never makes speech while her chat model is
+  writing or a photo is drawing (`VoiceGate`: whichever starts first, the other waits; her chat model or a photo
+  waits at most 20 s before speech is stopped), and its model is let go before every photo.
+  Her voice runs on the CPU and Neural Engine only (never the GPU), so it keeps reading with the screen locked
+  (`UIBackgroundModes` has `audio` for that and for Picture in Picture). Call her (`App/CallHer.swift`, chat top
+  bar menu: Voice call, Video call, Read a story, Read from her library): a short voice message she writes with
+  her chat model and the same hidden turn note as her own texts. One is kept ready, written only in an idle minute
+  while the phone is charging and her chat model is already loaded (`ChatController.callPrepTick`); its text and audio stay on the phone
+  (UserDefaults `callReady`, Application Support/Hope/Voice) and her words go into the chat after the call. The
+  video call's slideshow (`App/CallSlideshow.swift`) shows only pictures already in Hope: Her (his own album,
+  Images/HerAlbum, picked from Photos by hand after an 18+ confirmation, complete file protection, never written
+  to Photos), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
+  videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
+  it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off, on her call screen (big
+  FaceTime-style controls, a reader voice for reading only, Picture in Picture when he leaves for the chat or another
+  app; the small player in the chat shows no title); the lock screen shows only
+  "Audio", never a title, name, artwork or text. While she reads she prepares nothing on her own; a photo he
+  asks for still draws, and the reading plays on from what's already made. While she is speaking (reading, a
+  message or a call), videos in Hope play without sound, and their sound comes back when she stops
+  (`MediaHold`; a video's saved mute is never changed).
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
-  `tattn/LocalLLMClient` and `apple/ml-stable-diffusion`, each pinned to a commit in `Hope.xcodeproj`. The only
+  `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
+  Face downloader is never called), each pinned to a commit in `Hope.xcodeproj`. `ml-explore/mlx-swift` comes in
+  with kokoro-coreml and is also listed directly (same 0.31.4 commit) only so Hope can set MLX to the CPU before her voice first loads (never at launch: MLX's Metal setup aborts on the Simulator)
+  (`VoiceMLX` in `App/HerVoiceEngine.swift`): on the GPU it heated the phone and crashed in the background. The only
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
-  private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, the hosted chat
+  private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, her voice `voice-v1` (only when he taps Download), the hosted chat
   models from `chat-v1` and Wren 2 from `wren2-chat-2026-12-05` (only when he taps Download), and the draft model) through
   `App/PrivateModel.swift` (plus Settings > Models > Check for updates, which reads only the latest release's name,
   only when he taps it) (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he
@@ -141,7 +180,13 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   The Literature shelf can also hold books he brings in: his own DRM-free PDF (text pulled out with PDFKit on the
   phone; scanned PDFs have no text), EPUB and TXT picked from Files, and public-domain classics he searches for on
   Project Gutenberg (`App/GutenbergFetch.swift`: Gutendex search with only his words, then that book's text from
-  gutenberg.org when he taps it). Only the text is kept, in the on-device store. `LibraryImport.adultOnly` leaves out
+  gutenberg.org when he taps it). Only the text is kept, in the on-device store. And, only when he turns on Read links I send (her Info tab or What she notices; off by
+  default), the one web page he sends her from the chat's + > Link, or shares to Hope when it has no photo or video
+  (`App/LinkReader.swift`: one plain GET, https only, ephemeral session, no cookies, size-capped, no URL literals;
+  nothing about him is sent). Only a short opening of the page (`LinkPage` in HopeCore, minus anything the adult-only
+  rule flags) goes into her turn note for two hours; nothing from the page is stored. Send her a book (+ panel) puts
+  a PDF, EPUB or TXT into her Literature shelf ("her library") the same way as Literature's import. Send later keeps
+  his scheduled message on the phone and sends it when it's due while Hope is open (no notifications). `LibraryImport.adultOnly` leaves out
   any paragraph that puts a minor in a sexual context and refuses a book with many. "Talk about it with her" puts
   the title and about 120 words of where he is into her turn note for two hours. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the

@@ -70,7 +70,7 @@ struct PrivateModelInstaller {
         case noToken, badRepo, refused, notFound, noManifest, badManifest(String), checksum(String), http(Int), stalled(String)
         var errorDescription: String? {
             switch self {
-            case .noToken: "Add your GitHub token in Settings first."
+            case .noToken: "Add your GitHub token in her Info page > Her mind first."
             case .badRepo: "The repository should look like owner/name."
             case .refused: "GitHub refused the token. Check that it can read this repository's contents and hasn't expired."
             case .notFound: "No release found. Check the repository name and that the token has access to it."

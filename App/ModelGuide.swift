@@ -17,6 +17,8 @@ enum ModelProof {
         case photoInstalled
         /// A photo finished with this photo model (key: kind).
         case photoDrew
+        /// Her voice finished playing speech on this phone (key: "voice").
+        case voiceSpoke
     }
 
     private static func key(_ event: Event, _ id: String) -> String { "modelProof.\(event.rawValue).\(id)" }
@@ -53,23 +55,29 @@ final class ModelGuideCenter {
         case chat(String)
         /// A photo model install (`privateModel` or `character`), by `ImageModelSpec.Kind.rawValue`.
         case photo(String)
+        /// Her speaking voice (`HerVoice`).
+        case voice
 
         var id: String {
             switch self {
             case .chat(let id): "chat:" + id
             case .photo(let kind): "photo:" + kind
+            case .voice: "voice"
             }
         }
 
         init?(id: String) {
             if id.hasPrefix("chat:") { self = .chat(String(id.dropFirst(5))) }
             else if id.hasPrefix("photo:") { self = .photo(String(id.dropFirst(6))) }
+            else if id == "voice" { self = .voice }
             else { return nil }
         }
     }
 
     /// The guide on screen.
     var presented: Subject?
+    /// Her voice list, opened from the voice guide's Pick step.
+    var showVoicePicker = false
     /// Settings is open (its own sheet hosts the guide then).
     var settingsVisible = false
     /// False while Hope is locked, behind the decoy, in the background or still setting up.
@@ -130,6 +138,13 @@ final class ModelGuideCenter {
             open(.chat(id))
             return
         }
+        if !seen("voice." + HerVoice.tag) {
+            markSeen("voice." + HerVoice.tag)
+            if !VoiceModelStore.isInstalled {
+                open(.voice)
+                return
+            }
+        }
         if store.photoUpdateReady, let tag = store.privateLatestTag, !seen("photo.private." + tag) {
             markSeen("photo.private." + tag)
             open(.photo(ImageModelSpec.Kind.privateModel.rawValue))
@@ -183,6 +198,17 @@ final class ModelGuideCenter {
                 shapes: Self.shapesPhase(kind, store: store)
             )
             return Guide(title: "Set up \(name)", steps: ModelGuide.photoSteps(input))
+        case .voice:
+            let voice = VoiceCenter.shared
+            let input = ModelGuide.VoiceInput(
+                sizeText: VoiceModelStore.approximateSize,
+                download: VoiceModelStore.shared.guidePhase,
+                voiceChosen: voice.voiceChosen,
+                voiceName: HerVoice.option(voice.voiceID).name,
+                spoke: ModelProof.date(.voiceSpoke, "voice") != nil,
+                readAloud: voice.readAloud
+            )
+            return Guide(title: "Give her a voice", steps: ModelGuide.voiceSteps(input))
         }
     }
 
@@ -250,7 +276,7 @@ final class ModelGuideCenter {
                       let target = ChatModelChoice.allCases.first(where: { $0.hosted == model }) else { return }
                 store.hosted.choice = target
                 Task { await LLMEngine.shared.unload() }
-            case .prepareNow: break
+            case .prepareNow, .chooseVoice: break
             case .gotIt: presented = nil
             }
         case .photo(let raw):
@@ -266,8 +292,16 @@ final class ModelGuideCenter {
             case .stop:
                 if kind == .privateModel { store.cancelPrivateInstall() } else if kind == .character { store.cancelCharacterInstall() }
             case .prepareNow: store.prepareNow()
-            case .use: break
+            case .use, .chooseVoice: break
             case .gotIt: presented = nil
+            }
+        case .voice:
+            switch action {
+            case .download, .retry: VoiceModelStore.shared.download()
+            case .stop: VoiceModelStore.shared.cancel()
+            case .chooseVoice: showVoicePicker = true
+            case .gotIt: presented = nil
+            case .use, .prepareNow: break
             }
         }
     }
@@ -327,7 +361,7 @@ struct ModelGuideSheet: View {
                     Section {
                         Button("Stop guiding me for this model", role: .destructive) { center.hide(subject) }
                     } footer: {
-                        Text("Closing with Done keeps your place. Reopen it from Settings > Models.")
+                        Text("Closing with Done keeps your place. Reopen it from her Info page > Her mind.")
                     }
                 }
             }
@@ -336,8 +370,14 @@ struct ModelGuideSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .navigationDestination(isPresented: Binding(get: { center.showVoicePicker }, set: { center.showVoicePicker = $0 })) {
+                HerVoiceSettingsView()
+            }
         }
-        .onDisappear { center.closed(subject) }
+        .onDisappear {
+            center.showVoicePicker = false
+            center.closed(subject)
+        }
     }
 }
 
@@ -386,6 +426,7 @@ private struct ModelGuideStepRow: View {
         case .use: "Switch now"
         case .prepareNow: "Prepare now"
         case .gotIt: "Got it"
+        case .chooseVoice: "Choose her voice"
         }
     }
 }

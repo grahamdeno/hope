@@ -240,6 +240,8 @@ final class FoundItem {
     var originMessageID: UUID?
     /// A video he muted stays muted every time it plays (his request).
     var muted: Bool = false
+    /// Hearted in the Found grid (filter: Hearted).
+    var hearted: Bool = false
 
     init(kind: FoundMedia.Kind, fileName: String, sourceURL: String?, hasAudio: Bool, savedAt: Date = Date()) {
         self.kindRaw = kind.rawValue

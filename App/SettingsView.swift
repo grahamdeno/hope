@@ -17,6 +17,7 @@ struct SettingsView: View {
                     NavigationLink("She writes first") { InitiativeSettingsView() }
                     NavigationLink("Rooms") { RoomsView() }
                     NavigationLink("What she notices") { WorldContextSettingsView() }
+                    NavigationLink("Her voice") { HerVoiceSettingsView() }
                 }
                 Section("What she makes") {
                     NavigationLink("Photos") { PhotoSettingsView() }
@@ -119,6 +120,9 @@ struct PhotoSettingsView: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink("Her photo model") { ModelSettingsView() }
+            }
+            Section {
                 // Illustrated models (his own model, her character model, WAI-Illustrious) draw in
                 // their own style and ignore this.
                 if !modelStore.imageSpec.illustrated {
@@ -178,7 +182,7 @@ struct PhotoSettingsView: View {
             }
             PhotoShapeSection()
         }
-        .navigationTitle("Photos")
+        .navigationTitle("Her camera")
     }
 }
 
@@ -218,11 +222,13 @@ struct PhonePrivacySettingsView: View {
                 } label: {
                     LabeledContent("Decoy journal", value: settings.decoyActive ? "On" : "Off")
                 }
+                NavigationLink("Intruder photos") { IntruderLogView() }
             } footer: {
                 Text("Hope makes no network calls once the model is checked, except the model downloads and update checks you start in Models, and the weather (a rough location to Apple) if you turn it on in What she notices. It never sends notifications.")
             }
+            AutoLockSection()
         }
-        .navigationTitle("Privacy")
+        .navigationTitle("Between us")
     }
 }
 

@@ -171,9 +171,9 @@ actor LLMEngine {
     func stream(_ messages: [PromptMessage], maxTokens: Int = PromptFit.replyTokens, onToken: @Sendable (String) async -> Void) async throws {
         guard let runner else { throw EngineError.noModel }
         do {
-            _ = try await generate(runner, messages, maxTokens: maxTokens, tighten: 0, onToken: onToken)
+            _ = try await generate(runner, messages, maxTokens: maxTokens, tighten: 0, paced: true, onToken: onToken)
         } catch EngineError.tooLong, EngineError.decodeFailed {
-            _ = try await generate(runner, messages, maxTokens: maxTokens, tighten: 512, onToken: onToken)
+            _ = try await generate(runner, messages, maxTokens: maxTokens, tighten: 512, paced: true, onToken: onToken)
         }
     }
 
@@ -191,7 +191,19 @@ actor LLMEngine {
 
     /// Returns the whole reply as well as streaming it.
     private func generate(_ runner: ChatRunner, _ messages: [PromptMessage], maxTokens: Int, tighten: Int,
-                          onToken: @Sendable (String) async -> Void) async throws -> String {
+                          paced: Bool = false, onToken: @Sendable (String) async -> Void) async throws -> String {
+        // Never beside her voice: wait while speech is being made (VoiceGate).
+        if VoiceGate.shared.enterHeavy() { await VoiceGate.shared.waitForVoice("her reply") }
+        defer { VoiceGate.shared.endHeavy() }
+        // Heat backoff for chat replies (ChatHeat): on a hot phone no draft model, a shorter reply and a
+        // short rest between tokens. The draft is only set aside for this reply; it re-reads the prompt
+        // (its own common prefix) the next time it is used.
+        let heat = Self.heatNow()
+        let plan = paced ? ChatHeat.plan(heat) : ChatHeat.plan(.nominal)
+        let maxTokens = paced ? ChatHeat.replyTokens(maxTokens, heat: heat) : maxTokens
+        let parkedDraft = plan.useDraft ? nil : runner.draft
+        if parkedDraft != nil { runner.draft = nil }
+        defer { if let parkedDraft, runner.draft == nil { runner.draft = parkedDraft } }
         let started = Date()
         let limit = PromptFit.promptLimit(contextTokens: runner.contextTokens, replyTokens: maxTokens) - tighten
         guard let fitted = PromptFit.fit(messages, limit: limit, count: { runner.tokens(for: $0).count }) else {
@@ -226,6 +238,7 @@ actor LLMEngine {
                 }
                 if produced >= maxTokens || Task.isCancelled { break generation }
             }
+            if plan.tokenPause > 0 { try? await Task.sleep(for: .seconds(plan.tokenPause)) }
         }
         if !pending.isEmpty {
             let text = String(decoding: pending, as: UTF8.self)
@@ -239,6 +252,19 @@ actor LLMEngine {
         lastStats = stats
         if produced > 0, let loadedURL { ModelProof.mark(.chatReplied, loadedURL.lastPathComponent) }
         return whole
+    }
+}
+
+extension LLMEngine {
+    /// The phone's thermal state, read without the main actor.
+    nonisolated static func heatNow() -> ModelUpdates.Heat {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: .nominal
+        case .fair: .fair
+        case .serious: .serious
+        case .critical: .critical
+        @unknown default: .serious
+        }
     }
 }
 

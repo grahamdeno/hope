@@ -21,80 +21,100 @@ struct ComicsListView: View {
         }
     }
 
+    @State private var filter: ComicFilter = .all
+    @State private var pendingDelete: Comic?
+
+    /// The bottom bar's filter.
+    enum ComicFilter: String, CaseIterable, Identifiable {
+        case all = "All", hearted = "Hearted", drawn = "Ready to read", unfinished = "Not drawn yet"
+        var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .all: "rectangle.split.2x2"
+            case .hearted: "heart"
+            case .drawn: "book"
+            case .unfinished: "pencil"
+            }
+        }
+    }
+
+    private static let tall = Array(repeating: GridItem(.flexible(), spacing: GridLayout.gap), count: 3)
+
+    private func readable(_ comic: Comic) -> Bool {
+        comic.pages.contains { page in page.panels.contains { $0.fileName != nil } }
+    }
+
+    private var shown: [Comic] {
+        listed.filter { comic in
+            switch filter {
+            case .all: true
+            case .hearted: comic.hearted
+            case .drawn: readable(comic)
+            case .unfinished: !readable(comic)
+            }
+        }
+    }
+
+    /// Why a comic needs him, if it does: a stopped job, unwritten pages, or why tonight's didn't finish.
+    private func trouble(_ comic: Comic) -> String? {
+        if let problem = ComicJobs.shared.problems[comic.id] { return problem }
+        let unwritten = Comics.unwrittenPages(comic.pages)
+        if !unwritten.isEmpty {
+            return "Page\(unwritten.count == 1 ? "" : "s") \(unwritten.map { String($0 + 1) }.joined(separator: ", ")) not written yet"
+        }
+        return nightlyReason(comic)
+    }
+
     var body: some View {
-        List {
+        ScrollView {
             if comics.isEmpty {
                 ContentUnavailableView("No comics yet", systemImage: "rectangle.split.2x2",
                                        description: Text("Start one with a premise; she drafts the script, then draws the panels."))
+                    .padding(.top, 60)
+            } else if shown.isEmpty {
+                ContentUnavailableView("Nothing here", systemImage: filter.symbol,
+                                       description: Text("No comics match \(filter.rawValue)."))
+                    .padding(.top, 60)
             }
-            ForEach(listed) { comic in
-                let readable = comic.pages.contains { page in page.panels.contains { $0.fileName != nil } }
-                HStack(spacing: 12) {
-                    Button {
-                        open(comic, read: readable)
-                    } label: {
-                        HStack(spacing: 12) {
-                            StudioThumb(fileName: comic.fileNames.first).frame(width: 56)
-                            VStack(alignment: .leading) {
-                                HStack(spacing: 6) {
-                                    if comic.isNew {
-                                        Text("New").font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
-                                            .background(Color.pink.opacity(0.25), in: .capsule)
-                                    }
-                                    if comic.hearted {
-                                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
-                                    }
-                                    Text(comic.title.isEmpty ? "Untitled" : comic.title).font(.headline)
-                                }
-                                if let job = ComicJobs.shared.progress[comic.id] {
-                                    Text(job.phase).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                                    ProgressView(value: job.fraction).tint(.pink)
-                                } else {
-                                    Text("\(comic.pages.count) page\(comic.pages.count == 1 ? "" : "s")" + (readable ? " · Tap to read" : " · Not drawn yet"))
-                                        .font(.footnote).foregroundStyle(.secondary)
-                                    if let problem = ComicJobs.shared.problems[comic.id] {
-                                        Text(problem).font(.footnote).foregroundStyle(.orange).lineLimit(2)
-                                    }
-                                    let unwritten = Comics.unwrittenPages(comic.pages)
-                                    if !unwritten.isEmpty {
-                                        Text("Page\(unwritten.count == 1 ? "" : "s") \(unwritten.map { String($0 + 1) }.joined(separator: ", ")) not written yet")
-                                            .font(.footnote).foregroundStyle(.orange)
-                                    }
-                                    if let reason = nightlyReason(comic) {
-                                        Text(reason).font(.footnote).foregroundStyle(.orange).lineLimit(3)
-                                    }
-                                    if canFinish(comic) {
-                                        Button("Finish now") { finish(comic) }
-                                            .font(.footnote.bold())
-                                            .tint(.pink)
-                                    }
-                                }
-                            }
-                            Spacer()
-                        }
-                        .contentShape(.rect)
+            LazyVGrid(columns: Self.tall, spacing: GridLayout.gap) {
+                ForEach(shown) { comic in
+                    let canRead = readable(comic)
+                    Button { open(comic, read: canRead) } label: {
+                        ComicTile(comic: comic, progress: ComicJobs.shared.progress[comic.id]?.fraction,
+                                  needsHim: trouble(comic) != nil)
                     }
                     .buttonStyle(.plain)
-                    Button { open(comic, read: false) } label: {
-                        Image(systemName: "pencil").padding(8)
+                    .accessibilityLabel((comic.title.isEmpty ? "Untitled" : comic.title) + (canRead ? ", tap to read" : ", not drawn yet"))
+                    .contextMenu {
+                        if let job = ComicJobs.shared.progress[comic.id] {
+                            Text(job.phase)
+                        } else if let trouble = trouble(comic) {
+                            Text(trouble)
+                        }
+                        if canRead { Button("Read", systemImage: "book") { open(comic, read: true) } }
+                        Button("Edit", systemImage: "pencil") { open(comic, read: false) }
+                        Button(comic.hearted ? "Remove heart" : "Heart", systemImage: comic.hearted ? "heart.slash" : "heart") {
+                            comic.hearted.toggle()
+                            try? context.save()
+                        }
+                        if canFinish(comic) { Button("Finish now", systemImage: "play.fill") { finish(comic) } }
+                        Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = comic }
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Edit")
-                }
-                .contextMenu {
-                    if readable { Button("Read", systemImage: "book") { open(comic, read: true) } }
-                    Button("Edit", systemImage: "pencil") { open(comic, read: false) }
-                    Button(comic.hearted ? "Remove heart" : "Heart", systemImage: comic.hearted ? "heart.slash" : "heart") {
-                        comic.hearted.toggle()
-                        try? context.save()
-                    }
-                    if canFinish(comic) { Button("Finish now", systemImage: "play.fill") { finish(comic) } }
                 }
             }
-            .onDelete { offsets in
-                let rows = listed
-                for index in offsets { delete(rows[index]) }
+            .padding(.bottom, 90)
+        }
+        .modifier(GridScrollEdge())
+        .confirmationDialog("Delete this comic?", isPresented: Binding(
+            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
+        ), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let comic = pendingDelete { delete(comic) }
+                pendingDelete = nil
             }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("Its pages and pictures are deleted from Hope. This can't be undone.")
         }
         .navigationTitle("Comics")
         .navigationDestination(for: Comic.self) { ComicEditor(comic: $0) }
@@ -119,6 +139,7 @@ struct ComicsListView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
+          VStack(spacing: 4) {
             if TonightComics.count > 0 {
                 Text("\(TonightComics.count) comic\(TonightComics.count == 1 ? "" : "s") waiting for Night mode tonight.")
                     .font(.footnote)
@@ -132,6 +153,14 @@ struct ComicsListView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 6)
             }
+            if !comics.isEmpty {
+                GridCountBar(text: "\(shown.count.formatted()) Comic\(shown.count == 1 ? "" : "s")", filtered: filter != .all) {
+                    Picker("Show", selection: $filter) {
+                        ForEach(ComicFilter.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
+                    }
+                }
+            }
+          }
         }
     }
 
@@ -166,6 +195,59 @@ struct ComicsListView: View {
         }
         context.delete(comic)
         try? context.save()
+    }
+}
+
+/// A comic as a tall 2:3 tile: its cover (or first drawn panel), the title along the bottom, New and heart
+/// marks, a thin progress line while it's being made, and an orange mark when it needs him.
+private struct ComicTile: View {
+    let comic: Comic
+    let progress: Double?
+    let needsHim: Bool
+    @State private var image: UIImage?
+
+    private var fileName: String? { comic.coverFileName ?? comic.fileNames.first }
+
+    var body: some View {
+        Color(white: 0.12)
+            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "rectangle.split.2x2").font(.title).foregroundStyle(.secondary)
+                }
+            }
+            .clipped()
+            .overlay(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(comic.title.isEmpty ? "Untitled" : comic.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    if let progress {
+                        ProgressView(value: progress).tint(.pink)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+            }
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 3) {
+                    if comic.isNew { TileBadge(text: "New") }
+                    if needsHim { TileBadge(symbol: "exclamationmark.triangle.fill", tint: .orange) }
+                }
+                .padding(4)
+            }
+            .overlay(alignment: .topTrailing) {
+                if comic.hearted { TileBadge(symbol: "heart.fill", tint: .pink).padding(4) }
+            }
+            .contentShape(Rectangle())
+            .task(id: fileName) {
+                guard let fileName else { image = nil; return }
+                image = await StudioThumbCache.thumbnail(fileName)
+            }
     }
 }
 

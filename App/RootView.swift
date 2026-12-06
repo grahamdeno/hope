@@ -30,12 +30,30 @@ struct RootView: View {
             && modelStore.state == .ready && setupComplete
     }
 
+    /// The real app is on screen: in front, past Face ID and the decoy.
+    private var realAppVisible: Bool {
+        scenePhase == .active && !(settings.faceIDLock && !unlocked) && !showDecoy
+    }
+
     var body: some View {
         ZStack {
             content
+                // Auto-lock's idle clock: every touch on the app's window starts it again.
+                .background(AutoLockTouchWatcher())
                 .environment(chat)
                 .environment(navigation)
                 .modifier(ModelGuideHost(inSettings: false))
+            // Someone was photographed at the lock or the decoy since he last looked.
+            if realAppVisible {
+                VStack {
+                    IntruderBanner()
+                    Spacer()
+                }
+            }
+            // Auto-lock's 10-second warning, and Resume after headphones were unplugged.
+            if realAppVisible {
+                AutoLockOverlay()
+            }
             if settings.faceIDLock && !unlocked {
                 LockView(unlock: authenticate)
             }
@@ -54,6 +72,8 @@ struct RootView: View {
             if phase == .background {
                 unlocked = false
                 decoyPassed = false
+                // Leaving Hope locks it: on the phone's speaker its audio pauses until the unlock.
+                if settings.faceIDLock || settings.decoyActive { MediaHold.shared.locked() }
             }
             if phase == .active {
                 if showDecoy { DecoyWindow.shared.show { decoyPassed = true } }
@@ -70,6 +90,16 @@ struct RootView: View {
             ModelGuideCenter.shared.canPresent = allowed
             if allowed { ModelGuideCenter.shared.announceIfNeeded() }
         }
+        // Intruder photos need camera access; it is asked for only here, on the real app, never
+        // from the lock or the decoy.
+        .onChange(of: realAppVisible, initial: true) { _, visible in
+            if visible { IntruderLog.requestAccessIfNeeded() }
+            MediaHold.shared.appVisible = visible
+            if visible { MediaHold.shared.unlocked() }
+            updateAutoLock()
+        }
+        .onChange(of: settings.faceIDLock) { updateAutoLock() }
+        .onChange(of: settings.decoyActive) { updateAutoLock() }
         .onChange(of: modelStore.anyUpdateReady) { _, ready in
             if ready { ModelGuideCenter.shared.announceIfNeeded() }
         }
@@ -141,6 +171,16 @@ struct RootView: View {
         return true
     }
 
+    /// Auto-lock (Settings > Between us) runs only on the real app, and only with a lock to go back to.
+    private func updateAutoLock() {
+        AutoLock.shared.onLock = {
+            MediaHold.shared.locked()
+            unlocked = false
+            decoyPassed = false
+        }
+        AutoLock.shared.setArmed(realAppVisible && (settings.faceIDLock || settings.decoyActive))
+    }
+
     private func authenticate() {
         guard settings.faceIDLock, !unlocked else { return }
         let laContext = LAContext()
@@ -150,8 +190,13 @@ struct RootView: View {
             unlocked = true
             return
         }
-        laContext.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Hope") { success, _ in
-            Task { @MainActor in unlocked = success }
+        laContext.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Hope") { success, error in
+            Task { @MainActor in
+                unlocked = success
+                // Intruder photo (Settings > Privacy > Intruder photos): only a real failure, never
+                // the system closing the sheet because Hope left the screen.
+                if !success, IntruderLog.countsAsIntruder(error) { IntruderLog.shared.capture(.lock) }
+            }
         }
     }
 }

@@ -11,8 +11,27 @@ import HopeCore
 final class DecoyWindow {
     static let shared = DecoyWindow()
     private var window: UIWindow?
+    /// Intruder photo: starts at the first touch on the decoy and fires once per showing after
+    /// `IntruderLog.decoySeconds` without the pattern. Stopped when the decoy hides or Hope leaves
+    /// the screen, so time away never counts.
+    private var intruderTimer: Task<Void, Never>?
+    private var resignObserver: NSObjectProtocol?
 
     var isShowing: Bool { window != nil }
+
+    private func noteTouch() {
+        guard intruderTimer == nil, IntruderLog.decoyOn else { return }
+        intruderTimer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(IntruderLog.decoySeconds))
+            guard !Task.isCancelled, let self, self.isShowing else { return }
+            IntruderLog.shared.capture(.decoy)
+        }
+    }
+
+    private func stopIntruderTimer() {
+        intruderTimer?.cancel()
+        intruderTimer = nil
+    }
 
     func show(onPattern: @escaping () -> Void) {
         guard window == nil else { return }
@@ -26,15 +45,25 @@ final class DecoyWindow {
         let w = UIWindow(windowScene: scene)
         w.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
         w.rootViewController = host
-        let recognizer = SecretPatternRecognizer { cells in
+        let recognizer = SecretPatternRecognizer(onTouch: { [weak self] in
+            self?.noteTouch()
+        }, onStroke: { cells in
             if DecoyPatternStore.matches(cells) { onPattern() }
-        }
+        })
         w.addGestureRecognizer(recognizer)
         w.makeKeyAndVisible()
         window = w
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopIntruderTimer() }
+        }
     }
 
     func hide() {
+        stopIntruderTimer()
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
         guard let w = window else { return }
         w.endEditing(true)
         w.isHidden = true
@@ -48,11 +77,13 @@ final class DecoyWindow {
 /// each one passed through. It never begins, so it never takes a touch away from the decoy's own
 /// controls; it only listens.
 private final class SecretPatternRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private let onTouch: () -> Void
     private let onStroke: ([Int]) -> Void
     private var points: [DecoyPattern.Point] = []
     private var tracking = false
 
-    init(onStroke: @escaping ([Int]) -> Void) {
+    init(onTouch: @escaping () -> Void, onStroke: @escaping ([Int]) -> Void) {
+        self.onTouch = onTouch
         self.onStroke = onStroke
         super.init(target: nil, action: nil)
         cancelsTouchesInView = false
@@ -68,6 +99,7 @@ private final class SecretPatternRecognizer: UIGestureRecognizer, UIGestureRecog
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onTouch()
         let active = event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
         if tracking || active > 1 || touches.count > 1 {
             // A second finger: not a pattern.

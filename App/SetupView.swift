@@ -1,5 +1,7 @@
 import SwiftUI
 import SwiftData
+import PhotosUI
+import UIKit
 
 /// The first-launch interview. She asks, Graham answers in the chat, and the answers fill
 /// the profile.
@@ -46,50 +48,10 @@ struct ComposerAction: Identifiable {
     let title: String
     let systemImage: String
     var subtitle: String = ""
+    /// The round icon's color in the + panel.
+    var tint: Color = .pink
     let action: () -> Void
     var id: String { title }
-}
-
-/// The + by the text box: one sheet of large tiles for everything you can make or send, grouped
-/// by what it makes. Picking one closes the sheet first, then starts it.
-struct CreateSheet: View {
-    let items: [ComposerAction]
-    let onPick: (ComposerAction) -> Void
-    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(items) { item in
-                        Button { onPick(item) } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Image(systemName: item.systemImage)
-                                    .font(.title2)
-                                    .foregroundStyle(.pink)
-                                    .frame(height: 30)
-                                Text(item.title).font(.headline).foregroundStyle(.primary)
-                                if !item.subtitle.isEmpty {
-                                    Text(item.subtitle).font(.caption).foregroundStyle(.secondary)
-                                        .multilineTextAlignment(.leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-                            .padding(14)
-                            .background(Color(white: 0.14), in: .rect(cornerRadius: 16))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding()
-            }
-            .navigationTitle("Create")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
 }
 
 struct Composer: View {
@@ -102,26 +64,48 @@ struct Composer: View {
     var attach: AttachControls? = nil
     /// The main chat never locks the composer: what he sends while she's busy is queued.
     var allowsQueue = false
-    /// The main chat's + menu: "Photo for her to see", then these. Empty shows the paperclip.
+    /// The main chat's + panel: Camera, Photos and Voice note, then these. Empty shows the paperclip.
     var create: [ComposerAction] = []
     /// The mic inside the text box when it's empty: speech to text on this phone only.
     var allowsDictation = false
+    /// The main chat's link button beside the + (his request: one tap, no sheet). A system PasteButton,
+    /// so iOS never asks "Allow Paste"; it hands over the copied text and the chat does the rest.
+    var onPasteLink: ((String) -> Void)? = nil
     private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
     @State private var showCreate = false
     @Environment(\.colorScheme) private var scheme
 
-    /// The Create sheet's tiles: a photo for her to see first (when he can attach one now), then
-    /// the things to make.
-    private var createTiles: [ComposerAction] {
-        var tiles: [ComposerAction] = []
-        if let attach, allowsQueue || !isGenerating,
-           attach.visionState != .checking, !isDownloading(attach.visionState) {
-            tiles.append(ComposerAction(title: "Photo for her", systemImage: "photo", subtitle: "Show her one of yours") {
-                attachTapped(attach)
+    @State private var showCamera = false
+    @State private var showPhotos = false
+    @State private var photoItem: PhotosPickerItem?
+
+    /// Can he attach a photo for her to see right now (or be offered the vision download)?
+    private var canAttach: Bool {
+        guard let attach else { return false }
+        return (allowsQueue || !isGenerating) && attach.visionState != .checking && !isDownloading(attach.visionState)
+    }
+
+    /// The + panel, Messages-style: Camera and Photos (a picture for her to see and react to), Voice note,
+    /// then what the chat adds (Song, Link, Send her a book, Send later).
+    private var panelRows: [ComposerAction] {
+        var rows: [ComposerAction] = []
+        if let attach, canAttach {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                rows.append(ComposerAction(title: "Camera", systemImage: "camera.fill", subtitle: "Take one for her to see", tint: .gray) {
+                    if attach.visionState == .ready { showCamera = true } else { askVision = true }
+                })
+            }
+            rows.append(ComposerAction(title: "Photos", systemImage: "photo.on.rectangle", subtitle: "Send her a picture; she reacts", tint: .orange) {
+                if attach.visionState == .ready { showPhotos = true } else { askVision = true }
             })
         }
-        return tiles + create
+        if allowsDictation {
+            rows.append(ComposerAction(title: "Voice note", systemImage: "waveform", subtitle: "Talk; it's typed on this phone", tint: .red) {
+                if !dictation.isListening { dictation.start(prefix: text) { heard in text = heard } }
+            })
+        }
+        return rows + create
     }
     @State private var askVision = false
 
@@ -157,11 +141,26 @@ struct Composer: View {
         }
         .onDisappear { dictation.stop() }
         .sheet(isPresented: $showCreate) {
-            CreateSheet(items: createTiles) { item in
+            PlusPanel(items: panelRows) { item in
                 showCreate = false
-                // After the sheet has gone, so whatever it opens (another sheet or a page) can show.
+                // After the panel has gone, so whatever it opens (another sheet or a picker) can show.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { item.action() }
             }
+        }
+        .photosPicker(isPresented: $showPhotos, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) {
+            guard let item = photoItem else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self) { attach?.pendingPhoto.wrappedValue = data }
+                photoItem = nil
+            }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { data in
+                showCamera = false
+                if let data { attach?.pendingPhoto.wrappedValue = data }
+            }
+            .ignoresSafeArea()
         }
         .confirmationDialog("Let her see your photos?", isPresented: $askVision, titleVisibility: .visible) {
             Button("Download (\(attach?.visionSizeText ?? ""), Wi-Fi)") { attach?.onNeedVision() }
@@ -183,20 +182,34 @@ struct Composer: View {
         return false
     }
 
+    /// A 44-point round button, the size of the + (his request: big tap targets).
+    private func roundButton(_ symbol: String, fill: Color, tint: Color, size: CGFloat = 19) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: 44, height: 44)
+            .background(fill, in: Circle())
+    }
+
+    /// Right of the text box: Stop while she's busy (and nothing new to queue), Send once there's
+    /// text, otherwise the mic (on-device dictation).
     @ViewBuilder
     private var trailingButton: some View {
         if isGenerating && !(allowsQueue && canSend) {
             Button(action: onStop) {
-                Image(systemName: "stop.circle.fill").font(.system(size: 28))
+                roundButton("stop.fill", fill: Color(.tertiarySystemFill), tint: .primary, size: 16)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Stop")
         } else if canSend || !allowsDictation {
             Button {
                 dictation.stop()
                 onSend()
             } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+                roundButton("arrow.up", fill: canSend ? ChatColors.outgoing(scheme) : Color(.tertiarySystemFill),
+                            tint: canSend ? .white : .secondary)
             }
+            .buttonStyle(.plain)
             .disabled(!canSend)
             .accessibilityLabel("Send")
         } else {
@@ -207,12 +220,12 @@ struct Composer: View {
                     dictation.start(prefix: text) { heard in text = heard }
                 }
             } label: {
-                Image(systemName: dictation.isListening ? "waveform.circle.fill" : "waveform")
-                    .font(.system(size: dictation.isListening ? 28 : 19))
+                roundButton(dictation.isListening ? "waveform" : "mic",
+                            fill: dictation.isListening ? ChatColors.outgoing(scheme) : Color(.tertiarySystemFill),
+                            tint: dictation.isListening ? .white : .primary)
                     .symbolEffect(.pulse, isActive: dictation.isListening)
-                    .foregroundStyle(dictation.isListening ? ChatColors.outgoing(scheme) : Color.secondary)
-                    .frame(width: 28, height: 28)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
         }
     }
@@ -221,35 +234,40 @@ struct Composer: View {
         HStack(alignment: .bottom, spacing: 8) {
             if !create.isEmpty {
                 Button { showCreate = true } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 38, height: 38)
-                        .background(Color(.tertiarySystemFill), in: Circle())
+                    roundButton("plus", fill: Color(.tertiarySystemFill), tint: .primary, size: 20)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Add")
+                if let onPasteLink {
+                    PasteButton(payloadType: String.self) { strings in
+                        let text = strings.first ?? ""
+                        Task { @MainActor in onPasteLink(text) }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .tint(.blue)
+                    .frame(height: 44)
+                    .accessibilityLabel("Paste a link")
+                    .accessibilityHint("Saves the link you copied in one tap")
+                }
             } else if let attach, allowsQueue || !isGenerating {
                 Button { attachTapped(attach) } label: {
-                    Image(systemName: "paperclip").font(.system(size: 20))
+                    roundButton("paperclip", fill: Color(.tertiarySystemFill), tint: .primary)
                 }
-                .padding(.bottom, 6)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Attach a photo")
             }
-            // The pill, Messages-style: the send arrow (or the mic, or Stop) sits inside it.
-            HStack(alignment: .bottom, spacing: 4) {
-                TextField("Message", text: $text, axis: .vertical)
-                    .lineLimit(1...6)
-                    .focused(focused)
-                    .padding(.leading, 14)
-                    .padding(.vertical, 8)
-                trailingButton
-                    .padding(.trailing, 4)
-                    .padding(.bottom, 4)
-            }
-            .frame(minHeight: 38)
-            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 19))
-            .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Color(.separator), lineWidth: 0.5))
+            // One line that grows as he types (up to six), Messages-style.
+            TextField("Message", text: $text, axis: .vertical)
+                .font(.body)
+                .lineLimit(1...6)
+                .focused(focused)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .frame(minHeight: 44)
+                .modifier(GlassField())
+            trailingButton
         }
         .tint(ChatColors.outgoing(scheme))
         .padding(.horizontal)

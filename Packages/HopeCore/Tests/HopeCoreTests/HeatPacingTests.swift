@@ -25,4 +25,57 @@ final class HeatPacingTests: XCTestCase {
         XCTAssertFalse(PictureStall.blamesModel(.cooling))
         XCTAssertTrue(PictureProgress.text(.cooling, elapsed: 65, firstLoad: false).hasPrefix("Waiting for the phone to cool down"))
     }
+
+    // MARK: ChatHeat
+
+    func testCoolPhoneChatsAtFullSpeed() {
+        for heat in [ModelUpdates.Heat.nominal, .fair] {
+            let plan = ChatHeat.plan(heat)
+            XCTAssertTrue(plan.useDraft)
+            XCTAssertEqual(plan.tokenPause, 0)
+            XCTAssertNil(plan.replyCap)
+            XCTAssertFalse(plan.waitFirst)
+            XCTAssertEqual(ChatHeat.replyTokens(512, heat: heat), 512)
+        }
+    }
+
+    func testHotPhoneDropsDraftPacesAndCaps() {
+        let serious = ChatHeat.plan(.serious)
+        XCTAssertFalse(serious.useDraft)
+        XCTAssertGreaterThan(serious.tokenPause, 0)
+        XCTAssertFalse(serious.waitFirst)
+        XCTAssertLessThan(ChatHeat.replyTokens(512, heat: .serious), 512)
+        XCTAssertEqual(ChatHeat.replyTokens(100, heat: .serious), 100)
+        let critical = ChatHeat.plan(.critical)
+        XCTAssertTrue(critical.waitFirst)
+        XCTAssertGreaterThan(critical.tokenPause, serious.tokenPause)
+        XCTAssertLessThan(ChatHeat.replyTokens(512, heat: .critical), ChatHeat.replyTokens(512, heat: .serious))
+    }
+
+    func testCriticalWaitIsBounded() {
+        XCTAssertTrue(ChatHeat.keepWaiting(.critical, waited: 10))
+        XCTAssertFalse(ChatHeat.keepWaiting(.critical, waited: ChatHeat.maxCoolWait + 1))
+        XCTAssertFalse(ChatHeat.keepWaiting(.serious, waited: 0))
+    }
+
+    // MARK: IdlePrep
+
+    func testIdlePrepNeedsACoolPhone() {
+        for heat in [ModelUpdates.Heat.fair, .serious, .critical] {
+            XCTAssertFalse(IdlePrep.allowed(.text, heat: heat, charging: true, dueIn: 60))
+            XCTAssertFalse(IdlePrep.allowed(.photo, heat: heat, charging: true, dueIn: 60))
+        }
+    }
+
+    func testIdlePhotoOnlyOnTheCharger() {
+        XCTAssertFalse(IdlePrep.allowed(.photo, heat: .nominal, charging: false, dueIn: 60))
+        XCTAssertTrue(IdlePrep.allowed(.photo, heat: .nominal, charging: true, dueIn: 6 * 3600))
+    }
+
+    func testIdleTextOffChargerOnlyCloseToDue() {
+        XCTAssertFalse(IdlePrep.allowed(.text, heat: .nominal, charging: false, dueIn: 3 * 3600))
+        XCTAssertTrue(IdlePrep.allowed(.text, heat: .nominal, charging: false, dueIn: 20 * 60))
+        XCTAssertTrue(IdlePrep.allowed(.text, heat: .nominal, charging: true, dueIn: 3 * 3600))
+        XCTAssertFalse(IdlePrep.allowed(.text, heat: .nominal, charging: true, dueIn: -1))
+    }
 }

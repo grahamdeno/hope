@@ -15,6 +15,9 @@ A private iPhone app for one person. It is never released and is installed only 
   - Smaller phones: Llama 3.2 3B Instruct abliterated, Q4_K_M (`QuantFactory/Llama-3.2-3B-Instruct-abliterated-GGUF`).
   - Context 8192 tokens, 4096 when memory is tight. Temperature 0.8, top-p 0.9, repeat penalty 1.1. The chat
     template comes from the GGUF file.
+- Her voice (optional): Kokoro-82M (Apache-2.0) on Core ML through `mattmireles/kokoro-coreml` (pinned to a commit),
+  from the private `voice-v1` release (Settings > Her voice). A speaker under each of her messages, and an optional
+  Read her replies aloud switch (off by default).
 - Photos: on-device Core ML Stable Diffusion through `apple/ml-stable-diffusion` (pinned to a commit).
   Default `apple/coreml-stable-diffusion-v1-5-palettized` (split einsum v2, compiled, 512 x 512, about 0.9 GB,
   downloaded once after the chat model with the same flow and checks); SDXL (`apple/coreml-stable-diffusion-xl-base-ios`,

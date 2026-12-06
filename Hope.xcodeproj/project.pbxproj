@@ -11,6 +11,8 @@
 		BB0000000000000000000017 /* LocalLLMClient in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000014 /* LocalLLMClient */; };
 		BB0000000000000000000018 /* LocalLLMClientLlama in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000015 /* LocalLLMClientLlama */; };
 		BB000000000000000000001B /* StableDiffusion in Frameworks */ = {isa = PBXBuildFile; productRef = BB000000000000000000001A /* StableDiffusion */; };
+		BB0000000000000000000042 /* KokoroTTS in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000041 /* KokoroTTS */; };
+		BB0000000000000000000045 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000044 /* MLX */; };
 		BB0000000000000000000039 /* HopeShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000030 /* HopeShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -90,6 +92,8 @@
 				BB0000000000000000000017 /* LocalLLMClient in Frameworks */,
 				BB0000000000000000000018 /* LocalLLMClientLlama in Frameworks */,
 				BB000000000000000000001B /* StableDiffusion in Frameworks */,
+				BB0000000000000000000042 /* KokoroTTS in Frameworks */,
+				BB0000000000000000000045 /* MLX in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -147,6 +151,8 @@
 				BB0000000000000000000014 /* LocalLLMClient */,
 				BB0000000000000000000015 /* LocalLLMClientLlama */,
 				BB000000000000000000001A /* StableDiffusion */,
+				BB0000000000000000000041 /* KokoroTTS */,
+				BB0000000000000000000044 /* MLX */,
 			);
 			productName = Hope;
 			productReference = BB0000000000000000000006 /* Hope.app */;
@@ -207,6 +213,8 @@
 				BB0000000000000000000011 /* XCLocalSwiftPackageReference "Packages/HopeCore" */,
 				BB0000000000000000000012 /* XCRemoteSwiftPackageReference "LocalLLMClient" */,
 				BB0000000000000000000019 /* XCRemoteSwiftPackageReference "ml-stable-diffusion" */,
+				BB0000000000000000000040 /* XCRemoteSwiftPackageReference "kokoro-coreml" */,
+				BB0000000000000000000043 /* XCRemoteSwiftPackageReference "mlx-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = BB0000000000000000000003 /* Products */;
@@ -465,6 +473,22 @@
 				revision = 5a170d29cf38e674b80541d7ce22929c6a11cdde;
 			};
 		};
+		BB0000000000000000000040 /* XCRemoteSwiftPackageReference "kokoro-coreml" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mattmireles/kokoro-coreml";
+			requirement = {
+				kind = revision;
+				revision = b908ec3c62b1220fb77278a773d875b9d4af0aa0;
+			};
+		};
+		BB0000000000000000000043 /* XCRemoteSwiftPackageReference "mlx-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift";
+			requirement = {
+				kind = revision;
+				revision = dc43e62d7055353c7f99fa071a4e71d29dfddc44;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -486,6 +510,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = BB0000000000000000000019 /* XCRemoteSwiftPackageReference "ml-stable-diffusion" */;
 			productName = StableDiffusion;
+		};
+		BB0000000000000000000041 /* KokoroTTS */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BB0000000000000000000040 /* XCRemoteSwiftPackageReference "kokoro-coreml" */;
+			productName = KokoroTTS;
+		};
+		BB0000000000000000000044 /* MLX */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BB0000000000000000000043 /* XCRemoteSwiftPackageReference "mlx-swift" */;
+			productName = MLX;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

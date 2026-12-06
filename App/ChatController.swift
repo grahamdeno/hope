@@ -947,6 +947,22 @@ final class ChatController {
             self.generationTask = nil
             return
         }
+        // A critically hot phone: wait a little for it to cool before her model starts (ChatHeat).
+        if !Self.inBackground, ChatHeat.plan(ModelStore.currentHeat).waitFirst {
+            self.setStage(.coolingDown)
+            let start = Date()
+            while ChatHeat.keepWaiting(ModelStore.currentHeat, waited: Date().timeIntervalSince(start)) {
+                if Task.isCancelled { break }
+                try? await Task.sleep(for: .seconds(ChatHeat.checkEvery))
+            }
+            EngineLog.add("her reply waited \(Int(Date().timeIntervalSince(start)))s for a critically hot phone")
+            if Task.isCancelled {
+                self.setStage(nil)
+                self.isGenerating = false
+                self.generationTask = nil
+                return
+            }
+        }
         guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else {
             self.canRetry = true
             self.isGenerating = false
@@ -1117,6 +1133,11 @@ final class ChatController {
         }
         self.isGenerating = false
         self.generationTask = nil
+        // Read aloud when he turned that on (Settings > Her voice). Speech and the upkeep or photo
+        // below never run together: whichever starts first, the other waits (VoiceGate).
+        if convertedCaption == nil, !Task.isCancelled {
+            VoiceCenter.shared.replyFinished(answer, inBackground: Self.inBackground)
+        }
         // Memory upkeep is queued first; the render waits for it, so the chat model is never unloaded
         // in the middle of it and two models are never in memory together.
         self.scheduleUpkeep(context: context, tokens: tokens, deferred: scene != nil)
@@ -1753,7 +1774,7 @@ final class ChatController {
         var errorDescription: String? {
             switch self {
             case .refused: "She can't make that picture. Everyone in it has to be an adult."
-            case .modelUpdating: "The photo model is getting a fix and downloads again by itself (Settings > Model shows how far). Tap Try again when it's done."
+            case .modelUpdating: "The photo model is getting a fix and downloads again by itself (her Info page > Her mind shows how far). Tap Try again when it's done."
             }
         }
     }
@@ -2454,10 +2475,13 @@ final class ChatController {
     /// A prose story for Studio > Erotic literature. Uses the chat model with its own prompt
     /// (not the chat history and not her look), in parts, so a five-minute story fits the context.
     /// A request or a draft that brings in a minor, his family, or a private name is not returned.
-    func writeStory(request: String, modelStore: ModelStore, settings: AppSettings) async throws -> (title: String, body: String, words: Int) {
+    func writeStory(request: String, brief: String = "", minutes: Int? = nil, modelStore: ModelStore,
+                    settings: AppSettings) async throws -> (title: String, body: String, words: Int) {
         guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
         let ask = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !EroticLiterature.rejectsRequest(ask) else { throw StoryProblem.refused }
+        // His category setup is checked the same way as his request.
+        guard !EroticLiterature.rejectsDraft(brief) else { throw StoryProblem.refused }
         literatureRunning = true
         literatureNote = "Writing the story"
         defer {
@@ -2468,13 +2492,18 @@ final class ChatController {
         var title = ""
         var part = 1
         var words = 0
-        while EroticLiterature.shouldWritePart(part, wordsSoFar: words) {
-            let planned = max(EroticLiterature.partWordTargets.count, part)
+        let guided = EroticLiterature.isGuided(ask)
+        let length = minutes.map(EroticLiterature.ReadLength.nearest) ?? .standard(guided: guided)
+        let plan = EroticLiterature.plan(words: length.words)
+        while EroticLiterature.shouldWritePart(part, wordsSoFar: words, plan: plan) {
+            if part > 1 { try await waitForCoolerStory() }
+            let planned = max(plan.count, part)
             literatureNote = "Writing part \(part) of \(planned)"
-            let target = EroticLiterature.wordTarget(part: part)
-            let closing = part >= EroticLiterature.partWordTargets.count
+            let target = EroticLiterature.wordTarget(part: part, plan: plan)
+            let closing = part >= plan.count
             let soFar = EroticLiterature.excerpt(EroticLiterature.join(parts))
-            let messages = EroticLiterature.messages(request: ask, part: part, words: target, soFar: soFar, closing: closing)
+            let messages = EroticLiterature.messages(request: ask, part: part, words: target, soFar: soFar,
+                                                     closing: closing, guided: guided, brief: brief, plan: plan)
             var parsed = try await draftedPart(messages, maxTokens: EroticLiterature.replyTokens(forWords: target),
                                                part: part, modelStore: modelStore, settings: settings)
             if parsed.prose.isEmpty {
@@ -2486,7 +2515,7 @@ final class ChatController {
             parts.append(parsed.prose)
             let body = EroticLiterature.join(parts)
             if EroticLiterature.rejectsDraft(body) { throw StoryProblem.refused }
-            if part == 1 { title = EroticLiterature.displayTitle(parsed.title, request: ask) }
+            if part == 1 { title = EroticLiterature.displayTitle(parsed.title, request: EroticLiterature.withoutGuidedTag(ask)) }
             words = EroticLiterature.wordCount(body)
             part += 1
             try Task.checkCancellation()
@@ -2496,8 +2525,22 @@ final class ChatController {
         guard EroticLiterature.keep(words: words), !EroticLiterature.rejectsDraft(body) else {
             throw EroticLiterature.rejectsDraft(body) ? StoryProblem.refused : StoryProblem.unfinished
         }
-        if title.isEmpty { title = EroticLiterature.displayTitle(nil, request: ask) }
+        if title.isEmpty { title = EroticLiterature.displayTitle(nil, request: EroticLiterature.withoutGuidedTag(ask)) }
         return (title, body, words)
+    }
+
+    /// Between parts of a story: while iOS reports the phone as seriously hot or worse, wait (up to
+    /// `HeatPacing.maxWait`) before the next part, so a long story doesn't keep heating the phone.
+    private func waitForCoolerStory() async throws {
+        guard HeatPacing.shouldWait(ModelStore.currentHeat) else { return }
+        let note = literatureNote
+        literatureNote = "Letting the phone cool before the next part"
+        defer { literatureNote = note }
+        let start = Date()
+        while HeatPacing.keepWaiting(ModelStore.currentHeat, waited: Date().timeIntervalSince(start)) {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .seconds(HeatPacing.checkEvery))
+        }
     }
 
     /// One part. A draft that mentions a minor or a private name is refused and not retried as prose.
@@ -3129,7 +3172,7 @@ extension ChatController {
     /// chat's busy state, and the chat and image models leave memory first.
     func studioSee(_ fileName: String, modelStore: ModelStore) async throws -> String {
         guard let urls = modelStore.visionURLs else {
-            throw StudioBusy(message: "Download \"Seeing your photos\" in Settings > Model so she can see it.")
+            throw StudioBusy(message: "Download \"Seeing your photos\" in her Info page > Her mind so she can see it.")
         }
         guard !isBusy else { throw StudioBusy() }
         isGenerating = true
@@ -3252,7 +3295,9 @@ extension ChatController {
         let world = WorldContextCenter.shared.noteLines(now: message.createdAt, intimate: intimate)
         var worldLine = world.isEmpty ? "" : "\n" + world.joined(separator: "\n")
         if WorldContextCenter.shared.actionsReady { worldLine += "\n" + PhoneAction.todayLine(now: message.createdAt) }
-        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
+        // His mood emoji: a message that is only one emoji from his set tells her the mood he means.
+        let emojiLine = MoodEmoji.noteLine(for: message.text, in: MoodEmojiStore.entries).map { "\n" + $0 } ?? ""
+        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine + emojiLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 
     /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.
@@ -3478,8 +3523,15 @@ extension ChatController {
             item.imageFileName = nil
         }
         try? context.save()
+        // While she reads aloud to him, she doesn't prepare messages or photos on her own.
         guard backgroundTask == nil, !isBusy, Date().timeIntervalSince(lastActivity) > 120,
+              !ReadAloudCenter.shared.isPlaying, !CallCenter.shared.isActive,
               let next = pending.first(where: { !$0.ready && $0.deliverAt > Date() }) else { return }
+        // Idle heat (his report: hot with Hope open and nothing happening): only on a cool phone, a photo
+        // only on the charger, a text off the charger only shortly before it's due (IdlePrep).
+        let kind: IdlePrep.Kind = next.kindRaw == "photo" ? .photo : .text
+        guard IdlePrep.allowed(kind, heat: ModelStore.currentHeat, charging: ModelStore.isCharging,
+                               dueIn: next.deliverAt.timeIntervalSinceNow) else { return }
         let id = next.id
         backgroundTask = Task { [weak self] in
             guard let self else { return }
@@ -3492,6 +3544,52 @@ extension ChatController {
                 await self.prepareText(item, context: context, modelStore: modelStore, settings: settings)
             }
             }
+        }
+    }
+
+    /// Writes the short voice message she leaves when he calls: her chat prompt as she last read it, one
+    /// neutral instruction, and the same mood/date/weather/calendar note her own texts use. With
+    /// `onlyIfWarm` it gives up when her chat model isn't already loaded (idle prep never forces a load).
+    func writeCallScript(context: ModelContext, modelStore: ModelStore, settings: AppSettings, onlyIfWarm: Bool) async -> String? {
+        if onlyIfWarm, !(await engine.isWarm) { return nil }
+        guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings), !Task.isCancelled else { return nil }
+        promptCompact = !(await engine.isWarm)
+        let instruction = CallScript.instruction + moodAndDatesNote(context: context, at: Date())
+        guard let written = try? await engine.complete(basePrompt(context: context, tokens: tokens, instruction: instruction), maxTokens: 140),
+              !Task.isCancelled else { return nil }
+        return CallScript.clean(ImagePrompt.extractMarker(written).text)
+    }
+
+    /// Runs every minute while Hope is open: when he's been idle a while, the phone is charging and her
+    /// chat model is already loaded, she writes the next call message ahead and it's made into audio, so
+    /// pressing Call feels instant. Never on battery (it heated the phone during plain chat), beside a
+    /// reply, a photo, reading aloud or on a warm phone. Off the charger, Call writes it when pressed.
+    func callPrepTick(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        let count = Self.chatMessages(in: context).count
+        guard VoiceModelStore.isInstalled, Self.isCharging, backgroundTask == nil, !isBusy,
+              Date().timeIntervalSince(lastActivity) > CallScript.idleBeforePreparing,
+              UIApplication.shared.applicationState == .active,
+              ModelStore.currentHeat < .serious,
+              !ReadAloudCenter.shared.isActive, !CallCenter.shared.isActive,
+              !CallCenter.shared.hasFresh(chatCount: count) else { return }
+        backgroundTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.backgroundTask = nil }
+            await Self.$inBackground.withValue(true) {
+                guard let text = await self.writeCallScript(context: context, modelStore: modelStore, settings: settings, onlyIfWarm: true),
+                      !Task.isCancelled else { return }
+                await CallCenter.shared.store(text: text, chatCount: Self.chatMessages(in: context).count)
+            }
+        }
+    }
+
+    /// Plugged in (charging or full). Call prep runs only then.
+    static var isCharging: Bool {
+        let device = UIDevice.current
+        if !device.isBatteryMonitoringEnabled { device.isBatteryMonitoringEnabled = true }
+        switch device.batteryState {
+        case .charging, .full: return true
+        default: return false
         }
     }
 
