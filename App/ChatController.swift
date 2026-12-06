@@ -3257,7 +3257,9 @@ extension ChatController {
         let world = WorldContextCenter.shared.noteLines(now: message.createdAt, intimate: intimate)
         var worldLine = world.isEmpty ? "" : "\n" + world.joined(separator: "\n")
         if WorldContextCenter.shared.actionsReady { worldLine += "\n" + PhoneAction.todayLine(now: message.createdAt) }
-        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
+        // His mood emoji: a message that is only one emoji from his set tells her the mood he means.
+        let emojiLine = MoodEmoji.noteLine(for: message.text, in: MoodEmojiStore.entries).map { "\n" + $0 } ?? ""
+        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine + emojiLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 
     /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.

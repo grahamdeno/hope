@@ -20,6 +20,9 @@
 - Public feeds (each opt-in, off by default): App/PublicFeeds.swift reads US public holidays (Nager.Date), Wikipedia's
   on-this-day events, Open-Meteo air quality for a location already rounded to ~11 km, and Open Library search (only
   the words he types) and covers. Plain GETs, ephemeral session, size-capped.
+- Read links I send (opt-in, off by default): App/LinkReader.swift fetches only the one web page he sends her
+  (+ > Link, or Share > Hope on a page with no media), https only, ephemeral session, no cookies, size-capped; it
+  holds no URL literals and sends nothing about him.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift, and only for the optional "She writes first" setting (they say only "Hope";
   never message text, and never a ready-notice for a picture, GIF, comic or download).
@@ -42,7 +45,7 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},

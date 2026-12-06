@@ -33,6 +33,10 @@ final class FoundMediaCenter {
 
     func dismissFailure() { failure = nil }
 
+    /// A shared page with no photo, GIF or video in it goes here instead of failing, when "Read links I
+    /// send" is on (the chat sets this; `LinkReader` fetches that one page for her to talk about).
+    var onPage: ((URL) -> Void)?
+
     /// A link he pasted in the chat (he confirmed anyone in it is an adult).
     /// A link already in Found, or already waiting to be fetched, is not fetched again.
     func grab(_ link: URL, context: ModelContext) {
@@ -150,6 +154,11 @@ final class FoundMediaCenter {
             noteSaved(saved.count)
         } catch {
             working = nil
+            if case .link(let url) = job, LinkReader.enabled, let onPage,
+               let reason = error as? FoundMedia.Failure, reason == .noMedia || reason == .notMedia {
+                onPage(url)
+                return
+            }
             failure = "Couldn't get that one. " + error.localizedDescription
         }
     }

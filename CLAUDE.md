@@ -93,6 +93,15 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
   (Send to Captions, the one the chat already uses). Both are Settings switches, on by default. Off hides the control.
   Photos already on the phone stay.
+  Intruder photos (`App/IntruderWatch.swift`, his request): one front-camera frame, with no preview and no
+  shutter (a frame from the video feed), when Hope's Face ID or passcode lock fails (failed match, Cancel, Enter
+  Passcode or lockout; never the system closing the sheet) or after 25 seconds of use on the decoy journal without
+  the pattern (counted from the first touch, stopped when Hope leaves the screen). Each has its own switch in
+  Settings > Privacy > Intruder photos, both on by default. Only while Hope is in front, at most one every
+  10 seconds, and only with camera access already allowed (asked only on the unlocked real app, never from the lock
+  or the decoy). Kept in Application Support/Hope/Intruders with complete file protection; never in the chat,
+  never given to any model, never written to Photos or sent anywhere. A banner on the unlocked app shows the time
+  and the photo until he views or dismisses it.
 - **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
   `ComicJobs.run` and the Studio caption editor): iOS 26 continued processing (identifier
   `com.grahamdeno.hope.task.*` in Info.plist), the short background time otherwise; an unfinished job is kept in
@@ -144,7 +153,13 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   The Literature shelf can also hold books he brings in: his own DRM-free PDF (text pulled out with PDFKit on the
   phone; scanned PDFs have no text), EPUB and TXT picked from Files, and public-domain classics he searches for on
   Project Gutenberg (`App/GutenbergFetch.swift`: Gutendex search with only his words, then that book's text from
-  gutenberg.org when he taps it). Only the text is kept, in the on-device store. `LibraryImport.adultOnly` leaves out
+  gutenberg.org when he taps it). Only the text is kept, in the on-device store. And, only when he turns on Read links I send (her Info tab or What she notices; off by
+  default), the one web page he sends her from the chat's + > Link, or shares to Hope when it has no photo or video
+  (`App/LinkReader.swift`: one plain GET, https only, ephemeral session, no cookies, size-capped, no URL literals;
+  nothing about him is sent). Only a short opening of the page (`LinkPage` in HopeCore, minus anything the adult-only
+  rule flags) goes into her turn note for two hours; nothing from the page is stored. Send her a book (+ panel) puts
+  a PDF, EPUB or TXT into her Literature shelf ("her library") the same way as Literature's import. Send later keeps
+  his scheduled message on the phone and sends it when it's due while Hope is open (no notifications). `LibraryImport.adultOnly` leaves out
   any paragraph that puts a minor in a sexual context and refuses a book with many. "Talk about it with her" puts
   the title and about 120 words of where he is into her turn note for two hours. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
