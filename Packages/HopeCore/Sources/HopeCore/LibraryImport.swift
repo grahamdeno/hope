@@ -292,7 +292,9 @@ public enum LibraryImport {
 extension EroticLiterature {
     public enum Tone: String, CaseIterable, Sendable { case any = "Any", tender = "Tender", playful = "Playful", passionate = "Passionate", slowBurn = "Slow burn" }
     public enum Heat: String, CaseIterable, Sendable { case any = "Any", suggestive = "Suggestive", steamy = "Steamy", explicit = "Explicit" }
-    public enum Voice: String, CaseIterable, Sendable { case any = "Any", first = "First person", third = "Third person" }
+    public enum Voice: String, CaseIterable, Sendable {
+        case any = "Any", first = "First person", third = "Third person", guided = "She walks me through it"
+    }
 
     /// "Tone: tender. Heat: steamy. Told in first person. " + his request. The choices go first so the
     /// request cap never clips them.
@@ -300,8 +302,10 @@ extension EroticLiterature {
         var lead: [String] = []
         if tone != .any { lead.append("Tone: \(tone.rawValue.lowercased()).") }
         if heat != .any { lead.append("Heat: \(heat.rawValue.lowercased()).") }
-        if voice != .any { lead.append("Told in the \(voice.rawValue.lowercased()).") }
+        if voice != .any, voice != .guided { lead.append("Told in the \(voice.rawValue.lowercased()).") }
         let ask = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        return lead.isEmpty ? ask : lead.joined(separator: " ") + " " + ask
+        let steered = lead.isEmpty ? ask : lead.joined(separator: " ") + " " + ask
+        // Guided goes first, so the saved request says the story is guided (see `isGuided`).
+        return voice == .guided ? guidedTag + " " + steered : steered
     }
 }

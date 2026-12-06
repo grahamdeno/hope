@@ -293,7 +293,9 @@ struct LiteratureComposeView: View {
                         .lineLimit(3...8)
                         .disabled(job != nil)
                 } footer: {
-                    Text("About a five-minute read (around 1,150 words), written on this phone. Everyone in it is a fictional adult, never a real person. It stays inside Hope. You can close this page; the finished story is saved in the list.")
+                    Text(voice == EroticLiterature.Voice.guided.rawValue
+                         ? "She talks you through it, start to finish, as one flowing story told to you. About an eight-minute read (around 1,750 words), written on this phone, so it takes a little longer to write. She is a fictional adult and never uses your real details. It stays inside Hope. You can close this page; the finished story is saved in the list."
+                         : "About a five-minute read (around 1,150 words), written on this phone. Everyone in it is a fictional adult, never a real person. It stays inside Hope. You can close this page; the finished story is saved in the list.")
                 }
                 Section {
                     Picker("Tone", selection: $tone) {
@@ -537,7 +539,9 @@ struct LiteratureReader: View {
                 Text(story.author).font(.system(.subheadline, design: .serif)).foregroundStyle(.secondary)
             }
             if !story.request.isEmpty {
-                Text(story.request)
+                Text(EroticLiterature.isGuided(story.request)
+                     ? "Guided · " + EroticLiterature.withoutGuidedTag(story.request)
+                     : story.request)
                     .font(.system(.footnote, design: .serif).italic())
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
