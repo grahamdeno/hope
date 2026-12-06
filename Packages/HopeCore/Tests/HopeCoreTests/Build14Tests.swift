@@ -156,9 +156,9 @@ final class HostedModelTests: XCTestCase {
         XCTAssertEqual(ChatModelChoice.wren.hosted, HostedCatalog.wren)
         XCTAssertEqual(ChatModelChoice.lunaris.hosted, HostedCatalog.lunaris)
         XCTAssertEqual(ChatModelChoice.wren2.hosted, HostedCatalog.wren2)
-        XCTAssertEqual(ChatModelChoice.offered(physicalMemory: 8_000_000_000).count, 5)
+        XCTAssertEqual(ChatModelChoice.offered(physicalMemory: 8_000_000_000).count, 6)
         XCTAssertEqual(ChatModelChoice.offered(physicalMemory: 6_000_000_000), [])
-        XCTAssertEqual(Set(ChatModelChoice.allCases.map(\.fileName)).count, 5)
+        XCTAssertEqual(Set(ChatModelChoice.allCases.map(\.fileName)).count, 6)
     }
 
     func testWrenIsTheMergedPass3Model() {
@@ -181,6 +181,14 @@ final class HostedModelTests: XCTestCase {
         XCTAssertTrue(wren2.partsAddUp)
         XCTAssertNotEqual(wren2.fileName, HostedCatalog.wren.fileName)
         XCTAssertTrue(HostedCatalog.all.contains(wren2))
+        XCTAssertEqual(ChatModelChoice.wren22.hosted, HostedCatalog.wren22)
+        let wren22 = HostedCatalog.wren22
+        XCTAssertEqual(wren22.releaseTag, "wren22c-chat-2026-12-06")
+        XCTAssertEqual(wren22.size, 4_447_662_880)
+        XCTAssertEqual(wren22.parts.count, 3)
+        XCTAssertTrue(wren22.partsAddUp)
+        XCTAssertEqual(Set([HostedCatalog.wren, wren2, wren22].map(\.fileName)).count, 3)
+        XCTAssertTrue(HostedCatalog.all.contains(wren22))
         for model in [HostedCatalog.wren, HostedCatalog.lunaris, HostedCatalog.stheno, HostedCatalog.draft] {
             XCTAssertEqual(model.releaseTag, PrivateReleases.chatTag, model.id)
         }

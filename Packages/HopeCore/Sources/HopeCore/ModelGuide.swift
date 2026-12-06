@@ -51,7 +51,7 @@ public enum ModelGuide {
 
     /// Chat models that are new in this build: the guide opens once on its own for each one that
     /// isn't on the phone yet. Add a model's `HostedModel.id` here when a build adds it.
-    public static let newChatModelIDs: [String] = [HostedCatalog.wren2.id]
+    public static let newChatModelIDs: [String] = [HostedCatalog.wren2.id, HostedCatalog.wren22.id]
 
     /// Every required step is checked.
     public static func isComplete(_ steps: [Step]) -> Bool {
