@@ -947,6 +947,22 @@ final class ChatController {
             self.generationTask = nil
             return
         }
+        // A critically hot phone: wait a little for it to cool before her model starts (ChatHeat).
+        if !Self.inBackground, ChatHeat.plan(ModelStore.currentHeat).waitFirst {
+            self.setStage(.coolingDown)
+            let start = Date()
+            while ChatHeat.keepWaiting(ModelStore.currentHeat, waited: Date().timeIntervalSince(start)) {
+                if Task.isCancelled { break }
+                try? await Task.sleep(for: .seconds(ChatHeat.checkEvery))
+            }
+            EngineLog.add("her reply waited \(Int(Date().timeIntervalSince(start)))s for a critically hot phone")
+            if Task.isCancelled {
+                self.setStage(nil)
+                self.isGenerating = false
+                self.generationTask = nil
+                return
+            }
+        }
         guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else {
             self.canRetry = true
             self.isGenerating = false
@@ -3492,6 +3508,11 @@ extension ChatController {
         guard backgroundTask == nil, !isBusy, Date().timeIntervalSince(lastActivity) > 120,
               !ReadAloudCenter.shared.isPlaying, !CallCenter.shared.isActive,
               let next = pending.first(where: { !$0.ready && $0.deliverAt > Date() }) else { return }
+        // Idle heat (his report: hot with Hope open and nothing happening): only on a cool phone, a photo
+        // only on the charger, a text off the charger only shortly before it's due (IdlePrep).
+        let kind: IdlePrep.Kind = next.kindRaw == "photo" ? .photo : .text
+        guard IdlePrep.allowed(kind, heat: ModelStore.currentHeat, charging: ModelStore.isCharging,
+                               dueIn: next.deliverAt.timeIntervalSinceNow) else { return }
         let id = next.id
         backgroundTask = Task { [weak self] in
             guard let self else { return }
@@ -3520,12 +3541,13 @@ extension ChatController {
         return CallScript.clean(ImagePrompt.extractMarker(written).text)
     }
 
-    /// Runs every minute while Hope is open: when he's been idle a while and her chat model is already
-    /// loaded, she writes the next call message ahead and it's made into audio, so pressing Call feels
-    /// instant. Never beside a reply, a photo, reading aloud or on a warm phone.
+    /// Runs every minute while Hope is open: when he's been idle a while, the phone is charging and her
+    /// chat model is already loaded, she writes the next call message ahead and it's made into audio, so
+    /// pressing Call feels instant. Never on battery (it heated the phone during plain chat), beside a
+    /// reply, a photo, reading aloud or on a warm phone. Off the charger, Call writes it when pressed.
     func callPrepTick(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         let count = Self.chatMessages(in: context).count
-        guard VoiceModelStore.isInstalled, backgroundTask == nil, !isBusy,
+        guard VoiceModelStore.isInstalled, Self.isCharging, backgroundTask == nil, !isBusy,
               Date().timeIntervalSince(lastActivity) > CallScript.idleBeforePreparing,
               UIApplication.shared.applicationState == .active,
               ModelStore.currentHeat < .serious,
@@ -3539,6 +3561,16 @@ extension ChatController {
                       !Task.isCancelled else { return }
                 await CallCenter.shared.store(text: text, chatCount: Self.chatMessages(in: context).count)
             }
+        }
+    }
+
+    /// Plugged in (charging or full). Call prep runs only then.
+    static var isCharging: Bool {
+        let device = UIDevice.current
+        if !device.isBatteryMonitoringEnabled { device.isBatteryMonitoringEnabled = true }
+        switch device.batteryState {
+        case .charging, .full: return true
+        default: return false
         }
     }
 

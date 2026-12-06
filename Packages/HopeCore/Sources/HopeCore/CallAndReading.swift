@@ -86,7 +86,7 @@ public enum ReadAloudPlan {
     /// Pieces longer than this are split at sentence ends (skip and pause work per piece).
     public static let maxUnitCharacters = 600
     /// How much audio is made ahead while reading, so a photo drawing in between doesn't stop it.
-    public static let aheadSeconds: Double = 180
+    public static let aheadSeconds: Double = 90
     /// Quiet after each paragraph of a guided story ("She walks me through it"), so he can follow along.
     public static let guidedPauseSeconds: Double = 2.5
 

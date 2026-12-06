@@ -23,6 +23,8 @@ struct ChatView: View {
     @State private var showGallery = false
     /// The Found gallery: everything he sent her, shown or not.
     @State private var showFound = false
+    /// The silent slideshow opened from the reading player.
+    @State private var showListeningSlides = false
     @State private var showJobs = false
     /// A message to scroll to (from the gallery's "Show in chat").
     @State private var jumpTo: UUID?
@@ -355,6 +357,26 @@ struct ChatView: View {
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .defaultScrollAnchor(.bottom)
+                    .overlay(alignment: .bottom) {
+                        // Scrolled up: a round down arrow brings him back to her latest message.
+                        if !nearBottom {
+                            Button {
+                                nearBottom = true
+                                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            } label: {
+                                Image(systemName: "arrow.down")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .frame(width: 44, height: 44)
+                                    .modifier(GlassField(cornerRadius: 22))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Back to the latest message")
+                            .padding(.bottom, 12)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.2), value: nearBottom)
                     .onScrollGeometryChange(for: Bool.self) { geometry in
                         geometry.visibleRect.maxY >= geometry.contentSize.height - 120
                     } action: { _, isNear in
@@ -481,7 +503,8 @@ struct ChatView: View {
                         chat.send(draft, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true)
+                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true,
+                         onPasteLink: pasteLinkTapped)
             }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {
@@ -521,43 +544,12 @@ struct ChatView: View {
                 }) else { return }
                 chat.retryPhoto(waiting, context: context, modelStore: modelStore)
             }
-            .navigationTitle(herName)
-            .navigationBarTitleDisplayMode(.inline)
-            // Messages-style header: a round back button, her picture centered, a round button on the
-            // right, and her name in a pill under the picture. Our own back button keeps the chevron
-            // alone; swiping back still works (ChatHome.swift re-enables the edge swipe).
-            .navigationBarBackButtonHidden(true)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    ChatNamePill()
-                    ReadAloudBar()
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel("Back")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // Call her, in the gear's old place (Settings now lives on her details page).
-                    // Laid out like the FaceTime menu in Messages.
-                    Menu {
-                        Section {
-                            Button("Voice call", systemImage: "phone") {
-                                CallCenter.shared.start(.voice, chat: chat, context: context, modelStore: modelStore, settings: settings)
-                            }
-                            Button("Video call", systemImage: "video") {
-                                CallCenter.shared.start(.video, chat: chat, context: context, modelStore: modelStore, settings: settings)
-                            }
-                        }
-                        Section("Read to me") {
-                            Button("Read a story", systemImage: "book") { readToMe = .stories }
-                            Button("Read from her library", systemImage: "books.vertical") { readToMe = .library }
-                        }
-                    } label: { Image(systemName: "video.fill") }
-                        .accessibilityLabel("Call her")
-                }
-            }
+            // Messages-style header (his reference): no title and no solid bar. The round back button,
+            // her picture centered in the same row, and the round call button sit right under the
+            // status bar; her name card overlaps the picture's bottom edge. The chat scrolls under a
+            // soft, blurred top. Swiping back still works (ChatHome.swift re-enables the edge swipe).
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) { topInset }
             .sheet(item: $readToMe) { shelf in ReadToMeSheet(shelf: shelf) }
             .fullScreenCover(isPresented: Binding(
                 get: { CallCenter.shared.presented },
@@ -567,6 +559,33 @@ struct ChatView: View {
             }
             // The + by the text box: what used to start in Studio.
         }
+    }
+
+    /// The header row and the reading bar, kept out of the body so it type-checks quickly.
+    private var topInset: some View {
+        VStack(spacing: 0) {
+            ChatTopBar(back: { dismiss() }) {
+                // Call her, in the gear's old place (Settings now lives on her details page).
+                // Laid out like the FaceTime menu in Messages.
+                Menu {
+                    Section {
+                        Button("Voice call", systemImage: "phone") {
+                            CallCenter.shared.start(.voice, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                        }
+                        Button("Video call", systemImage: "video") {
+                            CallCenter.shared.start(.video, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                        }
+                    }
+                    Section("Read to me") {
+                        Button("Read a story", systemImage: "book") { readToMe = .stories }
+                        Button("Read from her library", systemImage: "books.vertical") { readToMe = .library }
+                    }
+                } label: { ChatRoundIcon(name: "video") }
+                    .accessibilityLabel("Call her")
+            }
+            ReadAloudBar()
+        }
+
     }
 
     /// Everything he can make from the + sheet, and her galleries.
@@ -619,6 +638,7 @@ struct ChatView: View {
                 NavigationStack {
                     FoundGalleryView(herName: herName) { showFound = false }
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) { ReadAloudBar() }
             }
             .sheet(isPresented: $showGallery) {
                 NavigationStack {
@@ -626,6 +646,18 @@ struct ChatView: View {
                         showGallery = false
                         jumpTo = id
                     }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { ReadAloudBar() }
+            }
+            .fullScreenCover(isPresented: $showListeningSlides) { ListeningSlideshow() }
+            .onChange(of: ReadAloudCenter.shared.lookRequest) {
+                // The reading player's eye button, from the chat or the reader: she keeps reading.
+                guard let look = ReadAloudCenter.shared.lookRequest else { return }
+                ReadAloudCenter.shared.lookRequest = nil
+                switch look {
+                case .found: showFound = true
+                case .photos: showGallery = true
+                case .slideshow: showListeningSlides = true
                 }
             }
     }
@@ -777,6 +809,18 @@ struct ChatView: View {
     /// Send later: whatever's due goes now, in order.
     private func sendDueLater() {
         for item in SendLater.takeDue() { sendText(item.text) }
+    }
+
+    /// The link button beside the +: one tap, no sheet. Same routing as + > Link: a photo, GIF or video
+    /// link goes to Found (one-time 18+ confirm, duplicates skipped, "Saved to Found" note); any other
+    /// page she reads when Read links I send is on, otherwise it goes to Found too (its shared picture).
+    private func pasteLinkTapped(_ text: String) {
+        if FoundMedia.loneMediaLink(text) == nil, LinkReader.enabled,
+           let url = LinkPage.readableURL(text) ?? FoundMedia.firstLink(in: text) {
+            readSharedPage(url)
+            return
+        }
+        pastedLink = text
     }
 
     /// A page he shared to Hope with no photo or video in it: she reads it (Read links I send is on).
