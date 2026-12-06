@@ -77,4 +77,12 @@ final class CharacterModelTests: XCTestCase {
         XCTAssertFalse(CharacterModel.isInstalledCurrent(filesPresent: false, installedTag: CharacterModel.tag))
         XCTAssertTrue(CharacterModel.isInstalledCurrent(filesPresent: true, installedTag: CharacterModel.tag))
     }
+
+    /// The anime-trained upscaler runs only on illustrated models; photo-real Wren and SDXL skip it.
+    func testUpscalerOnlyOnIllustratedModels() {
+        XCTAssertFalse(ImageModelCatalog.character.sharpensWithUpscaler)
+        XCTAssertFalse(ImageModelCatalog.sdxl.sharpensWithUpscaler)
+        XCTAssertTrue(ImageModelCatalog.wai17.sharpensWithUpscaler)
+        XCTAssertTrue(ImageModelCatalog.privateModel.sharpensWithUpscaler)
+    }
 }

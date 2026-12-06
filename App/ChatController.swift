@@ -2000,7 +2000,9 @@ final class ChatController {
         // The upscaler (Settings > Photos > Sharper photos), with the photo model already let go and
         // the chat model not yet back: one model in memory at a time. Comics keep their panel size.
         var finished = image
-        if !comic {
+        // The upscaler is an anime-art model: on a photo-real model it smears skin and leaves white flecks.
+        if !comic, !spec.sharpensWithUpscaler { EngineLog.add("upscaler skipped: photo-real model") }
+        if !comic, spec.sharpensWithUpscaler {
             let stop = UpscaleStop()
             finished = await withTaskCancellationHandler {
                 await UpscalerModel.sharpen(image, shouldStop: { stop.isStopped }, progress: { [weak self] tile, total in
