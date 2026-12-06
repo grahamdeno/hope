@@ -135,6 +135,13 @@ jobs:
               exit 1
             fi
           done
+          # iOS 27: the Neural Engine in the background (photos and her voice with the screen off)
+          # needs this entitlement in the signed app. Only a warning: the app still works in front.
+          if codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q "continued-processing.inference"; then
+            echo "Background Neural Engine entitlement: present."
+          else
+            echo "::warning::The signed app has no background Neural Engine entitlement; photos will stop when the screen is off."
+          fi
           echo "Archive and Share extension signed with the saved certificate."
 
       - name: Export and upload to TestFlight

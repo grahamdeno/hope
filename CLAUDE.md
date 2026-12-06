@@ -115,7 +115,13 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `com.grahamdeno.hope.task.*` in Info.plist), the short background time otherwise; an unfinished job is kept in
   `PendingRenders` and runs again, same seed, when he's back (comics draw only their missing cover and panels). The
   system banner is generic for every job ("Working" / "Processing…" or "Almost done…") and never names the work. No
-  "ready" notification is posted. Model files come down resumably (`RangedFetch` in
+  "ready" notification is posted. iOS 27 blocks the Neural Engine in the background unless the app has
+  `com.apple.developer.background-tasks.continued-processing.inference` (in `App/Hope.entitlements`; keep it, or
+  photos and her voice stop when the screen is off). iPhones get no background GPU at all, so in the background
+  the finishing filters run on the CPU (`App/CIRender.swift`), the photo check waits until he's back (never
+  skipped), a background failure or stall never switches his photo model (it is redrawn, same seed, on return),
+  and the Neural Engine's prepared copies in Library/Caches get the model protection class
+  (`Storage.relaxPreparedModelCaches`) so they stay readable while locked. Model files come down resumably (`RangedFetch` in
   `App/PrivateModel.swift`: a kept `.partial` file, Range requests, a stall watchdog, real byte progress).
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
   before another loads. The small draft model for faster replies loads only beside the chat model it speeds up.

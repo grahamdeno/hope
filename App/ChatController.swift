@@ -667,6 +667,7 @@ final class ChatController {
     /// or left over from the app being closed), protect pictures written while locked, and save.
     func resumeAfterBackground(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         Storage.finishLockedWrites()
+        DispatchQueue.global(qos: .utility).async { Storage.relaxPreparedModelCaches() }
         try? context.save()
         if queueEnv == nil { queueEnv = (context, modelStore, settings) }
         var saved = BackgroundRender.queue
@@ -1488,6 +1489,10 @@ final class ChatController {
                     }
                 }
                 if FeatureFlags.chatPhotoFixOn, Self.photoCheckOn {
+                    // The check uses the vision model on the GPU, which iOS doesn't allow an iPhone
+                    // app in the background. The drawing is done, so the system progress closes and
+                    // the check (never skipped: it is also the under-18 check) runs when he's back.
+                    try await self.waitInFrontForCheck(id: id, generation: generation)
                     guard let kept = try await self.reviewedChatPhoto(
                         image: image, seed: useSeed, scene: scene, request: message.imageRequest,
                         roomID: message.imageRoomID, continueFrom: continues, edit: edit, startFrom: chainStart,
@@ -1543,6 +1548,13 @@ final class ChatController {
                 } else if error is PictureStalled || error is PictureEngineStuck {
                     // It waited on something else (not the photo model's doing); the error already says what to do.
                     message.imageNote = error.localizedDescription
+                } else if CIRender.inBackground || UIApplication.shared.applicationState == .background {
+                    // Failed while Hope was in the background (iOS refused the work there): never a
+                    // reason to switch his photo model. Drawn again, same seed, when he's back.
+                    EngineLog.add("photo stopped in the background: \(error.localizedDescription)")
+                    self.backgroundStopped.insert(id)
+                    if !self.pausedRenders.contains(where: { $0.id == id }) { self.pausedRenders.append((id, seed)) }
+                    message.imageNote = NightMode.leftAppNote
                 } else if PictureProgress.isAfterLastStep(self.picturePhase) {
                     // Failed while finishing (the decoder): never a reason to switch the photo model (build 30).
                     self.noteFinishingStall(modelStore: modelStore)
@@ -1721,8 +1733,10 @@ final class ChatController {
                 let slept = now.timeIntervalSince(lastTick)
                 lastTick = now
                 guard !Task.isCancelled, let self, self.renderSlot.isCurrent(generation), var info = self.renderInfo else { return }
-                if slept > 30 {
-                    // The app was suspended (he left and the time ran out): not a stall.
+                if slept > 30 || CIRender.inBackground {
+                    // The app was suspended (he left and the time ran out), or is in the background,
+                    // where iOS may hold the work back: not a stall, and never a reason to switch
+                    // his photo model. Background expiry stops it cleanly if it really can't go on.
                     info.lastChange = now
                     self.renderInfo = info
                     self.pictureChangedAt = now
@@ -2109,6 +2123,25 @@ final class ChatController {
             }
             closeReview(of: secondName)
             return (image, seed)
+        }
+    }
+
+    /// With the photo check on and Hope in the background: closes the system progress (the drawing
+    /// is finished) and waits until he's back before the check runs. Returns at once in front.
+    private func waitInFrontForCheck(id: UUID, generation: Int) async throws {
+        guard UIApplication.shared.applicationState == .background else { return }
+        BackgroundRender.shared.drawingDone(job: id)
+        EngineLog.add("photo drawn in the background; its check waits until you're back")
+        while UIApplication.shared.applicationState == .background {
+            try await Task.sleep(for: .seconds(2))
+            try Task.checkCancellation()
+            guard renderSlot.isCurrent(generation) else { throw CancellationError() }
+            // Not a stall: keep the watchdog quiet while it waits.
+            if var info = renderInfo, info.messageID == id {
+                info.lastChange = Date()
+                renderInfo = info
+                pictureChangedAt = Date()
+            }
         }
     }
 
@@ -2704,7 +2737,7 @@ final class ChatController {
         filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
         filter.setValue(24.0, forKey: kCIInputRadiusKey)
         guard let output = filter.outputImage?.cropped(to: input.extent) else { return nil }
-        return CIContext().createCGImage(output, from: input.extent)
+        return CIRender.context.createCGImage(output, from: input.extent)
     }
 
     /// Adds one reference photo, inside the app only: scaled to at most 1024 px, re-encoded (dropping
