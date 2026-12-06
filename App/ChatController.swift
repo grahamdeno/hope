@@ -2475,13 +2475,41 @@ final class ChatController {
     /// A prose story for Studio > Erotic literature. Uses the chat model with its own prompt
     /// (not the chat history and not her look), in parts, so a five-minute story fits the context.
     /// A request or a draft that brings in a minor, his family, or a private name is not returned.
-    func writeStory(request: String, brief: String = "", minutes: Int? = nil, modelStore: ModelStore,
-                    settings: AppSettings) async throws -> (title: String, body: String, words: Int) {
+    func writeStory(request: String, brief: String = "", minutes: Int? = nil, choices: Bool = false,
+                    modelStore: ModelStore, settings: AppSettings) async throws
+        -> (title: String, body: String, words: Int, run: StoryRun?) {
         guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
         let ask = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !EroticLiterature.rejectsRequest(ask) else { throw StoryProblem.refused }
         // His category setup is checked the same way as his request.
         guard !EroticLiterature.rejectsDraft(brief) else { throw StoryProblem.refused }
+        let guided = EroticLiterature.isGuided(ask)
+        let length = minutes.map(EroticLiterature.ReadLength.nearest) ?? .standard(guided: guided)
+        let plan = EroticLiterature.plan(words: length.words)
+        var run = StoryRun(request: ask, brief: brief, plan: plan, guided: guided,
+                           choiceParts: choices ? EroticLiterature.choiceParts(partCount: plan.count) : [])
+        let written = try await writeParts(&run, before: "", modelStore: modelStore, settings: settings)
+        var title = written.title ?? ""
+        if title.isEmpty { title = EroticLiterature.displayTitle(nil, request: EroticLiterature.withoutGuidedTag(ask)) }
+        return (title, written.body, EroticLiterature.wordCount(written.body), run.isWaiting ? run : nil)
+    }
+
+    /// Writes on from his pick at a choice point. Returns the new prose (starting with the line that
+    /// marks his choice) and the run, still waiting at the next choice point, or nil once it's finished.
+    func continueStory(_ waiting: StoryRun, picked: String, slower: Bool, body: String, modelStore: ModelStore,
+                       settings: AppSettings) async throws -> (added: String, run: StoryRun?) {
+        guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
+        guard var run = waiting.choosing(picked, slower: slower) else { throw StoryProblem.unfinished }
+        let mark = EroticLiterature.choiceMarkLine(picked)
+        let before = EroticLiterature.join([body, mark])
+        let written = try await writeParts(&run, before: before, modelStore: modelStore, settings: settings)
+        return (EroticLiterature.join([mark, written.body]), run.isWaiting ? run : nil)
+    }
+
+    /// Writes parts from `run.nextPart` until a choice point (options left in `run.pending`) or the end.
+    /// `before` is the story so far, for the excerpt and the length check.
+    private func writeParts(_ run: inout StoryRun, before: String, modelStore: ModelStore,
+                            settings: AppSettings) async throws -> (title: String?, body: String) {
         literatureRunning = true
         literatureNote = "Writing the story"
         defer {
@@ -2489,44 +2517,52 @@ final class ChatController {
             literatureNote = nil
         }
         var parts: [String] = []
-        var title = ""
-        var part = 1
-        var words = 0
-        let guided = EroticLiterature.isGuided(ask)
-        let length = minutes.map(EroticLiterature.ReadLength.nearest) ?? .standard(guided: guided)
-        let plan = EroticLiterature.plan(words: length.words)
-        while EroticLiterature.shouldWritePart(part, wordsSoFar: words, plan: plan) {
+        var title: String?
+        var words = EroticLiterature.wordCount(before)
+        while EroticLiterature.shouldWritePart(run.nextPart, wordsSoFar: words, plan: run.plan) {
+            let part = run.nextPart
             if part > 1 { try await waitForCoolerStory() }
-            let planned = max(plan.count, part)
+            let planned = max(run.plan.count, part)
             literatureNote = "Writing part \(part) of \(planned)"
-            let target = EroticLiterature.wordTarget(part: part, plan: plan)
-            let closing = part >= plan.count
-            let soFar = EroticLiterature.excerpt(EroticLiterature.join(parts))
-            let messages = EroticLiterature.messages(request: ask, part: part, words: target, soFar: soFar,
-                                                     closing: closing, guided: guided, brief: brief, plan: plan)
+            let target = EroticLiterature.wordTarget(part: part, plan: run.plan)
+            let closing = part >= run.plan.count
+            let offer = run.choiceParts.contains(part)
+            let soFar = EroticLiterature.excerpt(EroticLiterature.join([before] + parts))
+            let messages = EroticLiterature.messages(request: run.request, part: part, words: target, soFar: soFar,
+                                                     closing: closing, guided: run.guided, brief: run.brief,
+                                                     plan: run.plan, offerChoices: offer, picked: run.picked,
+                                                     slower: run.slower)
             var parsed = try await draftedPart(messages, maxTokens: EroticLiterature.replyTokens(forWords: target),
                                                part: part, modelStore: modelStore, settings: settings)
-            if parsed.prose.isEmpty {
+            if EroticLiterature.splitChoices(parsed.prose).prose.isEmpty {
                 parsed = try await draftedPart(messages, maxTokens: EroticLiterature.replyTokens(forWords: target),
                                                part: part, modelStore: modelStore, settings: settings)
             }
-            if parsed.prose.isEmpty { throw StoryProblem.unfinished }
+            let split = EroticLiterature.splitChoices(parsed.prose)
+            if split.prose.isEmpty { throw StoryProblem.unfinished }
             if let line = parsed.title, EroticLiterature.rejectsDraft(line) { throw StoryProblem.refused }
-            parts.append(parsed.prose)
-            let body = EroticLiterature.join(parts)
+            parts.append(split.prose)
+            let body = EroticLiterature.join([before] + parts)
             if EroticLiterature.rejectsDraft(body) { throw StoryProblem.refused }
-            if part == 1 { title = EroticLiterature.displayTitle(parsed.title, request: EroticLiterature.withoutGuidedTag(ask)) }
+            if part == 1 { title = EroticLiterature.displayTitle(parsed.title, request: EroticLiterature.withoutGuidedTag(run.request)) }
             words = EroticLiterature.wordCount(body)
-            part += 1
+            run.nextPart += 1
+            run.picked = nil
+            run.slower = false
             try Task.checkCancellation()
+            // A choice point: stop here with his options (only when she gave at least two).
+            if offer, split.choices.count >= 2, !split.choices.contains(where: EroticLiterature.rejectsDraft) {
+                run.pending = split.choices
+                return (title, EroticLiterature.join(parts))
+            }
         }
+        run.pending = []
         guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
-        let body = EroticLiterature.join(parts)
-        guard EroticLiterature.keep(words: words), !EroticLiterature.rejectsDraft(body) else {
-            throw EroticLiterature.rejectsDraft(body) ? StoryProblem.refused : StoryProblem.unfinished
+        let whole = EroticLiterature.join([before] + parts)
+        guard EroticLiterature.keep(words: words), !EroticLiterature.rejectsDraft(whole) else {
+            throw EroticLiterature.rejectsDraft(whole) ? StoryProblem.refused : StoryProblem.unfinished
         }
-        if title.isEmpty { title = EroticLiterature.displayTitle(nil, request: EroticLiterature.withoutGuidedTag(ask)) }
-        return (title, body, words)
+        return (title, EroticLiterature.join(parts))
     }
 
     /// Between parts of a story: while iOS reports the phone as seriously hot or worse, wait (up to

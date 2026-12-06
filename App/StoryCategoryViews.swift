@@ -241,6 +241,7 @@ struct StoryCategoryEditor: View {
     @State private var tone = EroticLiterature.Tone.any.rawValue
     @State private var heat = EroticLiterature.Heat.any.rawValue
     @State private var minutes = 0
+    @State private var choices = false
     @State private var confirmDelete = false
     @State private var problem: String?
 
@@ -261,6 +262,7 @@ struct StoryCategoryEditor: View {
         _tone = State(initialValue: category.tone)
         _heat = State(initialValue: category.heat)
         _minutes = State(initialValue: category.minutes)
+        _choices = State(initialValue: category.choices)
     }
 
     private var edited: StoryCategory {
@@ -269,7 +271,7 @@ struct StoryCategoryEditor: View {
                       seeds: StoryCategory.lines(seeds), arc: StoryCategory.lines(arc),
                       beats: StoryCategory.lines(beats), settings: StoryCategory.lines(settings),
                       ends: StoryCategory.lines(ends), voice: voice, tone: tone, heat: heat,
-                      minutes: minutes)
+                      minutes: minutes, choices: choices)
     }
 
     var body: some View {
@@ -303,6 +305,7 @@ struct StoryCategoryEditor: View {
                         Text("Usual").tag(0)
                         ForEach(EroticLiterature.ReadLength.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
+                    Toggle("Let me choose at key moments", isOn: $choices)
                 } footer: {
                     Text("This setup doesn't count against your 300 words. Your hard rules always apply on top: everyone is a fictional adult, and nothing here can change that.")
                 }
