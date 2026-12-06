@@ -254,6 +254,28 @@ public enum ImagePrompt {
         return nil
     }
 
+    /// Little words that can't end a prompt piece, or make one on their own.
+    static let connectives: Set<String> = ["and", "or", "with", "of", "the", "a", "an",
+                                           "to", "in", "on", "at", "this", "that", "from", "for", "by"]
+
+    /// True when a comma piece is only a fragment: it ends on a connective ("NAME_A and") or is all connectives ("in this").
+    public static func isFragment(_ piece: String) -> Bool {
+        let words = piece.lowercased().split(whereSeparator: { $0.isWhitespace }).map { $0.trimmingCharacters(in: .punctuationCharacters.subtracting(CharacterSet(charactersIn: "_-"))) }.filter { !$0.isEmpty }
+        guard let last = words.last else { return true }
+        return connectives.contains(last) || words.allSatisfy { connectives.contains($0) }
+    }
+
+    /// Cleans the finished prompt: trailing connectives come off each piece ("NAME_A and" -> "NAME_A"),
+    /// stray periods go, and pieces left empty or made only of connectives are dropped.
+    public static func tidied(_ prompt: String) -> String {
+        prompt.split(separator: ",").compactMap { raw -> String? in
+            var words = raw.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: ".")).split(separator: " ").map(String.init)
+            while let last = words.last, connectives.contains(last.lowercased()) { words.removeLast() }
+            let piece = words.joined(separator: " ")
+            return piece.isEmpty || words.allSatisfy({ connectives.contains($0.lowercased()) }) ? nil : piece
+        }.joined(separator: ", ")
+    }
+
     // MARK: CLIP budget
 
     /// CLIP's limit is 77 tokens including the start and end tokens.
@@ -474,7 +496,7 @@ public enum ImagePrompt {
             let styleTerms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             let styleFit = fit(styleTerms, budget: clipBudget - used() - 1)
             if !styleFit.isEmpty { parts.append(styleFit) }
-            return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
+            return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
         }
         parts.append(framingWords)
         // The row's placement and angle (when it has more than her alone at eye level), right after the framing.
@@ -498,7 +520,8 @@ public enum ImagePrompt {
         case (true, .painterly): style = illustratedStyle
         case (true, .realistic): style = illustratedStyle + ", realistic"
         case (false, .painterly): style = hasReference ? referenceStyle : painterlyStyle
-        case (false, .realistic): style = hasReference ? referenceStyle : photoStyle
+        // Photo-real stays photo-real with a starting picture too ("soft illustrated style" fought it).
+        case (false, .realistic): style = photoStyle
         }
         if let styleOverride { style = styleOverride }
         let styleRoom = clipCount(style) + 1
@@ -532,7 +555,7 @@ public enum ImagePrompt {
             let fitted = fit(terms, budget: clipBudget - used() - 1)
             if !fitted.isEmpty { parts.append(fitted) }
         }
-        return .ok(prompt: parts.joined(separator: ", "), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
+        return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: avoid.filter { !mentionsMinor($0) }, director: directorNegative, lead: lead, style: styleNegative))
     }
 
     /// A comic panel (or cover) drawn from its director row: the opening, placement and scale, camera,

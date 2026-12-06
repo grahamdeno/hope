@@ -38,6 +38,9 @@ public struct ImageModelSpec: Sendable, Equatable, Identifiable {
     public var karras = false
     /// An illustrated (anime-style) model: tag-style prompts, quality tags, extra youth terms in the negative.
     public var illustrated = false
+    /// Settings > Photos > Sharper photos runs only on illustrated models: the upscaler (`upscaler-v1`) is
+    /// trained on anime art and spoils photo-real skin.
+    public var sharpensWithUpscaler: Bool { illustrated }
 
     public var sizeBytes: Int64 { files.reduce(0) { $0 + $1.sizeBytes } }
     /// SDXL-family models: two text encoders, the XL pipeline, the SDXL VAE scale.
