@@ -31,6 +31,12 @@ struct ChatView: View {
     /// True while the newest text is on screen. Streaming only keeps the view pinned to the
     /// bottom in that case, so scrolling up to read earlier messages is never yanked back.
     @State private var nearBottom = true
+    /// Where the chat is scrolled. The down arrow scrolls this to the bottom edge, which works
+    /// however many lazy rows above the end have not been laid out yet.
+    @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    /// Points left to the end, updated on every scroll frame. Kept in a box that SwiftUI doesn't
+    /// watch, so scrolling never redraws the whole chat.
+    @State private var bottomDistance = ChatScrollDistance()
     /// A photo he is about to send.
     @State private var pendingPhoto: Data?
     @State private var viewing: ViewedImage?
@@ -151,6 +157,20 @@ struct ChatView: View {
             case .chatGIF, .caption, .gif:
                 return false
             }
+        }
+    }
+
+    /// The down arrow. The button stays until the scroll itself reaches the end (it used to hide
+    /// first, so a scroll that didn't land left no button and no way back). Lazy rows above the
+    /// end can grow as photos load, so a second pass finishes a jump that stopped short.
+    private func jumpToLatest(_ proxy: ScrollViewProxy) {
+        withAnimation(.easeOut(duration: 0.3)) { scrollPosition.scrollTo(edge: .bottom) }
+        let distance = bottomDistance
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard ChatJump.needsSecondPass(distance: distance.value) else { return }
+            scrollPosition.scrollTo(edge: .bottom)
+            proxy.scrollTo("bottom", anchor: .bottom)
         }
     }
 
@@ -357,29 +377,36 @@ struct ChatView: View {
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .defaultScrollAnchor(.bottom)
+                    .scrollPosition($scrollPosition)
                     .overlay(alignment: .bottom) {
                         // Scrolled up: a round down arrow brings him back to her latest message.
                         if !nearBottom {
                             Button {
-                                nearBottom = true
-                                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                                jumpToLatest(proxy)
                             } label: {
                                 Image(systemName: "arrow.down")
                                     .font(.title3.weight(.semibold))
                                     .foregroundStyle(.primary)
-                                    .frame(width: 44, height: 44)
-                                    .modifier(GlassField(cornerRadius: 22))
+                                    .frame(width: ChatJump.visualSize, height: ChatJump.visualSize)
+                                    .modifier(GlassField(cornerRadius: ChatJump.visualSize / 2))
+                                    // The finger target is bigger than the drawn circle, and all of it
+                                    // takes the tap (glass alone may not).
+                                    .frame(width: ChatJump.hitSize, height: ChatJump.hitSize)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Back to the latest message")
-                            .padding(.bottom, 12)
+                            .padding(.bottom, 2)
                             .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
                     }
                     .animation(.easeOut(duration: 0.2), value: nearBottom)
-                    .onScrollGeometryChange(for: Bool.self) { geometry in
-                        geometry.visibleRect.maxY >= geometry.contentSize.height - 120
-                    } action: { _, isNear in
+                    .onScrollGeometryChange(for: Double.self) { geometry in
+                        ChatJump.distanceFromBottom(visibleMaxY: geometry.visibleRect.maxY,
+                                                    contentHeight: geometry.contentSize.height)
+                    } action: { _, distance in
+                        bottomDistance.value = distance
+                        let isNear = ChatJump.isNearBottom(distance: distance, wasNear: nearBottom)
                         if nearBottom != isNear { nearBottom = isNear }
                     }
                     .onChange(of: messages.count) {
@@ -959,4 +986,11 @@ struct TypingBubble: View {
         }
         .accessibilityElement(children: .ignore)
     }
+}
+
+
+/// Points left to the end of the chat. A plain reference, not observed, so updating it on every
+/// scroll frame never redraws the chat.
+final class ChatScrollDistance {
+    var value: Double = 0
 }
