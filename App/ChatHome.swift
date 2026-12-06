@@ -179,8 +179,10 @@ struct ChatTopBar<Trailing: View>: View {
 }
 
 struct ChatNamePill: View {
+    /// Her photo's size, as in Messages.
+    static let avatar: CGFloat = 58
     /// How far the pill's top edge tucks up behind her photo.
-    static let tuck: CGFloat = 12
+    static let tuck: CGFloat = 10
     @Environment(AppNavigation.self) private var navigation
     @Environment(ChatController.self) private var chat
     @Environment(\.modelContext) private var context
@@ -194,35 +196,36 @@ struct ChatNamePill: View {
         // under it) in rounded glass. The whole strip across the top is the button (his request: a wide target, so a tap
         // near the card never falls through to a photo underneath).
         Button { navigation.showingDetails = true } label: {
-          // Her large photo, centered, with the name card tucked behind its bottom edge (as in Messages:
-          // the photo is layered on top of the pill, so the pill's top edge hides under it).
+          // Messages (iOS 26) contact header, matched to his own Messages app: a ~58 pt photo, centered,
+          // layered over the top edge of a Liquid Glass card (rounded rectangle, not a capsule).
           VStack(spacing: -Self.tuck) {
-            // About one and a half times the round buttons beside it, its top level with theirs.
-            HerAvatar(size: 64)
+            HerAvatar(size: Self.avatar)
                 .zIndex(1)
-            VStack(spacing: 2) {
-                HStack(spacing: 5) {
+            VStack(spacing: 0) {
+                HStack(spacing: 3) {
                     Text(HerName.of(relationships))
-                        .font(.system(size: 21, weight: .bold))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.45))
                 }
                 if let room {
                     Text(room.name)
-                        .font(.system(size: 16))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.6))
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 26)
-            // Extra room on top for the part of the photo that sits over the pill, so the name stays clear.
-            .padding(.top, 9 + Self.tuck)
-            .padding(.bottom, 9)
-            .frame(minWidth: 160)
-            .modifier(PillBackground())
+            .padding(.horizontal, 13)
+            // Room on top for the bit of the photo that sits over the pill, so the name stays clear.
+            .padding(.top, 5 + Self.tuck)
+            .padding(.bottom, 5)
+            // About one and a half times her photo's width, wider only when the text needs it.
+            .frame(minWidth: Self.avatar * 1.45)
+            // Translucent glass: the chat blurs and shows through, as in Messages.
+            .modifier(GlassField(cornerRadius: 19))
             .zIndex(0)
           }
             .padding(.bottom, 6)
@@ -319,28 +322,12 @@ struct HerGlowBackground: View {
     }
 }
 
-/// Glass behind a rounded control (the text box), the same material as the name card.
+/// Glass behind a rounded control (the text box), as in Messages.
 struct GlassField: ViewModifier {
     var cornerRadius: CGFloat = 22
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(iOS 26.0, *) {
-            content
-                .glassEffect(.regular, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
-        } else {
-            content
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
-        }
-    }
-}
-
-private struct PillBackground: ViewModifier {
-    private let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-
-    func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
                 .glassEffect(.regular, in: shape)
