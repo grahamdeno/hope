@@ -108,10 +108,10 @@ public enum ImagePrompt {
         slot(framingTerms, cap: negativeFramingCap)
         // 5. His learned soft negatives, a few tokens only.
         slot(avoid, cap: negativeAvoidCap)
-        // 6. Everything else: the style's own negatives (the comic look), then quality and anatomy, then the
-        // row's other terms, as many as fit. "cropped" never fights a close-up.
+        // 6. Everything else: the row's other terms (what must not show), the style's own negatives (the comic
+        // look), then quality and anatomy, as many as fit. "cropped" never fights a close-up.
         let others = director.filter { !isCountTerm($0) && !(framing == .closeUp && $0.lowercased() == "cropped") }
-        slot(style + negativeQualityTerms + others, cap: clipBudget)
+        slot(others + style + negativeQualityTerms, cap: clipBudget)
         return kept.joined(separator: ", ")
     }
 
@@ -297,7 +297,7 @@ public enum ImagePrompt {
     }
 
     static func contentWords(_ text: String) -> [String] {
-        text.lowercased().split { !($0.isLetter || $0.isNumber) }.map(String.init)
+        text.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "_") }.map(String.init)
             .filter { $0.count > 2 && !connectives.contains($0) }
     }
 
