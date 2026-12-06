@@ -121,7 +121,7 @@ final class AutoLock {
     private func startMotion() {
         guard Self.faceDownOn, motion.isDeviceMotionAvailable else { return }
         faceDownSince = nil
-        motion.deviceMotionUpdateInterval = 0.2
+        motion.deviceMotionUpdateInterval = 1.0 // face down only needs a slow check; 5 Hz kept the sensors busy
         motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
             guard let data else { return }
             MainActor.assumeIsolated { self?.motionUpdate(gravityZ: data.gravity.z) }
