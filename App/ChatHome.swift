@@ -180,9 +180,9 @@ struct ChatTopBar<Trailing: View>: View {
 
 struct ChatNamePill: View {
     /// Her photo's size, as in Messages.
-    static let avatar: CGFloat = 54
+    static let avatar: CGFloat = 58
     /// How far the pill's top edge tucks up behind her photo.
-    static let tuck: CGFloat = 6
+    static let tuck: CGFloat = 10
     @Environment(AppNavigation.self) private var navigation
     @Environment(ChatController.self) private var chat
     @Environment(\.modelContext) private var context
@@ -196,8 +196,8 @@ struct ChatNamePill: View {
         // under it) in rounded glass. The whole strip across the top is the button (his request: a wide target, so a tap
         // near the card never falls through to a photo underneath).
         Button { navigation.showingDetails = true } label: {
-          // Messages (iOS 26) contact header, matched to his own Messages app: a ~54 pt photo, centered,
-          // layered over the top edge of a small solid capsule that fits its text.
+          // Messages (iOS 26) contact header, matched to his own Messages app: a ~58 pt photo, centered,
+          // layered over the top edge of a Liquid Glass card (rounded rectangle, not a capsule).
           VStack(spacing: -Self.tuck) {
             HerAvatar(size: Self.avatar)
                 .zIndex(1)
@@ -208,8 +208,8 @@ struct ChatNamePill: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.45))
                 }
                 if let room {
                     Text(room.name)
@@ -222,7 +222,10 @@ struct ChatNamePill: View {
             // Room on top for the bit of the photo that sits over the pill, so the name stays clear.
             .padding(.top, 5 + Self.tuck)
             .padding(.bottom, 5)
-            .background(Capsule(style: .continuous).fill(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)))
+            // About one and a half times her photo's width, wider only when the text needs it.
+            .frame(minWidth: Self.avatar * 1.45)
+            // Translucent glass: the chat blurs and shows through, as in Messages.
+            .modifier(GlassField(cornerRadius: 19))
             .zIndex(0)
           }
             .padding(.bottom, 6)
