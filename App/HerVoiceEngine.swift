@@ -318,8 +318,11 @@ final class VoiceCenter {
         for name in [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
                 Task { @MainActor in
-                    // Reading aloud and a call keep going with the screen locked (background audio).
+                    // Reading aloud and a call keep going with the screen locked (background audio), and
+                    // so does a message she's saying when it plays on headphones, Bluetooth or the car (his
+                    // rule; on a speaker MediaHold pauses it until he unlocks).
                     let longListen = ReadAloudCenter.shared.isActive || CallCenter.shared.isActive
+                        || (VoiceCenter.shared.isSounding && MediaHold.privateRoute)
                     if name == UIApplication.didEnterBackgroundNotification, longListen { return }
                     VoiceCenter.shared.stop()
                     await VoiceCenter.shared.releaseModel(reason: name == UIApplication.didReceiveMemoryWarningNotification ? "a memory warning" : "Hope going to the background")
