@@ -20,12 +20,14 @@ struct ChatModelChoiceSection: View {
         case .lunaris: "Lunaris"
         case .wren: "Wren"
         case .wren2: "Wren 2"
+        case .wren22: "Wren 2.2"
         }
     }
 
     private static func plainName(_ model: HostedModel) -> String {
         if model == HostedCatalog.wren { return "Wren" }
         if model == HostedCatalog.wren2 { return "Wren 2" }
+        if model == HostedCatalog.wren22 { return "Wren 2.2" }
         if model == HostedCatalog.lunaris { return "Lunaris" }
         if model == HostedCatalog.stheno { return "Stheno" }
         return model.displayName
@@ -74,7 +76,7 @@ struct ChatModelChoiceSection: View {
                     confirmRemoveSetup = true
                 }
             }
-            ForEach([HostedCatalog.wren, HostedCatalog.wren2, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
+            ForEach([HostedCatalog.wren, HostedCatalog.wren2, HostedCatalog.wren22, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
                 if model != inUse, HostedModelStore.isReady(model) {
                     fallbackRow(name: Self.plainName(model), bytes: model.size, detail: model.displayName,
                                 use: useAction(model)) {
@@ -85,6 +87,10 @@ struct ChatModelChoiceSection: View {
             // The retrained Wren, to try: download it, then switch. Wren 1 stays on the phone to switch back.
             if inUse != HostedCatalog.wren2, !HostedModelStore.isReady(HostedCatalog.wren2) {
                 row(HostedCatalog.wren2, inUse: false, title: "Try Wren 2 (retrained)")
+            }
+            // Wren 2.2: bolder banter, more photos. Same switch-back as Wren 2.
+            if inUse != HostedCatalog.wren22, !HostedModelStore.isReady(HostedCatalog.wren22) {
+                row(HostedCatalog.wren22, inUse: false, title: "Try Wren 2.2 (bolder)")
             }
 
             Toggle("Faster replies", isOn: Binding(get: { hosted.fasterReplies }, set: { value in
@@ -132,8 +138,8 @@ struct ChatModelChoiceSection: View {
         }
     }
 
-    /// The two Wrens he can switch between from their rows.
-    private static let wrens = [HostedCatalog.wren, HostedCatalog.wren2]
+    /// The Wrens he can switch between from their rows.
+    private static let wrens = [HostedCatalog.wren, HostedCatalog.wren2, HostedCatalog.wren22]
 
     /// Switches her to a downloaded hosted model; the chat model reloads on the next reply.
     private func switchTo(_ model: HostedModel) {
