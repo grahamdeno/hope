@@ -17,7 +17,7 @@ enum MoodEmojiStore {
 
 /// Her details sheet > Info, styled like a Messages contact's Info page: rounded cards of her dates, the
 /// switches for what she notices and what she can do, his mood emoji, her profile file, and a red danger zone.
-/// The full Settings screen keeps the app-wide items.
+/// Every part of what used to be Settings opens from a row here (the chat has no gear any more).
 struct HerInfoCards: View {
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
@@ -39,6 +39,31 @@ struct HerInfoCards: View {
     }
 
     var body: some View {
+        // The app is her (his words): what used to be Settings lives here, one row per part of her.
+        Section {
+            herRow("Her mind", detail: "Her chat model and downloads", symbol: "brain.head.profile", tint: .purple) {
+                ModelSettingsView()
+            }
+            herRow("Her camera", detail: "Photo model, photo quality, start fresh", symbol: "camera.fill", tint: .orange) {
+                PhotoSettingsView()
+            }
+            herRow("Her voice", detail: "Voice, speed, read aloud", symbol: "waveform", tint: .red) {
+                HerVoiceSettingsView()
+            }
+            herRow("Her memory", detail: "Memories, storage, backup and her profile", symbol: "archivebox.fill", tint: .blue) {
+                HerMemoryPage()
+            }
+            herRow("She writes first", detail: "Her own messages and photos", symbol: "envelope.fill", tint: .green) {
+                InitiativeSettingsView()
+            }
+            herRow("What she makes", detail: "GIFs, nightly comic, what she shows you", symbol: "paintpalette.fill", tint: .pink) {
+                StudioSettingsView()
+            }
+            herRow("Between us", detail: "Lock, decoy journal, intruder photos", symbol: "lock.fill", tint: .gray) {
+                PhonePrivacySettingsView()
+            }
+        }
+
         if !yearly.isEmpty {
             Section {
                 ForEach(yearly) { item in
@@ -108,7 +133,7 @@ struct HerInfoCards: View {
         } header: {
             Text("What she can do")
         } footer: {
-            Text("Reminders and events wait for your Add tap. Photos in the chat: a photo comes when she describes how she's posing. She writes first: her own messages while Hope is open; the rest is in Settings > She writes first.")
+            Text("Reminders and events wait for your Add tap. Photos in the chat: a photo comes when she describes how she's posing. She writes first: her own messages while Hope is open; the rest is in She writes first above.")
         }
         .onChange(of: initiative) {
             InitiativeStore.settings = initiative
@@ -156,6 +181,25 @@ struct HerInfoCards: View {
         }
     }
 
+    private func herRow<Destination: View>(_ title: String, detail: String, symbol: String, tint: Color,
+                                           @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(tint.gradient, in: .rect(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private func clearMemories() {
         try? context.delete(model: RememberedFact.self)
         let relationship = Relationship.current(in: context)
@@ -197,5 +241,21 @@ struct MoodEmojiEditor: View {
         .navigationTitle("Mood emoji")
         .toolbar { EditButton() }
         .onChange(of: entries) { MoodEmojiStore.entries = entries }
+    }
+}
+
+/// Her memory: what she remembers, the room it takes on the phone, and the backup of everything.
+struct HerMemoryPage: View {
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink("What she remembers") { MemoryView() }
+                NavigationLink("Storage") { StorageView() }
+                NavigationLink("Backup") { BackupView() }
+            } footer: {
+                Text("Her profile (import, save, undo) is on her Info page.")
+            }
+        }
+        .navigationTitle("Her memory")
     }
 }

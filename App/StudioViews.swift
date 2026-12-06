@@ -41,8 +41,10 @@ struct CaptionedPhotosView: View {
     @State private var pendingDelete: Set<UUID> = []
     /// The full-screen viewer, opened on this photo.
     @State private var viewing: CaptionViewerStart?
-
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 6)]
+    /// "Make it move" on a still: the GIF maker with that photo picked.
+    @State private var moving: CaptionedPhoto?
+    @State private var heartedOnly = false
+    private var listed: [CaptionedPhoto] { heartedOnly ? shown.filter(\.hearted) : shown }
 
     var body: some View {
         ScrollView {
@@ -60,8 +62,8 @@ struct CaptionedPhotosView: View {
                         .padding(.top, 80)
                 }
             }
-            LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(shown) { photo in
+            LazyVGrid(columns: GridLayout.three, spacing: GridLayout.gap) {
+                ForEach(listed) { photo in
                     Button {
                         if selecting {
                             if selected.contains(photo.id) { selected.remove(photo.id) } else { selected.insert(photo.id) }
@@ -72,27 +74,15 @@ struct CaptionedPhotosView: View {
                             editing = photo
                         }
                     } label: {
-                        StudioThumb(fileName: photo.fileName ?? photo.plainFileName)
-                            .overlay(alignment: .topLeading) {
-                                if photo.isAnimated {
-                                    Text("GIF").font(.caption2.bold()).padding(.horizontal, 5).padding(.vertical, 2)
-                                        .background(.black.opacity(0.6), in: .capsule).padding(5)
-                                }
-                            }
+                        StudioThumb(fileName: photo.fileName ?? photo.plainFileName, square: true)
                             .overlay(alignment: .bottomTrailing) {
-                                if photo.hearted {
-                                    Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).padding(6)
-                                }
+                                if photo.isAnimated { TileBadge(text: "GIF").padding(4) }
+                            }
+                            .overlay(alignment: .bottomLeading) {
+                                if photo.hearted { TileBadge(symbol: "heart.fill", tint: .pink).padding(4) }
                             }
                             .overlay(alignment: .topTrailing) {
-                                if selecting {
-                                    Image(systemName: selected.contains(photo.id) ? "checkmark.circle.fill" : "circle")
-                                        .font(.title3)
-                                        .symbolRenderingMode(.palette)
-                                        .foregroundStyle(selected.contains(photo.id) ? Color.black : Color.white, Color.white.opacity(0.92))
-                                        .shadow(radius: 1)
-                                        .padding(6)
-                                }
+                                if selecting { TilePickMark(picked: selected.contains(photo.id)) }
                             }
                     }
                     .buttonStyle(.plain)
@@ -105,12 +95,17 @@ struct CaptionedPhotosView: View {
                             Button(photo.caption.isEmpty ? "Add words" : "Edit words", systemImage: "textformat") { editing = photo }
                         } else {
                             Button("Edit", systemImage: "slider.horizontal.3") { editing = photo }
+                            Button("Make it move", systemImage: "wand.and.sparkles") { moving = photo }
                         }
                         Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [photo.id] }
                     }
                 }
             }
-            .padding(6)
+            .padding(.bottom, 70)
+        }
+        .modifier(GridScrollEdge())
+        .navigationDestination(item: $moving) { photo in
+            GIFMakerView(startWith: photo.id) { made in moving = nil; open(made) }
         }
         .navigationTitle(shelf.title)
         .toolbar {
@@ -163,6 +158,12 @@ struct CaptionedPhotosView: View {
                     onAction: makeCaptions,
                     onDelete: { pendingDelete = selected }
                 )
+            } else if !shown.isEmpty || shelf == .gifs {
+                GridCountBar(text: "\(listed.count.formatted()) \(shelf == .gifs ? "GIF" : "Photo")\(listed.count == 1 ? "" : "s")",
+                             filtered: heartedOnly,
+                             leading: shelf == .gifs ? GridBarAction(title: "New GIF", symbol: "plus") { makingGIF = true } : nil) {
+                    Toggle("Hearted only", systemImage: "heart", isOn: $heartedOnly)
+                }
             }
         }
         .confirmationDialog(pendingDelete.count > 1 ? "Delete \(pendingDelete.count) captioned photos?" : "Delete this captioned photo?",
@@ -373,7 +374,7 @@ extension CaptionedPhotosView {
     private func saveZip() {
         guard zipPhotoImport else {
             clearPending()
-            status = "Zip import is off. Turn it on in Settings."
+            status = "Zip import is off. Turn it on in her Info page > What she makes."
             return
         }
         guard let data = pendingZip else { return }
@@ -506,6 +507,8 @@ struct GallerySelectionBar: View {
 
 struct StudioThumb: View {
     let fileName: String?
+    /// Square corners for the Photos-style grids (rounded elsewhere).
+    var square = false
     @State private var image: UIImage?
 
     var body: some View {
@@ -518,7 +521,7 @@ struct StudioThumb: View {
                     Image(systemName: "photo").foregroundStyle(.secondary)
                 }
             }
-            .clipShape(.rect(cornerRadius: 8))
+            .clipShape(.rect(cornerRadius: square ? 0 : 8))
             .task(id: fileName) {
                 image = nil
                 guard let fileName else { return }
@@ -1065,7 +1068,7 @@ struct CaptionEditor: View {
             } footer: {
                 Text(modelStore.visionState == .ready
                      ? "She looks at the photo on this phone, then writes the words for it."
-                     : "To have her write one, download \"Seeing your photos\" in Settings > Model. You can always type your own.")
+                     : "To have her write one, download \"Seeing your photos\" in her Info page > Her mind. You can always type your own.")
             }
         } else {
             Section("The photo") {

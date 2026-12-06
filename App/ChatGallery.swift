@@ -31,6 +31,8 @@ struct ChatGalleryView: View {
     @State private var captioning: CaptionSession?
     @State private var confirmDeleteMany = false
     @State private var filter: PhotoFilter = .all
+    /// "Make it move": the GIF maker with that photo picked (her chat photos are copied into Studio first).
+    @State private var moving: CaptionedPhoto?
     @State private var newestFirst = true
 
     /// The bottom bar's filter: everything, hearted ones, her chat photos, Studio (captioned photos and GIFs), GIFs.
@@ -172,6 +174,12 @@ struct ChatGalleryView: View {
                 CaptionQueueView(photos: session.photos) { captioning = nil }
             }
         }
+        .navigationDestination(item: $moving) { photo in
+            GIFMakerView(startWith: photo.id) { made in
+                moving = nil
+                viewingStudio = CaptionViewerStart(id: made.id)
+            }
+        }
         .fullScreenCover(item: $viewingStudio) { start in
             CaptionPhotoPager(startID: start.id, allowsEditing: true, shelf: .all) { viewingStudio = nil }
         }
@@ -262,6 +270,9 @@ struct ChatGalleryView: View {
                 Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
                     chat.toggleHeart(message, context: context)
                 }
+                if canCaption(message) {
+                    Button("Make it move", systemImage: "wand.and.sparkles") { makeItMove(message) }
+                }
                 if galleryCaptionPick, canCaption(message) {
                     Button("Send to Captions", systemImage: "text.below.photo") { sendToCaptions([message]) }
                 }
@@ -271,9 +282,20 @@ struct ChatGalleryView: View {
                     piece.hearted.toggle()
                     try? context.save()
                 }
+                if !piece.isAnimated {
+                    Button("Make it move", systemImage: "wand.and.sparkles") { moving = piece }
+                }
                 Button("Delete", systemImage: "trash", role: .destructive) { pendingStudioDelete = piece }
             }
         }
+    }
+
+    /// A copy of her chat photo goes into Studio (the GIF maker works on Studio photos), then the maker opens.
+    private func makeItMove(_ message: ChatMessage) {
+        guard let url = ChatController.imageURL(message),
+              let copy = ChatController.sendToCaptions(url, request: message.imageRequest ?? "", recipeData: message.recipeData, context: context)
+        else { return }
+        moving = copy
     }
 
     private func canCaption(_ message: ChatMessage) -> Bool {

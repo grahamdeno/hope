@@ -1758,7 +1758,7 @@ final class ChatController {
         var errorDescription: String? {
             switch self {
             case .refused: "She can't make that picture. Everyone in it has to be an adult."
-            case .modelUpdating: "The photo model is getting a fix and downloads again by itself (Settings > Model shows how far). Tap Try again when it's done."
+            case .modelUpdating: "The photo model is getting a fix and downloads again by itself (her Info page > Her mind shows how far). Tap Try again when it's done."
             }
         }
     }
@@ -3134,7 +3134,7 @@ extension ChatController {
     /// chat's busy state, and the chat and image models leave memory first.
     func studioSee(_ fileName: String, modelStore: ModelStore) async throws -> String {
         guard let urls = modelStore.visionURLs else {
-            throw StudioBusy(message: "Download \"Seeing your photos\" in Settings > Model so she can see it.")
+            throw StudioBusy(message: "Download \"Seeing your photos\" in her Info page > Her mind so she can see it.")
         }
         guard !isBusy else { throw StudioBusy() }
         isGenerating = true

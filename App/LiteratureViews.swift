@@ -15,7 +15,7 @@ enum StoryProblem: LocalizedError {
         case .unfinished:
             "She couldn't finish a story. Try again."
         case .unavailable:
-            "After Dark is off. Turn it on in Settings."
+            "After Dark is off. Turn it on in her Info page > What she makes."
         }
     }
 }

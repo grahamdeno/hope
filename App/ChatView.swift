@@ -18,7 +18,6 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var editing: ChatMessage?
     @State private var editText = ""
-    @State private var showSettings = false
     /// Read to me (call menu): which shelf to pick from.
     @State private var readToMe: ReadToMeSheet.Shelf?
     @State private var showGallery = false
@@ -539,9 +538,8 @@ struct ChatView: View {
                     Button { dismiss() } label: { Image(systemName: "chevron.left") }
                         .accessibilityLabel("Back")
                 }
-                // Her picture, centered. Tapping it (or the name pill) opens her details page.
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    // Call her (takes the gear's place once Settings moves to her details page).
+                ToolbarItem(placement: .topBarTrailing) {
+                    // Call her, in the gear's old place (Settings now lives on her details page).
                     // Laid out like the FaceTime menu in Messages.
                     Menu {
                         Section {
@@ -558,12 +556,7 @@ struct ChatView: View {
                         }
                     } label: { Image(systemName: "video.fill") }
                         .accessibilityLabel("Call her")
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
                 }
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
             }
             .sheet(item: $readToMe) { shelf in ReadToMeSheet(shelf: shelf) }
             .fullScreenCover(isPresented: Binding(
