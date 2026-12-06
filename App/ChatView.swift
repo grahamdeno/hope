@@ -357,6 +357,26 @@ struct ChatView: View {
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .defaultScrollAnchor(.bottom)
+                    .overlay(alignment: .bottom) {
+                        // Scrolled up: a round down arrow brings him back to her latest message.
+                        if !nearBottom {
+                            Button {
+                                nearBottom = true
+                                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            } label: {
+                                Image(systemName: "arrow.down")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .frame(width: 44, height: 44)
+                                    .glassEffect(.regular.interactive(), in: .circle)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Back to the latest message")
+                            .padding(.bottom, 12)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.2), value: nearBottom)
                     .onScrollGeometryChange(for: Bool.self) { geometry in
                         geometry.visibleRect.maxY >= geometry.contentSize.height - 120
                     } action: { _, isNear in
