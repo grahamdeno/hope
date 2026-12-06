@@ -2475,10 +2475,13 @@ final class ChatController {
     /// A prose story for Studio > Erotic literature. Uses the chat model with its own prompt
     /// (not the chat history and not her look), in parts, so a five-minute story fits the context.
     /// A request or a draft that brings in a minor, his family, or a private name is not returned.
-    func writeStory(request: String, modelStore: ModelStore, settings: AppSettings) async throws -> (title: String, body: String, words: Int) {
+    func writeStory(request: String, brief: String = "", minutes: Int? = nil, modelStore: ModelStore,
+                    settings: AppSettings) async throws -> (title: String, body: String, words: Int) {
         guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
         let ask = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !EroticLiterature.rejectsRequest(ask) else { throw StoryProblem.refused }
+        // His category setup is checked the same way as his request.
+        guard !EroticLiterature.rejectsDraft(brief) else { throw StoryProblem.refused }
         literatureRunning = true
         literatureNote = "Writing the story"
         defer {
@@ -2490,15 +2493,17 @@ final class ChatController {
         var part = 1
         var words = 0
         let guided = EroticLiterature.isGuided(ask)
-        let targets = EroticLiterature.partTargets(guided: guided)
-        while EroticLiterature.shouldWritePart(part, wordsSoFar: words, guided: guided) {
-            let planned = max(targets.count, part)
+        let length = minutes.map(EroticLiterature.ReadLength.nearest) ?? .standard(guided: guided)
+        let plan = EroticLiterature.plan(words: length.words)
+        while EroticLiterature.shouldWritePart(part, wordsSoFar: words, plan: plan) {
+            if part > 1 { try await waitForCoolerStory() }
+            let planned = max(plan.count, part)
             literatureNote = "Writing part \(part) of \(planned)"
-            let target = EroticLiterature.wordTarget(part: part, guided: guided)
-            let closing = part >= targets.count
+            let target = EroticLiterature.wordTarget(part: part, plan: plan)
+            let closing = part >= plan.count
             let soFar = EroticLiterature.excerpt(EroticLiterature.join(parts))
             let messages = EroticLiterature.messages(request: ask, part: part, words: target, soFar: soFar,
-                                                     closing: closing, guided: guided)
+                                                     closing: closing, guided: guided, brief: brief, plan: plan)
             var parsed = try await draftedPart(messages, maxTokens: EroticLiterature.replyTokens(forWords: target),
                                                part: part, modelStore: modelStore, settings: settings)
             if parsed.prose.isEmpty {
@@ -2522,6 +2527,20 @@ final class ChatController {
         }
         if title.isEmpty { title = EroticLiterature.displayTitle(nil, request: EroticLiterature.withoutGuidedTag(ask)) }
         return (title, body, words)
+    }
+
+    /// Between parts of a story: while iOS reports the phone as seriously hot or worse, wait (up to
+    /// `HeatPacing.maxWait`) before the next part, so a long story doesn't keep heating the phone.
+    private func waitForCoolerStory() async throws {
+        guard HeatPacing.shouldWait(ModelStore.currentHeat) else { return }
+        let note = literatureNote
+        literatureNote = "Letting the phone cool before the next part"
+        defer { literatureNote = note }
+        let start = Date()
+        while HeatPacing.keepWaiting(ModelStore.currentHeat, waited: Date().timeIntervalSince(start)) {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .seconds(HeatPacing.checkEvery))
+        }
     }
 
     /// One part. A draft that mentions a minor or a private name is refused and not retried as prose.

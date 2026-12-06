@@ -52,6 +52,52 @@ public enum EroticLiterature {
         return wordsSoFar < minWords
     }
 
+    // MARK: Read length
+
+    /// How long a story reads, picked by minutes. Words are minutes × `wordsPerMinute`.
+    public enum ReadLength: Int, CaseIterable, Codable, Sendable {
+        case three = 3, five = 5, eight = 8, twelve = 12, fifteen = 15, twenty = 20
+
+        public var words: Int { rawValue * EroticLiterature.wordsPerMinute }
+        public var label: String { "\(rawValue) min" }
+        /// The next longer choice (twenty stays twenty), for "Again, but… longer".
+        public var longer: ReadLength {
+            let all = Self.allCases
+            guard let i = all.firstIndex(of: self), i + 1 < all.count else { return self }
+            return all[i + 1]
+        }
+        /// The default when nothing is picked: five minutes, or eight for a guided story.
+        public static func standard(guided: Bool) -> ReadLength { guided ? .eight : .five }
+        /// The saved choice, or the nearest one at or above it.
+        public static func nearest(_ minutes: Int) -> ReadLength {
+            allCases.first { $0.rawValue >= minutes } ?? .twenty
+        }
+    }
+
+    /// Words one part aims for. About two tokens a word keeps each reply under `replyTokens`' cap.
+    public static let wordsPerPart = 440
+
+    /// Parts for a story of `words`: at least two, each about `wordsPerPart`, evened out.
+    public static func plan(words: Int) -> [Int] {
+        let total = max(words, 400)
+        let count = max(2, Int((Double(total) / Double(wordsPerPart)).rounded(.up)))
+        let each = total / count
+        var parts = Array(repeating: each, count: count)
+        parts[0] += total - each * count
+        return parts
+    }
+
+    /// One extra part when the draft is still under 85% of the plan.
+    public static func shouldWritePart(_ part: Int, wordsSoFar: Int, plan: [Int]) -> Bool {
+        guard part >= 1, part <= plan.count + 1 else { return false }
+        if part <= plan.count { return true }
+        return Double(wordsSoFar) < Double(plan.reduce(0, +)) * 0.85
+    }
+
+    public static func wordTarget(part: Int, plan: [Int]) -> Int {
+        plan.indices.contains(part - 1) ? plan[part - 1] : 300
+    }
+
     // MARK: Guided ("She walks me through it")
 
     /// A guided story: she speaks straight to the reader as "you" and talks him through it as one
@@ -122,19 +168,46 @@ public enum EroticLiterature {
     }
 
     public static func messages(request: String, part: Int, words: Int, soFar: String, closing: Bool,
-                                guided: Bool = false) -> [PromptMessage] {
-        [
+                                guided: Bool = false, brief: String = "", plan: [Int]? = nil) -> [PromptMessage] {
+        let body = guided
+            ? guidedInstruction(request: request, part: part, words: words, soFar: soFar, closing: closing, plan: plan)
+            : instruction(request: request, part: part, words: words, soFar: soFar, closing: closing, plan: plan)
+        return [
             PromptMessage(role: .system, content: systemPrompt(guided: guided)),
-            PromptMessage(role: .user, content: guided
-                ? guidedInstruction(request: request, part: part, words: words, soFar: soFar, closing: closing)
-                : instruction(request: request, part: part, words: words, soFar: soFar, closing: closing)),
+            PromptMessage(role: .user, content: withBrief(body, brief: brief)),
         ]
     }
 
+    /// "This is part 3 of 10 …": with a plan she can pace a long story across its parts.
+    static func placeLine(part: Int, words: Int, plan: [Int]?) -> String {
+        guard let plan, plan.count > 1 else { return "This is part \(part). Write about \(words) words of prose in this part." }
+        let of = max(plan.count, part)
+        let pace: String
+        if part <= 1 { pace = "Set things up and let it build slowly; there is a long way to go." }
+        else if part >= of { pace = "This is the last part." }
+        else if part * 3 <= of { pace = "Keep it building; it is still early." }
+        else if part * 3 <= of * 2 { pace = "This is the middle; deepen it, do not rush to the end." }
+        else { pace = "It is nearing the end; let it rise toward it." }
+        return "This is part \(part) of \(of). Write about \(words) words of prose in this part. \(pace)"
+    }
+
+    /// His category setup goes in after his request line, clipped to its own cap. The rules that
+    /// follow in the instruction still apply to it.
+    public static func withBrief(_ instruction: String, brief: String) -> String {
+        let clean = clip(brief, words: StoryCategory.briefWordCap)
+        guard !clean.isEmpty else { return instruction }
+        let marker = "\n\n"
+        guard let split = instruction.range(of: marker) else { return instruction + "\n\nHis setup for this kind of story:\n" + clean }
+        return String(instruction[..<split.lowerBound]) + "\n\nHis setup for this kind of story:\n" + clean
+            + String(instruction[split.lowerBound...])
+    }
+
     /// The guided story's instruction: second person, her voice, one flowing scripted narrative.
-    public static func guidedInstruction(request: String, part: Int, words: Int, soFar: String, closing: Bool) -> String {
+    public static func guidedInstruction(request: String, part: Int, words: Int, soFar: String, closing: Bool,
+                                         plan: [Int]? = nil) -> String {
+        let total = plan?.reduce(0, +) ?? guidedTargetWords
         let asked = clip(withoutGuidedTag(request), words: requestWordCap)
-        let place = "This is part \(part). Write about \(words) words of prose in this part."
+        let place = placeLine(part: part, words: words, plan: plan)
         let shape: String
         if part <= 1 {
             shape = """
@@ -157,7 +230,7 @@ public enum EroticLiterature {
         return """
         He asked for an original adult story that she guides him through: \(asked)
 
-        Write one continuous, scripted narrative for adults, about \(guidedTargetWords) words in all, a read of about eight minutes. \(place)
+        Write one continuous, scripted narrative for adults, about \(total) words in all, a read of about \(readingMinutes(total)) minutes. \(place)
         \(shape)
         She speaks straight to him the whole way, in the second person ("you"), and walks him through what to do and what to notice as it happens, as if she were beside him right now. Unhurried, warm and sure. Let each paragraph be one moment, so it can be read aloud with a breath between them.
         Flowing prose paragraphs only. No numbered steps, no bullet points, no headings, no stage directions, and no chat reply. Do not repeat these rules in the story.
@@ -165,9 +238,11 @@ public enum EroticLiterature {
         """
     }
 
-    public static func instruction(request: String, part: Int, words: Int, soFar: String, closing: Bool) -> String {
+    public static func instruction(request: String, part: Int, words: Int, soFar: String, closing: Bool,
+                                   plan: [Int]? = nil) -> String {
+        let total = plan?.reduce(0, +) ?? targetWords
         let asked = clip(request, words: requestWordCap)
-        let place = "This is part \(part). Write about \(words) words of prose in this part."
+        let place = placeLine(part: part, words: words, plan: plan)
         let shape: String
         if part <= 1 {
             shape = """
@@ -190,7 +265,7 @@ public enum EroticLiterature {
         return """
         He asked for an original adult story: \(asked)
 
-        Write one continuous piece of erotic prose for adults. The finished story is about \(targetWords) words, a read of about five minutes. \(place)
+        Write one continuous piece of erotic prose for adults. The finished story is about \(total) words, a read of about \(readingMinutes(total)) minutes. \(place)
         \(shape)
         Prose paragraphs only. Do not repeat these rules in the story. No list of beats, no comic script, and no chat reply.
         Everyone in it is a fictional adult over 18. Never include anyone under 18, never mention children or his family, and never portray a real person.\(written)
