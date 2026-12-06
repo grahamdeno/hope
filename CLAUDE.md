@@ -93,6 +93,15 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
   (Send to Captions, the one the chat already uses). Both are Settings switches, on by default. Off hides the control.
   Photos already on the phone stay.
+  Intruder photos (`App/IntruderWatch.swift`, his request): one front-camera frame, with no preview and no
+  shutter (a frame from the video feed), when Hope's Face ID or passcode lock fails (failed match, Cancel, Enter
+  Passcode or lockout; never the system closing the sheet) or after 25 seconds of use on the decoy journal without
+  the pattern (counted from the first touch, stopped when Hope leaves the screen). Each has its own switch in
+  Settings > Privacy > Intruder photos, both on by default. Only while Hope is in front, at most one every
+  10 seconds, and only with camera access already allowed (asked only on the unlocked real app, never from the lock
+  or the decoy). Kept in Application Support/Hope/Intruders with complete file protection; never in the chat,
+  never given to any model, never written to Photos or sent anywhere. A banner on the unlocked app shows the time
+  and the photo until he views or dismisses it.
 - **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
   `ComicJobs.run` and the Studio caption editor): iOS 26 continued processing (identifier
   `com.grahamdeno.hope.task.*` in Info.plist), the short background time otherwise; an unfinished job is kept in
