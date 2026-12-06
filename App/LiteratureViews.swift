@@ -304,6 +304,7 @@ struct LiteratureComposeView: View {
                     }
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
+                    StoryPromptGuide()
                     if promptWords > EroticLiterature.promptWordLimit {
                         Text("She reads the first \(EroticLiterature.promptWordLimit) words. Trim the rest or it's left out.")
                             .foregroundStyle(.orange)
@@ -399,6 +400,37 @@ struct LiteratureComposeView: View {
                 job = nil
             }
         }
+    }
+}
+
+/// How to lay out a story request so the 300 words go furthest. Structure only, no sample text.
+private struct StoryPromptGuide: View {
+    private let rows: [(String, String)] = [
+        ("1", "Setting: where, who she is, the mood."),
+        ("2", "The end it builds to."),
+        ("3", "Beats in order: what happens, then what she does, then any other detail."),
+        ("4", "Repeat beat, action, detail as many times as you like."),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("How to write it")
+                .font(.caption.weight(.semibold))
+            ForEach(rows, id: \.0) { row in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(row.0).font(.caption.monospacedDigit().weight(.semibold))
+                    Text(row.1).font(.caption)
+                }
+            }
+            Text("Setting · End · Beat → action → detail · Beat → action → detail …")
+                .font(.caption2.monospaced())
+                .padding(.top, 2)
+            Text("Short phrases work best. Separate beats with \"then\" or a semicolon.")
+                .font(.caption2)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 
