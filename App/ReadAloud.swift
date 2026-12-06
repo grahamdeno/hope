@@ -29,6 +29,13 @@ final class ReadAloudCenter {
 
     var isActive: Bool { storyID != nil }
 
+    /// Live pacing (Slower / Keep going), for this reading and the next part he picks.
+    private(set) var pace: ReadingPace = .normal
+    /// Hold: pause at the end of the paragraph being read.
+    private(set) var holding = false
+    /// The story whose reading just ended (a choice point he may tap next, to read on).
+    private(set) var finishedStoryID: UUID?
+
     /// Something to look at while she reads (the player's eye button); the chat opens it and clears this.
     enum Look: String, Identifiable { case found, photos, slideshow; var id: String { rawValue } }
     var lookRequest: Look?
@@ -67,6 +74,8 @@ final class ReadAloudCenter {
     @ObservationIgnored private var commandsReady = false
     /// A guided story gets a short quiet after each paragraph.
     @ObservationIgnored private var guided = false
+    /// Remake what's buffered once the piece playing now ends (the pace changed).
+    @ObservationIgnored private var remakeAfterCurrent = false
 
     // MARK: Control
 
@@ -90,7 +99,14 @@ final class ReadAloudCenter {
         self.story = story
         storyID = story.id
         title = story.title.isEmpty ? "Story" : story.title
+        // At a choice point she reads his options at the end, then waits for his tap.
+        if let run = StoryRunStore.shared.run(for: story.id), run.isWaiting {
+            let spoken = HerVoice.spokenText(EroticLiterature.spokenChoices(run.pending))
+            if !spoken.isEmpty { planned.append(ReadAloudPlan.Unit(text: spoken, block: max(blocks.count - 1, 0))) }
+        }
         units = planned
+        finishedStoryID = nil
+        holding = false
         guided = EroticLiterature.isGuided(story.request)
         status = "Getting her voice ready…"
         play(from: 0)
@@ -123,6 +139,37 @@ final class ReadAloudCenter {
         node?.play()
         isPlaying = true
         updateNowPlaying()
+    }
+
+    // MARK: Pace (Slower / Hold / Keep going)
+
+    /// Slower voice and longer quiet between paragraphs, from the end of the piece playing now.
+    /// It also goes to the next part he picks at a choice point.
+    func slower() {
+        guard isActive else { return }
+        if pace != .slower {
+            pace = .slower
+            remakeAfterCurrent = true
+        }
+        if !isPlaying { holding = false; resume() }
+    }
+
+    /// Pause at the end of this paragraph. A second Hold, or Keep going, goes on.
+    func hold() {
+        guard isActive else { return }
+        if !isPlaying { keepGoing(); return }
+        holding.toggle()
+    }
+
+    /// Back to the usual pace, and on from a hold or pause.
+    func keepGoing() {
+        guard isActive else { return }
+        holding = false
+        if pace != .normal {
+            pace = .normal
+            remakeAfterCurrent = true
+        }
+        if !isPlaying { resume() }
     }
 
     /// Next or previous paragraph (lock screen skip, or the reader's buttons).
@@ -226,7 +273,7 @@ final class ReadAloudCenter {
             do {
                 let tts = try await VoiceCenter.shared.speechModel()
                 let voice = KokoroVoiceID(readerVoice)
-                let options = KokoroSynthesisOptions(speed: VoiceCenter.shared.speed)
+                let options = KokoroSynthesisOptions(speed: pace.speed(VoiceCenter.shared.speed))
                 audio = try await VoiceMLX.onCPU { try await tts.synthesize(unit.text, voice: voice, options: options) }
             } catch {
                 VoiceGate.shared.endVoice()
@@ -238,7 +285,9 @@ final class ReadAloudCenter {
             }
             VoiceGate.shared.endVoice()
             guard generation == mine, let audio, let made = try? audio.makePCMBuffer(), let engine, let node else { return }
+            let atParagraphEnd = units.indices.contains(index + 1) && units[index + 1].block != unit.block
             let quiet = ReadAloudPlan.pauseAfter(index, in: units, guided: guided)
+                + (atParagraphEnd ? pace.paragraphPause : 0)
             let buffer = Self.withSilence(made, seconds: quiet)
             if !connected {
                 engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
@@ -290,6 +339,25 @@ final class ReadAloudCenter {
         guard generation == mine else { return }
         bufferedSeconds = max(0, bufferedSeconds - seconds)
         playingIndex = index + 1
+        let paragraphEnded = !units.indices.contains(playingIndex) || !units.indices.contains(index)
+            || units[playingIndex].block != units[index].block
+        if paragraphEnded, playingIndex < units.count {
+            if holding {
+                holding = false
+                if remakeAfterCurrent {
+                    remakeAfterCurrent = false
+                    play(from: playingIndex)
+                }
+                pause()
+                return
+            }
+        }
+        // The pace changed: what's buffered was made at the old pace, so make it again from here.
+        if remakeAfterCurrent, playingIndex < units.count {
+            remakeAfterCurrent = false
+            play(from: playingIndex)
+            return
+        }
         // A photo he asked for stopped the making (photos never wait on reading): it picks up again
         // from where it got to, while what's already made keeps playing.
         if maker?.isCancelled ?? true, nextToMake < units.count {
@@ -310,9 +378,11 @@ final class ReadAloudCenter {
     }
 
     private func finished() {
+        let id = storyID
         if let story { story.readParagraph = 0 }
         status = nil
         stop()
+        finishedStoryID = id
     }
 
     // MARK: Lock screen
@@ -339,16 +409,21 @@ final class ReadAloudCenter {
             Task { @MainActor in ReadAloudCenter.shared.pause() }
             return .success
         }
+        // Headphone clicks: one = Hold at the end of the paragraph (or keep going when held),
+        // two = Keep going (back to the usual pace; skips ahead when already there), three = Slower.
         commands.togglePlayPauseCommand.addTarget { _ in
-            Task { @MainActor in ReadAloudCenter.shared.togglePause() }
+            Task { @MainActor in ReadAloudCenter.shared.hold() }
             return .success
         }
         commands.nextTrackCommand.addTarget { _ in
-            Task { @MainActor in ReadAloudCenter.shared.skip(1) }
+            Task { @MainActor in
+                let reading = ReadAloudCenter.shared
+                if reading.pace == .normal, reading.isPlaying, !reading.holding { reading.skip(1) } else { reading.keepGoing() }
+            }
             return .success
         }
         commands.previousTrackCommand.addTarget { _ in
-            Task { @MainActor in ReadAloudCenter.shared.skip(-1) }
+            Task { @MainActor in ReadAloudCenter.shared.slower() }
             return .success
         }
     }

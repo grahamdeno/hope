@@ -28,12 +28,14 @@ public struct StoryCategory: Codable, Equatable, Identifiable, Sendable {
     public var heat: String
     /// Default read length in minutes (`EroticLiterature.ReadLength`); 0 means the usual length.
     public var minutes: Int
+    /// Stop at key moments and let him pick what happens next.
+    public var choices: Bool
 
     public init(id: UUID = UUID(), name: String = "", role: String = "", seeds: [String] = [], arc: [String] = [],
                 beats: [String] = [], settings: [String] = [], ends: [String] = [],
                 voice: String = EroticLiterature.Voice.guided.rawValue,
                 tone: String = EroticLiterature.Tone.any.rawValue,
-                heat: String = EroticLiterature.Heat.any.rawValue, minutes: Int = 0) {
+                heat: String = EroticLiterature.Heat.any.rawValue, minutes: Int = 0, choices: Bool = false) {
         self.id = id
         self.name = name
         self.role = role
@@ -46,6 +48,7 @@ public struct StoryCategory: Codable, Equatable, Identifiable, Sendable {
         self.tone = tone
         self.heat = heat
         self.minutes = minutes
+        self.choices = choices
     }
 
     /// The length a story from this category starts at.
@@ -78,9 +81,12 @@ public struct StoryRecipe: Codable, Equatable, Sendable {
     public var tweaks: [StoryTweak]
     /// Read length for this story in minutes; nil uses the category's.
     public var minutes: Int?
+    /// Choice points for this story; nil uses the category's.
+    public var choices: Bool?
 
     public init(categoryID: UUID? = nil, setting: String = "", end: String = "", beats: [String] = [],
-                mustHave: String = "", tweaks: [StoryTweak] = [], minutes: Int? = nil) {
+                mustHave: String = "", tweaks: [StoryTweak] = [], minutes: Int? = nil,
+                choices: Bool? = nil) {
         self.categoryID = categoryID
         self.setting = setting
         self.end = end
@@ -88,6 +94,7 @@ public struct StoryRecipe: Codable, Equatable, Sendable {
         self.mustHave = mustHave
         self.tweaks = tweaks
         self.minutes = minutes
+        self.choices = choices
     }
 
     /// The request in the shape the guide teaches: setting, the end, then beats in order.
@@ -208,5 +215,29 @@ extension StoryCategory {
             next.tweaks.append(tweak)
         }
         return next
+    }
+}
+
+extension StoryCategory {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, role, seeds, arc, beats, settings, ends, voice, tone, heat, minutes, choices
+    }
+
+    /// Fields added later decode with their defaults, so a category saved by an older build still opens.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(UUID.self, forKey: .id),
+                  name: try c.decodeIfPresent(String.self, forKey: .name) ?? "",
+                  role: try c.decodeIfPresent(String.self, forKey: .role) ?? "",
+                  seeds: try c.decodeIfPresent([String].self, forKey: .seeds) ?? [],
+                  arc: try c.decodeIfPresent([String].self, forKey: .arc) ?? [],
+                  beats: try c.decodeIfPresent([String].self, forKey: .beats) ?? [],
+                  settings: try c.decodeIfPresent([String].self, forKey: .settings) ?? [],
+                  ends: try c.decodeIfPresent([String].self, forKey: .ends) ?? [],
+                  voice: try c.decodeIfPresent(String.self, forKey: .voice) ?? EroticLiterature.Voice.guided.rawValue,
+                  tone: try c.decodeIfPresent(String.self, forKey: .tone) ?? EroticLiterature.Tone.any.rawValue,
+                  heat: try c.decodeIfPresent(String.self, forKey: .heat) ?? EroticLiterature.Heat.any.rawValue,
+                  minutes: try c.decodeIfPresent(Int.self, forKey: .minutes) ?? 0,
+                  choices: try c.decodeIfPresent(Bool.self, forKey: .choices) ?? false)
     }
 }

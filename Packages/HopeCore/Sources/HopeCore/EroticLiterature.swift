@@ -168,10 +168,15 @@ public enum EroticLiterature {
     }
 
     public static func messages(request: String, part: Int, words: Int, soFar: String, closing: Bool,
-                                guided: Bool = false, brief: String = "", plan: [Int]? = nil) -> [PromptMessage] {
-        let body = guided
+                                guided: Bool = false, brief: String = "", plan: [Int]? = nil,
+                                offerChoices: Bool = false, picked: String? = nil, slower: Bool = false) -> [PromptMessage] {
+        var extra: [String] = []
+        if let picked { extra.append(pickedInstruction(picked, slower: slower)) }
+        if offerChoices && !closing { extra.append(choiceInstruction(guided: guided)) }
+        let body = withExtra(guided
             ? guidedInstruction(request: request, part: part, words: words, soFar: soFar, closing: closing, plan: plan)
-            : instruction(request: request, part: part, words: words, soFar: soFar, closing: closing, plan: plan)
+            : instruction(request: request, part: part, words: words, soFar: soFar, closing: closing, plan: plan),
+            extra: extra)
         return [
             PromptMessage(role: .system, content: systemPrompt(guided: guided)),
             PromptMessage(role: .user, content: withBrief(body, brief: brief)),

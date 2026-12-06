@@ -136,6 +136,7 @@ struct LiteratureLibraryView: View {
         ), titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 if let story = pendingDelete {
+                    StoryRunStore.shared.set(nil, for: story.id)
                     context.delete(story)
                     try? context.save()
                 }
@@ -283,6 +284,7 @@ struct LiteratureComposeView: View {
     @AppStorage("storyHeat") private var heat = EroticLiterature.Heat.any.rawValue
     @AppStorage("storyVoice") private var voice = EroticLiterature.Voice.any.rawValue
     @AppStorage("storyMinutes") private var minutes = EroticLiterature.ReadLength.five.rawValue
+    @AppStorage("storyChoices") private var choicesOn = false
     @State private var job: Task<Void, Never>?
     @State private var error: String?
     /// Categories: the one picked, and the story drafted from it.
@@ -458,6 +460,10 @@ struct LiteratureComposeView: View {
                     if active != nil { recipe.minutes = value }
                 }
             }
+            Toggle("Let me choose at key moments", isOn: $choicesOn)
+                .onChange(of: choicesOn) { _, value in
+                    if active != nil { recipe.choices = value }
+                }
         }
         .disabled(job != nil)
     }
@@ -515,6 +521,7 @@ struct LiteratureComposeView: View {
         tone = category.tone
         heat = category.heat
         minutes = drafted.minutes ?? category.length.rawValue
+        choicesOn = drafted.choices ?? category.choices
     }
 
     private func loadFavorite(_ favorite: StoryFavorite) {
@@ -550,10 +557,11 @@ struct LiteratureComposeView: View {
                                            voice: EroticLiterature.Voice(rawValue: category?.voice ?? voice) ?? .any)
         let brief = category?.brief ?? ""
         let length = category == nil ? minutes : (used.minutes ?? category?.length.rawValue ?? minutes)
+        let offerChoices = category == nil ? choicesOn : (used.choices ?? category?.choices ?? choicesOn)
         error = nil
         job = Task {
             do {
-                let written = try await chat.writeStory(request: ask, brief: brief, minutes: length,
+                let written = try await chat.writeStory(request: ask, brief: brief, minutes: length, choices: offerChoices,
                                                         modelStore: modelStore, settings: settings)
                 guard !Task.isCancelled, FeatureFlags.eroticLiteratureOn else { return }
                 let story = LiteratureStory(
@@ -568,6 +576,7 @@ struct LiteratureComposeView: View {
                     context.delete(story)
                     throw error
                 }
+                if let run = written.run { StoryRunStore.shared.set(run, for: story.id) }
                 if category != nil { categories.remember(used) }
                 job = nil
                 onDone(story)
@@ -659,12 +668,18 @@ struct LiteratureReader: View {
                     }
                 }
                 .textSelection(.enabled)
-                Text("The End")
-                    .font(.system(.footnote, design: .serif).smallCaps())
-                    .tracking(2)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 36)
-                    .padding(.bottom, 24)
+                if let run = StoryRunStore.shared.run(for: story.id), run.isWaiting {
+                    StoryChoicePanel(story: story, run: run) { _ in
+                        blocks = StoryLayout.blocks(story.body, title: story.title)
+                    }
+                } else {
+                    Text("The End")
+                        .font(.system(.footnote, design: .serif).smallCaps())
+                        .tracking(2)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 36)
+                        .padding(.bottom, 24)
+                }
             }
             // A book-like measure: about 60 to 70 characters a line, centered on wide screens.
             .frame(maxWidth: 560)
@@ -686,7 +701,12 @@ struct LiteratureReader: View {
         }
         }
         .onDisappear { try? context.save() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { ReadAloudBar() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if ReadAloudCenter.shared.storyID == story.id { ReadingPaceBar() }
+                ReadAloudBar()
+            }
+        }
         .background(Color(white: 0.06))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -719,6 +739,7 @@ struct LiteratureReader: View {
         }
         .confirmationDialog("Delete this story?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
+                StoryRunStore.shared.set(nil, for: story.id)
                 context.delete(story)
                 try? context.save()
                 dismiss()
