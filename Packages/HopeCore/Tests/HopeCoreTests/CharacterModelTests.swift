@@ -64,7 +64,7 @@ final class CharacterModelTests: XCTestCase {
         XCTAssertEqual(CharacterModel.tag, "wren-photo-v1")
         XCTAssertEqual(CharacterModel.installedTagKey, "characterModelTag")
         XCTAssertEqual(CharacterModel.installedTagKey, "\(ImageModelSpec.Kind.character.rawValue)ModelTag")
-        XCTAssertEqual(CharacterModel.downloadBytes, 3_117_637_324)
+        XCTAssertEqual(CharacterModel.downloadBytes, 3_120_919_989)
         XCTAssertTrue(CharacterModel.needsReplacing(installedTag: nil))
         XCTAssertTrue(CharacterModel.needsReplacing(installedTag: ""))
         XCTAssertTrue(CharacterModel.needsReplacing(installedTag: "   "))
