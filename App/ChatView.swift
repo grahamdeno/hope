@@ -521,41 +521,33 @@ struct ChatView: View {
                 }) else { return }
                 chat.retryPhoto(waiting, context: context, modelStore: modelStore)
             }
-            .navigationTitle(herName)
-            .navigationBarTitleDisplayMode(.inline)
-            // Messages-style header: a round back button, her picture centered, a round button on the
-            // right, and her name in a pill under the picture. Our own back button keeps the chevron
-            // alone; swiping back still works (ChatHome.swift re-enables the edge swipe).
-            .navigationBarBackButtonHidden(true)
+            // Messages-style header (his reference): no title and no solid bar. The round back button,
+            // her picture centered in the same row, and the round call button sit right under the
+            // status bar; her name card overlaps the picture's bottom edge. The chat scrolls under a
+            // soft, blurred top. Swiping back still works (ChatHome.swift re-enables the edge swipe).
+            .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
-                    ChatNamePill()
+                    ChatTopBar(back: { dismiss() }) {
+                        // Call her, in the gear's old place (Settings now lives on her details page).
+                        // Laid out like the FaceTime menu in Messages.
+                        Menu {
+                            Section {
+                                Button("Voice call", systemImage: "phone") {
+                                    CallCenter.shared.start(.voice, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                                }
+                                Button("Video call", systemImage: "video") {
+                                    CallCenter.shared.start(.video, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                                }
+                            }
+                            Section("Read to me") {
+                                Button("Read a story", systemImage: "book") { readToMe = .stories }
+                                Button("Read from her library", systemImage: "books.vertical") { readToMe = .library }
+                            }
+                        } label: { ChatTopBar.roundIcon("video") }
+                            .accessibilityLabel("Call her")
+                    }
                     ReadAloudBar()
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel("Back")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // Call her, in the gear's old place (Settings now lives on her details page).
-                    // Laid out like the FaceTime menu in Messages.
-                    Menu {
-                        Section {
-                            Button("Voice call", systemImage: "phone") {
-                                CallCenter.shared.start(.voice, chat: chat, context: context, modelStore: modelStore, settings: settings)
-                            }
-                            Button("Video call", systemImage: "video") {
-                                CallCenter.shared.start(.video, chat: chat, context: context, modelStore: modelStore, settings: settings)
-                            }
-                        }
-                        Section("Read to me") {
-                            Button("Read a story", systemImage: "book") { readToMe = .stories }
-                            Button("Read from her library", systemImage: "books.vertical") { readToMe = .library }
-                        }
-                    } label: { Image(systemName: "video.fill") }
-                        .accessibilityLabel("Call her")
                 }
             }
             .sheet(item: $readToMe) { shelf in ReadToMeSheet(shelf: shelf) }
