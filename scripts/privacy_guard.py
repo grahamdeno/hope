@@ -30,8 +30,9 @@
   App/PrivateModel.swift.
 - The encrypted backup (App/Backup.swift) is only written to a temporary file handed to the Files
   sheet; no network.
-- The only remote packages are tattn/LocalLLMClient, apple/ml-stable-diffusion and mattmireles/kokoro-coreml
-  (her voice, Kokoro on Core ML), each pinned to a commit. kokoro-coreml has its own Hugging Face downloader;
+- The only remote packages are tattn/LocalLLMClient, apple/ml-stable-diffusion, mattmireles/kokoro-coreml
+  (her voice, Kokoro on Core ML) and ml-explore/mlx-swift (already inside kokoro-coreml; listed directly only so
+  Hope can keep MLX on the CPU), each pinned to a commit. kokoro-coreml has its own Hugging Face downloader;
   Hope never calls it (the guard refuses it): her voice comes from his private release through
   App/PrivateModel.swift and is loaded only from its folder.
 - No model files, and testflight.yml runs only by hand.
@@ -46,7 +47,7 @@ import sys
 import tempfile
 
 NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift"}
-ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml"]
+ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml", "https://github.com/ml-explore/mlx-swift"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},

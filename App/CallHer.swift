@@ -172,6 +172,7 @@ final class CallCenter {
             return endCall("Her voice didn't play: \(error.localizedDescription)")
         }
         phase = .talking(Date())
+        MediaHold.shared.watchSpeech()
         while let player, player.isPlaying || held, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(200))
         }
