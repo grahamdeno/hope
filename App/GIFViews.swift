@@ -12,6 +12,8 @@ import HopeCore
 /// In-between (frames filled in along the motion) or AI video (an optional video model). Compare
 /// makes the same source with each so he can see them side by side.
 struct GIFMakerView: View {
+    /// "Make it move" on one of her photos: that photo starts picked (warp and AI video use it alone).
+    var startWith: UUID? = nil
     var onMade: (CaptionedPhoto) -> Void
 
     @Environment(\.modelContext) private var context
@@ -207,6 +209,10 @@ struct GIFMakerView: View {
             let descriptor = FetchDescriptor<CaptionedPhoto>(predicate: #Predicate { $0.isAnimated == false },
                                                              sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
             photos = (try? context.fetch(descriptor)) ?? []
+            if let startWith, selected.isEmpty, photos.contains(where: { $0.id == startWith }) {
+                selected = [startWith]
+                base = startWith
+            }
             video.refresh()
             #if DEBUG
             if UITestHarness.screen != nil { UITestHarness.note("GIF maker on screen (\(photos.count) pictures to pick from)") }

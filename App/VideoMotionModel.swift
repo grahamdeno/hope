@@ -54,7 +54,7 @@ final class VideoMotionModel {
     var statusText: String {
         switch state {
         case .unsupported(let reason): "AI video can't run on this phone. \(reason)"
-        case .missing: "AI video needs a one-time download of about 1.6 GB (Settings > GIF motion, or Download below). Each GIF takes a few minutes."
+        case .missing: "AI video needs a one-time download of about 1.6 GB (her Info page > What she makes > GIF motion, or Download below). Each GIF takes a few minutes."
         case .working(let what, let fraction): "\(what) \(Int(fraction * 100))%"
         case .ready: "Ready. A 16-frame clip takes a few minutes; the chat waits while it draws."
         case .failed(let reason): "The download didn't finish: \(reason)"

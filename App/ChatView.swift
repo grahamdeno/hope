@@ -18,7 +18,6 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var editing: ChatMessage?
     @State private var editText = ""
-    @State private var showSettings = false
     @State private var showGallery = false
     /// The Found gallery: everything he sent her, shown or not.
     @State private var showFound = false
@@ -532,14 +531,6 @@ struct ChatView: View {
                     Button { dismiss() } label: { Image(systemName: "chevron.left") }
                         .accessibilityLabel("Back")
                 }
-                // Her picture, centered. Tapping it (or the name pill) opens her details page.
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
-                }
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
             }
             // The + by the text box: what used to start in Studio.
         }

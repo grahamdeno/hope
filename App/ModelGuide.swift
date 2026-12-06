@@ -327,7 +327,7 @@ struct ModelGuideSheet: View {
                     Section {
                         Button("Stop guiding me for this model", role: .destructive) { center.hide(subject) }
                     } footer: {
-                        Text("Closing with Done keeps your place. Reopen it from Settings > Models.")
+                        Text("Closing with Done keeps your place. Reopen it from her Info page > Her mind.")
                     }
                 }
             }

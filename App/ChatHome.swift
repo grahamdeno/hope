@@ -196,6 +196,10 @@ struct ChatNamePill: View {
         .sheet(isPresented: Binding(get: { navigation.showingDetails }, set: { navigation.showingDetails = $0 })) {
             NavigationStack { HerDetailsView(inSheet: true) }
                 .modifier(GlassSheet())
+                // Her settings live on this sheet now, so the model guide shows from here while it's open.
+                .modifier(ModelGuideHost(inSettings: true))
+                .onAppear { ModelGuideCenter.shared.settingsVisible = true }
+                .onDisappear { ModelGuideCenter.shared.settingsVisible = false }
         }
         .accessibilityLabel(HerName.of(relationships) + (room.map { ", " + $0.name } ?? "") + ". Opens her details.")
         .accessibilityHint("Touch and hold to set the room's mood.")

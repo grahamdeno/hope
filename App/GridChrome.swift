@@ -15,6 +15,8 @@ struct GridCountBar<Filters: View>: View {
     let text: String
     /// True while a filter (other than everything) is on: the button fills in.
     var filtered = false
+    /// An optional round button on the left (the GIF library's + New GIF).
+    var leading: GridBarAction? = nil
     @ViewBuilder var filters: () -> Filters
 
     var body: some View {
@@ -26,6 +28,17 @@ struct GridCountBar<Filters: View>: View {
                 .padding(.vertical, 11)
                 .modifier(GlassField(cornerRadius: 22))
             HStack {
+                if let leading {
+                    Button(action: leading.action) {
+                        Image(systemName: leading.symbol)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 46, height: 46)
+                            .modifier(GlassField(cornerRadius: 23))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(leading.title)
+                }
                 Spacer()
                 Menu {
                     filters()
@@ -42,6 +55,13 @@ struct GridCountBar<Filters: View>: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }
+}
+
+/// A round button for the floating bar.
+struct GridBarAction {
+    let title: String
+    let symbol: String
+    let action: () -> Void
 }
 
 /// The header blurs over the grid as it scrolls under it (iOS 26's soft scroll edge; the bar's own material
