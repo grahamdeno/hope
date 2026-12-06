@@ -194,8 +194,9 @@ final class ReadAloudCenter {
             var audio: KokoroAudio?
             do {
                 let tts = try await VoiceCenter.shared.speechModel()
-                audio = try await tts.synthesize(unit.text, voice: KokoroVoiceID(VoiceCenter.shared.voiceID),
-                                                 options: KokoroSynthesisOptions(speed: VoiceCenter.shared.speed))
+                let voice = KokoroVoiceID(VoiceCenter.shared.voiceID)
+                let options = KokoroSynthesisOptions(speed: VoiceCenter.shared.speed)
+                audio = try await VoiceMLX.onCPU { try await tts.synthesize(unit.text, voice: voice, options: options) }
             } catch {
                 VoiceGate.shared.endVoice()
                 if Task.isCancelled || generation != mine { return }

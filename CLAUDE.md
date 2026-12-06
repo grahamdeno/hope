@@ -136,7 +136,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   asks for still draws, and the reading plays on from what's already made.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
-  Face downloader is never called), each pinned to a commit in `Hope.xcodeproj`. The only
+  Face downloader is never called), each pinned to a commit in `Hope.xcodeproj`. `ml-explore/mlx-swift` comes in
+  with kokoro-coreml and is also listed directly (same 0.31.4 commit) only so Hope can set MLX to the CPU at launch
+  (`VoiceMLX` in `App/HerVoiceEngine.swift`): on the GPU it heated the phone and crashed in the background. The only
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
   private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, her voice `voice-v1` (only when he taps Download), the hosted chat

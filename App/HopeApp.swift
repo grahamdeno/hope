@@ -12,6 +12,8 @@ struct HopeApp: App {
     @State private var settings = AppSettings()
 
     init() {
+        // Before anything touches MLX: her voice's word step runs on the CPU, never the GPU.
+        Self.pinMLX()
         NeverMentionSection.apply()
         NightlyComicScheduler.register()
         QueuedJobsBackgroundTask.register()
@@ -24,6 +26,8 @@ struct HopeApp: App {
         HopeBackup.applyPendingRestore()
         container = Storage.makeContainer()
     }
+
+    private static func pinMLX() { VoiceMLX.useCPUEverywhere() }
 
     var body: some Scene {
         WindowGroup {

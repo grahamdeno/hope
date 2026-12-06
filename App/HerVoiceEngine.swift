@@ -4,6 +4,23 @@ import Observation
 import UIKit
 import HopeCore
 import KokoroTTS
+import MLX
+
+/// Her voice's word-to-sound step (Misaki, inside KokoroTTS) has a small fallback network for words
+/// it doesn't know, and it runs on MLX, whose default device is the GPU. On the GPU it heats the
+/// phone, and in the background iOS refuses GPU work and MLX aborts the app (the crash when he left
+/// Hope while she was reading). Everything MLX does in Hope runs on the CPU instead.
+enum VoiceMLX {
+    /// Called once at launch, before anything touches MLX, so its default device starts as the CPU.
+    static func useCPUEverywhere() {
+        Device.setDefault(device: .cpu)
+    }
+
+    /// Runs a speech call with MLX on the CPU (also covers tasks that started before launch set it).
+    static func onCPU<R>(_ body: () async throws -> R) async rethrows -> R {
+        try await Device.withDefaultDevice(.cpu, body)
+    }
+}
 
 /// Keeps her voice from ever running beside the heavy models (the phone overheats). Speech is made
 /// only while neither her chat model is writing nor a photo is drawing, and those wait for speech
@@ -465,10 +482,10 @@ final class VoiceCenter {
     private func makeSpeech(_ words: String, voice: String, speed: Float, into playback: VoicePlayback, key: String, mine: Int) async throws {
         let tts = try await loadedTTS()
         try Task.checkCancellation()
-        try await tts.synthesizeStreaming(words, voice: KokoroVoiceID(voice), options: KokoroSynthesisOptions(speed: speed)) { audio in
+        try await VoiceMLX.onCPU { try await tts.synthesizeStreaming(words, voice: KokoroVoiceID(voice), options: KokoroSynthesisOptions(speed: speed)) { audio in
             playback.enqueue(audio)
             Task { @MainActor in VoiceCenter.shared.firstAudio(key: key, mine: mine) }
-        }
+        } }
     }
 
     /// Makes `words` into an audio file (for a call prepared ahead). Waits for the voice gate like
@@ -483,7 +500,9 @@ final class VoiceCenter {
         defer { VoiceGate.shared.endVoice() }
         do {
             let tts = try await loadedTTS()
-            let audio = try await tts.synthesize(words, voice: KokoroVoiceID(voice), options: KokoroSynthesisOptions(speed: speed))
+            let audio = try await VoiceMLX.onCPU {
+                try await tts.synthesize(words, voice: KokoroVoiceID(voice), options: KokoroSynthesisOptions(speed: speed))
+            }
             let buffer = try audio.makePCMBuffer()
             try? FileManager.default.removeItem(at: url)
             let file = try AVAudioFile(forWriting: url, settings: buffer.format.settings)
@@ -549,10 +568,10 @@ final class VoiceCenter {
         setenv("KOKORO_HYBRID_GENERATOR", "0", 1)
         try FileManager.default.createDirectory(at: VoiceModelStore.compiledFolder, withIntermediateDirectories: true)
         Storage.protectModel(VoiceModelStore.compiledFolder)
-        let loaded = try await KokoroTTS.load(
+        let loaded = try await VoiceMLX.onCPU { try await KokoroTTS.load(
             resources: .directory(VoiceModelStore.folder, compiledModelsDirectory: VoiceModelStore.compiledFolder),
             computePolicy: Self.computePolicy
-        )
+        ) }
         VoiceModelStore.readableWhileLocked(VoiceModelStore.compiledFolder)
         EngineLog.add("her voice loaded in \(String(format: "%.1f", Date().timeIntervalSince(began)))s")
         tts = loaded
