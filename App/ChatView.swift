@@ -52,6 +52,10 @@ struct ChatView: View {
     @State private var viewingFound: ChatMessage?
     /// Paste a link: the clipboard text, handled by `quickLinkGrab` (one tap, no sheet).
     @State private var pastedLink: String?
+    /// The + panel's Song, Link, Send her a book and Send later.
+    @State private var plus = PlusMenuModel()
+    /// Studio from her details sheet: captioned photo or a GIF.
+    @State private var askStudio = false
     /// He typed a message that's only a link to a post or media file: offer to have her grab it.
     private var found: FoundMediaCenter { FoundMediaCenter.shared }
 
@@ -441,6 +445,7 @@ struct ChatView: View {
                     }
                     .padding(.horizontal)
                 }
+                PlusNoteLine(model: plus, herName: herName)
                 // Studio work keeps going while he chats (t135u); a small note says so.
                 // The line is read again each second from the live queue. It used to be captured
                 // once, so it could still say "1 job waiting" after Jobs had nothing queued.
@@ -501,6 +506,10 @@ struct ChatView: View {
                         focused = true
                     case .story:
                         creatingStory = true
+                    case .comic:
+                        creatingComic = true
+                    case .studio:
+                        askStudio = true
                     }
                 }
             }
@@ -554,6 +563,14 @@ struct ChatView: View {
                 }
             }
             .navigationDestination(isPresented: $showGIFs) { CaptionedPhotosView(shelf: .gifs) }
+            .confirmationDialog("Studio", isPresented: $askStudio, titleVisibility: .visible) {
+                Button("Captioned photo") { creatingCaption = true }
+                Button("GIF from her photos") { makingGIF = true }
+                Button("GIF from a link") { linkingGIF = true }
+                Button("Your GIFs") { showGIFs = true }
+                Button("Cancel", role: .cancel) {}
+            }
+            .modifier(PlusMenuSheets(model: plus, herName: herName, send: sendText))
             .confirmationDialog("Make a GIF", isPresented: $askGIF, titleVisibility: .visible) {
                 Button("From her photos") { makingGIF = true }
                 Button("From a link") { linkingGIF = true }
@@ -692,7 +709,9 @@ struct ChatView: View {
                 // while he's away from the keyboard, and older messages get their embeddings.
                 NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
+                found.onPage = { url in readSharedPage(url) }
                 while !Task.isCancelled {
+                    sendDueLater()
                     chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
                     await WorldContextCenter.shared.refreshIfStale()
                     if !chat.isBusy { await chat.backfillEmbeddings(context: context) }
@@ -706,6 +725,7 @@ struct ChatView: View {
                     modelStore.hosted.resumePending(); modelStore.resumeCharacterIfPending()
                     chat.resumeAfterBackground(context: context, modelStore: modelStore, settings: settings)
                     chat.deliverDue(context: context)
+                    sendDueLater()
                     found.checkInbox(context: context)
                     InitiativeNotifications.clearBadge()
                     NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
@@ -727,6 +747,26 @@ struct ChatView: View {
                     draft = ""
                 }
             }
+    }
+
+    /// Send later: whatever's due goes now, in order.
+    private func sendDueLater() {
+        for item in SendLater.takeDue() { sendText(item.text) }
+    }
+
+    /// A page he shared to Hope with no photo or video in it: she reads it (Read links I send is on).
+    private func readSharedPage(_ url: URL) {
+        plus.reading = true
+        Task { @MainActor in
+            defer { plus.reading = false }
+            do {
+                let page = try await LinkReader.read(url)
+                WorldContextCenter.shared.rememberSent(page.noteLine, hours: LinkPage.keepHours)
+                sendText(LinkPage.chatText(title: page.title, url: page.url))
+            } catch {
+                plus.failure = error.localizedDescription
+            }
+        }
     }
 
     /// While her photo model is still downloading (chat opens before it), a small line says how far
@@ -774,18 +814,13 @@ struct ChatView: View {
         return { chat.keepLook(message, context: context) }
     }
 
-    /// The + menu by the text box, under "Photo for her to see": things made outside the chat.
-    private var createActions: [ComposerAction] {
-        var actions = [
-            ComposerAction(title: "Captioned photo", systemImage: "text.below.photo", subtitle: "A photo of her with your words") { creatingCaption = true },
-            ComposerAction(title: "GIF", systemImage: "square.stack.3d.forward.dottedline", subtitle: "From her photos or a link") { askGIF = true },
-            ComposerAction(title: "Comic", systemImage: "rectangle.split.2x2", subtitle: "A story in panels") { creatingComic = true },
-        ]
-        if eroticLiterature {
-            actions.append(ComposerAction(title: "Story", systemImage: "text.book.closed", subtitle: "About a five-minute read") { creatingStory = true })
-        }
-        actions.append(ComposerAction(title: "Paste a link", systemImage: "link", subtitle: "One tap saves the copied link") { pastedLink = QuickLinkGrab.clipboardText() })
-        return actions
+    /// The + panel's own rows after Camera, Photos and Voice note. Making things (Studio, Story, Comic) is on
+    /// her details sheet now.
+    private var createActions: [ComposerAction] { plus.actions(herName: herName) }
+
+    /// His message, sent as if he typed it (Song, Link, Send her a book, Send later).
+    private func sendText(_ text: String) {
+        chat.send(text, context: context, modelStore: modelStore, settings: settings)
     }
 
     private var attachControls: AttachControls {

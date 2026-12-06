@@ -77,6 +77,8 @@ final class WorldContextCenter: NSObject {
     private(set) var airQuality: Int?
     /// A book from the Literature shelf he asked to talk about, for two hours.
     @ObservationIgnored private var readingAlong: (line: String, until: Date)?
+    /// A page or book he just sent her (+ menu: Link, Send her a book), for a couple of hours.
+    @ObservationIgnored private var sentToHer: (line: String, until: Date)?
     @ObservationIgnored private var airFetchedAt: Date?
 
     private func flag(_ key: String, default value: Bool = false) -> Bool {
@@ -187,6 +189,7 @@ final class WorldContextCenter: NSObject {
             musicOn ? nowPlayingLine() : nil,
             DailyContext.readingLine(book),
             readingAlong.flatMap { $0.until > now ? $0.line : nil },
+            sentToHer.flatMap { $0.until > now ? $0.line : nil },
             onThisDayOn ? DailyContext.onThisDayLine(todayEvent) : nil,
             batteryOn ? batteryLine() : nil,
         ])
@@ -511,6 +514,11 @@ final class WorldContextCenter: NSObject {
     func startReadingAlong(title: String, author: String, passage: String) {
         guard let line = LibraryImport.alongLine(title: title, author: author, passage: passage) else { return }
         readingAlong = (line, Date().addingTimeInterval(2 * 3600))
+    }
+
+    /// Keeps a page or book he sent her in her note for `hours` (replaces the last one).
+    func rememberSent(_ line: String, hours: Double) {
+        sentToHer = (line, Date().addingTimeInterval(hours * 3600))
     }
 
     // MARK: Sun, moon, holidays, on this day, air quality

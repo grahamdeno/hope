@@ -140,7 +140,13 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   The Literature shelf can also hold books he brings in: his own DRM-free PDF (text pulled out with PDFKit on the
   phone; scanned PDFs have no text), EPUB and TXT picked from Files, and public-domain classics he searches for on
   Project Gutenberg (`App/GutenbergFetch.swift`: Gutendex search with only his words, then that book's text from
-  gutenberg.org when he taps it). Only the text is kept, in the on-device store. `LibraryImport.adultOnly` leaves out
+  gutenberg.org when he taps it). Only the text is kept, in the on-device store. And, only when he turns on Read links I send (her Info tab or What she notices; off by
+  default), the one web page he sends her from the chat's + > Link, or shares to Hope when it has no photo or video
+  (`App/LinkReader.swift`: one plain GET, https only, ephemeral session, no cookies, size-capped, no URL literals;
+  nothing about him is sent). Only a short opening of the page (`LinkPage` in HopeCore, minus anything the adult-only
+  rule flags) goes into her turn note for two hours; nothing from the page is stored. Send her a book (+ panel) puts
+  a PDF, EPUB or TXT into her Literature shelf ("her library") the same way as Literature's import. Send later keeps
+  his scheduled message on the phone and sends it when it's due while Hope is open (no notifications). `LibraryImport.adultOnly` leaves out
   any paragraph that puts a minor in a sexual context and refuses a book with many. "Talk about it with her" puts
   the title and about 120 words of where he is into her turn note for two hours. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
