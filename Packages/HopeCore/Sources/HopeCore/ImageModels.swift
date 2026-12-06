@@ -306,7 +306,7 @@ public enum CharacterModel {
     public static let tag = "wren-photo-v1"
     public static let trigger = "hopechar"
     /// Model files of `tag` (20 of the 21 release assets; the manifest is the other one).
-    public static let downloadBytes: Int64 = 3_117_637_324
+    public static let downloadBytes: Int64 = 3_120_919_989
     /// UserDefaults key written when a character install finishes. The app builds the same string
     /// as `character` + `ModelTag`.
     public static let installedTagKey = "characterModelTag"
