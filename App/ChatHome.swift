@@ -260,9 +260,10 @@ struct ChatNamePill: View {
 struct GlassSheet: ViewModifier {
     func body(content: Content) -> some View {
         content
-            // The thinnest frost, with a soft glow in her photo's own color behind the header, like
-            // the contact card in Messages (his reference).
+            // Dark frosted glass: the live chat shows through blurred, with only a faint hint of her
+            // photo's color behind the header, like the contact card in Messages (his reference).
             .presentationBackground { HerGlowBackground() }
+            .environment(\.colorScheme, .dark)
             .presentationCornerRadius(28)
             .presentationDragIndicator(.visible)
     }
@@ -277,11 +278,13 @@ struct HerGlowBackground: View {
 
     var body: some View {
         ZStack(alignment: .top) {
+            // The blur alone, darkened a little so text reads; no opaque or light fill on top (a
+            // brightening glow turned the whole sheet flat gray over a light photo).
             Rectangle().fill(.ultraThinMaterial)
+            Rectangle().fill(.black.opacity(0.18))
             if let tint {
-                RadialGradient(colors: [tint.opacity(0.55), tint.opacity(0.18), .clear],
-                               center: .init(x: 0.5, y: 0.12), startRadius: 10, endRadius: 520)
-                    .blendMode(.plusLighter)
+                RadialGradient(colors: [tint.opacity(0.22), tint.opacity(0.06), .clear],
+                               center: .init(x: 0.5, y: 0.1), startRadius: 10, endRadius: 420)
                     .allowsHitTesting(false)
             }
         }
@@ -481,8 +484,9 @@ struct HerDetailsView: View {
                     .listRowInsets(EdgeInsets())
             }
             cards
-                // Glass on glass in the sheet: rows are a faint light layer, not opaque gray.
-                .listRowBackground(inSheet ? Rectangle().fill(.white.opacity(0.08)) : nil)
+                // Glass on glass in the sheet: dark translucent cards with the chat still blurred through,
+                // like the contact card in Messages (his reference), not a gray fill.
+                .listRowBackground(inSheet ? Rectangle().fill(.black.opacity(0.28)) : nil)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
