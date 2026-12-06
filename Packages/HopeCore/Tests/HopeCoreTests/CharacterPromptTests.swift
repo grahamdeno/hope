@@ -22,10 +22,10 @@ final class CharacterPromptTests: XCTestCase {
     func testHerCharacterModelUsesHerTrainedWords() {
         for style in ImagePrompt.Style.allCases {
             let (prompt, negative) = chatPhoto(trigger: CharacterModel.trigger, style: style)
-            XCTAssertTrue(prompt.hasPrefix("hopechar, 1girl, solo, adult woman, mid 30s"), prompt)
+            XCTAssertTrue(prompt.hasPrefix("hopechar, 1girl, solo, adult woman, " + CharacterModel.ageTag), prompt)
             XCTAssertFalse(prompt.contains("mature female"), prompt)
             XCTAssertTrue(prompt.contains("masterpiece"), prompt)
-            XCTAssertEqual(prompt.components(separatedBy: "mid 30s").count - 1, 1, prompt)
+            XCTAssertEqual(prompt.components(separatedBy: CharacterModel.ageTag).count - 1, 1, prompt)
             XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
             // The negative still leads with the minor and youth terms.
             XCTAssertTrue(negative.hasPrefix(minorPrefix), negative)

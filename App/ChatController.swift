@@ -1830,11 +1830,11 @@ final class ChatController {
         var folder = modelStore.imageFolder
         if comic {
             let wai = ImageModelCatalog.spec(Comics.Look.modelKind)
-            // Her character model (the private release `illustrated-v2-premium-e06`, the same illustrated base)
-            // draws every panel: she stars in every comic, so she stays the same from panel to panel.
-            // The plain illustrated model only when her character model isn't installed.
+            // Her character model draws every panel when it is illustrated (she stars in every comic, so she
+            // stays the same from panel to panel). A photo-real character model (wren-photo-v1) doesn't
+            // fit the locked comic look, so panels use the plain illustrated model.
             let character = ImageModelCatalog.character
-            if ModelStore.imageFilesPresent(character) {
+            if character.illustrated, ModelStore.imageFilesPresent(character) {
                 spec = character
                 folder = ModelStore.imageFolder(.character)
             } else if ModelStore.imageFilesPresent(wai) {
@@ -1928,7 +1928,7 @@ final class ChatController {
             favored: typedOnly || !Self.heartHintsOn ? [] : HeartBias.favored(hearted: hearted.map(\.prompt), excluding: setScene + ", " + (request ?? "")),
             avoid: comic ? [] : HeartBias.disfavored(rejected: Self.rejectedPrompts(in: context), hearted: hearted.map(\.prompt),
                                         current: setScene + ", " + (request ?? "")),
-            style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly,
+            style: CharacterModel.style(for: spec.kind, saved: UserDefaults.standard.string(forKey: "imageStyle")),
             styleOverride: comic ? (spec.illustrated ? ImagePrompt.illustratedStyle + ", " : "") + Comics.Look.styleTags : nil,
             sceneFirst: comic,
             director: row,
@@ -3825,7 +3825,7 @@ extension ChatController {
                 appearance: source.imageFileName != nil ? relationship.profile.appearance : "",
                 scene: source.imageScene ?? source.attachmentDescription ?? "",
                 request: source.imageRequest, hasReference: true, illustrated: spec.illustrated,
-                style: ImagePrompt.Style(rawValue: UserDefaults.standard.string(forKey: "imageStyle") ?? "") ?? .painterly
+                style: CharacterModel.style(for: spec.kind, saved: UserDefaults.standard.string(forKey: "imageStyle"))
             ) else {
                 message.imageNote = PictureError.refused.localizedDescription
                 try? context.save()

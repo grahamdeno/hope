@@ -20,7 +20,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   because free Mac runners are scarce and it blocked TestFlight builds). On Mac runners it
   downloads each photo model (and his private model and the portrait and landscape packs from the private
   `grahamdeno/hope-models` releases with the `HOPE_MODELS_TOKEN` secret: shapes-v1, plus her character model
-  `illustrated-v2-premium-e06` with its shapes-v2 packs), renders a neutral test picture and fails
+  `wren-photo-v1` (photo-real, with the portrait and landscape packs in its own shapes.json)), renders a neutral test picture and fails
   on a flat or broken one, and runs the photo upscaler from the private `upscaler-v1` release on it. Pictures are never saved as artifacts; it uploads and deploys nothing.
 - `.github/workflows/chat-bench.yml` runs only by hand (`workflow_dispatch`; not on pull requests, for the same
   reason). On a Mac runner it downloads
@@ -55,7 +55,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   With a director row (`DirectorSheet`, every comic panel, cover, caption picture and chat photo) the opening says
   who is in the frame: her trigger word when her character model draws her, the count and gender tags, and always
   an adult marker (plus the mature tags on illustrated models; with her character model her trained age tag
-  `CharacterModel.ageTag`, "mid 30s", stands in for "mature female"), all before anything else that describes the
+  `CharacterModel.ageTag`, "late 20s", stands in for "mature female"; since `wren-photo-v1` her character model is
+  photo-real, so it gets the plain photo opening, her trigger, "adult woman" and the age words from her look), all before anything else that describes the
   picture. The row's text goes through the same minor check, and the minor terms stay first in the negative.
   The comic judge (`ComicJudge`) throws a panel away when its AGES line indicates anyone under 18.
 - **Her vision check is hard-coded.** `VisionPrompt.check` refuses any description of his photo that gives an age

@@ -200,18 +200,19 @@ public enum ImageModelCatalog {
         illustrated: true
     )
 
-    /// Her character model, from the fixed private release `CharacterModel.tag`.
+    /// Her character model, from the fixed private release `CharacterModel.tag`: since wren-photo-v1 a
+    /// photo-real model (CyberRealistic XL with her LoRA), so plain photo prompts, not anime tags.
     public static let character = ImageModelSpec(
         kind: .character,
-        displayName: "Her character model (illustrated)",
+        displayName: "Wren (photo-real)",
         repo: "",
         remoteFolder: "",
         files: [],
         imageSize: 1024,
         stepCount: 20,
-        guidanceScale: 6,
+        guidanceScale: 5,
         karras: true,
-        illustrated: true
+        illustrated: false
     )
 
     public static func spec(_ kind: ImageModelSpec.Kind) -> ImageModelSpec {
@@ -296,25 +297,24 @@ public struct PrivateModelManifest: Codable, Sendable, Equatable {
     }
 }
 
-/// Her character model: the illustrated model with her character LoRA merged in, packed as the
-/// private release `illustrated-v2-premium-e06`. She's an original fictional adult. The trigger word
+/// Her character model: a photo-real SDXL model (CyberRealistic XL) with her character LoRA merged into
+/// the UNet, packed as the private release `wren-photo-v1` (portrait and landscape packs in the same
+/// release's shapes.json). Before it: the illustrated `illustrated-v2-premium-e06`. She's an original fictional adult. The trigger word
 /// and a short look from the training captions lead her description; nothing else changes (the same
 /// adult rules and checks apply to every prompt).
 public enum CharacterModel {
-    public static let tag = "illustrated-v2-premium-e06"
+    public static let tag = "wren-photo-v1"
     public static let trigger = "hopechar"
     /// Model files of `tag` (20 of the 21 release assets; the manifest is the other one).
-    public static let downloadBytes: Int64 = 3_117_637_324
+    public static let downloadBytes: Int64 = 3_120_919_989
     /// UserDefaults key written when a character install finishes. The app builds the same string
     /// as `character` + `ModelTag`.
     public static let installedTagKey = "characterModelTag"
-    /// Her short look: trigger, adult marker and age only. Hair and eye words came from caption sets
-    /// that described the wrong person, so the trigger carries her look on its own.
-    public static let look = "hopechar, adult woman, mid 30s"
-    /// Her age tag from the training captions. With her character model it stands in for the
-    /// illustrated "mature female" tag, which the captions never used and which pulls the base model
-    /// toward a heavier build. The adult marker ("adult woman") and every adult check stay.
-    public static let ageTag = "mid 30s"
+    /// Her short look: trigger, adult marker, age and eyes. The trigger carries the rest of her look.
+    public static let look = "hopechar, adult woman, late 20s, brown eyes"
+    /// Her age words (she is 28). On an illustrated model drawing her it stands in for the illustrated
+    /// "mature female" tag. The adult marker ("adult woman") and every adult check stay.
+    public static let ageTag = "late 20s"
 
     /// True when the character model already on the phone is not `tag`. `installedTag` is the
     /// value stored at `installedTagKey`. A missing or blank tag is an install from before the
@@ -331,6 +331,12 @@ public enum CharacterModel {
     /// older release stays on disk until `installedTag` matches `tag`.
     public static func isInstalledCurrent(filesPresent: Bool, installedTag: String?) -> Bool {
         filesPresent && !needsReplacing(installedTag: installedTag)
+    }
+
+    /// The photo style for `kind`: her photo-real character model always draws Realistic (Painterly's
+    /// "semi-realistic, painterly" words would undo what it is for); every other model uses his setting.
+    public static func style(for kind: ImageModelSpec.Kind, saved: String?) -> ImagePrompt.Style {
+        kind == .character && !ImageModelCatalog.character.illustrated ? .realistic : (ImagePrompt.Style(rawValue: saved ?? "") ?? .painterly)
     }
 
     /// Her description for this model: the trigger and the short trained look only (her saved look
