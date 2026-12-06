@@ -15,16 +15,49 @@ struct ChatGalleryView: View {
     @Environment(ChatController.self) private var chat
     private let galleryCaptionPick = FeatureFlags.galleryCaptionPickOn
     @Query private var photos: [ChatMessage]
+    @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var studio: [CaptionedPhoto]
     /// Closes the gallery and scrolls the chat to that message.
     let onJump: (UUID) -> Void
     /// Off on her details page, where there is nothing to dismiss.
     let showsDone: Bool
     @State private var opened: GalleryStart?
+    /// The chat photos the pager swipes through (the ones the filter shows, in grid order).
+    @State private var pagerPhotos: [ChatMessage] = []
+    @State private var viewingStudio: CaptionViewerStart?
     @State private var pendingDelete: ChatMessage?
+    @State private var pendingStudioDelete: CaptionedPhoto?
     @State private var selecting = false
     @State private var selected: Set<UUID> = []
     @State private var captioning: CaptionSession?
     @State private var confirmDeleteMany = false
+    @State private var filter: PhotoFilter = .all
+    @State private var newestFirst = true
+
+    /// The bottom bar's filter: everything, hearted ones, her chat photos, Studio (captioned photos and GIFs), GIFs.
+    enum PhotoFilter: String, CaseIterable, Identifiable {
+        case all = "All", hearted = "Hearted", chat = "Chat photos", studio = "Studio", gifs = "GIFs"
+        var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .all: "square.grid.3x3"
+            case .hearted: "heart"
+            case .chat: "bubble.left"
+            case .studio: "paintpalette"
+            case .gifs: "square.stack.3d.forward.dottedline"
+            }
+        }
+    }
+
+    /// One square: her chat photo or a Studio piece.
+    struct Tile: Identifiable {
+        let id: UUID
+        let date: Date
+        let fileName: String
+        let animated: Bool
+        let hearted: Bool
+        var message: ChatMessage?
+        var studio: CaptionedPhoto?
+    }
 
     init(showsDone: Bool = true, onJump: @escaping (UUID) -> Void) {
         self.onJump = onJump
@@ -34,48 +67,45 @@ struct ChatGalleryView: View {
                         sort: \ChatMessage.createdAt, order: .reverse)
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 180), spacing: 2)]
+    private var tiles: [Tile] {
+        var list: [Tile] = []
+        if filter != .studio {
+            list += photos.compactMap { m in
+                m.imageFileName.map { Tile(id: m.id, date: m.createdAt, fileName: $0, animated: m.imageIsAnimated, hearted: m.hearted, message: m) }
+            }
+        }
+        if filter != .chat {
+            list += studio.compactMap { p in
+                p.fileName.map { Tile(id: p.id, date: p.createdAt, fileName: $0, animated: p.isAnimated, hearted: p.hearted, studio: p) }
+            }
+        }
+        switch filter {
+        case .hearted: list = list.filter(\.hearted)
+        case .gifs: list = list.filter(\.animated)
+        case .all, .chat, .studio: break
+        }
+        return list.sorted { newestFirst ? $0.date > $1.date : $0.date < $1.date }
+    }
 
     var body: some View {
+        let shown = tiles
         Group {
-            if photos.isEmpty {
+            if photos.isEmpty && studio.isEmpty {
                 ContentUnavailableView("No photos yet", systemImage: "photo.on.rectangle",
                                        description: Text("Photos she sends you show up here."))
+            } else if shown.isEmpty {
+                ContentUnavailableView("Nothing here", systemImage: filter.symbol,
+                                       description: Text("No photos match \(filter.rawValue)."))
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(Array(photos.enumerated()), id: \.element.id) { index, message in
-                            if let name = message.imageFileName {
-                                Button {
-                                    if selecting {
-                                        if selected.contains(message.id) { selected.remove(message.id) } else { selected.insert(message.id) }
-                                    } else {
-                                        opened = GalleryStart(index: index)
-                                    }
-                                } label: {
-                                    GalleryCell(fileName: name, animated: message.imageIsAnimated, hearted: message.hearted,
-                                                choosing: selecting, picked: selecting && selected.contains(message.id))
-                                }
-                                .accessibilityAddTraits(selecting && selected.contains(message.id) ? .isSelected : [])
-                                .contextMenu {
-                                    Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
-                                        chat.toggleHeart(message, context: context)
-                                    }
-                                    if galleryCaptionPick, canCaption(message) {
-                                        Button("Send to Captions", systemImage: "text.below.photo") {
-                                            sendToCaptions([message])
-                                        }
-                                    }
-                                    Button("Delete", systemImage: "trash", role: .destructive) {
-                                        pendingDelete = message
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Photo from \(message.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                            }
+                    LazyVGrid(columns: GridLayout.three, spacing: GridLayout.gap) {
+                        ForEach(shown) { tile in
+                            cell(tile, in: shown)
                         }
                     }
+                    .padding(.bottom, 70)
                 }
+                .modifier(GridScrollEdge())
             }
         }
         .navigationTitle("Her photos")
@@ -84,7 +114,7 @@ struct ChatGalleryView: View {
             if showsDone {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             }
-            if !photos.isEmpty {
+            if !shown.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Button(selecting ? "Cancel" : "Select") {
                         selecting.toggle()
@@ -95,43 +125,58 @@ struct ChatGalleryView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if selecting {
-                // Select picks any of her photos: Delete removes them (after asking); Send to
-                // Captions (when that setting is on) copies the still ones.
+                // Select picks any of them: Delete removes them (after asking); Send to Captions (when that
+                // setting is on) copies her still chat photos.
+                let pickedChat = photos.filter { selected.contains($0.id) }
                 GallerySelectionBar(
                     count: selected.count,
-                    total: photos.count,
-                    actionTitle: galleryCaptionPick && photos.contains(where: { selected.contains($0.id) && canCaption($0) }) ? "Send to Captions" : nil,
+                    total: shown.count,
+                    actionTitle: galleryCaptionPick && pickedChat.contains(where: canCaption) ? "Send to Captions" : nil,
                     actionHint: "Copies the still photos you picked into Captioned photos and opens the caption editor",
                     onToggleAll: {
-                        if selected.count == photos.count {
-                            selected = []
-                        } else {
-                            selected = Set(photos.map(\.id))
-                        }
+                        if selected.count == shown.count { selected = [] } else { selected = Set(shown.map(\.id)) }
                     },
-                    onAction: { sendToCaptions(photos.filter { selected.contains($0.id) }) },
+                    onAction: { sendToCaptions(pickedChat) },
                     onDelete: { confirmDeleteMany = true }
                 )
+            } else if chat.undoable != nil {
+                MessageDeletedBar { withAnimation { chat.undoDelete(context: context) } }
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if !(photos.isEmpty && studio.isEmpty) {
+                GridCountBar(text: countText(shown), filtered: filter != .all) {
+                    Picker("Show", selection: $filter) {
+                        ForEach(PhotoFilter.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
+                    }
+                    Picker("Order", selection: $newestFirst) {
+                        Label("Newest first", systemImage: "arrow.down").tag(true)
+                        Label("Oldest first", systemImage: "arrow.up").tag(false)
+                    }
+                }
             }
         }
         .confirmationDialog(selected.count == 1 ? GalleryDelete.title : "Delete \(selected.count) photos?",
                             isPresented: $confirmDeleteMany, titleVisibility: .visible) {
             Button(selected.count == 1 ? "Delete" : "Delete \(selected.count) photos", role: .destructive) {
                 chat.deleteMany(photos.filter { selected.contains($0.id) }, context: context)
+                for piece in studio where selected.contains(piece.id) { CaptionedPhotoFiles.delete(piece, context: context) }
                 selected = []
                 selecting = false
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("They're removed from Her photos and from the chat, with their captions. This can't be undone.")
+            Text("Chat photos are removed from the chat too, with their captions. This can't be undone.")
         }
         .sheet(item: $captioning) { session in
             NavigationStack {
                 CaptionQueueView(photos: session.photos) { captioning = nil }
             }
         }
+        .fullScreenCover(item: $viewingStudio) { start in
+            CaptionPhotoPager(startID: start.id, allowsEditing: true, shelf: .all) { viewingStudio = nil }
+        }
         .fullScreenCover(item: $opened) { start in
-            GalleryPager(items: photos.compactMap { m in
+            GalleryPager(items: pagerPhotos.compactMap { m in
                 m.imageFileName.map { GalleryItem(id: m.id, fileName: $0, date: m.createdAt, hearted: m.hearted, animated: m.imageIsAnimated, canKeepLook: m.imageSeed != nil) }
             },
                          index: start.index,
@@ -160,17 +205,20 @@ struct ChatGalleryView: View {
         } message: {
             Text(GalleryDelete.note)
         }
-        .safeAreaInset(edge: .bottom) {
-            if chat.undoable != nil {
-                MessageDeletedBar { withAnimation { chat.undoDelete(context: context) } }
-                    .padding(.bottom, 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        .confirmationDialog("Delete this from Studio?", isPresented: Binding(
+            get: { pendingStudioDelete != nil }, set: { if !$0 { pendingStudioDelete = nil } }
+        ), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let piece = pendingStudioDelete { CaptionedPhotoFiles.delete(piece, context: context) }
+                pendingStudioDelete = nil
             }
+            Button("Cancel", role: .cancel) { pendingStudioDelete = nil }
         }
         #if DEBUG
         .task {
             if UITestHarness.opensPager, !photos.isEmpty {
                 try? await Task.sleep(for: .seconds(2))
+                pagerPhotos = photos
                 opened = GalleryStart(index: 0)
                 // Swipe through a stretch of photos the way his thumb would.
                 for step in 1..<min(photos.count, 12) {
@@ -182,9 +230,50 @@ struct ChatGalleryView: View {
         #endif
     }
 
-    /// Still photos only, matching Send to Captions on her chat photos. A GIF stays as it is.
-    private var captionable: [ChatMessage] {
-        photos.filter { canCaption($0) }
+    private func countText(_ shown: [Tile]) -> String {
+        let gifs = shown.filter(\.animated).count
+        let stills = shown.count - gifs
+        if gifs == 0 { return "\(stills.formatted()) Photo\(stills == 1 ? "" : "s")" }
+        if stills == 0 { return "\(gifs.formatted()) GIF\(gifs == 1 ? "" : "s")" }
+        return "\(stills.formatted()) Photo\(stills == 1 ? "" : "s"), \(gifs.formatted()) GIF\(gifs == 1 ? "" : "s")"
+    }
+
+    @ViewBuilder
+    private func cell(_ tile: Tile, in shown: [Tile]) -> some View {
+        Button {
+            if selecting {
+                if selected.contains(tile.id) { selected.remove(tile.id) } else { selected.insert(tile.id) }
+            } else if let message = tile.message {
+                let list = shown.compactMap(\.message)
+                pagerPhotos = list
+                opened = GalleryStart(index: list.firstIndex { $0.id == message.id } ?? 0)
+            } else if let piece = tile.studio {
+                viewingStudio = CaptionViewerStart(id: piece.id)
+            }
+        } label: {
+            GalleryCell(fileName: tile.fileName, animated: tile.animated, hearted: tile.hearted,
+                        studio: tile.studio != nil, choosing: selecting, picked: selecting && selected.contains(tile.id))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selecting && selected.contains(tile.id) ? .isSelected : [])
+        .accessibilityLabel((tile.studio != nil ? "Studio piece from " : "Photo from ") + tile.date.formatted(date: .abbreviated, time: .shortened))
+        .contextMenu {
+            if let message = tile.message {
+                Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
+                    chat.toggleHeart(message, context: context)
+                }
+                if galleryCaptionPick, canCaption(message) {
+                    Button("Send to Captions", systemImage: "text.below.photo") { sendToCaptions([message]) }
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = message }
+            } else if let piece = tile.studio {
+                Button(piece.hearted ? "Remove heart" : "Heart", systemImage: piece.hearted ? "heart.slash" : "heart") {
+                    piece.hearted.toggle()
+                    try? context.save()
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) { pendingStudioDelete = piece }
+            }
+        }
     }
 
     private func canCaption(_ message: ChatMessage) -> Bool {
@@ -226,6 +315,7 @@ private struct GalleryCell: View {
     let fileName: String
     let animated: Bool
     var hearted: Bool = false
+    var studio: Bool = false
     var choosing: Bool = false
     var picked: Bool = false
     @State private var image: UIImage?
@@ -239,27 +329,23 @@ private struct GalleryCell: View {
                 }
             }
             .clipped()
+            .overlay(alignment: .bottomLeading) {
+                if hearted {
+                    TileBadge(symbol: "heart.fill", tint: .pink).padding(4)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
-                HStack(spacing: 4) {
-                    if hearted {
-                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
-                            .padding(3).background(.black.opacity(0.6), in: .rect(cornerRadius: 3))
-                    }
-                    if animated {
-                        Text("GIF").font(.caption2.bold()).padding(3).background(.black.opacity(0.6), in: .rect(cornerRadius: 3))
-                    }
+                HStack(spacing: 3) {
+                    if studio { TileBadge(symbol: "paintpalette.fill") }
+                    if animated { TileBadge(text: "GIF") }
                 }
                 .padding(4)
             }
             .overlay(alignment: .topTrailing) {
-                if choosing, !animated {
-                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(picked ? Color.black : Color.white, Color.white)
-                        .shadow(radius: 1)
-                        .padding(6)
-                }
+                if choosing { TilePickMark(picked: picked) }
+            }
+            .overlay {
+                if picked { Color.white.opacity(0.18).allowsHitTesting(false) }
             }
             .contentShape(Rectangle())
             // Loaded when the cell appears, dropped when it scrolls away (the cache keeps recent ones).

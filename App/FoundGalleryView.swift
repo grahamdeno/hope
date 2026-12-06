@@ -36,7 +36,33 @@ struct FoundGalleryView: View {
     @State private var showing = false
     private var library: FoundLibrary { FoundLibrary.shared }
 
-    private let columns = [GridItem(.adaptive(minimum: 110, maximum: 190), spacing: 2)]
+    @State private var filter: FoundFilter = .all
+
+    /// The bottom bar's filter.
+    enum FoundFilter: String, CaseIterable, Identifiable {
+        case all = "All", photos = "Photos", videos = "Videos", gifs = "GIFs", hearted = "Hearted"
+        var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .all: "square.grid.3x3"
+            case .photos: "photo"
+            case .videos: "video"
+            case .gifs: "square.stack.3d.forward.dottedline"
+            case .hearted: "heart"
+            }
+        }
+        func includes(_ item: FoundItem) -> Bool {
+            switch self {
+            case .all: true
+            case .photos: item.kind == .image
+            case .videos: item.kind == .video
+            case .gifs: item.kind == .gif
+            case .hearted: item.hearted
+            }
+        }
+    }
+
+    private var shown: [FoundItem] { items.filter { filter.includes($0) } }
 
     var body: some View {
         Group {
@@ -47,8 +73,13 @@ struct FoundGalleryView: View {
                 ScrollViewReader { proxy in
                 ScrollView {
                     playBar
-                    LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(items) { item in
+                    if shown.isEmpty {
+                        ContentUnavailableView("Nothing here", systemImage: filter.symbol,
+                                               description: Text("Nothing in Found matches \(filter.rawValue)."))
+                            .padding(.top, 60)
+                    }
+                    LazyVGrid(columns: GridLayout.three, spacing: GridLayout.gap) {
+                        ForEach(shown) { item in
                             Button { open(item) } label: { FoundCell(item: item).id("\(item.id)-\(trimmedAt.timeIntervalSince1970)") }
                                 .buttonStyle(.plain)
                                 .overlay {
@@ -58,6 +89,10 @@ struct FoundGalleryView: View {
                                 }
                                 .id(item.id)
                                 .contextMenu {
+                                    Button(item.hearted ? "Remove heart" : "Heart", systemImage: item.hearted ? "heart.slash" : "heart") {
+                                        item.hearted.toggle()
+                                        try? context.save()
+                                    }
                                     if let source = item.sourceURL {
                                         Button("Copy link", systemImage: "link") { UIPasteboard.general.string = source }
                                     }
@@ -76,7 +111,9 @@ struct FoundGalleryView: View {
                                 .accessibilityHint(shuffle ? "Plays the whole gallery full screen, shuffled, starting here" : "Opens it full screen")
                         }
                     }
+                    .padding(.bottom, 70)
                 }
+                .modifier(GridScrollEdge())
                 .onChange(of: highlighted) {
                     guard let id = highlighted else { return }
                     withAnimation { proxy.scrollTo(id, anchor: .center) }
@@ -124,7 +161,7 @@ struct FoundGalleryView: View {
             FoundMediaCenter.shared.grab(url, context: context)
         }, onAlready: { item in highlighted = item.id })
         .fullScreenCover(item: $opened) { open in
-            FoundMediaViewer(item: open.item, ids: items.map(\.id), playback: open.playback) { opened = nil }
+            FoundMediaViewer(item: open.item, ids: shown.map(\.id), playback: open.playback) { opened = nil }
                 // Clear, so swiping a video or GIF down shows this page coming back underneath.
                 .presentationBackground(.clear)
         }
@@ -159,7 +196,7 @@ struct FoundGalleryView: View {
             .fixedSize()
             Spacer()
             Button {
-                opened = FoundOpen(item: items.first, playback: .inOrder)
+                opened = FoundOpen(item: shown.first, playback: .inOrder)
             } label: {
                 Label("Play straight through", systemImage: "play.fill")
                     .font(.subheadline.weight(.semibold))
@@ -198,7 +235,24 @@ struct FoundGalleryView: View {
                 .padding(.vertical, 8)
                 .background(Color(white: 0.14), in: .capsule)
                 .padding(.bottom, 6)
+                .onTapGesture { self.message = nil }
+        } else if !items.isEmpty {
+            GridCountBar(text: countText, filtered: filter != .all) {
+                Picker("Show", selection: $filter) {
+                    ForEach(FoundFilter.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
+                }
+            }
         }
+    }
+
+    /// "48 Photos, 12 Videos, 3 GIFs" for what the filter shows.
+    private var countText: String {
+        let list = shown
+        func part(_ n: Int, _ word: String) -> String? { n == 0 ? nil : "\(n.formatted()) \(word)\(n == 1 ? "" : "s")" }
+        let parts = [part(list.filter { $0.kind == .image }.count, "Photo"),
+                     part(list.filter { $0.kind == .video }.count, "Video"),
+                     part(list.filter { $0.kind == .gif }.count, "GIF")].compactMap { $0 }
+        return parts.isEmpty ? "None" : parts.joined(separator: ", ")
     }
 
     private func showOne() {
@@ -227,44 +281,42 @@ struct FoundGalleryView: View {
     }
 }
 
-/// One square in the grid: the picture, a GIF's first frame or the video's first frame, a mark for where
+/// One square in the grid: the picture, a GIF's first frame or the video's first frame (with its length), a mark for where
 /// it came from, and a badge for whether she has shared it. A GIF is marked so the still reads as a GIF.
 private struct FoundCell: View {
     let item: FoundItem
+    @State private var length: String?
 
     var body: some View {
         Color(white: 0.12)
             .aspectRatio(1, contentMode: .fit)
             .overlay { content }
             .clipped()
-            .overlay(alignment: .topLeading) {
-                Image(systemName: item.fromHim ? "person.fill" : "link")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(5)
-                    .background(.black.opacity(0.5), in: .circle)
-                    .padding(5)
-                    .accessibilityHidden(true)
-            }
+            // Photos-style: quiet tiles. Only what she hasn't shown yet gets a small mark.
             .overlay(alignment: .bottomLeading) {
-                Text(item.wasShown ? "Shared" : "Not yet")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(item.wasShown ? Color.white : Color.black)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(item.wasShown ? Color.black.opacity(0.55) : Color.white.opacity(0.85), in: .capsule)
-                    .padding(5)
-                    .accessibilityHidden(true)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if item.kind == .gif {
-                    Text("GIF")
-                        .font(.caption2.bold())
-                        .padding(3)
-                        .background(.black.opacity(0.6), in: .rect(cornerRadius: 3))
+                if !item.wasShown {
+                    Text("Not yet")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.85), in: .capsule)
                         .padding(4)
                         .accessibilityHidden(true)
                 }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                HStack(spacing: 3) {
+                    if item.hearted { TileBadge(symbol: "heart.fill", tint: .pink) }
+                    if item.kind == .video, item.muted { TileBadge(symbol: "speaker.slash.fill") }
+                    if item.kind == .gif { TileBadge(text: "GIF") }
+                    if item.kind == .video, let length { TileBadge(text: length) }
+                }
+                .padding(4)
+            }
+            .task(id: item.fileName) {
+                guard item.kind == .video else { return }
+                length = await FoundVideoLength.text(item.url)
             }
             .contentShape(Rectangle())
     }
@@ -277,14 +329,6 @@ private struct FoundCell: View {
                 FoundGridStill(fileName: item.fileName)
             case .video:
                 FoundGridVideoFrame(url: item.url)
-                    .overlay {
-                        Image(systemName: "play.fill")
-                            .font(.callout)
-                            .foregroundStyle(.white)
-                            .padding(10)
-                            .background(.black.opacity(0.45), in: .circle)
-                            .accessibilityHidden(true)
-                    }
             }
         } else {
             Image(systemName: "questionmark").foregroundStyle(.secondary)
@@ -350,4 +394,24 @@ private struct FoundOpen: Identifiable {
     let id = UUID()
     let item: FoundItem?
     let playback: FoundPlayback
+}
+
+/// A video's length for its grid tile ("0:42"), read once per file and kept in memory.
+@MainActor
+enum FoundVideoLength {
+    private static var cache: [String: String] = [:]
+
+    static func text(_ url: URL) async -> String? {
+        let changed = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let key = "\(url.lastPathComponent)-\(changed)"
+        if let hit = cache[key] { return hit }
+        guard let duration = try? await AVURLAsset(url: url).load(.duration) else { return nil }
+        let seconds = Int(CMTimeGetSeconds(duration).rounded())
+        guard seconds > 0 else { return nil }
+        let text = seconds >= 3600
+            ? String(format: "%d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
+            : String(format: "%d:%02d", seconds / 60, seconds % 60)
+        cache[key] = text
+        return text
+    }
 }
