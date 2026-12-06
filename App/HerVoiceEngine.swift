@@ -217,12 +217,23 @@ final class VoiceModelStore {
             try? FileManager.default.removeItem(at: Self.compiledFolder)
             try FileManager.default.moveItem(at: building, to: Self.folder)
             Storage.protectModel(Self.folder)
+            Self.readableWhileLocked(Self.folder)
             EngineLog.add("her voice installed (\(manifest.files.count) files, \(manifest.voices.count) voices)")
             state = .ready
         } catch is CancellationError {
             state = .missing
         } catch {
             state = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    /// Every file in `folder` readable after the first unlock, so reading aloud can reload her voice
+    /// with the screen locked (the app's default protection closes files when the phone locks).
+    nonisolated static func readableWhileLocked(_ folder: URL) {
+        let manager = FileManager.default
+        guard let items = manager.enumerator(at: folder, includingPropertiesForKeys: nil) else { return }
+        for case let url as URL in items {
+            try? manager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
         }
     }
 
@@ -290,6 +301,9 @@ final class VoiceCenter {
         for name in [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
                 Task { @MainActor in
+                    // Reading aloud and a call keep going with the screen locked (background audio).
+                    let longListen = ReadAloudCenter.shared.isActive || CallCenter.shared.isActive
+                    if name == UIApplication.didEnterBackgroundNotification, longListen { return }
                     VoiceCenter.shared.stop()
                     await VoiceCenter.shared.releaseModel(reason: name == UIApplication.didReceiveMemoryWarningNotification ? "a memory warning" : "Hope going to the background")
                 }
@@ -358,8 +372,10 @@ final class VoiceCenter {
     }
 
     /// Lets the voice model go (never while speech is being made; playing finished audio is fine).
-    func releaseModel(reason: String) async {
+    func releaseModel(reason: String, force: Bool = false) async {
         guard tts != nil, !VoiceGate.shared.isMaking else { return }
+        // Reading aloud keeps it between paragraphs, except for a photo or a memory warning.
+        if !force, ReadAloudCenter.shared.isActive, reason == "unused for a while" { return }
         tts = nil
         idleRelease?.cancel()
         EngineLog.add("her voice let go: \(reason)")
@@ -367,6 +383,7 @@ final class VoiceCenter {
 
     private func start(key: String, words: String, voice: String, busy: (@MainActor () -> Bool)?) {
         stop()
+        ReadAloudCenter.shared.pause()
         guard isInstalled else { return }
         note = nil
         let mine = run
@@ -436,6 +453,31 @@ final class VoiceCenter {
         }
     }
 
+    /// Makes `words` into an audio file (for a call prepared ahead). Waits for the voice gate like
+    /// any speech; nil if heavy work kept it waiting too long or it failed.
+    func renderFile(_ words: String, voice: String, to url: URL) async -> Bool {
+        let started = Date()
+        while true {
+            if !ImageEngine.shared.activity.isBusy, VoiceGate.shared.tryBeginVoice(stop: {}) { break }
+            if Date().timeIntervalSince(started) > 60 || Task.isCancelled { return false }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        defer { VoiceGate.shared.endVoice() }
+        do {
+            let tts = try await loadedTTS()
+            let audio = try await tts.synthesize(words, voice: KokoroVoiceID(voice), options: KokoroSynthesisOptions(speed: speed))
+            let buffer = try audio.makePCMBuffer()
+            try? FileManager.default.removeItem(at: url)
+            let file = try AVAudioFile(forWriting: url, settings: buffer.format.settings)
+            try file.write(from: buffer)
+            scheduleIdleRelease()
+            return true
+        } catch {
+            EngineLog.add("her call message wasn't made into audio: \((error as? LocalizedError)?.errorDescription ?? "\(error)")")
+            return false
+        }
+    }
+
     private func firstAudio(key: String, mine: Int) {
         guard run == mine, case .preparing = phase else { return }
         phase = .speaking(key)
@@ -452,7 +494,13 @@ final class VoiceCenter {
         task = nil
         playback = nil
         phase = .idle
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if !ReadAloudCenter.shared.isActive, !CallCenter.shared.isActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        scheduleIdleRelease()
+    }
+
+    func scheduleIdleRelease() {
         idleRelease?.cancel()
         idleRelease = Task { [weak self] in
             try? await Task.sleep(for: Self.idleReleaseAfter)
@@ -461,14 +509,33 @@ final class VoiceCenter {
         }
     }
 
+    /// Her voice model for reading aloud and calls (loaded on first use, same rules as above).
+    func speechModel() async throws -> KokoroTTS {
+        try await loadedTTS()
+    }
+
+    /// No GPU anywhere: the Neural Engine and CPU only. It runs with the screen locked (iOS gives a
+    /// background app no GPU), never competes with her chat model for the GPU, and runs cooler. The
+    /// SDK's ANE + GPU generator is switched off for the same reason (its all-Neural-Engine one is
+    /// slower but still many times faster than speech).
+    static let computePolicy = KokoroComputePolicy(
+        duration: .cpuOnly,
+        f0ntrain: .cpuAndNeuralEngine,
+        decoderPre: .cpuAndNeuralEngine,
+        generator: .cpuAndNeuralEngine
+    )
+
     private func loadedTTS() async throws -> KokoroTTS {
         if let tts { return tts }
         let began = Date()
+        setenv("KOKORO_HYBRID_GENERATOR", "0", 1)
         try FileManager.default.createDirectory(at: VoiceModelStore.compiledFolder, withIntermediateDirectories: true)
         Storage.protectModel(VoiceModelStore.compiledFolder)
         let loaded = try await KokoroTTS.load(
-            resources: .directory(VoiceModelStore.folder, compiledModelsDirectory: VoiceModelStore.compiledFolder)
+            resources: .directory(VoiceModelStore.folder, compiledModelsDirectory: VoiceModelStore.compiledFolder),
+            computePolicy: Self.computePolicy
         )
+        VoiceModelStore.readableWhileLocked(VoiceModelStore.compiledFolder)
         EngineLog.add("her voice loaded in \(String(format: "%.1f", Date().timeIntervalSince(began)))s")
         tts = loaded
         return loaded
