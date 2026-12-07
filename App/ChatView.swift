@@ -290,7 +290,7 @@ struct ChatView: View {
                                         }
                                     } else {
                                         SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
-                                        TextRow(message: message, isStreaming: chat.streamingID == message.id, live: chat.live,
+                                        TextRow(message: message, isStreaming: chat.streamingID == message.id,
                                                 tail: marks.tailed.contains(message.id)) {
                                             guard nearBottom else { return }
                                             var quiet = Transaction()

@@ -92,33 +92,23 @@ struct MessageBubble: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let shown = PhoneAction.strip(isStreaming ? ImagePrompt.visibleWhileStreaming(text) : ImagePrompt.extractMarker(text).text)
-        if shown.isEmpty && isStreaming {
-            // Before the first words (model loading, warm-up, a queued reply): only the three
-            // typing dots, never a spinner.
+        if isStreaming {
+            // His request: her reply arrives whole, like a text, never word by word. While she
+            // writes (and while the reply is checked) only the three typing dots show, never a spinner.
             HStack {
                 TypingBubble().accessibilityLabel("She's typing")
                 Spacer(minLength: 48)
             }
         } else {
-            bubble(shown)
+            bubble(PhoneAction.strip(ImagePrompt.extractMarker(text).text))
         }
     }
 
     private func bubble(_ shown: String) -> some View {
         HStack {
             if role == .user { Spacer(minLength: 48) }
-            Group {
-                if isStreaming {
-                    // No selection and no implicit animation while the text grows: each batch
-                    // simply appears, so lines don't slide or bounce as they wrap.
-                    Text(shown)
-                        .transaction { $0.animation = nil }
-                } else {
-                    Text(shown)
-                        .textSelection(.enabled)
-                }
-            }
+            Text(shown)
+                .textSelection(.enabled)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(
@@ -131,13 +121,12 @@ struct MessageBubble: View {
     }
 }
 
-/// One text message. Reads the live reply only while it is the one streaming, so a token batch
-/// redraws this row alone, not the whole chat. Its identity is the message id throughout, so the
-/// bubble stays put when streaming ends.
+/// One text message. While it is the one being written it shows only the typing dots (her reply
+/// arrives whole), and it never reads the live text, so nothing redraws per token. Its identity is
+/// the message id throughout, so the dots turn into the finished bubble in place.
 struct TextRow: View {
     let message: ChatMessage
     let isStreaming: Bool
-    let live: LiveReply
     var tail = false
     var onGrow: () -> Void = {}
 
@@ -153,7 +142,7 @@ struct TextRow: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             if isStreaming || !message.text.isEmpty {
-                MessageBubble(text: isStreaming ? live.text : message.text, role: message.role, isStreaming: isStreaming, tail: tail)
+                MessageBubble(text: isStreaming ? "" : message.text, role: message.role, isStreaming: isStreaming, tail: tail)
             }
             if !isStreaming, message.role == .assistant, !message.text.isEmpty {
                 // Her voice (Settings > Her voice): shown only once it's downloaded.
@@ -163,7 +152,8 @@ struct TextRow: View {
                 PhoneActionCard(message: message)
             }
         }
-        .onChange(of: isStreaming ? live.text.count : -1) { onGrow() }
+        // The whole reply appears at once: keep the end in view as the dots become the bubble.
+        .onChange(of: isStreaming) { onGrow() }
     }
 }
 
