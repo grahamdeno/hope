@@ -3,59 +3,37 @@ import Foundation
 /// Books he brings into the Literature shelf: his own DRM-free EPUB, TXT (and PDF, whose text the app
 /// pulls out with PDFKit), and public-domain classics from Project Gutenberg (Gutendex search). Everything
 /// is read on the phone and kept in the on-device store. Importing and reading a file works like any
-/// ordinary reader app: no content screening. The adult-only rule applies only where book text is fed to
-/// her AI (`passage`, `LinkPage.excerpt`) and to stories he pastes onto her shelf (`pasted`).
+/// ordinary reader app: no content screening, for files and pasted stories alike. The adult-only rule
+/// applies only where book text is fed to her AI (`passage`, `LinkPage.excerpt`).
 public enum LibraryImport {
     /// Largest file read (PDF, EPUB or TXT).
     public static let maxFileBytes = 60 * 1024 * 1024
     /// Most characters kept from one book.
     public static let maxCharacters = 4_000_000
-    /// More than this share of flagged paragraphs and the book is not kept at all.
-    public static let refuseShare = 0.02
 
     public enum Problem: Error, Equatable {
         case tooBig
         case notABook
         case noText
-        case refused
     }
 
     public struct Book: Equatable, Sendable {
         public var title: String
         public var author: String
         public var text: String
-        /// Paragraphs left out under the adult-only rule.
-        public var leftOut: Int
-        public init(title: String, author: String, text: String, leftOut: Int = 0) {
+        public init(title: String, author: String, text: String) {
             self.title = title
             self.author = author
             self.text = text
-            self.leftOut = leftOut
         }
     }
 
-    // MARK: The adult-only rule
+    // MARK: The adult-only rule (only for text that goes to her AI)
 
     /// A paragraph that names a minor (or an age under 18) together with a sexual word.
     public static func sexualizesMinor(_ paragraph: String) -> Bool {
         guard ImagePrompt.mentionsMinorTerms(paragraph, countBaby: false) else { return false }
         return ChildrenGuard.containsAny(ChildrenGuard.normalized(paragraph), ChildrenGuard.sexualTerms)
-    }
-
-    /// Leaves out every flagged paragraph. Throws `refused` when there are too many to be a stray line.
-    public static func adultOnly(_ book: Book) throws -> Book {
-        let paragraphs = book.text.components(separatedBy: "\n\n")
-        var kept: [String] = []
-        var dropped = 0
-        for paragraph in paragraphs {
-            if sexualizesMinor(paragraph) { dropped += 1 } else { kept.append(paragraph) }
-        }
-        if dropped > 0, Double(dropped) / Double(max(paragraphs.count, 1)) > refuseShare { throw Problem.refused }
-        if sexualizesMinor(book.title) { throw Problem.refused }
-        var result = book
-        result.text = kept.joined(separator: "\n\n")
-        result.leftOut = dropped
-        return result
     }
 
     /// The title, author and text cleaned up (layout only, no content checks); what the app saves.
@@ -69,21 +47,12 @@ public enum LibraryImport {
                     text: body)
     }
 
-    /// The title a pasted story gets when he leaves it empty, or when his title can't be kept.
+    /// The title a pasted story gets when he leaves it empty.
     public static let pastedTitle = "Pasted story"
 
-    /// A story he pastes onto her shelf: the same tidy-up and adult-only rule as a book, a much lower
-    /// length floor, and every paragraph that names someone on his "Never mention" list (or puts family
-    /// with a sexual or illegal word, `ChildrenGuard.blocksText`) left out and counted in `leftOut`.
+    /// A story he pastes onto her shelf: the same tidy-up as a book and a much lower length floor. No content checks.
     public static func pasted(title: String, text: String) throws -> Book {
-        var book = try adultOnly(finish(title: title, author: "", text: text, fallbackTitle: pastedTitle, minWords: 5))
-        let paragraphs = book.text.components(separatedBy: "\n\n")
-        let kept = paragraphs.filter { !ChildrenGuard.blocksText($0) }
-        guard !kept.isEmpty else { throw Problem.noText }
-        book.leftOut += paragraphs.count - kept.count
-        book.text = kept.joined(separator: "\n\n")
-        if ChildrenGuard.blocksText(book.title) { book.title = pastedTitle }
-        return book
+        try finish(title: title, author: "", text: text, fallbackTitle: pastedTitle, minWords: 5)
     }
 
     /// Paragraphs separated by one blank line, no runs of spaces, no page furniture lines of only a number.

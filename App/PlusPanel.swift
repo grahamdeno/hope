@@ -150,7 +150,7 @@ struct PlusMenuSheets: ViewModifier {
     /// Into HER library (the Literature shelf), then a message so she knows it's there.
     private func sendBook(_ url: URL) async {
         switch await BookImporter.importFile(url, context: context) {
-        case .saved(let story, _):
+        case .saved(let story):
             let paragraphs = story.body.components(separatedBy: "\n\n")
             let opening = LinkPage.excerpt(paragraphs, words: LibraryImport.alongWords)
             WorldContextCenter.shared.rememberSent(LinkPage.bookLine(title: story.title, author: story.author, opening: opening),

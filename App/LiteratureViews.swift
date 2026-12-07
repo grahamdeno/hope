@@ -154,7 +154,7 @@ struct LiteratureLibraryView: View {
                 let outcome = await BookImporter.importFile(url, context: context)
                 importBusy = false
                 switch outcome {
-                case .saved(let story, _):
+                case .saved(let story):
                     reading = story
                 case .failed(let message):
                     importNote = message
@@ -162,9 +162,9 @@ struct LiteratureLibraryView: View {
             }
         }
         .sheet(isPresented: $pasting) {
-            PasteStoryView { story, leftOut in
+            PasteStoryView { story in
                 pasting = false
-                importNote = leftOut > 0 ? "Added. \(leftOut) passage\(leftOut == 1 ? " was" : "s were") left out (adult-only rule or Never mention)." : nil
+                importNote = nil
                 reading = story
             }
         }

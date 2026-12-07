@@ -12,7 +12,7 @@ enum BookImporter {
     static let types: [UTType] = [.pdf, .epub, .plainText]
 
     enum Outcome {
-        case saved(LiteratureStory, leftOut: Int)
+        case saved(LiteratureStory)
         case failed(String)
     }
 
@@ -68,7 +68,7 @@ enum BookImporter {
         context.insert(story)
         do {
             try context.save()
-            return .saved(story, leftOut: book.leftOut)
+            return .saved(story)
         } catch {
             context.delete(story)
             return .failed("Hope couldn't save that book.")
@@ -81,7 +81,7 @@ enum BookImporter {
         case .noText:
             return pdf ? "This PDF has no text to read. It's probably scanned pages (pictures of text), which Hope can't read yet."
                        : "Hope couldn't find any text in that file."
-        case .notABook, .refused, .none: return "Hope couldn't open that file. It needs to be a DRM-free PDF, EPUB or text file."
+        case .notABook, .none: return "Hope couldn't open that file. It needs to be a DRM-free PDF, EPUB or text file."
         }
     }
 }
@@ -161,7 +161,7 @@ struct ClassicsSearchView: View {
             }.value
             switch finished {
             case .success(let book):
-                if case .saved(let story, _) = BookImporter.save(book, source: "gutenberg", context: context) {
+                if case .saved(let story) = BookImporter.save(book, source: "gutenberg", context: context) {
                     onAdded(story)
                 } else {
                     note = "Hope couldn't save that book."
@@ -173,11 +173,10 @@ struct ClassicsSearchView: View {
     }
 }
 
-/// Paste a story onto her shelf: a title and the text, kept only in the on-device store. The same
-/// adult-only rule as an imported book, and paragraphs naming anyone on his "Never mention" list are left out
-/// (`LibraryImport.pasted`). She can read it aloud like any book on the shelf.
+/// Paste a story onto her shelf: a title and the text, kept as it is in the on-device store, with no content
+/// checks (`LibraryImport.pasted`). She can read it aloud like any book on the shelf.
 struct PasteStoryView: View {
-    let onSaved: (LiteratureStory, Int) -> Void
+    let onSaved: (LiteratureStory) -> Void
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
@@ -227,11 +226,11 @@ struct PasteStoryView: View {
         do {
             let book = try LibraryImport.pasted(title: title, text: text)
             switch BookImporter.save(book, source: "pasted", context: context) {
-            case .saved(let story, let leftOut): onSaved(story, leftOut)
+            case .saved(let story): onSaved(story)
             case .failed(let message): problem = message
             }
         } catch let error as LibraryImport.Problem where error == .noText {
-            problem = "There's not enough text to keep (it needs a few words, and paragraphs that name someone on your Never mention list are left out)."
+            problem = "There's not enough text to keep (it needs a few words)."
         } catch {
             problem = BookImporter.message(for: error, pdf: false)
         }

@@ -197,8 +197,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   nothing about him is sent). Only a short opening of the page (`LinkPage` in HopeCore, minus anything the adult-only
   rule flags) goes into her turn note for two hours; nothing from the page is stored. Send her a book (+ panel) puts
   a PDF, EPUB or TXT into her Literature shelf ("her library") the same way as Literature's import. Send later keeps
-  his scheduled message on the phone and sends it when it's due while Hope is open (no notifications). `LibraryImport.adultOnly` leaves out
-  any paragraph that puts a minor in a sexual context and refuses a book with many. "Talk about it with her" puts
+  his scheduled message on the phone and sends it when it's due while Hope is open (no notifications). Importing a book or pasting a story works like a plain
+  reader: the text is kept as it is, with no content screening at import or display (his request). The adult-only
+  rule (`LibraryImport.sexualizesMinor`, `ChildrenGuard.blocksText`) applies where that text goes to her AI. "Talk about it with her" puts
   the title and about 120 words of where he is into her turn note for two hours. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
