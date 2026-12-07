@@ -299,7 +299,7 @@ struct Composer: View {
                     .labelStyle(.iconOnly)
                     .buttonBorderShape(.circle)
                     .controlSize(.large)
-                    .tint(.blue)
+                    .tint(ChatColors.outgoing(scheme))
                     .frame(height: 44)
                     .accessibilityLabel("Paste a link")
                     .accessibilityHint("Saves the link you copied in one tap")
