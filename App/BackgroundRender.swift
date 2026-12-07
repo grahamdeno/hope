@@ -27,6 +27,16 @@ final class BackgroundRender {
     }
 
     private var jobs: [UUID: Job] = [:]
+    /// A reservation handed over to the photo it was for: the system callbacks made under the
+    /// reservation's id find the job under the photo's id.
+    private var aliases: [UUID: UUID] = [:]
+
+    private func resolve(_ id: UUID) -> UUID {
+        var id = id
+        var hops = 0
+        while let next = aliases[id], hops < 8 { id = next; hops += 1 }
+        return id
+    }
     private static var registered: Set<String> = []
     private static let queueKey = "pendingRenders"
     /// What the last start did, for the UI test notes and the engine log.
@@ -43,6 +53,9 @@ final class BackgroundRender {
     /// finish with the screen off can be traced (Settings > Models > Advanced).
     static func watchAppState() {
         guard watching.isEmpty else { return }
+        // Her chat model moves to the CPU in the background instead of stopping (no background GPU).
+        LLMEngine.inBackground = { CIRender.inBackground }
+        LLMEngine.note = { EngineLog.add($0) }
         let center = NotificationCenter.default
         watching.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             CIRender.inBackground = true
@@ -108,6 +121,39 @@ final class BackgroundRender {
         if #available(iOS 26.0, *) { submitContinued(id, work: work, attempt: UUID()) }
     }
 
+    // MARK: Reserved at his tap
+
+    /// He just asked for a photo (Hope is in front, so iOS allows it). The background time is asked
+    /// for now, before she writes, picks the photo and the photo model loads and warms up, so leaving
+    /// at any of those steps is covered, not only once the drawing starts. Not in the saved queue: it
+    /// isn't a picture yet. `handOver` moves it to the photo; `end` lets it go if no photo comes.
+    func reserve(job id: UUID, expire: @escaping @MainActor () -> Void) {
+        guard jobs[id] == nil else { return }
+        var job = Job(work: .photo, expire: expire)
+        job.shortTime = UIApplication.shared.beginBackgroundTask(withName: "task") { [weak self] in
+            MainActor.assumeIsolated { self?.shortTimeEnded(id) }
+        }
+        jobs[id] = job
+        EngineLog.add("background time asked for at the photo request")
+        if #available(iOS 26.0, *) { submitContinued(id, work: .photo, attempt: UUID()) }
+    }
+
+    /// The photo the reservation was for starts: the same system time carries on under the photo's
+    /// id, now in the saved queue. False when there was nothing live to hand over.
+    func handOver(from reservation: UUID, to id: UUID, work: BackgroundPolicy.Work, seed: UInt32?,
+                  expire: @escaping @MainActor () -> Void) -> Bool {
+        let reserved = resolve(reservation)
+        guard reserved != id, var job = jobs[reserved], !job.ended, !job.expired else { return false }
+        jobs[reserved] = nil
+        aliases[reserved] = id
+        job.work = work
+        job.expire = expire
+        jobs[id] = job
+        Self.updateQueue { $0.add(.init(messageID: id, isGIF: work == .gif, seed: seed, work: work)) }
+        EngineLog.add("background time handed to the \(work) as it starts")
+        return true
+    }
+
     func progress(job id: UUID, fraction: Double) {
         guard var job = jobs[id], !job.ended else { return }
         job.fraction = fraction
@@ -121,7 +167,8 @@ final class BackgroundRender {
 
     /// The render has stopped. `produced` is true when the picture was saved. `keepQueued` leaves it
     /// in the saved queue (checkpointed), for one stopped by expiry.
-    func end(job id: UUID, produced: Bool, keepQueued: Bool = false) {
+    func end(job requested: UUID, produced: Bool, keepQueued: Bool = false) {
+        let id = resolve(requested)
         guard var job = jobs[id] else {
             if !keepQueued { Self.updateQueue { $0.remove(id) } }
             return
@@ -152,7 +199,8 @@ final class BackgroundRender {
     }
 
     /// Stops a job whose time ran out, leaving it checkpointed. Safe to call twice.
-    private func expire(_ id: UUID) {
+    private func expire(_ requested: UUID) {
+        let id = resolve(requested)
         guard var job = jobs[id], !job.ended, !job.expired else { return }
         EngineLog.add("background time ran out for a \(job.work) at \(Int((job.fraction * 100).rounded()))%; it runs again when you're back")
         job.expired = true
@@ -186,7 +234,8 @@ final class BackgroundRender {
     func debugExpire(_ id: UUID) { expire(id) }
     #endif
 
-    private func shortTimeEnded(_ id: UUID) {
+    private func shortTimeEnded(_ requested: UUID) {
+        let id = resolve(requested)
         guard var job = jobs[id] else { return }
         let ending = job.shortTime
         job.shortTime = .invalid
@@ -207,7 +256,12 @@ final class BackgroundRender {
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] task in
             MainActor.assumeIsolated {
                 guard let task = task as? BGContinuedProcessingTask else { return }
-                guard let self, var job = self.jobs[id], !job.ended else {
+                guard let self else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                let key = self.resolve(id)
+                guard var job = self.jobs[key], !job.ended else {
                     task.setTaskCompleted(success: false)
                     return
                 }
@@ -218,7 +272,7 @@ final class BackgroundRender {
                     Task { @MainActor in self?.expire(id) }
                 }
                 job.continued = task
-                self.jobs[id] = job
+                self.jobs[key] = job
             }
         }
         guard registered else { lastPlan = "short time (register refused)"; return }

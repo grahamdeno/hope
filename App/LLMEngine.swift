@@ -47,6 +47,9 @@ actor LLMEngine {
     }
 
     private var runner: ChatRunner?
+    /// Whether the loaded model runs on the GPU. In the background it runs on the CPU (an iPhone app
+    /// gets no GPU there), so a reply he left mid-way, or a photo request, keeps going.
+    private var loadedOnGPU = true
     private var loadedURL: URL?
     private var loadedDraftURL: URL?
     private var loadedSettings: LoadSettings?
@@ -56,11 +59,18 @@ actor LLMEngine {
     /// the engine (which is busy doing the reading). The chat shows it under the typing dots.
     nonisolated let prefill = PrefillProgress()
 
+    /// True while the app is in the background. The app sets it (`CIRender.inBackground`); the CI
+    /// benchmark never does, so it always uses the GPU.
+    nonisolated(unsafe) static var inBackground: @Sendable () -> Bool = { false }
+    /// A line for the app's engine log when the model changes place. Nil in the benchmark.
+    nonisolated(unsafe) static var note: (@Sendable (String) -> Void)?
+
     enum EngineError: LocalizedError {
         case noModel
         case loadFailed(String)
         case tooLong(prompt: Int, limit: Int)
         case decodeFailed
+        case stepFailed
 
         var errorDescription: String? {
             switch self {
@@ -68,6 +78,7 @@ actor LLMEngine {
             case .loadFailed(let step): "The model failed to \(step)."
             case .tooLong(let prompt, let limit): "The conversation is too long to fit (\(prompt) of \(limit) tokens)."
             case .decodeFailed: "The model stopped while reading the conversation."
+            case .stepFailed: "The model stopped mid-reply."
             }
         }
     }
@@ -89,21 +100,27 @@ actor LLMEngine {
             // On the Mac benchmark there is no app memory limit to read (0): the draft is always tried.
             (available == 0 || Speculative.canUseDraft(availableMemory: available, modelBytes: sizeBytes, draftBytes: draftBytes)) ? url : nil
         }
+        let gpu = !Self.inBackground()
+        let draftWanted = gpu ? wantDraft : nil
         if let loadedURL, loadedURL == modelURL, let loadedSettings, loadedSettings.temperature == temperature, runner != nil,
-           loadedDraftURL == wantDraft {
+           loadedDraftURL == draftWanted, loadedOnGPU == gpu {
             return loadedSettings.contextTokens
         }
+        if runner != nil, loadedURL == modelURL, loadedOnGPU != gpu {
+            Self.note?(gpu ? "chat model back on the GPU" : "chat model loading on the CPU (Hope is in the background)")
+        }
         runner = nil
-        var settings = LoadSettings.make(availableMemory: available, modelBytes: sizeBytes + (wantDraft == nil ? 0 : draftBytes), temperature: temperature)
+        var settings = LoadSettings.make(availableMemory: available, modelBytes: sizeBytes + (draftWanted == nil ? 0 : draftBytes), temperature: temperature)
         do {
-            runner = try ChatRunner(url: modelURL, settings: settings)
+            runner = try ChatRunner(url: modelURL, settings: settings, gpu: gpu)
         } catch where settings.contextTokens > LoadSettings.tightContext {
             // Not enough memory for the full context after all: try the smaller one.
             settings.contextTokens = LoadSettings.tightContext
-            runner = try ChatRunner(url: modelURL, settings: settings)
+            runner = try ChatRunner(url: modelURL, settings: settings, gpu: gpu)
         }
+        loadedOnGPU = gpu
         loadedDraftURL = nil
-        if let wantDraft, let runner {
+        if let wantDraft = draftWanted, let runner {
             // A draft that can't load (or doesn't share the tokenizer) only means plain decoding.
             if let draft = try? DraftRunner(url: wantDraft, contextTokens: runner.contextTokens), draft.matches(runner) {
                 runner.draft = draft
@@ -169,29 +186,47 @@ actor LLMEngine {
     /// prompt + reply fit the context; if it still can't be read, it's retried once trimmed tighter.
     /// Cancelling the consuming task stops generation.
     func stream(_ messages: [PromptMessage], maxTokens: Int = PromptFit.replyTokens, onToken: @Sendable (String) async -> Void) async throws {
-        guard let runner else { throw EngineError.noModel }
+        guard runner != nil else { throw EngineError.noModel }
         do {
-            _ = try await generate(runner, messages, maxTokens: maxTokens, tighten: 0, paced: true, onToken: onToken)
+            _ = try await generate(messages, maxTokens: maxTokens, tighten: 0, paced: true, onToken: onToken)
         } catch EngineError.tooLong, EngineError.decodeFailed {
-            _ = try await generate(runner, messages, maxTokens: maxTokens, tighten: 512, paced: true, onToken: onToken)
+            _ = try await generate(messages, maxTokens: maxTokens, tighten: 512, paced: true, onToken: onToken)
         }
     }
 
     /// A full reply in one piece, used for the summary, facts, photo descriptions and captions.
     func complete(_ messages: [PromptMessage], maxTokens: Int = 400) async throws -> String {
-        guard let runner else { throw EngineError.noModel }
+        guard runner != nil else { throw EngineError.noModel }
         let text: String
         do {
-            text = try await generate(runner, messages, maxTokens: maxTokens, tighten: 0) { _ in }
+            text = try await generate(messages, maxTokens: maxTokens, tighten: 0) { _ in }
         } catch EngineError.tooLong, EngineError.decodeFailed {
-            text = try await generate(runner, messages, maxTokens: maxTokens, tighten: 512) { _ in }
+            text = try await generate(messages, maxTokens: maxTokens, tighten: 512) { _ in }
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Returns the whole reply as well as streaming it.
-    private func generate(_ runner: ChatRunner, _ messages: [PromptMessage], maxTokens: Int, tighten: Int,
+    /// Reloads the model on the CPU because Hope went to the background, and puts `resume` (the
+    /// prompt and what she has written so far) back in its cache, so the reply carries on from the
+    /// same word. The GPU copy is let go first: the two never sit in memory together.
+    private func moveToCPU(resume: [llama_token]) throws -> ChatRunner {
+        guard let loadedURL, let loadedSettings else { throw EngineError.noModel }
+        Self.note?("chat model moved to the CPU mid-reply (Hope went to the background)")
+        runner = nil
+        loadedDraftURL = nil
+        let fresh = try ChatRunner(url: loadedURL, settings: loadedSettings, gpu: false)
+        runner = fresh
+        loadedOnGPU = false
+        if !resume.isEmpty { try fresh.ingest(resume) }
+        return fresh
+    }
+
+    private func generate(_ messages: [PromptMessage], maxTokens: Int, tighten: Int,
                           paced: Bool = false, onToken: @Sendable (String) async -> Void) async throws -> String {
+        // Implicitly unwrapped so the GPU copy can be let go before the CPU copy loads (moveToCPU).
+        var runner: ChatRunner! = self.runner
+        guard runner != nil else { throw EngineError.noModel }
         // Never beside her voice: wait while speech is being made (VoiceGate).
         if VoiceGate.shared.enterHeavy() { await VoiceGate.shared.waitForVoice("her reply") }
         defer { VoiceGate.shared.endHeavy() }
@@ -203,7 +238,9 @@ actor LLMEngine {
         let maxTokens = paced ? ChatHeat.replyTokens(maxTokens, heat: heat) : maxTokens
         let parkedDraft = plan.useDraft ? nil : runner.draft
         if parkedDraft != nil { runner.draft = nil }
-        defer { if let parkedDraft, runner.draft == nil { runner.draft = parkedDraft } }
+        // Weak: a GPU copy replaced mid-reply is freed at once, not kept alive by this.
+        weak var parkedOn: ChatRunner? = runner
+        defer { if let parkedDraft, let parkedOn, parkedOn.draft == nil { parkedOn.draft = parkedDraft } }
         let started = Date()
         let limit = PromptFit.promptLimit(contextTokens: runner.contextTokens, replyTokens: maxTokens) - tighten
         guard let fitted = PromptFit.fit(messages, limit: limit, count: { runner.tokens(for: $0).count }) else {
@@ -212,7 +249,15 @@ actor LLMEngine {
         let prompt = runner.tokens(for: fitted)
         var stats = ReplyStats()
         stats.promptTokens = prompt.count
-        stats.reusedTokens = try runner.ingest(prompt, progress: prefill)
+        if runner.onGPU, Self.inBackground() { runner = nil; runner = try moveToCPU(resume: []) }
+        do {
+            stats.reusedTokens = try runner.ingest(prompt, progress: prefill)
+        } catch EngineError.decodeFailed where runner.onGPU && Self.inBackground() {
+            // He left while she was reading the conversation: read it again on the CPU.
+            runner = nil
+            runner = try moveToCPU(resume: [])
+            stats.reusedTokens = try runner.ingest(prompt, progress: prefill)
+        }
         stats.usedDraft = runner.draft != nil
         runner.resetDraftCounts()
         var produced = 0
@@ -220,7 +265,24 @@ actor LLMEngine {
         var whole = ""
         var firstAt: Date?
         generation: while produced < maxTokens, !Task.isCancelled {
-            guard let pieces = try runner.nextPieces(limit: maxTokens - produced) else { break }
+            if runner.onGPU, Self.inBackground() {
+                let resume = runner.resumeTokens
+                runner = nil
+                runner = try moveToCPU(resume: resume)
+            }
+            let next: [[CChar]]?
+            do {
+                next = try runner.nextPieces(limit: maxTokens - produced)
+            } catch EngineError.stepFailed {
+                // A GPU step refused because Hope just went to the background: carry on on the CPU.
+                // Anywhere else a failed step ends the reply where it is, as before.
+                guard runner.onGPU, Self.inBackground() else { break }
+                let resume = runner.resumeTokens
+                runner = nil
+                runner = try moveToCPU(resume: resume)
+                continue
+            }
+            guard let pieces = next else { break }
             for piece in pieces {
                 if firstAt == nil {
                     firstAt = Date()
@@ -296,6 +358,9 @@ final class ChatRunner: @unchecked Sendable {
     /// The last token sampled and not yet decoded.
     private var pendingToken: llama_token?
     var cachedCount: Int { cached.count }
+    /// What the cache holds plus the token picked and not yet decoded: enough to carry a reply on
+    /// in another copy of the model from exactly this point.
+    var resumeTokens: [llama_token] { cached + (pendingToken.map { [$0] } ?? []) }
     /// The draft model, when it's loaded (faster replies).
     var draft: DraftRunner?
     private(set) var draftedCount = 0
@@ -304,10 +369,14 @@ final class ChatRunner: @unchecked Sendable {
     private var sideContext: OpaquePointer?
     private var verifyBatch: llama_batch?
 
-    init(url: URL, settings: LoadSettings) throws {
+    /// True when the layers run on the GPU (Metal); false for the CPU-only copy used in the background.
+    let onGPU: Bool
+
+    init(url: URL, settings: LoadSettings, gpu: Bool = true) throws {
         initializeLlama()
+        onGPU = gpu
         var modelParams = llama_model_default_params()
-        modelParams.n_gpu_layers = 999
+        modelParams.n_gpu_layers = gpu ? 999 : 0
         guard let model = llama_model_load_from_file(url.path(percentEncoded: false), modelParams) else {
             throw LLMEngine.EngineError.loadFailed("load")
         }
@@ -512,7 +581,7 @@ final class ChatRunner: @unchecked Sendable {
     /// the reply or when the context is full.
     func nextPieces(limit: Int) throws -> [[CChar]]? {
         if let draft, let last = pendingToken, limit > 1 {
-            return speculate(draft: draft, last: last, limit: limit)
+            return try speculate(draft: draft, last: last, limit: limit)
         }
         return try next().map { [$0] }
     }
@@ -523,8 +592,12 @@ final class ChatRunner: @unchecked Sendable {
         if let token = pendingToken {
             var t = token
             let result = withUnsafeMutablePointer(to: &t) { llama_decode(context, llama_batch_get_one($0, 1)) }
+            guard result == 0 else {
+                // Kept pending, so `resumeTokens` still ends with it for another copy to decode.
+                llama_memory_seq_rm(llama_get_memory(context), 0, llama_pos(cached.count), -1)
+                throw LLMEngine.EngineError.stepFailed
+            }
             pendingToken = nil
-            guard result == 0 else { return nil }
             cached.append(token)
         }
         guard cached.count < contextTokens - 1 else { return nil }
@@ -537,12 +610,12 @@ final class ChatRunner: @unchecked Sendable {
     /// One round of speculative decoding: the draft guesses up to `Speculative.draftTokens` tokens
     /// after `last`; the chat model decodes `last` and the guesses in one batch and samples each
     /// position with its own sampler, keeping guesses while they match what it picks.
-    private func speculate(draft: DraftRunner, last: llama_token, limit: Int) -> [[CChar]]? {
+    private func speculate(draft: DraftRunner, last: llama_token, limit: Int) throws -> [[CChar]]? {
         let room = contextTokens - 2 - cached.count
         let k = min(Speculative.draftTokens, limit - 1, room - 1)
-        guard k > 0 else { return (try? next()).flatMap { $0.map { [$0] } } }
+        guard k > 0 else { return try next().map { [$0] } }
         let guesses = draft.guesses(after: cached + [last], count: k)
-        if guesses.isEmpty { return (try? next()).flatMap { $0.map { [$0] } } }
+        if guesses.isEmpty { return try next().map { [$0] } }
         if verifyBatch == nil { verifyBatch = llama_batch_init(Int32(Speculative.draftTokens + 1), 0, 1) }
         let start = cached.count
         fillBatch(&verifyBatch!, [last] + guesses, from: start) { _ in true }
@@ -550,7 +623,7 @@ final class ChatRunner: @unchecked Sendable {
             // Back to plain decoding for the rest of this reply.
             llama_memory_seq_rm(llama_get_memory(context), 0, llama_pos(start), -1)
             self.draft = nil
-            return (try? next()).flatMap { $0.map { [$0] } }
+            return try next().map { [$0] }
         }
         let (tokens, accepted) = Speculative.verify(drafted: guesses) { i -> llama_token? in
             let token = llama_sampler_sample(sampler, context, Int32(i))
