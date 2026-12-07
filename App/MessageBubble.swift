@@ -215,6 +215,7 @@ struct PhotoBubble: View {
                             .frame(width: 240, height: 240)
                             .clipShape(.rect(cornerRadius: 18))
                             .overlay(alignment: .bottomLeading) { ChatGIFMark() }
+                            .discreet()
                             .opacity(progress == nil ? 1 : 0.35)
                             .accessibilityLabel("GIF")
                     } else if let image {
@@ -225,6 +226,7 @@ struct PhotoBubble: View {
                             .aspectRatio(contentMode: review == nil ? .fill : .fit)
                             .frame(width: size.width, height: size.height)
                             .clipShape(.rect(cornerRadius: 18))
+                            .discreet()
                             .opacity(progress == nil || review != nil ? 1 : 0.35)
                             .accessibilityLabel(review == nil ? "Photo" : "Photo being checked")
                     }

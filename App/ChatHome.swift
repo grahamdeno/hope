@@ -205,6 +205,13 @@ struct ChatNamePill: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
+                    if DiscreetMode.shared.isOn {
+                        // Discreet mode is on: her photos and videos are frosted.
+                        Image(systemName: "eye.slash.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .padding(.leading, 2)
+                    }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.45))
@@ -260,7 +267,8 @@ struct ChatNamePill: View {
                 .modifier(ModelGuideHost(inSettings: true))
                 .onAppear { ModelGuideCenter.shared.settingsVisible = true }
         }
-        .accessibilityLabel(HerName.of(relationships) + (room.map { ", " + $0.name } ?? "") + ". Opens her details.")
+        .accessibilityLabel(HerName.of(relationships) + (room.map { ", " + $0.name } ?? "")
+                            + (DiscreetMode.shared.isOn ? ". Photos hidden" : "") + ". Opens her details.")
         .accessibilityHint("Touch and hold to set the room's mood.")
     }
 }

@@ -65,6 +65,8 @@ struct ChatView: View {
     @State private var pastedLink: String?
     /// The + panel's Song, Link, Send her a book and Send later.
     @State private var plus = PlusMenuModel()
+    /// The eye in the message box: photos and videos frosted while it's on.
+    private var discreet: DiscreetMode { DiscreetMode.shared }
     /// Studio from her details sheet: captioned photo or a GIF.
     /// He typed a message that's only a link to a post or media file: offer to have her grab it.
     private var found: FoundMediaCenter { FoundMediaCenter.shared }
@@ -200,7 +202,7 @@ struct ChatView: View {
                                     if message.foundKindRaw != nil {
                                         SwipeRow(onRegenerate: nil, onDelete: { chat.delete(message, context: context) }) {
                                         FoundMediaBubble(message: message) { viewingFound = message }
-                                            .contextMenu {
+                                            .contextMenu(enabled: !discreet.isOn) {
                                                 Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
                                                     chat.toggleHeart(message, context: context)
                                                 }
@@ -226,7 +228,7 @@ struct ChatView: View {
                                                     review: chat.photoCheck?.messageID == message.id ? chat.photoCheck : nil,
                                                     onReviewChoice: { chat.sayOnCheckedPhoto($0) },
                                                     onRetry: retryAction(message))
-                                            .contextMenu {
+                                            .contextMenu(enabled: !discreet.isOn) {
                                                 if message.imageFileName != nil {
                                                     Button("Copy photo", systemImage: "doc.on.doc") {
                                                         // Copies to the clipboard only; Hope itself never saves or shares it.
@@ -297,7 +299,7 @@ struct ChatView: View {
                                             quiet.disablesAnimations = true
                                             withTransaction(quiet) { proxy.scrollTo("bottom", anchor: .bottom) }
                                         }
-                                            .contextMenu {
+                                            .contextMenu(enabled: !(discreet.isOn && message.attachmentFileName != nil)) {
                                                 if message.role == .assistant {
                                                     Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
                                                         chat.toggleHeart(message, context: context)
@@ -540,7 +542,8 @@ struct ChatView: View {
                     }
                     draft = ""
                 }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true,
-                         onPasteLink: pasteLinkTapped, photoArmed: Binding(get: { chat.photoArmed }, set: { chat.photoArmed = $0 }), canAskPhoto: modelStore.imageState == .ready)
+                         onPasteLink: pasteLinkTapped, photoArmed: Binding(get: { chat.photoArmed }, set: { chat.photoArmed = $0 }), canAskPhoto: modelStore.imageState == .ready,
+                         discreet: true)
             }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {
@@ -815,6 +818,7 @@ struct ChatView: View {
             }
             .onChange(of: scenePhase) {
                 if scenePhase == .active {
+                    Task { await DiscreetMode.shared.appBack() }
                     ComicJobs.shared.appBack()
                     Task { await WorldContextCenter.shared.refreshIfStale() }
                     modelStore.hosted.resumePending(); modelStore.resumeCharacterIfPending()
@@ -826,6 +830,7 @@ struct ChatView: View {
                     NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 } else {
                     if scenePhase == .background {
+                        DiscreetMode.shared.appLeft()
                         ComicJobs.shared.appLeft()
                         NightlyComicScheduler.shared.appGoingToBackground()
                     }

@@ -124,6 +124,12 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   with Stay open comes first. After a lock, Hope's audio keeps going only on headphones, Bluetooth or the car; on
   any speaker it pauses (`MediaHold`) and resumes from the same spot when he unlocks. Unplugging headphones pauses
   it too (Resume pill on the open app).
+  Discreet mode (`App/DiscreetMode.swift`, rules in HopeCore `DiscreetAuto`; his request): the eye inside the
+  chat's message box frosts every photo, GIF and video still in the chat (hers, his and Found), new ones too,
+  until he taps it again; an eye-slash shows beside her name. Touch and hold one shows it only while the finger
+  stays down; a tap does nothing and the long-press menus on hidden media are off. Touch and hold the eye for
+  auto-on: every time Hope opens, or away from his saved home spot (checked only with location already
+  allowed; unknown stays hidden). It turns on as Hope leaves, so nothing flashes on return. UserDefaults only.
 - **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
   `ComicJobs.run` and the Studio caption editor): iOS 26 continued processing (identifier
   `com.grahamdeno.hope.task.*` in Info.plist), the short background time otherwise; an unfinished job is kept in

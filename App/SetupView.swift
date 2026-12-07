@@ -75,6 +75,8 @@ struct Composer: View {
     var photoArmed: Binding<Bool>? = nil
     /// Her photo model is ready, so the camera button can be armed.
     var canAskPhoto = false
+    /// The main chat's eye (discreet mode): hides every photo and video in the chat. False hides it.
+    var discreet = false
     private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
     @State private var showCreate = false
@@ -306,6 +308,9 @@ struct Composer: View {
                 .accessibilityLabel("Add")
                 photoButtonSmall
                 Spacer(minLength: 0)
+                if discreet {
+                    DiscreetButton()
+                }
                 if allowsDictation {
                     Button {
                         if dictation.isListening {
