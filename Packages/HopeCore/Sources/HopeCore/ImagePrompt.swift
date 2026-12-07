@@ -269,6 +269,36 @@ public enum ImagePrompt {
         return nil
     }
 
+    /// What a piece of a photo line is about. When his request names one of these, her line's pieces about
+    /// the same thing are dropped: his "eyes open" wins over her "eyes closed", his "kitchen" over her "bed".
+    static let requestTopics: [String] = [
+        "\\b(eyes?|gaze|looking at)\\b",
+        "\\b(hair|bun|ponytail|braids?|curls|bangs)\\b",
+        "\\b(dress|skirt|shirt|top|tank|blouse|sweater|hoodie|jeans|shorts|pants|leggings|robe|bikini|swimsuit|lingerie|bra|panties|thong|stockings|heels|outfit|wearing|clothes|clothed|naked|nude|topless|towel|uniform|jacket|coat)\\b",
+        "\\b(bedroom|bed|kitchen|couch|sofa|shower|bath|bathtub|bathroom|beach|car|office|desk|outside|outdoors|park|pool|gym|garden|balcony|window|mirror|room|street|forest|hotel)\\b",
+        "\\b(light|lighting|lit|sunset|sunrise|sunlight|candles?|candlelight|neon|dark|dim|bright|golden hour|night)\\b",
+        "\\b(kneeling|lying|laying|sitting|standing|bent over|bending|leaning|squatting|all fours|on her back|on her stomach|from behind|pose|posing|stretching)\\b",
+        "\\b(smil\\w*|laugh\\w*|pout\\w*|serious|wink\\w*|biting her lip|expression|tongue)\\b",
+    ]
+
+    /// Her photo line under his request. With nothing asked (a bare "send me a pic") it stays as she wrote
+    /// it. Once he asks for something, her pieces about the same topic as his words are dropped, and so are
+    /// her intimate pieces when his words have nothing intimate in them.
+    public static func underHisRequest(_ scene: String, request: String) -> String {
+        let his = requestTerms(request).lowercased()
+        // A Studio caption or GIF passes his typed words as the scene too: those are his, so they all stay.
+        let typed = request.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !his.isEmpty, typed.isEmpty || !scene.lowercased().contains(typed) else { return scene }
+        let named = requestTopics.filter { his.range(of: $0, options: .regularExpression) != nil }
+        let keepIntimate = readsIntimate(request)
+        return scene.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { piece in
+            guard !piece.isEmpty else { return false }
+            let lower = piece.lowercased()
+            if !keepIntimate, readsIntimate(piece) { return false }
+            return !named.contains { lower.range(of: $0, options: .regularExpression) != nil }
+        }.joined(separator: ", ")
+    }
+
     /// Extra words (beyond the chat's short intimate list) that read as a body or act word in a photo line.
     static let intimatePhotoTerms: [String] = ["ecstasy", "climax", "legs spread", "spread legs"]
 
@@ -514,14 +544,12 @@ public enum ImagePrompt {
         var setScene = shot == .closeUp ? scene : withoutFaceFraming(scene)
         // On a chat photo the scene is her own photo line: "my" is her, and a piece left as "of …" loses the "of".
         if photoShot != nil { setScene = inHerWords(setScene) }
-        // A plain face request (he asked for her face, in words with nothing intimate) keeps her photo line's
-        // and the hearted nudges' intimate body or act words out. Her expression is left as written.
-        let plainFace = shot == .closeUp && !readsIntimate(request)
-            && request.lowercased().range(of: "\\b(face|portrait|headshot|head shot)\\b", options: .regularExpression) != nil
+        // His words lead; her photo line only adds what doesn't contradict them (`underHisRequest`).
+        // A face request with nothing intimate in it also keeps the hearted nudges' intimate words out.
+        let hisTerms = requestTerms(request)
+        setScene = underHisRequest(setScene, request: request)
         var favored = favored
-        if plainFace {
-            setScene = setScene.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty && !readsIntimate($0) }.joined(separator: ", ")
+        if !hisTerms.isEmpty, !readsIntimate(request) {
             favored = favored.filter { !readsIntimate($0) }
         }
 
@@ -604,7 +632,8 @@ public enum ImagePrompt {
         let sceneRoom = (photoShot == nil || setScene.isEmpty) ? 0 : min(18, clipCount(setScene)) + 1
         add(ownLook, cap: room(min(lookCap, clipBudget - used() - askedRoom - sceneRoom - styleRoom - 3)))
         add(asked, cap: room(20))
-        add(setScene, cap: room(22))
+        // Her line is mood and expression only once he has said what he wants, so it gets less room then.
+        add(setScene, cap: room(hisTerms.isEmpty ? 22 : 10))
         // What he hearted before, lightly: a few words, after this photo's own words.
         let liked = favored.filter { !mentionsMinor($0) }.joined(separator: ", ")
         add(liked, cap: room(8))

@@ -136,7 +136,7 @@ final class ShapePackStore {
         let explicit: Bool
         switch preference {
         case .automatic:
-            wanted = asked ?? ImageShape.automatic(request: request, scene: scene, framing: framing)
+            wanted = asked ?? ImageShape.automatic(request: request, scene: scene, framing: framing, photoReal: kind == .character)
             explicit = asked != nil
         case .square:
             wanted = asked ?? .square

@@ -28,7 +28,6 @@ struct HerInfoCards: View {
     @State private var initiative = InitiativeStore.settings
     @State private var readLinks = LinkReader.enabled
     @State private var emoji = MoodEmojiStore.entries
-    @AppStorage("showPose") private var showPose = true
     @State private var confirmPhotos = false
     @State private var confirmMemories = false
     @State private var doneNote: String?
@@ -377,7 +376,6 @@ struct WhatSheNoticesPage: View {
     @State private var hockey = HockeyFeed.shared
     @State private var initiative = InitiativeStore.settings
     @State private var readLinks = LinkReader.enabled
-    @AppStorage("showPose") private var showPose = true
 
     var body: some View {
         Form {
@@ -427,12 +425,11 @@ struct WhatSheNoticesPage: View {
                 set: { on in
                     if on { Task { await center.requestActions() } } else { center.actionsOn = false }
                 }))
-            Toggle("Photos in the chat", isOn: $showPose)
             Toggle("She writes first", isOn: $initiative.enabled)
         } header: {
             Text("What she can do")
         } footer: {
-            Text("Reminders and events wait for your Add tap. Photos in the chat: a photo comes when she describes how she's posing. She writes first: her own messages while Hope is open; the rest is in She writes first above.")
+            Text("Reminders and events wait for your Add tap. Photos in the chat come only from the camera beside the message box. She writes first: her own messages while Hope is open; the rest is in She writes first above.")
         }
         .onChange(of: initiative) {
             InitiativeStore.settings = initiative

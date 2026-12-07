@@ -213,7 +213,8 @@ public enum ImageModelCatalog {
         files: [],
         imageSize: 1024,
         stepCount: 20,
-        guidanceScale: 5,
+        // 4.5, as on the pod test pictures he picked.
+        guidanceScale: 4.5,
         karras: true,
         illustrated: false
     )
