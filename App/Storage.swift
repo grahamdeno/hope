@@ -244,6 +244,9 @@ final class FoundItem {
     var muted: Bool = false
     /// Hearted in the Found grid (filter: Hearted).
     var hearted: Bool = false
+    /// Pulled on its own from a RedGIFs creator or tag he follows: that source's label ("@name" or
+    /// "#tag"). Nil for everything he saved himself.
+    var followLabel: String?
 
     init(kind: FoundMedia.Kind, fileName: String, sourceURL: String?, hasAudio: Bool, savedAt: Date = Date()) {
         self.kindRaw = kind.rawValue

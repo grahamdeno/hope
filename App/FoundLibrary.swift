@@ -177,6 +177,17 @@ final class FoundLibrary {
         try? context.save()
     }
 
+    /// A clip pulled from a creator or tag he follows: kept quietly like a link he shared, muted by
+    /// default (his choice per video still sticks), with the source's label.
+    func addFollowed(_ saved: FoundMediaFetch.Saved, source: String, label: String, context: ModelContext) {
+        Self.migrateAll(context: context)
+        let item = FoundItem(kind: saved.kind, fileName: saved.fileName, sourceURL: source, hasAudio: saved.hasAudio)
+        item.followLabel = label
+        item.muted = saved.kind == .video
+        context.insert(item)
+        try? context.save()
+    }
+
     // MARK: Showing one
 
     /// Shows one item in the chat. With `onlyIfDue` (her own timing) it does nothing until the

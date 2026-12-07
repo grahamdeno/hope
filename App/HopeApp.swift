@@ -15,6 +15,7 @@ struct HopeApp: App {
         NeverMentionSection.apply()
         NightlyComicScheduler.register()
         QueuedJobsBackgroundTask.register()
+        FollowingSync.register()
         BackgroundRender.watchAppState()
         #if DEBUG
         if let screen = UITestHarness.screen {
@@ -24,6 +25,7 @@ struct HopeApp: App {
         #endif
         HopeBackup.applyPendingRestore()
         container = Storage.makeContainer()
+        FollowingSync.shared.attach(container: container)
     }
 
     var body: some Scene {

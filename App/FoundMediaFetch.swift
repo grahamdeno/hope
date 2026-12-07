@@ -86,6 +86,85 @@ enum FoundMediaFetch {
         return try FoundMedia.items(redgifs: data)
     }
 
+    // MARK: Following (RedGIFs creators and tags he follows)
+
+    /// One routine check's connection to RedGIFs: one ephemeral session and one guest token (no
+    /// account) for the lists and the clips, since the token and the clip links only work from the
+    /// device and session that asked. With `wifiOnly` the session refuses cellular and Low Data Mode
+    /// networks, so nothing is fetched until the phone is on Wi-Fi. Nothing about him is sent: only
+    /// the creator's name or the tag, and the clip ids.
+    final class RedGifsFollowSession: @unchecked Sendable {
+        let session: URLSession
+        private var token: String?
+
+        init(wifiOnly: Bool) {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.httpCookieStorage = nil
+            configuration.urlCache = nil
+            configuration.timeoutIntervalForRequest = 60
+            configuration.allowsExpensiveNetworkAccess = !wifiOnly
+            configuration.allowsConstrainedNetworkAccess = !wifiOnly
+            session = URLSession(configuration: configuration)
+        }
+
+        deinit { session.finishTasksAndInvalidate() }
+
+        /// True when the request failed only because the phone isn't on Wi-Fi (cellular or Low Data Mode).
+        static func waitingForWiFi(_ error: Error) -> Bool {
+            guard let url = error as? URLError else { return false }
+            return url.networkUnavailableReason == .expensive || url.networkUnavailableReason == .constrained
+        }
+
+        private func bearer() async throws -> String {
+            if let token { return token }
+            guard let tokenURL = FoundMedia.redgifsTokenURL else { throw FoundMedia.Failure.badLink }
+            let (data, _) = try await LinkImageDownload.get(tokenURL, accept: "application/json", session: session, limit: 1 << 20)
+            guard let fresh = FoundMedia.redgifsToken(json: data) else { throw FoundMedia.Failure.noMedia }
+            token = fresh
+            return fresh
+        }
+
+        /// The newest clips of one creator or tag.
+        func list(_ source: RedGifsFollow.Source) async throws -> [RedGifsFollow.Clip] {
+            guard let url = RedGifsFollow.listURL(source) else { throw RedGifsFollow.Failure.notFound }
+            let token = try await bearer()
+            let (data, _) = try await LinkImageDownload.get(url, accept: "application/json", session: session, limit: 4 << 20,
+                                                            headers: ["Authorization": "Bearer \(token)"]) { (status: Int) -> Error? in
+                if status == 404 || status == 410 { return RedGifsFollow.Failure.notFound }
+                return nil
+            }
+            return try RedGifsFollow.clips(json: data)
+        }
+
+        /// Downloads one clip and keeps it in Hope's private storage. The smaller file comes first
+        /// (storage and heat); the full one only when the smaller one isn't there.
+        func save(clipID: String) async throws -> Saved {
+            guard let clipURL = FoundMedia.redgifsClipURL(id: clipID) else { throw FoundMedia.Failure.badLink }
+            let token = try await bearer()
+            let (data, _) = try await LinkImageDownload.get(clipURL, accept: "application/json", session: session, limit: 4 << 20,
+                                                            headers: ["Authorization": "Bearer \(token)"]) { (status: Int) -> Error? in
+                if status == 404 || status == 410 { return FoundMedia.Failure.noMedia }
+                return nil
+            }
+            guard let first = try FoundMedia.items(redgifs: data).first else { throw FoundMedia.Failure.noMedia }
+            let files = ([first] + first.alternatives).sorted { lhs, rhs in
+                lhs.url.lastPathComponent.contains("-mobile") && !rhs.url.lastPathComponent.contains("-mobile")
+            }
+            var firstError: Error?
+            for file in files {
+                do {
+                    let downloaded = try await FoundMediaFetch.downloadFile(file.url, limit: FoundMedia.maxVideoBytes, session: session)
+                    defer { try? FileManager.default.removeItem(at: downloaded) }
+                    return try await FoundMediaFetch.saveVideo(downloaded)
+                } catch {
+                    if RedGifsFollowSession.waitingForWiFi(error) { throw error }
+                    if firstError == nil { firstError = error }
+                }
+            }
+            throw firstError ?? FoundMedia.Failure.noMedia
+        }
+    }
+
     /// Any other link: a picture as it is, a video file by its type, or a page's shared media tags.
     static func page(_ link: URL, redirects: Int = 1) async throws -> Resolved {
         guard link.scheme?.lowercased() == "https" else { throw FoundMedia.Failure.badLink }
@@ -293,10 +372,10 @@ enum FoundMediaFetch {
     }
 
     /// Size-capped download of a video or sound file into Hope's own temporary folder.
-    static func downloadFile(_ url: URL, limit: Int) async throws -> URL {
+    static func downloadFile(_ url: URL, limit: Int, session shared: URLSession? = nil) async throws -> URL {
         guard url.scheme?.lowercased() == "https" else { throw FoundMedia.Failure.badLink }
-        let session = LinkImageDownload.makeSession()
-        defer { session.finishTasksAndInvalidate() }
+        let session = shared ?? LinkImageDownload.makeSession()
+        defer { if shared == nil { session.finishTasksAndInvalidate() } }
         var request = URLRequest(url: url)
         request.setValue("video/mp4,audio/mp4,*/*;q=0.5", forHTTPHeaderField: "Accept")
         request.setValue(LinkImageDownload.userAgent, forHTTPHeaderField: "User-Agent")

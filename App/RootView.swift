@@ -81,6 +81,7 @@ struct RootView: View {
                 if settings.faceIDLock, !unlocked { authenticate() }
                 DuplicateCacheCleanup.runIfEnabled()
                 modelStore.kickModelPrep(isBusy: chat.isBusy, becameActive: true)
+                FollowingSync.shared.checkIfDue(context: context)
             }
         }
         // The step-by-step model guide: allowed only on the unlocked app, and opened once on its
@@ -108,6 +109,7 @@ struct RootView: View {
             if !handleResetRequest(), settings.faceIDLock { authenticate() }
             DuplicateCacheCleanup.runIfEnabled()
             modelStore.kickModelPrep(isBusy: chat.isBusy)
+            FollowingSync.shared.checkIfDue(context: context)
         }
         // The decoy lives in its own window above everything (see DecoyWindow), so any sheet or
         // viewer left open in the real app stays hidden under it.

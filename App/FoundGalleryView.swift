@@ -34,13 +34,15 @@ struct FoundGalleryView: View {
     @State private var pendingDelete: FoundItem?
     @State private var message: String?
     @State private var showing = false
+    /// The RedGIFs creators and tags whose new clips come in on their own.
+    @State private var showFollowing = false
     private var library: FoundLibrary { FoundLibrary.shared }
 
     @State private var filter: FoundFilter = .all
 
     /// The bottom bar's filter.
     enum FoundFilter: String, CaseIterable, Identifiable {
-        case all = "All", photos = "Photos", videos = "Videos", gifs = "GIFs", hearted = "Hearted"
+        case all = "All", photos = "Photos", videos = "Videos", gifs = "GIFs", hearted = "Hearted", followed = "Followed"
         var id: String { rawValue }
         var symbol: String {
             switch self {
@@ -49,6 +51,7 @@ struct FoundGalleryView: View {
             case .videos: "video"
             case .gifs: "square.stack.3d.forward.dottedline"
             case .hearted: "heart"
+            case .followed: "person.2"
             }
         }
         func includes(_ item: FoundItem) -> Bool {
@@ -58,6 +61,7 @@ struct FoundGalleryView: View {
             case .videos: item.kind == .video
             case .gifs: item.kind == .gif
             case .hearted: item.hearted
+            case .followed: item.followLabel != nil
             }
         }
     }
@@ -89,6 +93,9 @@ struct FoundGalleryView: View {
                                 }
                                 .id(item.id)
                                 .contextMenu {
+                                    if let label = item.followLabel {
+                                        Text("From \(label)")
+                                    }
                                     Button(item.hearted ? "Remove heart" : "Heart", systemImage: item.hearted ? "heart.slash" : "heart") {
                                         item.hearted.toggle()
                                         try? context.save()
@@ -133,6 +140,13 @@ struct FoundGalleryView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button("Following", systemImage: "person.2") { showFollowing = true }
+                    Button("Check followed now", systemImage: "arrow.clockwise") {
+                        FollowingSync.shared.checkNow(context: context)
+                        message = "Checking the creators and tags you follow…"
+                    }
+                    .disabled(FollowingSync.shared.running || !FollowingStore.sources.contains(where: \.isOn))
+                    Divider()
                     Button("Remove duplicates", systemImage: "square.on.square.dashed") {
                         let removed = library.removeDuplicates(context: context)
                         message = removed == 0 ? "No duplicates in Found."
@@ -181,6 +195,10 @@ struct FoundGalleryView: View {
             Button("Cancel", role: .cancel) { pendingDelete = nil }
         } message: {
             Text("It's removed from Hope, including any time \(herName) showed it in the chat. You can undo for a few seconds.")
+        }
+        .sheet(isPresented: $showFollowing) { FollowingView() }
+        .onChange(of: FollowingSync.shared.running) { _, running in
+            if !running, message?.hasPrefix("Checking the creators") == true { message = FollowingSync.shared.status }
         }
         .task { FoundLibrary.migrateAll(context: context) }
         .onDisappear { library.finishRemoval() }
