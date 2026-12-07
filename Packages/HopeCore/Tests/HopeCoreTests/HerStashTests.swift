@@ -29,7 +29,9 @@ final class HerStashTests: XCTestCase {
             counts = pick.counts
         }
         XCTAssertEqual(firstTwo, ["NEW1.mp4", "NEW2.mp4"])
-        // Then the least-sent old one.
+        // They keep going first until they've been sent as often as the least-sent old one.
+        XCTAssertTrue(HerStash.pick(from: files, counts: counts, random: 9)!.file.hasPrefix("NEW"))
+        counts = ["A.mp4": 2, "B.mp4": 3, "NEW1.mp4": 3, "NEW2.mp4": 3]
         XCTAssertEqual(HerStash.pick(from: files, counts: counts, random: 9)!.file, "A.mp4")
     }
 
