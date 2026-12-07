@@ -2709,9 +2709,11 @@ final class ChatController {
                             settings: AppSettings) async throws -> (title: String?, body: String) {
         literatureRunning = true
         literatureNote = "Writing the story"
+        StoryWriting.shared.begin()
         defer {
             literatureRunning = false
             literatureNote = nil
+            StoryWriting.shared.end()
         }
         var parts: [String] = []
         var title: String?
@@ -2721,10 +2723,11 @@ final class ChatController {
             if part > 1 { try await waitForCoolerStory() }
             let planned = max(run.plan.count, part)
             literatureNote = "Writing part \(part) of \(planned)"
+            StoryWriting.shared.finished(parts: part - 1, of: planned)
             let target = EroticLiterature.wordTarget(part: part, plan: run.plan)
             let closing = part >= run.plan.count
             let offer = run.choiceParts.contains(part)
-            let soFar = EroticLiterature.excerpt(EroticLiterature.join([before] + parts))
+            let soFar = EroticLiterature.storyContext(EroticLiterature.join([before] + parts))
             let messages = EroticLiterature.messages(request: run.request, part: part, words: target, soFar: soFar,
                                                      closing: closing, guided: run.guided, brief: run.brief,
                                                      plan: run.plan, offerChoices: offer, picked: run.picked,
@@ -3757,7 +3760,8 @@ extension ChatController {
         }
         try? context.save()
         // While she reads aloud to him, she doesn't prepare messages or photos on her own.
-        guard backgroundTask == nil, !isBusy, Date().timeIntervalSince(lastActivity) > 120,
+        // Nor while a story is being written (his heat request: one heavy job at a time).
+        guard backgroundTask == nil, !isBusy, !StoryWriting.isOn, Date().timeIntervalSince(lastActivity) > 120,
               !ReadAloudCenter.shared.isPlaying, !CallCenter.shared.isActive,
               let next = pending.first(where: { !$0.ready && $0.deliverAt > Date() }) else { return }
         // Her stash first (his request): a photo or clip already on the phone, no model and no heat,
@@ -3802,7 +3806,7 @@ extension ChatController {
     /// reply, a photo, reading aloud or on a warm phone. Off the charger, Call writes it when pressed.
     func callPrepTick(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         let count = Self.chatMessages(in: context).count
-        guard VoiceModelStore.isInstalled, Self.isCharging, backgroundTask == nil, !isBusy,
+        guard VoiceModelStore.isInstalled, Self.isCharging, backgroundTask == nil, !isBusy, !StoryWriting.isOn,
               Date().timeIntervalSince(lastActivity) > CallScript.idleBeforePreparing,
               UIApplication.shared.applicationState == .active,
               ModelStore.currentHeat < .serious,

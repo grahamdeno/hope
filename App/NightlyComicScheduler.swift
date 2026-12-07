@@ -57,7 +57,7 @@ final class NightlyComicScheduler {
     func prepareTick(allowed: Bool) -> Bool {
         if prepTask != nil { return true }
         guard let chat, let modelStore, let folder = chat.folderNeedingPrepare(modelStore: modelStore) else { return false }
-        guard allowed, !chat.isBusy, !ImageEngine.shared.activity.isBusy else { return true }
+        guard allowed, !chat.isBusy, !StoryWriting.isOn, !ImageEngine.shared.activity.isBusy else { return true }
         prepTask = Task { [weak self] in
             await chat.prepareForThisPhone(folder: folder, modelStore: modelStore)
             self?.prepTask = nil

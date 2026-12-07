@@ -175,6 +175,8 @@ final class FollowingSync {
             let thermal = ProcessInfo.processInfo.thermalState
             if thermal == .serious || thermal == .critical { summary.skipped = "the phone is warm"; status = describe(summary); return summary }
             if ProcessInfo.processInfo.isLowPowerModeEnabled { summary.skipped = "Low Power Mode is on"; status = describe(summary); return summary }
+            // One heavy job at a time: a routine check waits while she writes a story (his heat request).
+            if StoryWriting.isOn { summary.skipped = "she's writing a story"; status = describe(summary); return summary }
         }
         guard UIApplication.shared.isProtectedDataAvailable else {
             summary.skipped = "the phone is locked"
