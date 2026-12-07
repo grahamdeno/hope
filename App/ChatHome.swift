@@ -27,8 +27,6 @@ final class AppNavigation {
         case askPhoto
         /// Opens a new story.
         case story
-        /// Studio: a captioned photo or a GIF.
-        case studio
         /// Opens a new comic.
         case comic
     }
@@ -508,7 +506,6 @@ struct HerDetailsView: View {
             Text(herName).font(.title2.bold())
             HStack(spacing: 12) {
                 action("Ask for a photo", symbol: "camera.fill") { close(then: .askPhoto) }
-                action("Studio", symbol: "paintpalette.fill") { close(then: .studio) }
                 if eroticLiterature {
                     action("After Dark", symbol: "moon.stars.fill") { close(then: .story) }
                 }

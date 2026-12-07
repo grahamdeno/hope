@@ -64,7 +64,6 @@ struct ChatView: View {
     /// The + panel's Song, Link, Send her a book and Send later.
     @State private var plus = PlusMenuModel()
     /// Studio from her details sheet: captioned photo or a GIF.
-    @State private var askStudio = false
     /// He typed a message that's only a link to a post or media file: offer to have her grab it.
     private var found: FoundMediaCenter { FoundMediaCenter.shared }
 
@@ -559,8 +558,6 @@ struct ChatView: View {
                         creatingStory = true
                     case .comic:
                         creatingComic = true
-                    case .studio:
-                        askStudio = true
                     }
                 }
             }
@@ -633,13 +630,6 @@ struct ChatView: View {
                 }
             }
             .navigationDestination(isPresented: $showGIFs) { CaptionedPhotosView(shelf: .gifs) }
-            .confirmationDialog("Studio", isPresented: $askStudio, titleVisibility: .visible) {
-                Button("Captioned photo") { creatingCaption = true }
-                Button("GIF from her photos") { makingGIF = true }
-                Button("GIF from a link") { linkingGIF = true }
-                Button("Your GIFs") { showGIFs = true }
-                Button("Cancel", role: .cancel) {}
-            }
             .modifier(PlusMenuSheets(model: plus, herName: herName, send: sendText))
             .confirmationDialog("Make a GIF", isPresented: $askGIF, titleVisibility: .visible) {
                 Button("From her photos") { makingGIF = true }
