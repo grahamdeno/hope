@@ -54,6 +54,20 @@ final class ComicJobs {
         tasks[comic.id]?.cancel()
     }
 
+    /// The comic is being deleted: its job stops, its waiting background run and its status lines go,
+    /// and any redrawn panel still waiting for Keep is thrown away with its file.
+    func forget(_ comic: Comic) {
+        let id = comic.id
+        tasks[id]?.cancel()
+        progress[id] = nil
+        problems[id] = nil
+        needs[id] = nil
+        revision[id] = nil
+        backgroundStopped.remove(id)
+        BackgroundRender.updateQueue { $0.remove(id) }
+        for panel in comic.pages.flatMap(\.panels) { discardCandidate(panelID: panel.id) }
+    }
+
     /// Release picture model (build 33): every comic job except the picture he is making is told to stop.
     func stopAll(except livePhoto: UUID? = nil) {
         for (id, task) in tasks where PictureEngineWait.releaseCancels(job: id, livePhoto: livePhoto) {
