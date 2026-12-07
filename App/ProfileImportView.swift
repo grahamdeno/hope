@@ -58,23 +58,25 @@ enum HerDetailsStore {
     ]
 }
 
-/// Settings > Backup: "Her profile". Import overwrites her personal details with the file's and leaves
+/// Settings > Backup > Her profile, and Her profile > Who she is. Import overwrites her personal details with the file's and leaves
 /// everything else alone; Save writes her current details to a file he picks a place for.
-struct HerProfileSection: View {
+///
+/// Files are picked with a UIKit document picker (`DocumentPicker`), not `.fileImporter`/`.fileMover`:
+/// Backup and screens above this one already have their own, and SwiftUI honours only one per view
+/// hierarchy, so the import's picker never handed its file back and nothing was written (build 70).
+struct HerProfileView: View {
     @Environment(\.modelContext) private var context
     @Environment(ModelStore.self) private var modelStore
-    @State private var importing = false
     @State private var pending: ProfileFile?
     @State private var plan: ProfileImport.Plan?
     @State private var switchPhotos = true
-    @State private var exported: URL?
-    @State private var showMover = false
     @State private var message: String?
     @State private var hasUndo = HerDetailsStore.undo != nil
 
     var body: some View {
+        Form {
         Section {
-            Button("Import her profile") { importing = true }
+            Button("Import her profile") { pickFile() }
             Button("Save her profile to a file") { save() }
             if hasUndo {
                 Button("Undo the last profile import") { undo() }
@@ -85,17 +87,8 @@ struct HerProfileSection: View {
         } footer: {
             Text("Importing overwrites only her personal details (name, background, personality, look words and the rest of her persona, plus her photo model if you choose). Chats, memories, photos, library, rooms and other settings stay as they are. Her old details are kept so you can undo.")
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data, .item]) { result in
-            if case .success(let url) = result { read(url) }
         }
-        .fileMover(isPresented: $showMover, file: exported) { result in
-            switch result {
-            case .success: message = "Her profile was saved."
-            case .failure(let error): message = "Not saved: \(error.localizedDescription)"
-            }
-            if let exported { try? FileManager.default.removeItem(at: exported.deletingLastPathComponent()) }
-            exported = nil
-        }
+        .navigationTitle("Her profile")
         .sheet(item: Binding(get: { plan.map(PlanBox.init) }, set: { if $0 == nil { plan = nil; pending = nil } })) { box in
             NavigationStack { preview(box.plan) }
         }
@@ -151,6 +144,13 @@ struct HerProfileSection: View {
         }
     }
 
+    private func pickFile() {
+        message = nil
+        DocumentPicker.open(types: [.json, .data, .item]) { url in
+            if let url { read(url) }
+        }
+    }
+
     private func read(_ url: URL) {
         message = nil
         let scoped = url.startAccessingSecurityScopedResource()
@@ -169,7 +169,13 @@ struct HerProfileSection: View {
         HerDetailsStore.undo = HerDetailsStore.current(in: context)
         HerDetailsStore.write(plan.result, in: context)
         hasUndo = true
-        var note = "Her profile was imported. \(plan.lines.filter { $0.change != .same }.count) details changed."
+        guard HerDetailsStore.current(in: context) == plan.result else {
+            message = "Her details didn't save. Nothing else was changed; try the import again."
+            self.plan = nil
+            pending = nil
+            return
+        }
+        var note = "Her profile was imported. \(plan.lines.filter { $0.change != .same }.count) details changed. Open Persona and Memory to see them."
         if let kind = photoKind, kind != modelStore.imageKind, switchPhotos {
             Task {
                 await ImageEngine.shared.unload()
@@ -206,10 +212,56 @@ struct HerProfileSection: View {
             let name = file.persona["herName"].map { "\($0)-profile.json" } ?? "her-profile.json"
             let url = folder.appending(path: name)
             try file.encoded().write(to: url, options: [.completeFileProtection])
-            exported = url
-            showMover = true
+            DocumentPicker.export(url) { saved in
+                message = saved ? "Her profile was saved." : "Not saved."
+                try? FileManager.default.removeItem(at: folder)
+            }
         } catch {
             message = "Not saved: \(error.localizedDescription)"
         }
+    }
+}
+
+/// Shows the Files picker straight from UIKit, on top of whatever is on screen, so no SwiftUI
+/// `.fileImporter`/`.fileMover` elsewhere in the hierarchy can swallow it.
+@MainActor
+enum DocumentPicker {
+    @MainActor
+    private final class Delegate: NSObject, UIDocumentPickerDelegate {
+        let picked: ([URL]) -> Void
+        init(picked: @escaping ([URL]) -> Void) { self.picked = picked }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish(urls) }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish([]) }
+        private func finish(_ urls: [URL]) {
+            picked(urls)
+            DocumentPicker.live = nil
+        }
+    }
+
+    /// The picker holds its delegate weakly; this keeps it alive until the picker answers.
+    private static var live: Delegate?
+
+    /// One file to read, copied into Hope's temporary folder (nil when cancelled).
+    static func open(types: [UTType], done: @escaping (URL?) -> Void) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = false
+        present(picker) { done($0.first) }
+    }
+
+    /// Saves `file` where he picks in Files (true when saved).
+    static func export(_ file: URL, done: @escaping (Bool) -> Void) {
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        present(picker) { done(!$0.isEmpty) }
+    }
+
+    private static func present(_ picker: UIDocumentPickerViewController, picked: @escaping ([URL]) -> Void) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        guard var top = window?.rootViewController else { return picked([]) }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        let delegate = Delegate(picked: picked)
+        live = delegate
+        picker.delegate = delegate
+        top.present(picker, animated: true)
     }
 }

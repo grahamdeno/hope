@@ -380,7 +380,11 @@ struct BackupView: View {
             } footer: {
                 Text("Restoring replaces everything in Hope with the backup the next time Hope opens. The models on this phone stay.")
             }
-            HerProfileSection()
+            Section {
+                NavigationLink("Her profile") { HerProfileView() }
+            } footer: {
+                Text("Import, save or undo her personal details only.")
+            }
             if let working {
                 Section { ProgressView(working, value: fraction) }
             }
