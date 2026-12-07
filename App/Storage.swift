@@ -59,6 +59,8 @@ final class LiteratureStory {
     var source: String = ""
     /// The paragraph he last reached, so the reader opens where he left off.
     var readParagraph: Int = 0
+    /// When he last opened it, for the shelf's "Pick up where you left off" card.
+    var lastOpenedAt: Date?
 
     init(title: String, request: String, body: String) {
         self.title = title

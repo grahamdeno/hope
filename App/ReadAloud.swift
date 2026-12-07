@@ -449,6 +449,8 @@ final class ReadAloudCenter {
     private func piecePlayed(_ index: Int, seconds: Double, generation mine: Int) {
         guard generation == mine else { return }
         bufferedSeconds = max(0, bufferedSeconds - seconds)
+        // Listening counts toward the shelf's nightly minutes.
+        ShelfStore.shared.addReading(seconds)
         playingIndex = index + 1
         speechSeconds[index] = nil
         // The next piece starts now if it's already made; otherwise when it's scheduled.

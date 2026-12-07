@@ -2526,6 +2526,38 @@ final class ChatController {
         return text
     }
 
+    /// Why the last shelf text (her line or a recap) didn't come.
+    private(set) var shelfProblem: String?
+
+    /// Her bookshelf: a short line or recap about the book he's in, with her persona as the system prompt.
+    /// `onlyIfWarm` gives up unless her chat model is already loaded and the phone is idle and cool (no
+    /// warm-up just for the shelf). Returns nil when she's busy, so nothing waits in a queue.
+    func shelfText(instruction: String, maxTokens: Int, onlyIfWarm: Bool, context: ModelContext, modelStore: ModelStore,
+                   settings: AppSettings) async -> String? {
+        shelfProblem = nil
+        guard !isBusy, !replyQueued else {
+            shelfProblem = StudioBusy().message
+            return nil
+        }
+        if onlyIfWarm {
+            guard ModelStore.currentHeat < .serious, !ReadAloudCenter.shared.isPlaying, !CallCenter.shared.isActive,
+                  await engine.isWarm, !isBusy else { return nil }
+        }
+        isGenerating = true
+        studioTextRunning = true
+        defer {
+            studioTextRunning = false
+            isGenerating = false
+        }
+        guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings) else {
+            shelfProblem = errorText ?? "She couldn't wake up."
+            return nil
+        }
+        let prompt = basePrompt(context: context, tokens: tokens, instruction: instruction)
+        guard let written = try? await engine.complete(prompt, maxTokens: maxTokens) else { return nil }
+        return ImagePrompt.extractMarker(written).text
+    }
+
     /// A prose story for Studio > Erotic literature. Uses the chat model with its own prompt
     /// (not the chat history and not her look), in parts, so a five-minute story fits the context.
     /// A request or a draft that brings in a minor, his family, or a private name is not returned.
