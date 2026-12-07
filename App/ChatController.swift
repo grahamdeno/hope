@@ -3917,14 +3917,14 @@ extension ChatController {
     /// Whether she sends from her stash (Settings > She writes first; on by default).
     static var stashFirst: Bool { UserDefaults.standard.object(forKey: HerStash.onKey) as? Bool ?? true }
 
-    /// Gets a photo she sends first ready from her stash (Her album): a copy of one file not sent yet
-    /// in this round, with her line (written by her chat model only when it is already loaded, else a
+    /// Gets a photo she sends first ready from her stash (Her album): a copy of one of the files sent
+    /// the fewest times (round after round; new imports first), with her line (written by her chat model only when it is already loaded, else a
     /// short stock line). False when the switch is off or the stash is empty: then she draws one.
     private func prepareFromStash(_ item: PendingMessage, context: ModelContext) -> Bool {
         guard Self.stashFirst else { return false }
         let files = HerAlbum.files.map(\.lastPathComponent)
-        let sent = UserDefaults.standard.stringArray(forKey: HerStash.sentKey) ?? []
-        guard let pick = HerStash.pick(from: files, sent: sent, random: Int.random(in: 0..<1_000_000)),
+        let counts = UserDefaults.standard.dictionary(forKey: HerStash.sentKey) as? [String: Int] ?? [:]
+        guard let pick = HerStash.pick(from: files, counts: counts, random: Int.random(in: 0..<1_000_000)),
               let kind = HerStash.kind(ofExtension: (pick.file as NSString).pathExtension) else { return false }
         let source = HerAlbum.folder.appending(path: pick.file)
         let ext = (pick.file as NSString).pathExtension.lowercased()
@@ -3932,7 +3932,7 @@ extension ChatController {
         let target = Storage.imagesDirectory.appending(path: name)
         do { try FileManager.default.copyItem(at: source, to: target) } catch { return false }
         Storage.protect(target)
-        UserDefaults.standard.set(pick.sent, forKey: HerStash.sentKey)
+        UserDefaults.standard.set(pick.counts, forKey: HerStash.sentKey)
         item.imageFileName = name
         item.imageScene = nil
         item.imageRequest = nil

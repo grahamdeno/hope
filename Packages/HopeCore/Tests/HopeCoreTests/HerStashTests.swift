@@ -1,30 +1,44 @@
 import XCTest
 @testable import HopeCore
 
-/// She sends what's in her stash first, at random, no repeats until all have gone.
+/// She sends what's in her stash first, at random: every file once, then round 2, 3 and on; new imports first.
 final class HerStashTests: XCTestCase {
-    func testNoRepeatsUntilEverythingIsSent() {
+    func testRoundsWithoutRepeatsInsideARound() {
         let files = ["A.mp4", "B.png", "C.gif"]
-        var sent: [String] = []
-        var seen: Set<String> = []
-        for r in 0..<3 {
-            let pick = HerStash.pick(from: files, sent: sent, random: r * 7)!
-            XCTAssertFalse(seen.contains(pick.file))
-            seen.insert(pick.file)
-            sent = pick.sent
+        var counts: [String: Int] = [:]
+        for round in 1...4 {
+            var seen: Set<String> = []
+            for r in 0..<3 {
+                let pick = HerStash.pick(from: files, counts: counts, random: r * 7 + round)!
+                XCTAssertFalse(seen.contains(pick.file), "round \(round)")
+                seen.insert(pick.file)
+                counts = pick.counts
+            }
+            XCTAssertEqual(seen, Set(files))
+            XCTAssertEqual(Set(counts.values), [round])
         }
-        XCTAssertEqual(seen, Set(files))
-        // A new round starts once all are sent.
-        let next = HerStash.pick(from: files, sent: sent, random: 1)!
-        XCTAssertEqual(next.sent, [next.file])
+    }
+
+    func testNewImportsGoOutBeforeRepeats() {
+        var counts = ["A.mp4": 2, "B.mp4": 3]
+        let files = ["A.mp4", "B.mp4", "NEW1.mp4", "NEW2.mp4"]
+        var firstTwo: Set<String> = []
+        for r in 0..<2 {
+            let pick = HerStash.pick(from: files, counts: counts, random: r)!
+            firstTwo.insert(pick.file)
+            counts = pick.counts
+        }
+        XCTAssertEqual(firstTwo, ["NEW1.mp4", "NEW2.mp4"])
+        // Then the least-sent old one.
+        XCTAssertEqual(HerStash.pick(from: files, counts: counts, random: 9)!.file, "A.mp4")
     }
 
     func testRemovedFilesDropOutAndOthersAreSkipped() {
-        let pick = HerStash.pick(from: ["A.mp4", "notes.txt"], sent: ["GONE.png"], random: 5)!
+        let pick = HerStash.pick(from: ["A.mp4", "notes.txt"], counts: ["GONE.png": 4], random: 5)!
         XCTAssertEqual(pick.file, "A.mp4")
-        XCTAssertEqual(pick.sent, ["A.mp4"])
-        XCTAssertNil(HerStash.pick(from: ["notes.txt"], sent: [], random: 0))
-        XCTAssertNil(HerStash.pick(from: [], sent: [], random: 0))
+        XCTAssertEqual(pick.counts, ["A.mp4": 1])
+        XCTAssertNil(HerStash.pick(from: ["notes.txt"], counts: [:], random: 0))
+        XCTAssertNil(HerStash.pick(from: [], counts: [:], random: 0))
     }
 
     func testKinds() {

@@ -73,7 +73,7 @@ struct InitiativeSettingsView: View {
                 Text("Photos she sends first")
             } footer: {
                 Text(stashFirst
-                     ? "She sends the photos and clips in her album (the Her pictures in a video call, or Import a zip there) at random, none twice until all have gone. She draws a new one only when the album is empty: mostly variations of photos you hearted. The camera button always draws what you ask for. Adults only, always."
+                     ? "She sends the photos and clips in her album (the Her pictures in a video call, or Import a zip there) at random: all of them once, then again round after round, with anything you import later sent first. She draws a new one only when the album is empty: mostly variations of photos you hearted. The camera button always draws what you ask for. Adults only, always."
                      : "Mostly variations of photos you hearted, otherwise of your recent requests. These words stay on this phone. Adults only, always.")
             }
             if permission == .denied {

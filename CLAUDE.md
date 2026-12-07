@@ -155,8 +155,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   to Photos; its ⋯ menu's Import a zip, `App/HerAlbumZipImport.swift` with `ZipMediaImport` in HopeCore, adds every
   video, GIF and picture in the zips he picks from Files, with no network: the clips made from her stills go here,
   never to Found, his choice; its videos play muted. It is also her stash (`HerStash` in HopeCore, his request): with
-  "Send from her album first" on (default), the photos she sends first are copies of its files picked at random, none
-  twice until all have gone, with no model loaded; she draws one only when it is empty), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
+  "Send from her album first" on (default), the photos she sends first are copies of its files picked at random among the
+  ones sent fewest times (round after round; later imports first; counts in UserDefaults), with no model loaded; she draws one only when it is empty), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
   videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
   it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off, on her call screen (big
   FaceTime-style controls, a reader voice for reading only, Picture in Picture when he leaves for the chat or another
