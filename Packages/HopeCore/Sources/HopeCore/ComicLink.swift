@@ -84,7 +84,7 @@ public enum ComicLink {
 
     // MARK: The pictures
 
-    static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "avif"]
+    public static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "avif"]
 
     static func isImageFile(_ url: URL) -> Bool {
         imageExtensions.contains(url.pathExtension.lowercased())
