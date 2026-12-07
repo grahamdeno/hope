@@ -1511,9 +1511,22 @@ final class ChatController {
                 } else if AdultGate.needsCheck([scene, message.imageRequest, self.lastRecipe?.prompt]) {
                     // Hard rule: an intimate photo is checked as an adult even with "Check each photo" off.
                     try await self.waitInFrontForCheck(id: id, generation: generation)
-                    guard await self.passesAdultGate(image, scene: scene, request: message.imageRequest, modelStore: modelStore) else {
+                    var verdict = await self.adultGate(image, scene: scene, request: message.imageRequest, modelStore: modelStore)
+                    // One redraw (new seed) when the picture read too young; never more, never a loop.
+                    if case .readYoung = verdict, self.renderSlot.isCurrent(generation) {
+                        EngineLog.add("adult check: redrawing once with a new seed")
+                        let again = try await self.makePicture(
+                            scene: scene, request: message.imageRequest, seed: UInt32.random(in: 1...UInt32.max), roomID: message.imageRoomID,
+                            continueFrom: continues, edit: edit, startFrom: chainStart,
+                            fixedChatPhoto: FeatureFlags.chatPhotoFixOn, context: context, modelStore: modelStore
+                        ) { _ in }
+                        verdict = await self.adultGate(again.0, scene: scene, request: message.imageRequest, modelStore: modelStore)
+                        if case .pass = verdict { (image, useSeed) = again }
+                    }
+                    if case .pass = verdict {} else {
                         guard self.renderSlot.isCurrent(generation) else { return }
-                        message.imageNote = modelStore.visionURLs == nil ? AdultGate.needsVisionNote : "She can't send that photo."
+                        message.imageNote = verdict.note
+                        EngineLog.add("adult check: photo not kept: \(verdict.note)")
                         try? context.save()
                         return
                     }
@@ -2131,21 +2144,58 @@ final class ChatController {
 
     /// With the photo check on and Hope in the background: closes the system progress (the drawing
     /// is finished) and waits until he's back before the check runs. Returns at once in front.
-    /// Hard rule (`AdultGate`): an intimate photo of her is read by the vision model and kept only when
-    /// every apparent age is at or above the floor. No vision model, no answer, or any doubt: not kept.
-    private func passesAdultGate(_ image: CGImage, scene: String, request: String?, modelStore: ModelStore) async -> Bool {
-        guard modelStore.visionURLs != nil else {
-            EngineLog.add("intimate photo not kept: no vision model to check it is an adult")
-            return false
+    /// What the adult check decided, with the reason shown on the photo when it isn't kept.
+    enum AdultVerdict {
+        case pass
+        case readYoung(String)
+        case noVisionModel
+        case noAnswer
+
+        var note: String {
+            switch self {
+            case .pass: ""
+            case .readYoung(let ages): "Not sent: the adult check read her as younger than 23 (\(ages)). Tap Try again for a new picture."
+            case .noVisionModel: AdultGate.needsVisionNote
+            case .noAnswer: "Not sent: the adult check couldn't read this photo in time. Tap Try again."
+            }
         }
-        guard let name = stash(image) else { return false }
+    }
+
+    /// Hard rule (`AdultGate`): an intimate photo of her is kept only when every apparent age is at or
+    /// above the floor. A small face age model looks first (no big model load); only an unclear answer
+    /// goes to the vision model. No model to check with, no answer, or any doubt: not kept.
+    private func adultGate(_ image: CGImage, scene: String, request: String?, modelStore: ModelStore) async -> AdultVerdict {
+        let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords, hisLook: Self.hisLook)
+        let faceInFrame = plan.framing != .detail
+        AgeModel.shared.downloadOnceIfNeeded()
+        let started = Date()
+        if let ages = await AgeModel.ages(in: image) {
+            let decision = AgeEstimate.decide(ages: ages, faceInFrame: faceInFrame)
+            let read = ages.map(String.init).joined(separator: ", ")
+            EngineLog.add("adult check (fast): \(read.isEmpty ? "no face" : read) -> \(decision) in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+            switch decision {
+            case .pass: return .pass
+            case .fail: return .readYoung(read)
+            case .unsure: break
+            }
+        }
+        guard modelStore.visionURLs != nil else {
+            EngineLog.add("adult check: no vision model on the phone to check this photo")
+            return .noVisionModel
+        }
+        guard let name = stash(image) else { return .noAnswer }
         defer { removeStash(name) }
         // One short line (AGES only), not the full photo review: far fewer tokens to write.
-        let answer = await lookForAges(name, modelStore: modelStore)
-        let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords, hisLook: Self.hisLook)
-        let ok = AdultGate.passes(answer, faceInFrame: plan.framing != .detail)
-        EngineLog.add(ok ? "adult check passed" : "adult check failed: photo not kept")
-        return ok
+        guard let answer = await lookForAges(name, modelStore: modelStore) else {
+            EngineLog.add("adult check: the vision model gave no answer")
+            return .noAnswer
+        }
+        let ok = AdultGate.passes(answer, faceInFrame: faceInFrame)
+        let line = answer.split(whereSeparator: \.isNewline).first.map(String.init) ?? answer
+        EngineLog.add("adult check: \(line) -> \(ok ? "passed" : "not kept")")
+        if ok { return .pass }
+        let ages = AdultGate.readAges(line.replacingOccurrences(of: "AGES:", with: "")).map(String.init).joined(separator: ", ")
+        return .readYoung(ages.isEmpty ? line : ages)
     }
 
     private func waitInFrontForCheck(id: UUID, generation: Int) async throws {
@@ -3757,7 +3807,7 @@ extension ChatController {
                 // Hard rule: an intimate photo is checked as an adult first. The vision model can't run
                 // in the background, so there this one is skipped.
                 guard !Self.inBackground, UIApplication.shared.applicationState != .background,
-                      await passesAdultGate(image, scene: choice.scene, request: choice.request, modelStore: modelStore) else {
+                      case .pass = await adultGate(image, scene: choice.scene, request: choice.request, modelStore: modelStore) else {
                     context.delete(item)
                     try? context.save()
                     return

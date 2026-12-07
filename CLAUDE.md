@@ -62,7 +62,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - **Every intimate photo of her is checked as an adult** (`AdultGate`, HopeCore), whatever "Check each photo"
   says: chat photos (only from the camera button beside the message box, his rule) and the photos she prepares on her own. The vision
   model reads the picture and it is kept only when every apparent age is at least `AdultGate.intimateFloor` (23).
-  No vision model, no answer, a young-sounding word or any doubt: the photo is thrown away. In the background it
+  A small face age model (`AgeEstimate`, `App/AgeModel.swift`, Core ML on the CPU and Neural Engine) looks first;
+  only its clear answers are used (every face well above the floor, or a face clearly under 18) and anything else
+  goes to the vision model. A photo that reads too young is redrawn once with a new seed, never more, and the
+  reason shows on the photo. No model to check with, no answer, a young-sounding word or any doubt: the photo is
+  thrown away. In the background it
   waits until he's back (her own prepared photos are skipped there). Never remove or weaken it.
 - **Her vision check is hard-coded.** `VisionPrompt.check` refuses any description that gives an age under 18 or
   mentions a minor (her reference photos and Studio captions). His own photos in the chat use `VisionPrompt.checkSent`
@@ -165,7 +169,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   (`VoiceMLX` in `App/HerVoiceEngine.swift`): on the GPU it heated the phone and crashed in the background. The only
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`, and the optional downloads from his private `grahamdeno/hope-models` releases (his
-  private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, her voice `voice-v1` (only when he taps Download), the hosted chat
+  private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, the adult check's face age model `age-v1`, her voice `voice-v1` (only when he taps Download), the hosted chat
   models from `chat-v1`, Wren 2 from `wren2-chat-2026-12-05` and Wren 2.2 from `wren22c-chat-2026-12-06` (only when he taps Download), and the draft model) through
   `App/PrivateModel.swift` (plus Settings > Models > Check for updates, which reads only the latest release's name,
   only when he taps it) (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he

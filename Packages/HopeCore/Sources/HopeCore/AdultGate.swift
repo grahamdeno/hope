@@ -38,8 +38,31 @@ public enum AdultGate {
         let value = line.drop { $0 != ":" }.dropFirst().trimmingCharacters(in: .whitespaces).lowercased()
         if VisionPrompt.agesLineIndicatesMinor("AGES: " + value) { return false }
         if value.range(of: "\\b(girl|girls|youthful|adolescent|school)\\b", options: .regularExpression) != nil { return false }
-        let numbers = value.matches(of: /\d+/).compactMap { Int($0.output) }
-        if numbers.isEmpty { return !faceInFrame && value.hasPrefix("none") }
-        return numbers.allSatisfy { $0 >= intimateFloor }
+        let ages = readAges(value)
+        if ages.isEmpty { return !faceInFrame && value.hasPrefix("none") }
+        return ages.allSatisfy { $0 >= intimateFloor }
+    }
+
+    /// The ages in an AGES answer. A decade answer counts by its part ("early 20s" 22, "mid 20s" 25,
+    /// "late 20s" or bare "20s" 28 for late, 25 for bare); a range counts by its lower end ("25-30" 25).
+    /// Before build 98 "late 20s" read as 20 and threw away her photos.
+    public static func readAges(_ value: String) -> [Int] {
+        var text = value.lowercased()
+        var ages: [Int] = []
+        for match in text.matches(of: /(early|mid|late)?[ -]?(\d{2})'?s\b/) {
+            let decade = Int(match.output.2) ?? 0
+            switch match.output.1.map(String.init) {
+            case "early": ages.append(decade + 2)
+            case "late": ages.append(decade + 8)
+            default: ages.append(decade + 5)
+            }
+        }
+        text = text.replacing(/(early|mid|late)?[ -]?\d{2}'?s\b/, with: " ")
+        for match in text.matches(of: /(\d+)\s*(?:-|to|–)\s*(\d+)/) {
+            if let low = Int(match.output.1) { ages.append(low) }
+        }
+        text = text.replacing(/(\d+)\s*(?:-|to|–)\s*(\d+)/, with: " ")
+        ages += text.matches(of: /\d+/).compactMap { Int($0.output) }
+        return ages
     }
 }
