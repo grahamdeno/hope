@@ -4,11 +4,15 @@ import Observation
 import UniformTypeIdentifiers
 
 /// Share > Hope. Takes one link (or one photo, GIF or video file) from Safari, Reddit, X or any app,
-/// and on Send leaves it in the App Group inbox
+/// and on Save to Found leaves it in the App Group inbox
 /// (`ShareInbox/<id>.json`, plus the file beside it) for Hope to pick up the next time it opens.
 /// Hope then moves it into its own private storage, deletes it from the inbox, fetches the media on
 /// the phone and keeps it quietly (the Found gallery); she shows it to him later, on her own timing. Nothing is
 /// fetched or sent anywhere from here, and nothing is written to Photos, iCloud or Files.
+///
+/// A link can instead go to her library as a story (Add to her library): the record says `story`, and from Safari
+/// the page he is looking at (handed over by `StoryPage.js`, which only reads the open page) is saved beside it as
+/// `<id>.html`, so Hope keeps just the story text without opening page 1 again (`StoryLink` in HopeCore).
 ///
 /// The record's fields match `ShareInbox.Item` in HopeCore (id, link, file, adultConfirmed, createdAt; the app no
 /// longer gates on adultConfirmed, which stays only so older and newer records decode the same);
@@ -20,7 +24,8 @@ final class ShareViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .clear
         let card = ShareCard(model: model,
-                             onSend: { [weak self] in self?.send() },
+                             onSend: { [weak self] in self?.send(asStory: false) },
+                             onStory: { [weak self] in self?.send(asStory: true) },
                              onCancel: { [weak self] in self?.cancel() })
         let host = UIHostingController(rootView: card)
         host.view.backgroundColor = .clear
@@ -38,8 +43,8 @@ final class ShareViewController: UIViewController {
         Task { await model.load(items) }
     }
 
-    private func send() {
-        guard model.save() else { return }
+    private func send(asStory: Bool) {
+        guard model.save(asStory: asStory) else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(1100))
             self.extensionContext?.completeRequest(returningItems: nil)
@@ -65,12 +70,18 @@ final class ShareModel {
 
     nonisolated static let appGroup = "group.com.grahamdeno.hope"
     nonisolated static let maxFileBytes = 150 * 1024 * 1024
+    /// Largest page Safari hands over that is kept for a story (larger pages are fetched by the app instead).
+    nonisolated static let maxPageBytes = 4 * 1024 * 1024
 
     private(set) var state: State = .loading
     /// The https link he shared, if it was a link.
     private(set) var link: String?
     /// A shared file, copied into the extension's own temporary folder until he taps Send.
     private(set) var file: URL?
+    /// From Safari: the open page's HTML (for Add to her library).
+    private(set) var pageHTML: String?
+    /// Whether he chose Add to her library.
+    private(set) var sentAsStory = false
     var summary: String {
         if let link { return link }
         guard let file else { return "" }
@@ -84,6 +95,16 @@ final class ShareModel {
 
     func load(_ items: [NSExtensionItem]) async {
         let providers = items.flatMap { $0.attachments ?? [] }
+        // Safari runs StoryPage.js and hands over the open page: its link, and its HTML for a story.
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) {
+            guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier) as? NSDictionary,
+                  let results = item[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any],
+                  let raw = results["url"] as? String, let clean = Self.https(raw) else { continue }
+            link = clean
+            if let html = results["html"] as? String, html.utf8.count <= Self.maxPageBytes { pageHTML = html }
+            state = .ready
+            return
+        }
         // A link first (Safari, Reddit and X share the post's link), then a link inside text,
         // then a photo, GIF or video file.
         for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
@@ -114,8 +135,9 @@ final class ShareModel {
     }
 
     /// Writes the record (and moves the file) into the inbox. True when it's there.
-    func save() -> Bool {
+    func save(asStory: Bool = false) -> Bool {
         guard state == .ready else { return false }
+        let asStory = asStory && link != nil
         guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroup) else {
             state = .failed("Hope's share inbox isn't available. Open Hope once, then try again.")
             return false
@@ -140,6 +162,14 @@ final class ShareModel {
                 record["file"] = name
             } else if let link {
                 record["link"] = link
+                if asStory {
+                    record["story"] = true
+                    if let pageHTML {
+                        let name = "\(id.uuidString).html"
+                        try Data(pageHTML.utf8).write(to: inbox.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
+                        record["page"] = name
+                    }
+                }
             }
             let data = try JSONSerialization.data(withJSONObject: record)
             try data.write(to: inbox.appendingPathComponent("\(id.uuidString).json"), options: [.atomic, .completeFileProtection])
@@ -147,6 +177,7 @@ final class ShareModel {
             state = .failed("Couldn't hand that to Hope (\(error.localizedDescription)).")
             return false
         }
+        sentAsStory = asStory
         state = .sent
         return true
     }
@@ -218,6 +249,7 @@ final class ShareModel {
 struct ShareCard: View {
     let model: ShareModel
     let onSend: () -> Void
+    let onStory: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
@@ -238,18 +270,30 @@ struct ShareCard: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
                         .truncationMode(.middle)
-                    Text("She'll fetch it on this phone and save it quietly next time you open Hope. It stays inside Hope only.")
+                    Text(model.link == nil
+                         ? "She'll save it quietly next time you open Hope. It stays inside Hope only."
+                         : "Save to Found keeps the photo or video in it. Add to her library keeps the story on this page (all its pages) as a book. Hope does it next time you open it, on this phone only.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button(action: onSend) {
-                        Text("Send")
+                        Text(model.link == nil ? "Send" : "Save to Found")
                             .bold()
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.pink)
+                    if model.link != nil {
+                        Button(action: onStory) {
+                            Label("Add to her library", systemImage: "books.vertical")
+                                .bold()
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.pink)
+                    }
                 case .sent:
-                    Label("Sent. Hope will save it quietly.", systemImage: "checkmark.circle.fill")
+                    Label(model.sentAsStory ? "Sent. Hope will add it to her library." : "Sent. Hope will save it quietly.",
+                          systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                 case .unsupported(let why), .failed(let why):
                     Text(why).font(.footnote).foregroundStyle(.red)

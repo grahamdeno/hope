@@ -237,7 +237,12 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   The Literature shelf can also hold books he brings in: his own DRM-free PDF (text pulled out with PDFKit on the
   phone; scanned PDFs have no text), EPUB and TXT picked from Files, and public-domain classics he searches for on
   Project Gutenberg (`App/GutenbergFetch.swift`: Gutendex search with only his words, then that book's text from
-  gutenberg.org when he taps it). Only the text is kept, in the on-device store. And, only when he turns on Read links I send (her Info tab or What she notices; off by
+  gutenberg.org when he taps it). Only the text is kept, in the on-device store. And stories from a web link he adds
+  (Library > Add from link, or Share > Hope > Add to her library; `App/StoryLinkFetch.swift`, rules in HopeCore
+  `StoryLink`): only when he taps Add, the pages of that one story (page 2, 3 and on, at most 60), one plain GET each,
+  https only, ephemeral session, no cookies, size-capped, no web view; from Safari, page 1 is the page Safari handed
+  over. Only the story text, title and author are kept, as one plain book (source "web"), with no content screening;
+  he can edit it like any shelf story. And, only when he turns on Read links I send (her Info tab or What she notices; off by
   default), the one web page he sends her from the chat's + > Link, or shares to Hope when it has no photo or video
   (`App/LinkReader.swift`: one plain GET, https only, ephemeral session, no cookies, size-capped, no URL literals;
   nothing about him is sent). Only a short opening of the page (`LinkPage` in HopeCore, minus anything the adult-only
@@ -252,7 +257,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   chat model is already loaded, the phone is cool and she isn't reading aloud (never a warm-up); "Where we left
   off" on a book's page only when he taps it. Both send only `LibraryImport.passage` (the adult-only rule
   applies) and are kept in memory only. Covers are drawn from the title; the shelf never runs the photo model. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
-  App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
+  App Group inbox, which the app empties into its own storage when it opens. From Safari, its `StoryPage.js` only
+  reads the open page (address, title, HTML) for Add to her library; it makes no requests. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone
   can't recognize on the device. `scripts/privacy_guard.py` enforces this in CI, with a self-test.

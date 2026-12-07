@@ -539,20 +539,32 @@ public enum ShareInbox {
         public var adultConfirmed: Bool
         /// Seconds since 1970.
         public var createdAt: Double
+        /// True when he picked "Add to her library": the link is a story for her shelf (`StoryLink`), not media for Found.
+        public var story: Bool?
+        /// With a story from Safari: the page Safari showed him, saved beside the record as HTML, so page 1 isn't
+        /// fetched again.
+        public var page: String?
 
-        public init(id: UUID = UUID(), link: String?, file: String?, adultConfirmed: Bool, createdAt: Double) {
+        public init(id: UUID = UUID(), link: String?, file: String?, adultConfirmed: Bool, createdAt: Double,
+                    story: Bool? = nil, page: String? = nil) {
             self.id = id
             self.link = link
             self.file = file
             self.adultConfirmed = adultConfirmed
             self.createdAt = createdAt
+            self.story = story
+            self.page = page
         }
+
+        public var isStory: Bool { story == true && link != nil }
     }
 
     public static func decode(_ data: Data) -> Item? {
         guard let item = try? JSONDecoder().decode(Item.self, from: data) else { return nil }
         // A file name is only ever a plain name inside the inbox folder.
-        if let file = item.file, file.isEmpty || file.contains("/") || file.hasPrefix(".") { return nil }
+        for name in [item.file, item.page].compactMap({ $0 }) where name.isEmpty || name.contains("/") || name.hasPrefix(".") {
+            return nil
+        }
         return item
     }
 }

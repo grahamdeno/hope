@@ -19,6 +19,9 @@ final class FoundMediaCenter {
         case link(URL)
         /// A shared file, already moved into Hope's own temporary folder.
         case file(URL)
+        /// Share > Hope > Add to her library: a story for her shelf, with the page Safari showed him when it
+        /// handed one over (already moved into Hope's own temporary folder).
+        case story(URL, page: URL?)
     }
 
     /// What she's doing with it right now ("Opening that link…"), for the line above the composer.
@@ -138,6 +141,19 @@ final class FoundMediaCenter {
                     }
                     if saved.isEmpty { throw lastError ?? FoundMedia.Failure.noMedia }
                 }
+            case .story(let url, let page):
+                let html = page.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+                if let page { try? FileManager.default.removeItem(at: page) }
+                working = "Opening the story…"
+                let outcome = await StoryLinkImport.run(url, sharedHTML: html, context: context) { [weak self] line in
+                    self?.working = line
+                }
+                working = nil
+                switch outcome {
+                case .saved: note("Added to her library")
+                case .failed(let message): failure = message
+                }
+                return
             case .file(let file):
                 working = "Saving it…"
                 do {
@@ -179,6 +195,17 @@ final class FoundMediaCenter {
             claimed.insert(name)
             defer { try? fm.removeItem(at: record) }
             guard let data = try? Data(contentsOf: record), let item = ShareInbox.decode(data) else { continue }
+            if item.isStory, let link = item.link.flatMap(LinkPage.readableURL) {
+                var local: URL?
+                if let page = item.page {
+                    claimed.insert(page)
+                    let shared = inbox.appending(path: page)
+                    let target = FoundMediaFetch.tempDirectory.appending(path: "\(UUID().uuidString).html")
+                    if (try? fm.moveItem(at: shared, to: target)) != nil { local = target } else { try? fm.removeItem(at: shared) }
+                }
+                jobs.append((at: item.createdAt, job: Job.story(link, page: local)))
+                continue
+            }
             if let file = item.file {
                 claimed.insert(file)
                 let shared = inbox.appending(path: file)

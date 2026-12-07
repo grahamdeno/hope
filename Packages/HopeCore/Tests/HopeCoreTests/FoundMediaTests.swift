@@ -148,5 +148,17 @@ final class FoundMediaTests: XCTestCase {
         XCTAssertEqual(ShareInbox.decode(Data(file.utf8))?.file, "\(id.uuidString).mp4")
         let escape = #"{"id":"\#(id.uuidString)","file":"../x","adultConfirmed":true,"createdAt":1}"#
         XCTAssertNil(ShareInbox.decode(Data(escape.utf8)))
+        XCTAssertNil(item.story)
+        XCTAssertFalse(item.isStory)
+    }
+
+    func testShareInboxStoryRecord() throws {
+        let id = UUID()
+        let json = #"{"id":"\#(id.uuidString)","link":"https://www.example.com/s/a-story","story":true,"page":"\#(id.uuidString).html","adultConfirmed":true,"createdAt":1}"#
+        let item = try XCTUnwrap(ShareInbox.decode(Data(json.utf8)))
+        XCTAssertTrue(item.isStory)
+        XCTAssertEqual(item.page, "\(id.uuidString).html")
+        let escape = #"{"id":"\#(id.uuidString)","link":"https://www.example.com/s/a","story":true,"page":"../x.html","adultConfirmed":true,"createdAt":1}"#
+        XCTAssertNil(ShareInbox.decode(Data(escape.utf8)))
     }
 }
