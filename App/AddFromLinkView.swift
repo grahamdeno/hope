@@ -2,18 +2,15 @@ import SwiftUI
 import SwiftData
 import HopeCore
 
-/// Library > Add from link: a story's or a comic gallery's web address (pasted, or typed). On Add, its pages are
-/// fetched on the phone and kept on her shelf: a story as one plain book with its title and author, a gallery as a
-/// comic for the comic reader (`LibraryLinkImport`). A story can be edited afterwards like any shelf story.
+/// Library > Add from link: a story's or a comic gallery's web address (pasted, or typed). Add hands it to the link
+/// queue (`FoundMediaCenter.addToLibrary`) and closes at once: the pages are fetched on the phone while he does
+/// other things, even outside Hope (background time, and it carries on when he's back). A story becomes one plain
+/// book with its title and author, a gallery a comic for the comic reader (`LibraryLinkImport`).
 struct AddFromLinkView: View {
-    let onSaved: (LiteratureStory) -> Void
-    var onComic: (Comic) -> Void = { _ in }
+    let onQueued: () -> Void
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var link = ""
-    @State private var working: String?
-    @State private var problem: String?
-    @State private var task: Task<Void, Never>?
 
     private var url: URL? { LinkPage.readableURL(link) }
 
@@ -28,62 +25,56 @@ struct AddFromLinkView: View {
                         .autocorrectionDisabled()
                         .submitLabel(.go)
                         .onSubmit(add)
-                        .disabled(working != nil)
                     PasteButton(payloadType: String.self) { strings in
                         guard let first = strings.first else { return }
-                        Task { @MainActor in
-                            link = ShareLinkText.first(in: first) ?? first
-                            problem = nil
-                        }
+                        Task { @MainActor in link = ShareLinkText.first(in: first) ?? first }
                     }
                     .labelStyle(.titleAndIcon)
-                    .disabled(working != nil)
                 } footer: {
-                    Text("Hope opens the pages on this phone (page 2, 3 and on). A story becomes one book with its title and author; a comic gallery becomes a comic with its pages in order. From Safari you can also use Share > Hope.")
-                }
-                if let working {
-                    Section {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text(working).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if let problem {
-                    Section { Text(problem).foregroundStyle(.red).font(.footnote) }
+                    Text("Hope opens the pages on this phone (page 2, 3 and on) while you do other things, even if you leave the app. A story becomes one book with its title and author; a comic gallery becomes a comic with its pages in order. From Safari you can also use Share > Hope.")
                 }
             }
             .navigationTitle("Add from link")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        task?.cancel()
-                        dismiss()
-                    }
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add", action: add).disabled(url == nil || working != nil)
+                    Button("Add", action: add).disabled(url == nil)
                 }
             }
-            .interactiveDismissDisabled(working != nil)
         }
     }
 
     private func add() {
-        guard let url, working == nil else { return }
-        problem = nil
-        working = "Opening the page…"
-        task = Task { @MainActor in
-            let outcome = await LibraryLinkImport.run(url, context: context) { line in working = line }
-            working = nil
-            guard !Task.isCancelled else { return }
-            switch outcome {
-            case .story(let story): onSaved(story)
-            case .comic(let comic): onComic(comic)
-            case .failed(let message): problem = message
+        guard let url else { return }
+        FoundMediaCenter.shared.addToLibrary(url, context: context)
+        onQueued()
+    }
+}
+
+/// While links are being added to her library: what's happening, a short "Added" note, or why one didn't work.
+struct LibraryLinkStatus: View {
+    private var center: FoundMediaCenter { .shared }
+
+    var body: some View {
+        Group {
+            if center.libraryJobs > 0, let working = center.working {
+                Label(center.libraryJobs > 1 ? "\(working) (\(center.libraryJobs) links)" : working, systemImage: "link")
+                    .foregroundStyle(.secondary)
+            } else if let note = center.savedNote {
+                Label(note, systemImage: "checkmark").foregroundStyle(.secondary)
+            } else if let failure = center.failure {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(failure).foregroundStyle(.red)
+                    Spacer()
+                    Button("OK") { center.dismissFailure() }.bold()
+                }
             }
         }
+        .font(.footnote)
+        .lineLimit(2)
+        .padding(.horizontal, 16)
+        .animation(.default, value: center.working)
     }
 }
 
