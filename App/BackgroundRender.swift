@@ -24,6 +24,55 @@ final class BackgroundRender {
         var expire: @MainActor () -> Void
         var ended = false
         var expired = false
+        /// When it started and when its progress last moved, for the cap (`sweep`).
+        var startedAt = Date()
+        var movedAt = Date()
+        /// A reservation made at his photo request, not yet handed to a photo.
+        var reservation = false
+    }
+
+    /// A reservation that hasn't become a photo by then is let go (her writing plus the photo model's
+    /// load and warm-up fit well inside it). Any job whose progress hasn't moved for `stillLimit` is
+    /// stopped too (checkpointed, so it runs again when he's back). The system's background time and
+    /// its indicator never stay open on their own.
+    static let reservationLimit: TimeInterval = 15 * 60
+    static let stillLimit: TimeInterval = 20 * 60
+    private var sweeper: Task<Void, Never>?
+
+    private func startSweeper() {
+        guard sweeper == nil else { return }
+        sweeper = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self else { return }
+                self.sweep(now: Date())
+                if self.jobs.isEmpty { self.sweeper = nil; return }
+            }
+        }
+    }
+
+    /// Ends reservations past their limit and jobs that stopped moving.
+    func sweep(now: Date) {
+        for (id, job) in jobs where !job.ended {
+            if job.reservation, now.timeIntervalSince(job.startedAt) > Self.reservationLimit {
+                EngineLog.add("background time let go: no photo started within 15 minutes of the request")
+                end(job: id, produced: false)
+            } else if !job.reservation, now.timeIntervalSince(job.movedAt) > Self.stillLimit {
+                EngineLog.add("background \(job.work) stopped: no progress for 20 minutes")
+                expire(id)
+                // Whatever the job's own stop does, the system time is given back now.
+                end(job: id, produced: false, keepQueued: true)
+            }
+        }
+    }
+
+    /// He's back in Hope: a reservation that no photo is using is let go at once. `inUse` lists the
+    /// reservations a reply or photo still owns.
+    func releaseUnusedReservations(except inUse: Set<UUID>) {
+        for (id, job) in jobs where job.reservation && !job.ended && !inUse.contains(id) {
+            EngineLog.add("background time let go: the request didn't become a photo")
+            end(job: id, produced: false)
+        }
     }
 
     private var jobs: [UUID: Job] = [:]
@@ -117,6 +166,7 @@ final class BackgroundRender {
             MainActor.assumeIsolated { self?.shortTimeEnded(id) }
         }
         jobs[id] = job
+        startSweeper()
         lastPlan = "short time"
         if #available(iOS 26.0, *) { submitContinued(id, work: work, attempt: UUID()) }
     }
@@ -130,10 +180,12 @@ final class BackgroundRender {
     func reserve(job id: UUID, expire: @escaping @MainActor () -> Void) {
         guard jobs[id] == nil else { return }
         var job = Job(work: .photo, expire: expire)
+        job.reservation = true
         job.shortTime = UIApplication.shared.beginBackgroundTask(withName: "task") { [weak self] in
             MainActor.assumeIsolated { self?.shortTimeEnded(id) }
         }
         jobs[id] = job
+        startSweeper()
         EngineLog.add("background time asked for at the photo request")
         if #available(iOS 26.0, *) { submitContinued(id, work: .photo, attempt: UUID()) }
     }
@@ -148,6 +200,8 @@ final class BackgroundRender {
         aliases[reserved] = id
         job.work = work
         job.expire = expire
+        job.reservation = false
+        job.movedAt = Date()
         jobs[id] = job
         Self.updateQueue { $0.add(.init(messageID: id, isGIF: work == .gif, seed: seed, work: work)) }
         EngineLog.add("background time handed to the \(work) as it starts")
@@ -156,6 +210,7 @@ final class BackgroundRender {
 
     func progress(job id: UUID, fraction: Double) {
         guard var job = jobs[id], !job.ended else { return }
+        if fraction != job.fraction { job.movedAt = Date() }
         job.fraction = fraction
         jobs[id] = job
         if #available(iOS 26.0, *), let task = job.continued as? BGContinuedProcessingTask {
