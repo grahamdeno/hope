@@ -177,7 +177,16 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   pastes into the chat's text box or saves with Paste a link / Found's Paste button), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post (and, when
   Reddit only has a still of a link post, the page it links to), an X post's public embed answer, a RedGIFs clip
   through RedGIFs' public API with a guest token (no account), or a page's shared image or video tags or a direct
-  file; ephemeral session, https only, size-capped). And, only when he turns on Weather in Settings > Her > What she notices (off by default), the weather from Apple
+  file; ephemeral session, https only, size-capped). And, only for the RedGIFs creators and tags he follows
+  (Found > ⋯ > Following, `App/Following.swift`, `App/FollowingView.swift`, rules in HopeCore `RedGifsFollow`; his
+  request), their newest clips through the same public API and guest token (`FoundMediaFetch.RedGifsFollowSession`):
+  when Hope opens (at most every 3 hours), on Check now, and in the background when iOS allows
+  (`BGAppRefreshTask` `com.grahamdeno.hope.following-refresh`, `BGProcessingTask` `com.grahamdeno.hope.following`,
+  charger only by default). Only the name or tag and the clip ids are sent; Wi-Fi only by default (the session
+  refuses cellular and Low Data Mode); never on a warm phone, in Low Power Mode (unless he taps Check now) or while
+  the phone is locked; each source has an on/off switch and a daily maximum (default 3); clips older than 14 days
+  are never pulled; the smaller file comes first; clips are saved muted to Found with a `followLabel`, deduplicated
+  by clip id. The list, the pulled ids and the counts are in UserDefaults; no notification and nothing in the chat. And, only when he turns on Weather in Settings > Her > What she notices (off by default), the weather from Apple
   WeatherKit (`App/WorldContextCenter.swift`, entitlement `com.apple.developer.weatherkit`): the only thing sent is a
   rough location rounded to about 11 km (`WorldContext.coarse`), never chat text, photos or anything else, and the
   location is not stored. The rest of what she notices (each its own switch; Focus through Hope's Focus filter

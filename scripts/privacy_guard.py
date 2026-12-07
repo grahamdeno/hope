@@ -10,6 +10,8 @@
   the chat and confirms): a Reddit post (and the page a link post points at when Reddit only has a still), an X
   post's public embed answer, a RedGIFs clip (its public API, guest token, no account), or a page's shared image or
   video tags or a direct file; only for that link, saved inside the app only, and it holds no URL literals.
+  It also pulls the newest clips of the RedGIFs creators and tags he follows (Found > Following, his request) through
+  the same public API and guest token; App/Following.swift schedules it and makes no network calls itself.
 - The Share extension (ShareExtension/) makes no network calls: it only leaves the shared link or file in the
   App Group inbox for the app.
 - Weather (opt-in, off by default): WeatherKit and location appear only in App/WorldContextCenter.swift, and
