@@ -203,12 +203,12 @@ struct RootView: View {
     }
 }
 
+/// What the app switcher shows: a plain dark screen. Solid, not frosted, so no shape or color of a
+/// photo shows through (his request).
 struct PrivacyCover: View {
     var body: some View {
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            .overlay(Color.black.opacity(0.6))
-            .overlay(Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary))
+        Color.black
+            .overlay(Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(Color(white: 0.35)))
             .ignoresSafeArea()
     }
 }

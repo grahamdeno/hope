@@ -472,7 +472,7 @@ final class WorldContextCenter: NSObject {
     /// when Hope can't tell (no home spot, or location not allowed). Never asks for location; never sent.
     func isAwayFromHome() async -> Bool? {
         guard let home = spot(.home), locationAuthorized, let here = await currentLocation() else { return nil }
-        return here.distance(from: home) > WorldContext.placeRadius
+        return DiscreetAuto.isAway(distanceFromHome: here.distance(from: home))
     }
 
     func enablePlace() async {

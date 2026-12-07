@@ -590,6 +590,8 @@ struct ChatView: View {
             // soft, blurred top. Swiping back still works (ChatHome.swift re-enables the edge swipe).
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) { topInset }
+            // Two fingers tapped anywhere frosts every photo and video at once.
+            .background(DiscreetPanicTap())
             .sheet(item: $readToMe) { shelf in ReadToMeSheet(shelf: shelf) }
             .fullScreenCover(isPresented: Binding(
                 get: { CallCenter.shared.presented },
@@ -807,7 +809,11 @@ struct ChatView: View {
                 NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
                 found.onPage = { url in readSharedPage(url) }
+                var minute = 0
                 while !Task.isCancelled {
+                    // Discreet mode's home zone: walking out the door frosts the chat (every 3 minutes).
+                    if minute % 3 == 0 { await DiscreetMode.shared.checkPlace() }
+                    minute += 1
                     sendDueLater()
                     chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
                     chat.callPrepTick(context: context, modelStore: modelStore, settings: settings)
@@ -818,7 +824,7 @@ struct ChatView: View {
             }
             .onChange(of: scenePhase) {
                 if scenePhase == .active {
-                    Task { await DiscreetMode.shared.appBack() }
+                    Task { await DiscreetMode.shared.checkPlace() }
                     ComicJobs.shared.appBack()
                     Task { await WorldContextCenter.shared.refreshIfStale() }
                     modelStore.hosted.resumePending(); modelStore.resumeCharacterIfPending()

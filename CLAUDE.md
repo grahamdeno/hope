@@ -126,10 +126,14 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   it too (Resume pill on the open app).
   Discreet mode (`App/DiscreetMode.swift`, rules in HopeCore `DiscreetAuto`; his request): the eye inside the
   chat's message box frosts every photo, GIF and video still in the chat (hers, his and Found), new ones too,
-  until he taps it again; an eye-slash shows beside her name. Touch and hold one shows it only while the finger
-  stays down; a tap does nothing and the long-press menus on hidden media are off. Touch and hold the eye for
-  auto-on: every time Hope opens, or away from his saved home spot (checked only with location already
-  allowed; unknown stays hidden). It turns on as Hope leaves, so nothing flashes on return. UserDefaults only.
+  until he taps it again; an eye-slash shows beside her name. Two fingers tapped anywhere in the chat frosts
+  everything at once. Touch and hold one shows it only while the finger stays down; a tap does nothing and the
+  long-press menus on hidden media are off. Home zone (on by default): frosted whenever he's more than
+  `DiscreetAuto.homeRadius` (150 m) from his saved home spot, clear inside it; checked when Hope comes back and
+  every 3 minutes while the chat is open, only with location already allowed (unknown changes nothing); his own
+  off tap holds until he leaves Hope. "Set this place as home" in the eye's long-press menu saves the same home
+  spot What she notices uses (rounded, never sent). Optional: every time Hope opens. It turns on as Hope leaves,
+  so nothing flashes on return. UserDefaults only. The app switcher shows a solid dark screen (`PrivacyCover`).
 - **Pictures, comics and captioned photos finish in the background** (`App/BackgroundRender.swift`, also used by
   `ComicJobs.run` and the Studio caption editor): iOS 26 continued processing (identifier
   `com.grahamdeno.hope.task.*` in Info.plist), the short background time otherwise; an unfinished job is kept in

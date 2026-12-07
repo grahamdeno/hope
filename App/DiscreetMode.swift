@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Observation
 import HopeCore
 
@@ -20,47 +21,105 @@ final class DiscreetMode {
 
     private let defaults = UserDefaults.standard
 
-    var isOn: Bool {
+    private(set) var isOn: Bool { didSet { defaults.set(isOn, forKey: Key.on) } }
+    private var byAway: Bool { didSet { defaults.set(byAway, forKey: Key.byAway) } }
+    /// He turned it off by hand since Hope opened: the home zone rule leaves it off until Hope leaves.
+    private var heldOff = false
+    var everyOpen: Bool { didSet { defaults.set(everyOpen, forKey: Key.everyOpen) } }
+    /// The home zone rule (on by default, his request): frosted whenever he's outside his saved home
+    /// spot, clear inside it. Does nothing until a home spot is saved.
+    var awayFromHome: Bool {
         didSet {
-            defaults.set(isOn, forKey: Key.on)
-            // His own tap always wins over what "away from home" did.
-            if byAway { byAway = false }
+            defaults.set(awayFromHome, forKey: Key.away)
+            Task { await checkPlace() }
         }
     }
-    private var byAway: Bool { didSet { defaults.set(byAway, forKey: Key.byAway) } }
-    var everyOpen: Bool { didSet { defaults.set(everyOpen, forKey: Key.everyOpen) } }
-    var awayFromHome: Bool { didSet { defaults.set(awayFromHome, forKey: Key.away) } }
 
     private init() {
         isOn = defaults.bool(forKey: Key.on)
         byAway = defaults.bool(forKey: Key.byAway)
         everyOpen = defaults.bool(forKey: Key.everyOpen)
-        awayFromHome = defaults.bool(forKey: Key.away)
+        awayFromHome = defaults.object(forKey: Key.away) as? Bool ?? true
         // A fresh start counts as opening Hope.
-        apply(DiscreetAuto.leaving(state, everyOpen: everyOpen, awayFromHome: awayFromHome))
+        apply(DiscreetAuto.leaving(state, everyOpen: everyOpen, awayRule: awayRule))
     }
 
     private var state: DiscreetAuto.State { DiscreetAuto.State(isOn: isOn, byAway: byAway) }
+    private var awayRule: Bool { awayFromHome && WorldContextCenter.shared.hasSpot(.home) }
 
     private func apply(_ new: DiscreetAuto.State) {
-        guard new != state else { return }
-        isOn = new.isOn
-        byAway = new.byAway
+        if isOn != new.isOn { isOn = new.isOn }
+        if byAway != new.byAway { byAway = new.byAway }
     }
 
-    func toggle() { isOn.toggle() }
+    /// His own tap (the eye, its menu, or the two-finger tap). It always wins over the rules.
+    func set(_ on: Bool) {
+        isOn = on
+        byAway = false
+        heldOff = !on
+    }
+
+    func toggle() { set(!isOn) }
 
     /// Hope left the screen: turn on now, so nothing shows for a moment when he comes back.
     func appLeft() {
-        apply(DiscreetAuto.leaving(state, everyOpen: everyOpen, awayFromHome: awayFromHome))
+        heldOff = false
+        apply(DiscreetAuto.leaving(state, everyOpen: everyOpen, awayRule: awayRule))
     }
 
-    /// Back on screen: if "away from home" turned it on and he's clearly home, turn it off again.
-    func appBack() async {
-        guard byAway else { return }
+    /// Back on screen, and every few minutes while the chat is open: the home zone rule.
+    func checkPlace() async {
+        guard awayRule else { return }
         let away = await WorldContextCenter.shared.isAwayFromHome()
-        guard byAway else { return }
-        apply(DiscreetAuto.back(state, awayNow: away))
+        apply(DiscreetAuto.check(state, awayRule: awayRule, awayNow: away, heldOff: heldOff))
+    }
+
+    /// "Set this place as home" in the eye's menu: saves where he is now (rounded, on this phone only).
+    func setHomeHere() async {
+        await WorldContextCenter.shared.saveSpot(.home)
+        await checkPlace()
+    }
+}
+
+/// Two fingers tapped anywhere while the chat is open: frost everything at once (his panic tap).
+/// A window-level recognizer that never takes touches away from anything else.
+struct DiscreetPanicTap: UIViewRepresentable {
+    func makeUIView(context: Context) -> WatcherView { WatcherView() }
+    func updateUIView(_ uiView: WatcherView, context: Context) {}
+
+    final class WatcherView: UIView, UIGestureRecognizerDelegate {
+        private weak var watchedWindow: UIWindow?
+        private var recognizer: UITapGestureRecognizer?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window !== watchedWindow else { return }
+            if let recognizer { watchedWindow?.removeGestureRecognizer(recognizer) }
+            recognizer = nil
+            watchedWindow = window
+            guard let window else { return }
+            let r = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            r.numberOfTouchesRequired = 2
+            r.cancelsTouchesInView = false
+            r.delaysTouchesEnded = false
+            r.delegate = self
+            window.addGestureRecognizer(r)
+            recognizer = r
+        }
+
+        @objc private func tapped() {
+            guard !DiscreetMode.shared.isOn else { return }
+            DiscreetMode.shared.set(true)
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     }
 }
 
@@ -144,19 +203,23 @@ struct DiscreetButton: View {
         let mode = DiscreetMode.shared
         let hasHome = WorldContextCenter.shared.hasSpot(.home)
         Menu {
-            Toggle(isOn: Binding(get: { mode.isOn }, set: { mode.isOn = $0 })) {
+            Toggle(isOn: Binding(get: { mode.isOn }, set: { mode.set($0) })) {
                 Label("Hide photos and videos", systemImage: "eye.slash")
             }
             Section("Turn on by itself") {
+                Toggle(isOn: Binding(get: { mode.awayFromHome }, set: { mode.awayFromHome = $0 })) {
+                    Text("Whenever I'm away from home")
+                    Text(hasHome ? "Clear at home, frosted everywhere else" : "Set your home below first")
+                    Image(systemName: "house")
+                }
                 Toggle(isOn: Binding(get: { mode.everyOpen }, set: { mode.everyOpen = $0 })) {
                     Label("Every time Hope opens", systemImage: "power")
                 }
-                Toggle(isOn: Binding(get: { mode.awayFromHome && hasHome }, set: { mode.awayFromHome = $0 })) {
-                    Text("When I'm away from home")
-                    Text(hasHome ? "Uses the home spot saved on this phone" : "Save your home spot in What she notices first")
-                    Image(systemName: "house")
+            }
+            Section("Two-finger tap in the chat hides everything") {
+                Button(hasHome ? "Move home to where I am now" : "Set this place as home", systemImage: "location") {
+                    Task { await mode.setHomeHere() }
                 }
-                .disabled(!hasHome)
             }
         } label: {
             Image(systemName: mode.isOn ? "eye.slash.fill" : "eye")

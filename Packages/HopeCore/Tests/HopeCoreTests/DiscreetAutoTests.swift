@@ -3,33 +3,50 @@ import XCTest
 
 final class DiscreetAutoTests: XCTestCase {
     private let off = DiscreetAuto.State(isOn: false, byAway: false)
+    private let manual = DiscreetAuto.State(isOn: true, byAway: false)
+    private let auto = DiscreetAuto.State(isOn: true, byAway: true)
 
     func testNoAutoLeavesItAlone() {
-        XCTAssertEqual(DiscreetAuto.leaving(off, everyOpen: false, awayFromHome: false), off)
+        XCTAssertEqual(DiscreetAuto.leaving(off, everyOpen: false, awayRule: false), off)
     }
 
     func testEveryOpenTurnsOnAsHopeLeaves() {
-        XCTAssertEqual(DiscreetAuto.leaving(off, everyOpen: true, awayFromHome: true), .init(isOn: true, byAway: false))
+        XCTAssertEqual(DiscreetAuto.leaving(off, everyOpen: true, awayRule: true), manual)
     }
 
-    func testAwayTurnsOnAndMarksItself() {
-        XCTAssertEqual(DiscreetAuto.leaving(off, everyOpen: false, awayFromHome: true), .init(isOn: true, byAway: true))
+    func testAwayRuleTurnsOnAndMarksItself() {
+        XCTAssertEqual(DiscreetAuto.leaving(off, everyOpen: false, awayRule: true), auto)
     }
 
     func testAlreadyOnByHandStaysHisChoice() {
-        let manual = DiscreetAuto.State(isOn: true, byAway: false)
-        XCTAssertEqual(DiscreetAuto.leaving(manual, everyOpen: false, awayFromHome: true), manual)
-        XCTAssertEqual(DiscreetAuto.back(manual, awayNow: false), manual)
+        XCTAssertEqual(DiscreetAuto.leaving(manual, everyOpen: false, awayRule: true), manual)
+        XCTAssertEqual(DiscreetAuto.check(manual, awayRule: true, awayNow: false, heldOff: false), manual)
     }
 
-    func testBackAtHomeTurnsAwayOff() {
-        let auto = DiscreetAuto.State(isOn: true, byAway: true)
-        XCTAssertEqual(DiscreetAuto.back(auto, awayNow: false), off)
+    func testAtHomeTurnsTheRuleOff() {
+        XCTAssertEqual(DiscreetAuto.check(auto, awayRule: true, awayNow: false, heldOff: false), off)
     }
 
-    func testBackAwayOrUnknownStaysHidden() {
-        let auto = DiscreetAuto.State(isOn: true, byAway: true)
-        XCTAssertEqual(DiscreetAuto.back(auto, awayNow: true), .init(isOn: true, byAway: false))
-        XCTAssertEqual(DiscreetAuto.back(auto, awayNow: nil), .init(isOn: true, byAway: false))
+    func testAwayOrUnknownStaysHidden() {
+        XCTAssertEqual(DiscreetAuto.check(auto, awayRule: true, awayNow: true, heldOff: false), auto)
+        XCTAssertEqual(DiscreetAuto.check(auto, awayRule: true, awayNow: nil, heldOff: false), auto)
+    }
+
+    func testWalkingOutTheDoorFrosts() {
+        XCTAssertEqual(DiscreetAuto.check(off, awayRule: true, awayNow: true, heldOff: false), auto)
+    }
+
+    func testHisOffTapHoldsUntilHopeLeaves() {
+        XCTAssertEqual(DiscreetAuto.check(off, awayRule: true, awayNow: true, heldOff: true), off)
+    }
+
+    func testRuleOffChangesNothing() {
+        XCTAssertEqual(DiscreetAuto.check(off, awayRule: false, awayNow: true, heldOff: false), off)
+        XCTAssertEqual(DiscreetAuto.check(auto, awayRule: false, awayNow: false, heldOff: false), auto)
+    }
+
+    func testHomeRadius() {
+        XCTAssertFalse(DiscreetAuto.isAway(distanceFromHome: 120))
+        XCTAssertTrue(DiscreetAuto.isAway(distanceFromHome: 200))
     }
 }
