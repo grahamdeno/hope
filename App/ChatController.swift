@@ -12,7 +12,7 @@ import HopeCore
 @MainActor
 @Observable
 final class ChatController {
-    private(set) var isGenerating = false { didSet { if !isGenerating { drainSoon() } } }
+    private(set) var isGenerating = false { didSet { if !isGenerating { drainSoon(); settlePhotoReservationSoon() } } }
     private(set) var isLoadingModel = false
     /// What her reply is waiting on, and since when. The chat shows the same typing dots for every
     /// stage, so this is what puts words under them (see `ChatWait`).
@@ -562,6 +562,7 @@ final class ChatController {
         if photoArmed {
             photoArmed = false
             photoAskIDs = Array((photoAskIDs + [message.id]).suffix(PhotoAsk.kept))
+            reservePhotoTime(message.id)
             // An armed message is always a photo request, never a GIF ask.
             guard !queueIfBusy(context: context, modelStore: modelStore, settings: settings) else { return }
             reply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: true)
@@ -664,8 +665,48 @@ final class ChatController {
 
     // MARK: Pictures in the background
 
+    /// Background time asked for when he sent a photo request, before her writing and the photo
+    /// model's load (`BackgroundRender.reserve`). Handed to the photo when it starts drawing.
+    private var photoReservation: UUID?
+
+    /// He asked for a photo, in front: ask iOS for the time now, so leaving while she writes, picks
+    /// the photo or the photo model loads and warms up is covered too.
+    private func reservePhotoTime(_ id: UUID) {
+        guard UIApplication.shared.applicationState != .background else { return }
+        dropPhotoReservation()
+        photoReservation = id
+        BackgroundRender.shared.reserve(job: id) { [weak self] in
+            // The time ran out before a photo started: let it go. Her writing carries on when he's
+            // back, and the photo after it.
+            self?.dropPhotoReservation()
+        }
+    }
+
+    private func dropPhotoReservation() {
+        guard let id = photoReservation else { return }
+        photoReservation = nil
+        BackgroundRender.shared.end(job: id, produced: false)
+    }
+
+    /// She stopped writing. If no photo started from it (none asked, an error, Stop), the reserved
+    /// time is let go.
+    private func settlePhotoReservationSoon() {
+        guard photoReservation != nil else { return }
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, !self.isGenerating, !self.isRendering else { return }
+            self.dropPhotoReservation()
+        }
+    }
+
     private func startBackground(_ id: UUID, isGIF: Bool, seed: UInt32?) {
-        BackgroundRender.shared.begin(job: id, isGIF: isGIF, seed: seed) { [weak self] in self?.backgroundExpired(id) }
+        let expire: @MainActor () -> Void = { [weak self] in self?.backgroundExpired(id) }
+        if let reserved = photoReservation {
+            photoReservation = nil
+            if BackgroundRender.shared.handOver(from: reserved, to: id, work: isGIF ? .gif : .photo, seed: seed, expire: expire) { return }
+            BackgroundRender.shared.end(job: reserved, produced: false)
+        }
+        BackgroundRender.shared.begin(job: id, isGIF: isGIF, seed: seed, expire: expire)
     }
 
     /// Background time ran out: stop cleanly, keep it queued, run it again when he's back.
@@ -1335,6 +1376,7 @@ final class ChatController {
     /// Graham asks for a photo: she writes what it shows, then it is rendered.
     func requestPhoto(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         guard !isBusy, modelStore.imageState == .ready else { return }
+        reservePhotoTime(UUID())
         isGenerating = true
         errorText = nil
         generationTask = Task { [weak self] in
@@ -1651,6 +1693,7 @@ final class ChatController {
     private func endRender(id: UUID, generation: Int, produced: Bool) {
         guard renderSlot.release(generation) else { return }
         let stopped = backgroundStopped.remove(id) != nil
+        dropPhotoReservation()
         finishRender(id: id)
         BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
     }
