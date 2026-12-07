@@ -328,6 +328,7 @@ struct LiteratureLibraryView: View {
                 .contextMenu {
                     Button("Read", systemImage: "book") { reading = story }
                     Button("Read to me", systemImage: "waveform") { ReadAloudCenter.shared.start(story) }
+                    PrepareAudioMenu(story: story)
                     ShelfMenu(item: story.id)
                     Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = story }
                 }
@@ -456,6 +457,7 @@ enum ShelfActions {
         if ReadAloudCenter.shared.storyID == story.id { ReadAloudCenter.shared.stop() }
         StoryRunStore.shared.set(nil, for: story.id)
         ShelfStore.shared.forget(story.id)
+        AudioPrep.shared.remove(story)
         context.delete(story)
         try? context.save()
     }
@@ -1043,6 +1045,15 @@ struct BookPageView: View {
                     .padding(.top, 4)
                 actions(progress: progress, finished: finished)
                     .padding(.top, 18)
+                HStack(spacing: 8) {
+                    PreparedAudioLine(story: story)
+                    Menu {
+                        PrepareAudioMenu(story: story)
+                    } label: {
+                        Label("Audio", systemImage: "waveform.badge.plus").font(.footnote.weight(.semibold))
+                    }
+                }
+                .padding(.top, 10)
                 if BookProgress.state(story) == .reading {
                     LeftOffCard(story: story,
                                 ask: { ShelfStore.shared.writeRecap(for: story, chat: chat, context: context,

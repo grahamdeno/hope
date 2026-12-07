@@ -178,6 +178,14 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   asks for still draws, and the reading plays on from what's already made. While she is speaking (reading, a
   message or a call), videos in Hope play without sound, and their sound comes back when she stops
   (`MediaHold`; a video's saved mute is never changed).
+  Prepared audio (`App/PreparedAudio.swift`, his request): Prepare audio on a book or story makes her reading ahead,
+  sentence by sentence (`ReadingScript` in HopeCore: sentence, paragraph and scene-break pauses, his Say it like
+  list), only on the charger and a cool phone, through `VoiceGate`: in a background processing window with the
+  screen off (`com.grahamdeno.hope.prepare-audio`, requires power), in Night mode, or at once on Prepare now. Saved
+  as AAC parts of about five minutes in Application Support/Hope/Voice/Prepared (model protection class so it
+  plays locked, never backed up or shared); playback reads the files with no model, parts not made yet are read
+  live. The engine sits behind `SpeechRenderer` (Kokoro today). The reading call screen goes black after two
+  minutes untouched (tap to show).
 - **No guardrails outside AI generation (his rule).** Imports, saved media, Found, Her album, Studio photo and GIF
   imports, the Share extension and the Library keep what he brings in, with no content screening or 18+ prompts. What
   he gives her AI is not evaluated either, except the one line that stays: sexual content involving a minor

@@ -184,6 +184,8 @@ final class NightlyComicScheduler {
         considerRunning(finishNow: false)
         // The bonus try for comics left in the queue (iOS may never grant it; see QueuedJobsBackgroundTask).
         QueuedJobsBackgroundTask.scheduleIfNeeded()
+        // Read-aloud audio waiting to be made: a window on the charger with the screen off.
+        AudioPrep.schedule()
     }
 
     func finishNow(comic: Comic? = nil, chat: ChatController, context: ModelContext, modelStore: ModelStore,

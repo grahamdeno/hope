@@ -637,6 +637,7 @@ struct LiteratureReader: View {
                         .disabled(textSize <= 0)
                     Divider()
                     Button("Talk about it with her", systemImage: "bubble.left.and.text.bubble.right") { readAlong() }
+                    PrepareAudioMenu(story: story)
                     Button("Edit title and text", systemImage: "pencil") { editing = true }
                     Divider()
                     Button("Delete story", systemImage: "trash", role: .destructive) { confirmDelete = true }

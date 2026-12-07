@@ -15,6 +15,7 @@ struct HopeApp: App {
         NeverMentionSection.apply()
         NightlyComicScheduler.register()
         QueuedJobsBackgroundTask.register()
+        AudioPrep.register()
         FollowingSync.register()
         BackgroundRender.watchAppState()
         #if DEBUG
