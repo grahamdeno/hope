@@ -10,6 +10,14 @@ public enum AdultGate {
     /// look is late 20s, so anything that reads younger than this is not her and is not kept.
     public static let intimateFloor = 23
 
+    /// The question for the vision model: one AGES line and nothing else (the full photo review asks nine).
+    public static let instruction = """
+    Look at this photo. Answer in exactly one line and nothing else:
+    AGES: the apparent age in years of each person, separated by commas, or none
+    """
+    /// The answer is one short line, so the vision model stops after this many tokens.
+    public static let maxAnswerTokens = 24
+
     /// Shown on an intimate photo that can't be checked because the vision model isn't on the phone.
     public static let needsVisionNote = "Intimate photos are checked as adults first. Download the vision model in Models to get them."
 

@@ -41,7 +41,7 @@ actor VisionEngine {
         }
     }
 
-    private static let maxOutputTokens = 700
+    static let maxOutputTokens = 700
 
     typealias RGB = (bytes: [UInt8], width: Int, height: Int)
 
@@ -49,6 +49,8 @@ actor VisionEngine {
     struct Job: Sendable {
         var photos: [URL]
         var instruction: String
+        /// Most tokens the answer may use (the adult check needs one short line).
+        var maxTokens: Int = VisionEngine.maxOutputTokens
     }
 
     func describe(photo: URL, model: URL, projector: URL, instruction: String = VisionPrompt.instruction) async throws -> String {
@@ -78,10 +80,11 @@ actor VisionEngine {
     func run(_ jobs: [Job], model: URL, projector: URL) async throws -> [Result<String, Error>] {
         let inputs: [[RGB]] = try jobs.map { job in try job.photos.map(Self.loadRGB) }
         let instructions = jobs.map(\.instruction)
+        let limits = jobs.map(\.maxTokens)
         return try await gate.run {
             let flag = StopFlag()
             let work = Task.detached(priority: .userInitiated) {
-                try Self.run(inputs: inputs, instructions: instructions, model: model, projector: projector, stop: flag)
+                try Self.run(inputs: inputs, instructions: instructions, limits: limits, model: model, projector: projector, stop: flag)
             }
             // The gate is held until the run has really ended, so the next load never overlaps it.
             return try await withTaskCancellationHandler {
@@ -121,7 +124,7 @@ actor VisionEngine {
         return .step(step, detail: detail)
     }
 
-    private static func run(inputs: [[RGB]], instructions: [String], model modelURL: URL, projector: URL, stop: StopFlag) throws -> [Result<String, Error>] {
+    private static func run(inputs: [[RGB]], instructions: [String], limits: [Int], model modelURL: URL, projector: URL, stop: StopFlag) throws -> [Result<String, Error>] {
         try stop.check()
         initializeLlama()
         visionLog.withLock { $0.removeAll() }
@@ -167,17 +170,19 @@ actor VisionEngine {
 
         let vocab = llama_model_get_vocab(model)
         let batch = Int32(contextParams.n_batch)
-        return zip(inputs, instructions).map { images, instruction in
-            Result {
+        return zip(zip(inputs, instructions), limits).map { pair, limit in
+            let (images, instruction) = pair
+            return Result {
                 try stop.check()
                 llama_memory_clear(llama_get_memory(context), true)
-                return try answer(images: images, instruction: instruction, mtmd: mtmd, context: context, vocab: vocab, batch: batch, stop: stop)
+                return try answer(images: images, instruction: instruction, mtmd: mtmd, context: context, vocab: vocab, batch: batch,
+                                  limit: limit, stop: stop)
             }
         }
     }
 
     private static func answer(images: [RGB], instruction: String, mtmd: OpaquePointer, context: OpaquePointer, vocab: OpaquePointer?, batch: Int32,
-                               stop: StopFlag) throws -> String {
+                               limit: Int = maxOutputTokens, stop: StopFlag) throws -> String {
         visionLog.withLock { $0.removeAll() }
         // Bitmaps: mtmd copies the bytes, but keep the arrays alive across the call anyway.
         var bitmaps: [OpaquePointer?] = []
@@ -221,7 +226,7 @@ actor VisionEngine {
 
         var output = [CChar]()
         var piece = [CChar](repeating: 0, count: 256)
-        for _ in 0..<maxOutputTokens {
+        for _ in 0..<max(1, min(limit, maxOutputTokens)) {
             // Stopped by the caller (a time limit, Stop or Cancel): end now (build 30).
             try stop.check()
             if Int(past) >= VisionCatalog.contextTokens - 1 { break }

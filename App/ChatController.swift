@@ -2140,7 +2140,8 @@ final class ChatController {
         }
         guard let name = stash(image) else { return false }
         defer { removeStash(name) }
-        let answer = await lookAtChatPhoto(name, modelStore: modelStore)
+        // One short line (AGES only), not the full photo review: far fewer tokens to write.
+        let answer = await lookForAges(name, modelStore: modelStore)
         let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords, hisLook: Self.hisLook)
         let ok = AdultGate.passes(answer, faceInFrame: plan.framing != .detail)
         EngineLog.add(ok ? "adult check passed" : "adult check failed: photo not kept")
@@ -2225,6 +2226,20 @@ final class ChatController {
 
     /// The comic judge's question, without waiting on this photo's own busy flag (the render holds it).
     /// The image model is unloaded first, so only the vision model is loaded.
+    /// The adult check's question only: one AGES line, at most `AdultGate.maxAnswerTokens` tokens.
+    private func lookForAges(_ name: String, modelStore: ModelStore) async -> String? {
+        guard let urls = modelStore.visionURLs else { return nil }
+        await engine.unload()
+        await images.unload()
+        let photo = Storage.imagesDirectory.appending(path: name)
+        let job = VisionEngine.Job(photos: [photo], instruction: AdultGate.instruction, maxTokens: AdultGate.maxAnswerTokens)
+        notePicture(.checking)
+        let started = Date()
+        let answer = await Self.judgeWithLimit(job, urls: urls)
+        EngineLog.add("adult check took \(Int(Date().timeIntervalSince(started))) s")
+        return answer
+    }
+
     private func lookAtChatPhoto(_ name: String, modelStore: ModelStore) async -> String? {
         guard let urls = modelStore.visionURLs else { return nil }
         await engine.unload()

@@ -30,4 +30,11 @@ final class AdultGateTests: XCTestCase {
         XCTAssertFalse(AdultGate.needsCheck(["SCENE_A", "send me a pic of your face", nil]))
         XCTAssertGreaterThanOrEqual(AdultGate.intimateFloor, 18)
     }
+
+    /// The check asks one line only, and its answer form is the one `passes` reads.
+    func testInstructionAsksOnlyForAges() {
+        XCTAssertTrue(AdultGate.instruction.contains("AGES:"))
+        XCTAssertFalse(AdultGate.instruction.contains("WOMEN:"))
+        XCTAssertLessThanOrEqual(AdultGate.maxAnswerTokens, 32)
+    }
 }
