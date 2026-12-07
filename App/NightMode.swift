@@ -61,6 +61,7 @@ final class NightModeController {
     func start() {
         guard !isActive else { showWindow(); return }
         onStart?()
+        AudioPrep.shared.planLibrary()
         let now = Date()
         isActive = true
         startedAt = now

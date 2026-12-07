@@ -4,6 +4,7 @@ import Foundation
 import HopeCore
 import KokoroTTS
 import Observation
+import SwiftData
 import UIKit
 
 /// Makes speech for read-aloud. Kokoro does it today; a stronger voice (Chatterbox) or a Mac at home
@@ -234,8 +235,125 @@ final class AudioPrep {
 
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let renderer: any SpeechRenderer = KokoroRenderer()
+    @ObservationIgnored private var container: ModelContainer?
+    @ObservationIgnored private var planning: Task<Void, Never>?
 
     private init() {}
+
+    // MARK: Her whole library (his choice: he never knows what he'll listen to)
+
+    /// Prepare her whole library on the charger, not only what he picks. On by default.
+    var wholeLibrary: Bool = (UserDefaults.standard.object(forKey: "audioPrepWholeLibrary") as? Bool) ?? true {
+        didSet {
+            UserDefaults.standard.set(wholeLibrary, forKey: "audioPrepWholeLibrary")
+            planLibrary()
+        }
+    }
+
+    /// The most prepared audio kept; the least recently played goes first past it.
+    var capBytes: Int64 = (UserDefaults.standard.object(forKey: "audioPrepCapBytes") as? Int64) ?? AudioPrepPlan.defaultCap {
+        didSet {
+            UserDefaults.standard.set(capBytes, forKey: "audioPrepCapBytes")
+            planLibrary()
+        }
+    }
+
+    func attach(container: ModelContainer) {
+        self.container = container
+    }
+
+    /// Plans her library in order (books in progress, then the newest) up to the storage cap, and
+    /// lets go of audio for books no longer on her shelf. Runs as he leaves Hope (the store is open
+    /// then; it isn't readable once the phone locks), so the charger window has its list.
+    func planLibrary() {
+        guard planning == nil, let container else { return }
+        let context = ModelContext(container)
+        let stories = (try? context.fetch(FetchDescriptor<LiteratureStory>())) ?? []
+        let ids = Set(stories.map(\.id))
+        for id in PreparedAudio.allIDs() where !ids.contains(id) { PreparedAudio.remove(id) }
+        queue = queue.filter { ids.contains($0) }
+        guard wholeLibrary, VoiceModelStore.isInstalled else { revision += 1; return }
+        let ordered = AudioPrepPlan.order(stories.map {
+            AudioPrepPlan.Item(id: $0.id, createdAt: $0.createdAt, readParagraph: $0.readParagraph, lastOpenedAt: $0.lastOpenedAt)
+        })
+        let byID = Dictionary(stories.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let snapshots = ordered.compactMap { id -> AudioPrepPlan.Snapshot? in
+            guard let story = byID[id] else { return nil }
+            return AudioPrepPlan.Snapshot(id: id, title: story.title, body: story.body, readParagraph: story.readParagraph)
+        }
+        let voice = ReadAloudCenter.shared.readerVoice
+        let speed = VoiceCenter.shared.speed
+        let sayLike = PreparedAudio.sayLike
+        let cap = capBytes
+        let rendererID = renderer.id
+        let rate = renderer.sampleRate
+        let background = UIApplication.shared.beginBackgroundTask(withName: "audio-plan") {}
+        planning = Task { [weak self] in
+            let planned = await Task.detached(priority: .utility) {
+                AudioPrep.planInBackground(snapshots, voice: voice, speed: speed, sayLike: sayLike, cap: cap,
+                                           renderer: rendererID, sampleRate: rate)
+            }.value
+            UIApplication.shared.endBackgroundTask(background)
+            guard let self else { return }
+            // What he picked himself first, then her library in order.
+            var list = self.queue
+            for id in planned where !list.contains(id) { list.append(id) }
+            self.queue = list
+            self.planning = nil
+            self.revision += 1
+            AudioPrep.schedule()
+        }
+    }
+
+    /// Writes manifests for the stories in `snapshots` (in order) until their estimated size reaches
+    /// `cap`; returns the ones still to be made.
+    nonisolated private static func planInBackground(_ snapshots: [AudioPrepPlan.Snapshot], voice: String, speed: Float,
+                                                     sayLike: [ReadingScript.SayLike], cap: Int64,
+                                                     renderer: String, sampleRate: Double) -> [UUID] {
+        var budget = cap
+        var out: [UUID] = []
+        for snap in snapshots {
+            let print = ReadingScript.fingerprint(title: snap.title, body: snap.body, sayLike: sayLike, voice: voice, speed: speed)
+            var manifest = PreparedAudio.load(snap.id)
+            if manifest?.fingerprint != print || manifest?.renderer != renderer {
+                PreparedAudio.remove(snap.id)
+                let lines = ReadingScript.lines(StoryLayout.blocks(snap.body, title: snap.title), sayLike: sayLike)
+                guard !lines.isEmpty else { continue }
+                let sections = ReadingScript.sections(lines).map { PreparedAudio.Section(lower: $0.lowerBound, upper: $0.upperBound) }
+                let made = PreparedAudio.Manifest(version: PreparedAudio.version, storyID: snap.id, fingerprint: print,
+                                                  renderer: renderer, voice: voice, speed: speed, sampleRate: sampleRate,
+                                                  lines: lines, sections: sections,
+                                                  startLine: ReadingScript.firstLine(lines, atOrAfter: snap.readParagraph) ?? 0,
+                                                  createdAt: Date())
+                PreparedAudio.save(made)
+                manifest = made
+            }
+            guard let manifest else { continue }
+            let size = AudioPrepPlan.estimatedBytes(manifest.lines, speed: speed)
+            if size > budget { break }
+            budget -= size
+            if !manifest.isComplete { out.append(snap.id) }
+        }
+        return out
+    }
+
+    /// Room for about `bytes` more: lets go of prepared audio outside the list to make (books past the
+    /// cap or gone), least recently played first. False when there's no room.
+    private func makeRoom(for bytes: Int64, keeping current: UUID) -> Bool {
+        var total = PreparedAudio.totalBytes()
+        guard total + bytes > capBytes else { return true }
+        let keep = Set(queue).union([current])
+        let candidates = PreparedAudio.allIDs().filter { !keep.contains($0) }.compactMap { id -> (UUID, Date, Int64)? in
+            guard let m = PreparedAudio.load(id) else { PreparedAudio.remove(id); return nil }
+            return (id, m.lastPlayedAt ?? m.createdAt, m.bytes)
+        }.sorted { $0.1 < $1.1 }
+        for (id, _, size) in candidates where total + bytes > capBytes {
+            PreparedAudio.remove(id)
+            total -= size
+            EngineLog.add("prepared audio let go to stay under the storage limit")
+        }
+        return total + bytes <= capBytes
+    }
 
     var queue: [UUID] {
         get { (UserDefaults.standard.stringArray(forKey: Self.queueKey) ?? []).compactMap(UUID.init(uuidString:)) }
@@ -317,7 +435,7 @@ final class AudioPrep {
         start(reason: "Night mode")
     }
 
-    var hasWork: Bool { !queue.isEmpty }
+    var hasWork: Bool { !queue.isEmpty && VoiceModelStore.isInstalled }
 
     private func start(reason: String, onEnd: (@MainActor (Bool) -> Void)? = nil) {
         guard task == nil else { return }
@@ -345,6 +463,12 @@ final class AudioPrep {
             revision += 1
             for index in ReadingScript.sectionOrder(manifest.sections.map(\.lines), from: manifest.startLine)
             where !manifest.sections[index].isReady {
+                let need = AudioPrepPlan.estimatedBytes(Array(manifest.lines[manifest.sections[index].lines]), speed: manifest.speed)
+                guard makeRoom(for: need, keeping: id) else {
+                    note = "The storage limit for prepared audio is full."
+                    queue = queue.filter { $0 != id }
+                    break
+                }
                 guard await makeSection(&manifest, index) else { return false }
                 PreparedAudio.save(manifest)
                 revision += 1
