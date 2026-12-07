@@ -969,6 +969,7 @@ struct BookPageView: View {
     @Environment(AppSettings.self) private var settings
     let story: LiteratureStory
     @State private var confirmDelete = false
+    @State private var editing = false
 
     private var title: String { story.title.isEmpty ? "Untitled" : story.title }
 
@@ -1026,6 +1027,7 @@ struct BookPageView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom, spacing: 0) { ShelfPlayerBar() }
+        .sheet(isPresented: $editing) { StoryEditSheet(story: story) {} }
         .confirmationDialog("Take this off her shelf?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 ShelfActions.delete(story, context: context)
@@ -1076,6 +1078,12 @@ struct BookPageView: View {
                 try? context.save()
             } label: {
                 BookPageRow(title: finished ? "Mark as not started" : "Mark as finished", value: nil)
+            }
+            Divider().overlay(.white.opacity(0.08))
+            Button {
+                editing = true
+            } label: {
+                BookPageRow(title: "Edit title and text", value: nil)
             }
             Divider().overlay(.white.opacity(0.08))
             Button {
