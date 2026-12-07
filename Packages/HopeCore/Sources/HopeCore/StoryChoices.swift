@@ -135,3 +135,32 @@ public enum ReadingPace: String, Codable, Sendable {
     /// Extra quiet after each paragraph.
     public var paragraphPause: Double { self == .slower ? 1.5 : 0 }
 }
+
+/// A story saved with "Write tonight": written in Night mode on the charger, ready in the morning.
+public struct TonightStory: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    /// The steered request, as it will be saved on the story.
+    public var request: String
+    public var brief: String
+    public var minutes: Int?
+    public var choices: Bool
+    /// The category it came from, if any (to remember it for "Again, but…").
+    public var recipe: StoryRecipe?
+    public var savedAt: Date
+    /// Nights it failed; dropped after `maxTries`.
+    public var tries: Int
+
+    public static let maxTries = 2
+
+    public init(id: UUID = UUID(), request: String, brief: String = "", minutes: Int? = nil, choices: Bool = false,
+                recipe: StoryRecipe? = nil, savedAt: Date = Date(), tries: Int = 0) {
+        self.id = id
+        self.request = request
+        self.brief = brief
+        self.minutes = minutes
+        self.choices = choices
+        self.recipe = recipe
+        self.savedAt = savedAt
+        self.tries = tries
+    }
+}

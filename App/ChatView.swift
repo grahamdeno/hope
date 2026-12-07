@@ -127,6 +127,8 @@ struct ChatView: View {
         // Comics saved with "Draw tonight" start when Night mode does.
         NightModeController.shared.onStart = {
             TonightComics.startAll(herName: herName, chat: chat, context: context, modelStore: modelStore, settings: settings)
+            // Stories saved with "Write tonight" are written there too, one after another.
+            TonightStories.shared.startAll(chat: chat, context: context, modelStore: modelStore, settings: settings)
         }
         JobCenter.shared.retry = { entry in
             switch entry.kind {
@@ -153,7 +155,7 @@ struct ChatView: View {
                 guard let model = HostedCatalog.all.first(where: { HostedModelStore.jobID($0) == entry.id }) else { return false }
                 modelStore.hosted.download(model)
                 return true
-            case .chatGIF, .caption, .gif:
+            case .chatGIF, .caption, .gif, .story:
                 return false
             }
         }
