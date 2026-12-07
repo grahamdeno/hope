@@ -60,7 +60,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   picture. The row's text goes through the same minor check, and the minor terms stay first in the negative.
   The comic judge (`ComicJudge`) throws a panel away when its AGES line indicates anyone under 18.
 - **Every intimate photo of her is checked as an adult** (`AdultGate`, HopeCore), whatever "Check each photo"
-  says: chat photos (including "Show her pose as a photo") and the photos she prepares on her own. The vision
+  says: chat photos (only from the camera button beside the message box, his rule) and the photos she prepares on her own. The vision
   model reads the picture and it is kept only when every apparent age is at least `AdultGate.intimateFloor` (23).
   No vision model, no answer, a young-sounding word or any doubt: the photo is thrown away. In the background it
   waits until he's back (her own prepared photos are skipped there). Never remove or weaken it.
