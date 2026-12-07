@@ -570,7 +570,8 @@ final class ChatController {
         }
         // "Turn this into a gif": her answer is the GIF of the latest photo in the chat.
         if ChatGIF.isAsk(clean), let source = Self.latestGIFSource(in: context, before: message) {
-            makeGIF(from: source, context: context, modelStore: modelStore, settings: settings)
+            // A movement in the ask ("make it move: ...") makes a moving clip in that pose.
+            makeGIF(from: source, pose: MotionClip.pose(fromAsk: clean), context: context, modelStore: modelStore, settings: settings)
             return
         }
         guard !queueIfBusy(context: context, modelStore: modelStore, settings: settings) else { return }
@@ -3999,13 +4000,26 @@ extension ChatController {
 
     /// He asked her to turn a photo into a GIF (long-press "Make a GIF", or typed). Her reply is the
     /// GIF itself; it is also saved to the captions library. Waits its turn when she's busy.
-    func makeGIF(from source: ChatMessage, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+    /// With a `pose` (empty for small resting movements) it is a moving clip (`MotionClip`): longer,
+    /// forward and back, every keyframe through the adult check.
+    func makeGIF(from source: ChatMessage, pose: String? = nil, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         guard Self.gifSourceURL(source) != nil else { return }
         let reply = ChatMessage(role: .assistant, text: "")
         reply.imageScene = source.imageScene ?? source.attachmentDescription ?? ""
         reply.imageRequest = source.imageRequest
         reply.gifSourceID = source.id
-        reply.imageNote = "A GIF of that photo is next."
+        if let pose {
+            if ImagePrompt.mentionsMinor(pose) {
+                reply.imageNote = "She can't make that. Everyone has to be an adult."
+                context.insert(reply)
+                try? context.save()
+                return
+            }
+            MotionClip.savePose(pose, for: reply.id)
+            reply.imageNote = MotionClip.startNote(warm: !isFirstLoad(modelStore.imageSpec.kind, modelStore: modelStore))
+        } else {
+            reply.imageNote = "A GIF of that photo is next."
+        }
         context.insert(reply)
         try? context.save()
         if isBusy {
@@ -4031,7 +4045,9 @@ extension ChatController {
         // GIF motion (Settings > GIF motion, build 19): Warp needs no picture model at all; AI video
         // uses its own model when it's downloaded. In-between is the frames below plus fill-ins.
         let chosenMotion = GIFMotion(rawValue: UserDefaults.standard.string(forKey: GIFMotion.defaultsKey) ?? "") ?? .current
-        if chosenMotion == .warp || (chosenMotion == .aiVideo && VideoMotionModel.shared.isReady) {
+        // A moving clip (`MotionClip`): keyframes in his pose by her photo model, whatever the GIF setting.
+        let clipPose = MotionClip.pose(for: message.id)
+        if clipPose == nil, chosenMotion == .warp || (chosenMotion == .aiVideo && VideoMotionModel.shared.isReady) {
             renderMotionGIF(message, source: source, sourceURL: sourceURL, motion: chosenMotion, context: context, modelStore: modelStore)
             return
         }
@@ -4074,7 +4090,15 @@ extension ChatController {
             negative = builtNegative
         }
         let base = recipe?.seed ?? source.imageSeed.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32.random(in: 1...UInt32.max)
-        let seeds = ChatGIF.seeds(base: base)
+        // A clip keeps one seed for every keyframe (the pose words and a rising strength make the
+        // movement); a plain GIF uses the photo's seed family.
+        let clipBeats = clipPose.map { MotionClip.beats($0) }
+        let seeds = clipBeats.map { Array(repeating: base, count: $0.count) } ?? ChatGIF.seeds(base: base)
+        let framePrompts = seeds.indices.map { index in clipBeats.map { MotionClip.prompt(prompt, beat: $0[index]) } ?? prompt }
+        let frameStrengths = seeds.indices.map { index in clipBeats != nil ? MotionClip.strength(index: index, count: seeds.count) : ChatGIF.strength }
+        // Every frame is checked as an adult; an intimate one fully (`AdultGate`), the rest by the face age model.
+        let intimate = AdultGate.needsCheck([source.imageScene, source.imageRequest, source.attachmentDescription, prompt, clipPose])
+        let checkScene = source.imageScene ?? source.attachmentDescription ?? ""
         // The GIF keeps the photo's shape when that shape's pack is installed.
         var shapedFolder = modelStore.imageFolder
         let sourceAspect: Double = {
@@ -4095,7 +4119,7 @@ extension ChatController {
         message.imageNote = nil
         renderSeed = nil
         startBackground(id, isGIF: true, seed: nil)
-        JobCenter.shared.track(id, kind: .chatGIF, title: "Her GIF in the chat", cancel: { [weak self] in self?.cancelRender(id: id) },
+        JobCenter.shared.track(id, kind: .chatGIF, title: clipPose != nil ? "Her moving clip in the chat" : "Her GIF in the chat", cancel: { [weak self] in self?.cancelRender(id: id) },
                                outcome: { [weak message] in
                                    guard let message else { return (.cancelled, nil) }
                                    return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
@@ -4119,8 +4143,8 @@ extension ChatController {
                     try Task.checkCancellation()
                     try await self.waitForCoolerPhone()
                     let image = try await self.images.render(
-                        spec: spec, folder: folder, prompt: prompt, negative: negative, seed: seed,
-                        reference: start, strength: ChatGIF.strength,
+                        spec: spec, folder: folder, prompt: framePrompts[index], negative: negative, seed: seed,
+                        reference: start, strength: frameStrengths[index],
                         progress: { fraction in
                             Task { @MainActor [weak self] in
                                 guard let self, self.renderSlot.isCurrent(generation) else { return }
@@ -4140,8 +4164,43 @@ extension ChatController {
                     frames.append(Self.gifFrame(image))
                 }
                 await self.images.unload()
+                // The adult check on every frame (and, for a clip, the photo it starts from, which is
+                // its first and last frame), after the photo model is let go: one model at a time.
+                try await self.waitInFrontForCheck(id: id, generation: generation)
+                let checked = clipPose != nil ? [Self.gifFrame(start)] + frames : frames
+                var passed: [Bool] = []
+                var refusal: AdultVerdict?
+                for frame in checked {
+                    try Task.checkCancellation()
+                    let verdict = await self.gifFrameVerdict(frame, scene: checkScene, request: source.imageRequest,
+                                                             intimate: intimate, modelStore: modelStore)
+                    if case .pass = verdict { passed.append(true) } else { passed.append(false); refusal = refusal ?? verdict }
+                }
+                guard self.renderSlot.isCurrent(generation) else { return }
                 var delay = ChatGIF.frameDelay
-                if chosenMotion == .inBetween {
+                if clipPose != nil {
+                    guard case .keep(let kept) = MotionClip.afterCheck(passed) else {
+                        throw GIFFrameRefused(note: refusal?.note ?? "Not made: the adult check didn't pass enough frames.")
+                    }
+                    let keys = kept.map { checked[$0] }
+                    let looped = MotionClip.pingPong(count: keys.count).map { keys[$0] }
+                    let filled = try await GIFMotionRender.inBetween(looped, inBetweens: MotionClip.inBetweens, loop: true, progress: { _ in
+                        // Not a stall: the in-betweens are moving along.
+                        Task { @MainActor [weak self] in
+                            guard let self, self.renderSlot.isCurrent(generation), var info = self.renderInfo else { return }
+                            info.lastChange = Date()
+                            self.renderInfo = info
+                        }
+                    })
+                    frames = filled.frames.count > looped.count ? filled.frames : looped
+                    delay = filled.frames.count > looped.count ? MotionClip.frameDelay : ChatGIF.frameDelay
+                } else {
+                    frames = frames.indices.filter { passed[$0] }.map { frames[$0] }
+                    guard frames.count >= 2 else {
+                        throw GIFFrameRefused(note: refusal?.note ?? "Not made: the adult check didn't pass enough frames.")
+                    }
+                }
+                if clipPose == nil, chosenMotion == .inBetween {
                     // Fill in along the motion between the drawn frames (and back to the first).
                     if let filled = try? await GIFMotionRender.inBetween(frames, loop: true, progress: { _ in }), filled.frames.count > frames.count {
                         frames = filled.frames
@@ -4161,6 +4220,7 @@ extension ChatController {
                 message.recipeData = source.recipeData
                 message.text = "Here it is, moving."
                 message.imageNote = nil
+                MotionClip.clearPose(for: id)
                 // A copy in the captions library (its own file, so deleting either keeps the other).
                 let photo = CaptionedPhoto(request: source.imageRequest ?? "", caption: "", position: .bottom)
                 photo.isAnimated = true
@@ -4182,12 +4242,36 @@ extension ChatController {
                     message.imageNote = "Paused while she answers you; the GIF starts over right after."
                 } else if Task.isCancelled {
                     message.imageNote = "GIF stopped."
+                } else if let refused = error as? GIFFrameRefused {
+                    message.imageNote = refused.note
                 } else {
                     message.imageNote = "The GIF didn't come out: \(error.localizedDescription)"
                 }
             }
             try? context.save()
         }
+    }
+
+    /// A GIF or clip the adult check stopped; the note says why.
+    struct GIFFrameRefused: LocalizedError {
+        var note: String
+        var errorDescription: String? { note }
+    }
+
+    /// The adult check for one GIF frame. Intimate: the full check (`adultGate`: the face age model,
+    /// then the vision model for anything unclear; no answer is a fail). Otherwise the face age model
+    /// alone, which stops any frame with a face that clearly reads under 18.
+    private func gifFrameVerdict(_ frame: CGImage, scene: String, request: String?, intimate: Bool,
+                                 modelStore: ModelStore) async -> AdultVerdict {
+        if intimate { return await adultGate(frame, scene: scene, request: request, modelStore: modelStore) }
+        AgeModel.shared.downloadOnceIfNeeded()
+        guard let ages = await AgeModel.ages(in: frame) else { return .pass }
+        if AgeEstimate.decide(ages: ages, faceInFrame: false) == .fail {
+            let read = ages.map(String.init).joined(separator: ", ")
+            EngineLog.add("adult check (GIF frame): \(read) -> not kept")
+            return .readYoung(read)
+        }
+        return .pass
     }
 
     /// A chat GIF made with Warp (his photo moved smoothly, no picture model) or the AI video model.
