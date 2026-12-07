@@ -27,6 +27,8 @@ struct LiteratureLibraryView: View {
     @State private var findingClassic = false
     @State private var pasting = false
     @State private var addingLink = false
+    @State private var renamingComic: Comic?
+    @State private var renameText = ""
     @State private var importNote: String?
     @State private var importBusy = false
     @State private var naming = false
@@ -131,11 +133,20 @@ struct LiteratureLibraryView: View {
         .navigationDestination(item: $reading) { LiteratureReader(story: $0) }
         .navigationDestination(item: $editingComic) { ComicEditor(comic: $0) }
         .fullScreenCover(item: $readingComic) { comic in
-            ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName,
+            ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName, images: comic.importedPages,
                         hearted: comic.hearted,
                         onHeart: { comic.hearted.toggle(); try? context.save() },
                         onHeartPanel: { ComicJobs.shared.toggleHeart(comic, panelID: $0, context: context) },
                         onClose: { readingComic = nil })
+        }
+        .alert("Rename comic", isPresented: Binding(get: { renamingComic != nil }, set: { if !$0 { renamingComic = nil } })) {
+            TextField("Title", text: $renameText)
+            Button("Save") {
+                renamingComic?.title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                try? context.save()
+                renamingComic = nil
+            }
+            Button("Cancel", role: .cancel) { renamingComic = nil }
         }
         .alert("New shelf", isPresented: $naming) {
             TextField("Name", text: $shelfName)
@@ -328,7 +339,14 @@ struct LiteratureLibraryView: View {
                     if ShelfItem.readable(comic) {
                         Button("Read", systemImage: "book") { open(item) }
                     }
-                    Button("Edit", systemImage: "pencil") { editingComic = comic }
+                    if comic.isImported {
+                        Button("Rename", systemImage: "pencil") {
+                            renameText = comic.title
+                            renamingComic = comic
+                        }
+                    } else {
+                        Button("Edit", systemImage: "pencil") { editingComic = comic }
+                    }
                     ShelfMenu(item: comic.id)
                 }
         }
@@ -427,7 +445,7 @@ enum ShelfItem: Identifiable {
     }
 
     static func readable(_ comic: Comic) -> Bool {
-        comic.pages.contains { page in page.panels.contains { $0.fileName != nil } }
+        comic.isImported || comic.pages.contains { page in page.panels.contains { $0.fileName != nil } }
     }
 }
 
@@ -942,11 +960,14 @@ struct ShelfSheets: ViewModifier {
                 }
             }
             .sheet(isPresented: $addingLink) {
-                AddFromLinkView { story in
+                AddFromLinkView(onSaved: { story in
                     addingLink = false
                     importNote = nil
                     reading = story
-                }
+                }, onComic: { _ in
+                    addingLink = false
+                    importNote = nil
+                })
             }
             .sheet(isPresented: $findingClassic) {
                 ClassicsSearchView { story in

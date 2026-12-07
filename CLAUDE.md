@@ -242,7 +242,12 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `StoryLink`): only when he taps Add, the pages of that one story (page 2, 3 and on, at most 60), one plain GET each,
   https only, ephemeral session, no cookies, size-capped, no web view; from Safari, page 1 is the page Safari handed
   over. Only the story text, title and author are kept, as one plain book (source "web"), with no content screening;
-  he can edit it like any shelf story. And, only when he turns on Read links I send (her Info tab or What she notices; off by
+  he can edit it like any shelf story. When the link is a comic gallery instead (`ComicLink` in HopeCore), its page
+  pictures are downloaded in order across the gallery's pages (`App/ComicLinkFetch.swift`: same rules, the gallery page
+  as Referer, at most 400 pictures), kept only in Application Support/Hope/Images with complete file protection, and
+  shown as a comic in the comic reader (`Comic.importedPages`; rename only, never used as an idea for her own
+  comics). No screening, except the one line that stays: a gallery whose title or tags mark it as involving minors
+  (loli, shota, underage and the like) is refused and nothing of it is kept. And, only when he turns on Read links I send (her Info tab or What she notices; off by
   default), the one web page he sends her from the chat's + > Link, or shares to Hope when it has no photo or video
   (`App/LinkReader.swift`: one plain GET, https only, ephemeral session, no cookies, size-capped, no URL literals;
   nothing about him is sent). Only a short opening of the page (`LinkPage` in HopeCore, minus anything the adult-only

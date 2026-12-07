@@ -272,7 +272,7 @@ struct ShareCard: View {
                         .truncationMode(.middle)
                     Text(model.link == nil
                          ? "She'll save it quietly next time you open Hope. It stays inside Hope only."
-                         : "Save to Found keeps the photo or video in it. Add to her library keeps the story on this page (all its pages) as a book. Hope does it next time you open it, on this phone only.")
+                         : "Save to Found keeps the photo or video in it. Add to her library keeps the story (as a book) or comic on this page, all its pages. Hope does it next time you open it, on this phone only.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button(action: onSend) {

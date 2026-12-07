@@ -19,7 +19,7 @@ final class FoundMediaCenter {
         case link(URL)
         /// A shared file, already moved into Hope's own temporary folder.
         case file(URL)
-        /// Share > Hope > Add to her library: a story for her shelf, with the page Safari showed him when it
+        /// Share > Hope > Add to her library: a story or comic for her shelf, with the page Safari showed him when it
         /// handed one over (already moved into Hope's own temporary folder).
         case story(URL, page: URL?)
     }
@@ -144,13 +144,13 @@ final class FoundMediaCenter {
             case .story(let url, let page):
                 let html = page.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
                 if let page { try? FileManager.default.removeItem(at: page) }
-                working = "Opening the story…"
-                let outcome = await StoryLinkImport.run(url, sharedHTML: html, context: context) { [weak self] line in
+                working = "Opening the page…"
+                let outcome = await LibraryLinkImport.run(url, sharedHTML: html, context: context) { [weak self] line in
                     self?.working = line
                 }
                 working = nil
                 switch outcome {
-                case .saved: note("Added to her library")
+                case .story, .comic: note("Added to her library")
                 case .failed(let message): failure = message
                 }
                 return

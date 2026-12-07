@@ -349,9 +349,14 @@ public enum StoryLink {
         public private(set) var pages = 1
 
         public init(story: URL, first: Page) {
+            self.init(story: story, numbered: first.numberedPages, next: first.next)
+        }
+
+        /// For any paged thing (a comic gallery too): page 1's numbered page links and next link.
+        public init(story: URL, numbered: [Int: URL], next: URL?) {
             self.story = story
             fetched.insert(Self.key(story))
-            take(first)
+            take(numbered: numbered, next: next)
         }
 
         static func key(_ url: URL) -> String {
@@ -366,13 +371,17 @@ public enum StoryLink {
         public var knownTotal: Int? { numbered.keys.max() }
 
         public mutating func take(_ page: Page) {
-            for (n, url) in page.numberedPages where numbered[n] == nil { numbered[n] = url }
-            nextLink = page.next
+            take(numbered: page.numberedPages, next: page.next)
         }
 
-        /// The next page to fetch, or nil when the story is complete (or `maxPages` is reached).
-        public mutating func nextPage() -> URL? {
-            guard pages < StoryLink.maxPages else { return nil }
+        public mutating func take(numbered more: [Int: URL], next: URL?) {
+            for (n, url) in more where numbered[n] == nil { numbered[n] = url }
+            nextLink = next
+        }
+
+        /// The next page to fetch, or nil when the story is complete (or `limit` pages are reached).
+        public mutating func nextPage(limit: Int = StoryLink.maxPages) -> URL? {
+            guard pages < limit else { return nil }
             if !numbered.isEmpty {
                 while let url = numbered[nextNumber] {
                     nextNumber += 1
