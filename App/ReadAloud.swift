@@ -9,7 +9,7 @@ import KokoroTTS
 
 /// "Read it to me": one of her stories or a book from her library, read aloud with her voice from
 /// the paragraph he last reached. It keeps going with the screen locked (background audio), with
-/// play, pause and skip on the lock screen. The lock screen shows only "Audio": no title, name or artwork.
+/// play, pause and 15 s back / 30 s forward on the lock screen. The lock screen shows only "Audio": no title, name or artwork.
 ///
 /// Speech is made a paragraph at a time through `VoiceGate`, so it never runs beside her chat model
 /// or a photo. About three minutes are made ahead, so a photo drawing in between doesn't stop the
@@ -26,6 +26,12 @@ final class ReadAloudCenter {
     private(set) var status: String?
     /// The reader block being read now (the reader scrolls to it).
     private(set) var currentBlock: Int?
+    /// The text being read, laid out as the reader shows it.
+    private(set) var blocks: [StoryLayout.Block] = []
+    /// The sentence she's reading now, lit on the page. Estimated from how far into the piece
+    /// playing she is (each piece's words spread evenly over its audio).
+    struct Lit: Equatable { let block: Int; let range: Range<Int> }
+    private(set) var lit: Lit?
 
     var isActive: Bool { storyID != nil }
 
@@ -76,6 +82,12 @@ final class ReadAloudCenter {
     @ObservationIgnored private var guided = false
     /// Remake what's buffered once the piece playing now ends (the pace changed).
     @ObservationIgnored private var remakeAfterCurrent = false
+    /// Seconds of speech in each piece made (without the quiet after it).
+    @ObservationIgnored private var speechSeconds: [Int: Double] = [:]
+    /// The player's sample time when the piece playing now began.
+    @ObservationIgnored private var pieceStartSample: AVAudioFramePosition?
+    /// Moves the lit sentence along while the app is in front (nothing runs while it's away).
+    @ObservationIgnored private var follower: Task<Void, Never>?
 
     // MARK: Control
 
@@ -99,11 +111,8 @@ final class ReadAloudCenter {
         self.story = story
         storyID = story.id
         title = story.title.isEmpty ? "Story" : story.title
-        // At a choice point she reads his options at the end, then waits for his tap.
-        if let run = StoryRunStore.shared.run(for: story.id), run.isWaiting {
-            let spoken = HerVoice.spokenText(EroticLiterature.spokenChoices(run.pending))
-            if !spoken.isEmpty { planned.append(ReadAloudPlan.Unit(text: spoken, block: max(blocks.count - 1, 0))) }
-        }
+        self.blocks = blocks
+        appendChoices(&planned)
         units = planned
         finishedStoryID = nil
         holding = false
@@ -112,6 +121,13 @@ final class ReadAloudCenter {
         play(from: 0)
         // It plays on her call screen, as her (drops into Picture in Picture when he leaves).
         CallCenter.shared.showReading(context: story.modelContext)
+    }
+
+    /// At a choice point she reads his options at the end, then waits for his tap.
+    private func appendChoices(_ planned: inout [ReadAloudPlan.Unit]) {
+        guard let storyID, let run = StoryRunStore.shared.run(for: storyID), run.isWaiting else { return }
+        let spoken = HerVoice.spokenText(EroticLiterature.spokenChoices(run.pending))
+        if !spoken.isEmpty { planned.append(ReadAloudPlan.Unit(text: spoken, block: max(blocks.count - 1, 0))) }
     }
 
     /// Clears a leftover note (a problem, or "download her voice first") from the player.
@@ -172,7 +188,7 @@ final class ReadAloudCenter {
         if !isPlaying { resume() }
     }
 
-    /// Next or previous paragraph (lock screen skip, or the reader's buttons).
+    /// Next paragraph (a double click on headphones).
     func skip(_ step: Int) {
         guard isActive else { return }
         let here = units.indices.contains(playingIndex) ? units[playingIndex].block : 0
@@ -187,7 +203,96 @@ final class ReadAloudCenter {
         play(from: target)
     }
 
+    // MARK: Tap a word, 15 s back, 30 s forward
+
+    /// Reads on from `spot` (a word he tapped on the page): the speech made ahead is dropped and
+    /// made again from there.
+    func move(to spot: ReadAlong.Spot) {
+        guard isActive else { return }
+        var planned = ReadAloudPlan.units(blocks, from: spot.block, offset: spot.offset)
+        guard !planned.isEmpty else { return }
+        appendChoices(&planned)
+        units = planned
+        holding = false
+        finishedStoryID = nil
+        if let story, blocks.indices.contains(spot.block) { story.readParagraph = spot.block }
+        play(from: 0)
+        showLit(at: spot)
+    }
+
+    /// Back (negative) or forward by about `seconds` of her reading, landing at a sentence start.
+    func skip(seconds: Double) {
+        guard isActive, let here = position() else { return }
+        let speed = pace.speed(VoiceCenter.shared.speed)
+        if let target = ReadAlong.seek(blocks, from: here, seconds: seconds, speed: speed) {
+            move(to: target)
+        } else if let last = units.last, last.range.isEmpty, playingIndex < units.count - 1 {
+            // Past the last page at a choice point: on to her reading his options.
+            play(from: units.count - 1)
+        } else if seconds > 0 {
+            finished()
+        }
+    }
+
+    /// Where in the text she is now.
+    private func position() -> ReadAlong.Spot? {
+        guard units.indices.contains(playingIndex) else { return nil }
+        let unit = units[playingIndex]
+        guard !unit.range.isEmpty else {
+            return ReadAlong.Spot(block: unit.block, offset: paragraph(unit.block)?.count ?? 0)
+        }
+        let done = min(max(progressInPiece(), 0), 0.999)
+        return ReadAlong.Spot(block: unit.block, offset: unit.range.lowerBound + Int(Double(unit.range.count) * done))
+    }
+
+    /// How far (0 to 1) into the speech of the piece playing now.
+    private func progressInPiece() -> Double {
+        guard let start = pieceStartSample, let now = playerSample(),
+              let seconds = speechSeconds[playingIndex], seconds > 0, now.rate > 0 else { return 0 }
+        return Double(now.sample - start) / now.rate / seconds
+    }
+
+    private func playerSample() -> (sample: AVAudioFramePosition, rate: Double)? {
+        guard let node, let renderTime = node.lastRenderTime, renderTime.isSampleTimeValid,
+              let time = node.playerTime(forNodeTime: renderTime) else { return nil }
+        return (time.sampleTime, time.sampleRate)
+    }
+
+    private func paragraph(_ block: Int) -> [Character]? {
+        guard blocks.indices.contains(block), case .paragraph(let text) = blocks[block] else { return nil }
+        return Array(text)
+    }
+
+    private func showLit(at spot: ReadAlong.Spot?) {
+        guard let spot, let chars = paragraph(spot.block), let range = ReadAlong.sentenceRange(chars, at: spot.offset) else {
+            if lit != nil { lit = nil }
+            return
+        }
+        let next = Lit(block: spot.block, range: range)
+        if next != lit { lit = next }
+    }
+
+    /// Four times a second while Hope is in front and she's reading: moves the lit sentence.
+    private func follow() {
+        follower?.cancel()
+        follower = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, self.isActive else { return }
+                guard self.isPlaying, UIApplication.shared.applicationState == .active else { continue }
+                if self.pieceStartSample == nil, self.nextToMake > self.playingIndex {
+                    self.pieceStartSample = self.playerSample()?.sample
+                }
+                if self.pieceStartSample != nil { self.showLit(at: self.position()) }
+            }
+        }
+    }
+
     func stop() {
+        follower?.cancel()
+        follower = nil
+        lit = nil
+        blocks = []
         generation += 1
         maker?.cancel()
         maker = nil
@@ -221,6 +326,8 @@ final class ReadAloudCenter {
         playingIndex = index
         nextToMake = index
         bufferedSeconds = 0
+        speechSeconds = [:]
+        pieceStartSample = nil
         currentBlock = units.indices.contains(index) ? units[index].block : nil
         do {
             let session = AVAudioSession.sharedInstance()
@@ -240,6 +347,7 @@ final class ReadAloudCenter {
         setUpRemoteCommands()
         updateNowPlaying()
         maker = Task { [weak self] in await self?.makeAhead(mine) }
+        follow()
     }
 
     private func makeAhead(_ mine: Int) async {
@@ -301,10 +409,13 @@ final class ReadAloudCenter {
             }
             let seconds = audio.durationSeconds + (buffer === made ? 0 : quiet)
             bufferedSeconds += seconds
+            speechSeconds[index] = audio.durationSeconds
             nextToMake += 1
             node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
                 Task { @MainActor in ReadAloudCenter.shared.piecePlayed(index, seconds: seconds, generation: mine) }
             }
+            // Nothing was playing, so this piece starts now.
+            if index == playingIndex, pieceStartSample == nil { pieceStartSample = playerSample()?.sample }
         }
     }
 
@@ -339,6 +450,9 @@ final class ReadAloudCenter {
         guard generation == mine else { return }
         bufferedSeconds = max(0, bufferedSeconds - seconds)
         playingIndex = index + 1
+        speechSeconds[index] = nil
+        // The next piece starts now if it's already made; otherwise when it's scheduled.
+        pieceStartSample = nextToMake > playingIndex ? playerSample()?.sample : nil
         let paragraphEnded = !units.indices.contains(playingIndex) || !units.indices.contains(index)
             || units[playingIndex].block != units[index].block
         if paragraphEnded, playingIndex < units.count {
@@ -424,6 +538,19 @@ final class ReadAloudCenter {
         }
         commands.previousTrackCommand.addTarget { _ in
             Task { @MainActor in ReadAloudCenter.shared.slower() }
+            return .success
+        }
+        // The lock screen's skip buttons: 15 s back, 30 s forward (same as the call screen).
+        commands.skipBackwardCommand.preferredIntervals = [NSNumber(value: ReadAlong.backSeconds)]
+        commands.skipBackwardCommand.isEnabled = true
+        commands.skipBackwardCommand.addTarget { _ in
+            Task { @MainActor in ReadAloudCenter.shared.skip(seconds: -ReadAlong.backSeconds) }
+            return .success
+        }
+        commands.skipForwardCommand.preferredIntervals = [NSNumber(value: ReadAlong.forwardSeconds)]
+        commands.skipForwardCommand.isEnabled = true
+        commands.skipForwardCommand.addTarget { _ in
+            Task { @MainActor in ReadAloudCenter.shared.skip(seconds: ReadAlong.forwardSeconds) }
             return .success
         }
     }

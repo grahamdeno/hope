@@ -146,7 +146,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
   it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off, on her call screen (big
   FaceTime-style controls, a reader voice for reading only, Picture in Picture when he leaves for the chat or another
-  app; the small player in the chat shows no title); the lock screen shows only
+  app; the small player in the chat shows no title; the sentence she is reading is lit on the page and on the call
+  screen, a tapped word moves her there, and 15 s back / 30 s forward move her by time estimated from her pace,
+  `ReadAlong` in HopeCore); the lock screen shows only
   "Audio", never a title, name, artwork or text. While she reads she prepares nothing on her own; a photo he
   asks for still draws, and the reading plays on from what's already made. While she is speaking (reading, a
   message or a call), videos in Hope play without sound, and their sound comes back when she stops

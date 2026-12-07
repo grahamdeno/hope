@@ -190,14 +190,16 @@ struct ReadingCallControls: View {
                     .lineLimit(1)
                     .padding(.horizontal, 40)
             }
-            Spacer()
+            Spacer(minLength: 14)
+            ReadAlongCard()
+            Spacer(minLength: 14)
             VStack(spacing: 22) {
                 HStack(spacing: 34) {
-                    control("backward.fill", "Back") { reading.skip(-1) }
+                    control("gobackward.15", "Back 15") { reading.skip(seconds: -ReadAlong.backSeconds) }
                     control(reading.isPlaying ? "pause.fill" : "play.fill", reading.isPlaying ? "Pause" : "Play", big: true) {
                         reading.togglePause()
                     }
-                    control("forward.fill", "Next") { reading.skip(1) }
+                    control("goforward.30", "Ahead 30") { reading.skip(seconds: ReadAlong.forwardSeconds) }
                 }
                 HStack(spacing: 22) {
                     Menu {
