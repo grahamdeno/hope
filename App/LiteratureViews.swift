@@ -636,6 +636,8 @@ struct LiteratureReader: View {
     @State private var blocks: [StoryLayout.Block] = []
     @State private var alongNote: String?
     private var title: String { story.title.isEmpty ? "Story" : story.title }
+    /// She's reading this story aloud now (words become taps that move her; selection is off).
+    private var readingThis: Bool { ReadAloudCenter.shared.storyID == story.id }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -648,12 +650,18 @@ struct LiteratureReader: View {
                         Group {
                         switch block {
                         case .paragraph(let text):
-                            Text(text)
-                                .font(.system(size: bodySize, design: .serif))
-                                .lineSpacing(bodySize * 0.42)
-                                .foregroundStyle(Color.primary.opacity(0.9))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
+                            if readingThis {
+                                // She's reading this one: her sentence is lit and a tapped word moves her there.
+                                ReadAlongParagraph(index: index, text: text, size: bodySize)
+                            } else {
+                                Text(text)
+                                    .font(.system(size: bodySize, design: .serif))
+                                    .lineSpacing(bodySize * 0.42)
+                                    .foregroundStyle(Color.primary.opacity(0.9))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
                         case .sceneBreak:
                             Text("⁂")
                                 .font(.system(size: bodySize, design: .serif))
@@ -667,7 +675,6 @@ struct LiteratureReader: View {
                         .onAppear { reached(index) }
                     }
                 }
-                .textSelection(.enabled)
                 if let run = StoryRunStore.shared.run(for: story.id), run.isWaiting {
                     StoryChoicePanel(story: story, run: run) { _ in
                         blocks = StoryLayout.blocks(story.body, title: story.title)

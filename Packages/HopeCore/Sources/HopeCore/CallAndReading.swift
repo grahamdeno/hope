@@ -76,10 +76,14 @@ public enum ReadAloudPlan {
     public struct Unit: Equatable, Sendable {
         public let text: String
         public let block: Int
+        /// Where this piece sits in its paragraph, in characters (for the highlight and tap-to-move).
+        /// Empty for something read that isn't on the page (the choices at a choice point).
+        public let range: Range<Int>
 
-        public init(text: String, block: Int) {
+        public init(text: String, block: Int, range: Range<Int> = 0..<0) {
             self.text = text
             self.block = block
+            self.range = range
         }
     }
 
@@ -101,14 +105,16 @@ public enum ReadAloudPlan {
     /// Kokoro's normal pace, for estimates: about 15 characters a second.
     public static let charactersPerSecond: Double = 15
 
-    /// The pieces to read, starting at reader block `from` (the paragraph he last reached).
-    public static func units(_ blocks: [StoryLayout.Block], from start: Int = 0) -> [Unit] {
+    /// The pieces to read, starting at reader block `from` (the paragraph he last reached), and in
+    /// that paragraph at character `offset` (a word he tapped).
+    public static func units(_ blocks: [StoryLayout.Block], from start: Int = 0, offset: Int = 0) -> [Unit] {
         var units: [Unit] = []
         for (index, block) in blocks.enumerated() where index >= max(0, start) {
             guard case .paragraph(let text) = block else { continue }
-            for piece in split(text) {
-                let spoken = HerVoice.spokenText(piece)
-                if !spoken.isEmpty { units.append(Unit(text: spoken, block: index)) }
+            let chars = Array(text)
+            for range in pieceRanges(chars, from: index == start ? offset : 0) {
+                let spoken = HerVoice.spokenText(String(chars[range]))
+                if !spoken.isEmpty { units.append(Unit(text: spoken, block: index, range: range)) }
             }
         }
         return units
@@ -117,37 +123,59 @@ public enum ReadAloudPlan {
     /// A long paragraph in sentence-ended pieces of at most `limit` characters (a single sentence
     /// longer than that is cut at a space).
     public static func split(_ text: String, limit: Int = maxUnitCharacters) -> [String] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count > limit else { return trimmed.isEmpty ? [] : [trimmed] }
-        var sentences: [String] = []
-        var current = ""
-        for ch in trimmed {
-            current.append(ch)
-            if ".!?…".contains(ch) {
-                sentences.append(current)
-                current = ""
+        let chars = Array(text)
+        return pieceRanges(chars, limit: limit).map { String(chars[$0]) }
+    }
+
+    /// `split`, as character ranges of the paragraph, starting at character `from`.
+    public static func pieceRanges(_ chars: [Character], from: Int = 0, limit: Int = maxUnitCharacters) -> [Range<Int>] {
+        guard let span = trimmed(chars, max(0, min(from, chars.count))..<chars.count) else { return [] }
+        guard span.count > limit else { return [span] }
+        var pieces: [Range<Int>] = []
+        var pieceStart = span.lowerBound
+        var i = span.lowerBound
+        for sentence in sentenceRanges(chars, in: span) {
+            if sentence.upperBound - pieceStart > limit, i > pieceStart {
+                if let piece = trimmed(chars, pieceStart..<i) { pieces.append(piece) }
+                pieceStart = i
             }
+            // One sentence longer than the limit: cut at the last space inside it.
+            while sentence.upperBound - pieceStart > limit {
+                let window = pieceStart..<(pieceStart + limit)
+                let cut = window.last { chars[$0] == " " && $0 > pieceStart } ?? window.upperBound
+                if let piece = trimmed(chars, pieceStart..<cut) { pieces.append(piece) }
+                pieceStart = cut
+            }
+            i = sentence.upperBound
         }
-        if !current.isEmpty { sentences.append(current) }
-        var pieces: [String] = []
-        var piece = ""
-        for sentence in sentences {
-            if piece.count + sentence.count > limit, !piece.isEmpty {
-                pieces.append(piece.trimmingCharacters(in: .whitespaces))
-                piece = ""
-            }
-            var rest = sentence
-            while rest.count > limit {
-                let head = String(rest.prefix(limit))
-                let cut = head.lastIndex(of: " ").map { head.distance(from: head.startIndex, to: $0) } ?? limit
-                let at = rest.index(rest.startIndex, offsetBy: max(1, cut))
-                pieces.append(String(rest[..<at]).trimmingCharacters(in: .whitespaces))
-                rest = String(rest[at...])
-            }
-            piece += rest
-        }
-        if !piece.trimmingCharacters(in: .whitespaces).isEmpty { pieces.append(piece.trimmingCharacters(in: .whitespaces)) }
+        if let piece = trimmed(chars, pieceStart..<span.upperBound) { pieces.append(piece) }
         return pieces
+    }
+
+    /// The sentences of `chars` inside `span`, each ending after its . ! ? or … (with no gaps).
+    static func sentenceRanges(_ chars: [Character], in span: Range<Int>) -> [Range<Int>] {
+        var out: [Range<Int>] = []
+        var start = span.lowerBound
+        var i = span.lowerBound
+        while i < span.upperBound {
+            guard ".!?…".contains(chars[i]) else { i += 1; continue }
+            // Keep a run of marks ("?!", "...") and a closing quote or bracket with the sentence.
+            var end = i + 1
+            while end < span.upperBound, ".!?…\"'”’)".contains(chars[end]) { end += 1 }
+            out.append(start..<end)
+            start = end
+            i = end
+        }
+        if start < span.upperBound { out.append(start..<span.upperBound) }
+        return out
+    }
+
+    /// `range` without whitespace at either end, or nil when nothing is left.
+    static func trimmed(_ chars: [Character], _ range: Range<Int>) -> Range<Int>? {
+        var lo = range.lowerBound, hi = range.upperBound
+        while lo < hi, chars[lo].isWhitespace { lo += 1 }
+        while hi > lo, chars[hi - 1].isWhitespace { hi -= 1 }
+        return lo < hi ? lo..<hi : nil
     }
 
     /// Seconds of audio a piece makes, roughly, at `speed`.
