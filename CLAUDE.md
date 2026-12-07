@@ -94,9 +94,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   of it, shared or not; she shows one at a time as her own message (`ChatMessage.found*`, shuffled so nothing repeats
   until all have been shown, paced by the "Show me what I've sent her" setting, only while Hope is open). No share,
   save or export button, no AirPlay, never in her photo gallery. Trim (videos and GIFs, `App/FoundTrim.swift`) works on a
-  temporary file inside the app and replaces the original under the same name only after he confirms. Import a zip
-  (Found > ⋯, `App/FoundZipImport.swift`, `ZipMediaImport` in HopeCore; his request, for the clips made from her stills)
-  saves every video, GIF and picture in the zips he picks from Files the same way as a shared file, with no network. The App Group container is only the hand-off
+  temporary file inside the app and replaces the original under the same name only after he confirms. The App Group container is only the hand-off
   between the extension and the app.
   The chat's photo gallery (`App/ChatGallery.swift`, his request) has Share and Save to Files for one of her photos at a
   time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.
@@ -154,7 +152,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   (UserDefaults `callReady`, Application Support/Hope/Voice) and her words go into the chat after the call. The
   video call's slideshow (`App/CallSlideshow.swift`) shows only pictures already in Hope: Her (his own album,
   Images/HerAlbum, picked from Photos by hand, complete file protection, never written
-  to Photos), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
+  to Photos; its ⋯ menu's Import a zip, `App/HerAlbumZipImport.swift` with `ZipMediaImport` in HopeCore, adds every
+  video, GIF and picture in the zips he picks from Files, with no network: the clips made from her stills go here,
+  never to Found, his choice; its videos play muted. It is also her stash (`HerStash` in HopeCore, his request): with
+  "Send from her album first" on (default), the photos she sends first are copies of its files picked at random among the
+  ones sent fewest times (round after round; later imports first; counts in UserDefaults), with no model loaded; she draws one only when it is empty), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
   videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
   it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off, on her call screen (big
   FaceTime-style controls, a reader voice for reading only, Picture in Picture when he leaves for the chat or another

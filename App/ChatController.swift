@@ -3758,6 +3758,9 @@ extension ChatController {
         guard backgroundTask == nil, !isBusy, Date().timeIntervalSince(lastActivity) > 120,
               !ReadAloudCenter.shared.isPlaying, !CallCenter.shared.isActive,
               let next = pending.first(where: { !$0.ready && $0.deliverAt > Date() }) else { return }
+        // Her stash first (his request): a photo or clip already on the phone, no model and no heat,
+        // so it is ready at once on or off the charger. Drawing is the fallback when the stash is empty.
+        if next.kindRaw == "photo", prepareFromStash(next, context: context) { return }
         // Idle heat (his report: hot with Hope open and nothing happening): only on a cool phone, a photo
         // only on the charger, a text off the charger only shortly before it's due (IdlePrep).
         let kind: IdlePrep.Kind = next.kindRaw == "photo" ? .photo : .text
@@ -3911,6 +3914,50 @@ extension ChatController {
         }
     }
 
+    /// Whether she sends from her stash (Settings > She writes first; on by default).
+    static var stashFirst: Bool { UserDefaults.standard.object(forKey: HerStash.onKey) as? Bool ?? true }
+
+    /// Gets a photo she sends first ready from her stash (Her album): a copy of one of the files sent
+    /// the fewest times (round after round; new imports first), with her line (written by her chat model only when it is already loaded, else a
+    /// short stock line). False when the switch is off or the stash is empty: then she draws one.
+    private func prepareFromStash(_ item: PendingMessage, context: ModelContext) -> Bool {
+        guard Self.stashFirst else { return false }
+        let files = HerAlbum.files.map(\.lastPathComponent)
+        let counts = UserDefaults.standard.dictionary(forKey: HerStash.sentKey) as? [String: Int] ?? [:]
+        guard let pick = HerStash.pick(from: files, counts: counts, random: Int.random(in: 0..<1_000_000)),
+              let kind = HerStash.kind(ofExtension: (pick.file as NSString).pathExtension) else { return false }
+        let source = HerAlbum.folder.appending(path: pick.file)
+        let ext = (pick.file as NSString).pathExtension.lowercased()
+        let name = "stash-\(UUID().uuidString).\(ext)"
+        let target = Storage.imagesDirectory.appending(path: name)
+        do { try FileManager.default.copyItem(at: source, to: target) } catch { return false }
+        Storage.protect(target)
+        UserDefaults.standard.set(pick.counts, forKey: HerStash.sentKey)
+        item.imageFileName = name
+        item.imageScene = nil
+        item.imageRequest = nil
+        item.imageSeed = nil
+        item.recipeData = nil
+        item.text = HerStash.line(random: Int.random(in: 0..<1_000))
+        item.chatCount = Self.chatMessages(in: context).count
+        item.ready = true
+        try? context.save()
+        InitiativeNotifications.schedule(id: item.id, at: item.deliverAt)
+        EngineLog.add("she picked a \(kind.rawValue) from her stash to send first")
+        let id = item.id
+        // A better line when her chat model is already warm (never loads it for this).
+        Task { [weak self] in
+            guard let self, await self.engine.isWarm, !self.isBusy else { return }
+            let tokens = await self.engine.contextTokens
+            let prompt = self.basePrompt(context: context, tokens: tokens, instruction: HerStash.instruction(kind: kind))
+            guard let written = try? await self.engine.complete(prompt, maxTokens: 40), let clean = ImagePrompt.cleanCaption(written),
+                  let row = ((try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []).first(where: { $0.id == id }) else { return }
+            row.text = clean
+            try? context.save()
+        }
+        return true
+    }
+
     /// Moves what's due into the chat, timestamped when it was meant to arrive.
     func deliverDue(context: ModelContext) {
         // During a Work, Sleep or Driving focus her own messages wait until it ends.
@@ -3922,8 +3969,14 @@ extension ChatController {
             if item.ready {
                 let message = ChatMessage(role: .assistant, text: item.text, createdAt: item.deliverAt)
                 message.initiative = true
-                if item.kindRaw == "photo" {
+                let stashKind = item.imageFileName.flatMap { HerStash.kind(ofExtension: ($0 as NSString).pathExtension) }
+                if item.kindRaw == "photo", item.imageFileName?.hasPrefix("stash-") == true, stashKind == .video {
+                    // A clip from her stash plays like the videos she shows him (muted until he unmutes).
+                    message.foundKindRaw = FoundMedia.Kind.video.rawValue
+                    message.foundFileName = item.imageFileName
+                } else if item.kindRaw == "photo" {
                     message.imageFileName = item.imageFileName
+                    message.imageIsAnimated = stashKind == .gif && item.imageFileName?.hasPrefix("stash-") == true
                     message.imageScene = item.imageScene
                     message.imageRequest = item.imageRequest
                     message.imageSeed = item.imageSeed
