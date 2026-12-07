@@ -96,4 +96,48 @@ final class VideoZoomTests: XCTestCase {
         XCTAssertGreaterThan(VideoZoom.thumbMagnification(dy: -100), 1)
         XCTAssertLessThan(VideoZoom.thumbMagnification(dy: 100), 1)
     }
+
+    func testSlideZoomFollowsTheFingerSmoothly() {
+        XCTAssertTrue(VideoZoom.slideZoomStarts(dx: 12, dy: 4))
+        XCTAssertFalse(VideoZoom.slideZoomStarts(dx: 4, dy: 12))
+        XCTAssertFalse(VideoZoom.slideZoomStarts(dx: .nan, dy: 0))
+        let center = VideoZoom.Point(x: 100, y: 200)
+        var slide = VideoZoom.Slide(base: .identity, anchor: center, position: 0)
+        // The scale climbs with every tiny step (only the first 1% shows as fitted): no steps or snaps.
+        var previous = 1.0
+        for x in stride(from: 1.0, through: 120, by: 1) {
+            let t = slide.move(to: x, viewport: screen)
+            XCTAssertGreaterThanOrEqual(t.scale, previous)
+            XCTAssertLessThan(t.scale - previous, 0.02)
+            previous = t.scale
+        }
+        XCTAssertEqual(previous, exp(120 / VideoZoom.slidePointsPerE), accuracy: 1e-6)
+        // Back to the start returns to 1x.
+        XCTAssertEqual(slide.move(to: 0, viewport: screen), .identity)
+        // Left of the start stays at 1x.
+        XCTAssertEqual(slide.move(to: -80, viewport: screen), .identity)
+    }
+
+    func testSlideZoomTurnsBackAtOnceAtTheLimits() {
+        var slide = VideoZoom.Slide(base: .identity, anchor: VideoZoom.Point(x: 100, y: 200), position: 0)
+        XCTAssertEqual(slide.move(to: 2000, viewport: screen).scale, VideoZoom.maximum, accuracy: 1e-9)
+        // Far past the limit, the first move back already zooms out.
+        XCTAssertLessThan(slide.move(to: 1990, viewport: screen).scale, VideoZoom.maximum)
+        XCTAssertEqual(slide.move(to: -5000, viewport: screen), .identity)
+        XCTAssertGreaterThan(slide.move(to: -4990, viewport: screen).scale, 1)
+    }
+
+    func testSlideZoomKeepsTheTouchedSpotStill() {
+        let touched = VideoZoom.Point(x: 150, y: 100)
+        var slide = VideoZoom.Slide(base: .identity, anchor: touched, position: 0)
+        let t = slide.move(to: 90, viewport: screen)
+        let drawn = VideoZoom.viewPoint(of: touched, transform: t, viewport: screen)
+        XCTAssertEqual(drawn.x, touched.x, accuracy: 0.001)
+        XCTAssertEqual(drawn.y, touched.y, accuracy: 0.001)
+        // Starting from a zoomed picture carries on from its scale.
+        let zoomed = VideoZoom.Transform(scale: 2, offset: .zero)
+        var more = VideoZoom.Slide(base: zoomed, anchor: VideoZoom.Point(x: 100, y: 200), position: 50)
+        XCTAssertEqual(more.move(to: 50, viewport: screen), zoomed)
+        XCTAssertLessThan(more.move(to: 0, viewport: screen).scale, 2)
+    }
 }

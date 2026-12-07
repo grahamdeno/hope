@@ -9,7 +9,9 @@ import HopeCore
 /// under the fingers, a one-finger drag pans while zoomed, and a double-tap toggles 1x and 2x at
 /// the tapped point. At 1x a drag or hold seeks as before. The 10-second jump stays on the
 /// accessibility actions. A Fill screen button by the clock zooms a landscape video on its center
-/// to fill the screen top to bottom (kept until he taps Fit). No share, save, AirPlay or sound effects. Used by every full-screen
+/// to fill the screen top to bottom (kept until he taps Fit). With `slideZoom` (Found, his request) a
+/// one-finger slide sideways zooms continuously: right zooms in, left zooms out, tied to the finger
+/// (`VideoZoom.Slide`); a drag that starts up or down pans while zoomed. No share, save, AirPlay or sound effects. Used by every full-screen
 /// video viewer; inline looping videos in the chat are a different view and stay unchanged.
 struct SeekableVideoPlayer: View {
     let player: AVPlayer
@@ -22,20 +24,24 @@ struct SeekableVideoPlayer: View {
     /// False in a vertical pager (Found), where up and down turn the pages: a plain swipe down
     /// then doesn't close (press and hold, then pull down, still does).
     var swipeDownCloses: Bool
+    /// A sideways slide zooms (right in, left out). Only where sideways drags turn no pages.
+    var slideZoom: Bool
     @StateObject private var controller: VideoSeekController
 
     init(player: AVPlayer, onClose: @escaping () -> Void, onDismissDrag: @escaping (CGFloat) -> Void = { _ in },
-         onZoomed: @escaping (Bool) -> Void = { _ in }, swipeDownCloses: Bool = true) {
+         onZoomed: @escaping (Bool) -> Void = { _ in }, swipeDownCloses: Bool = true, slideZoom: Bool = false) {
         self.player = player
         self.onClose = onClose
         self.onDismissDrag = onDismissDrag
         self.onZoomed = onZoomed
         self.swipeDownCloses = swipeDownCloses
+        self.slideZoom = slideZoom
         _controller = StateObject(wrappedValue: VideoSeekController(player: player))
     }
 
     var body: some View {
-        SeekableVideoPlayerBody(controller: controller, onClose: onClose, onZoomed: onZoomed, swipeDownCloses: swipeDownCloses)
+        SeekableVideoPlayerBody(controller: controller, onClose: onClose, onZoomed: onZoomed, swipeDownCloses: swipeDownCloses,
+                                slideZoom: slideZoom)
             .onChange(of: controller.dismissDrag) { _, drag in onDismissDrag(drag) }
     }
 }
@@ -273,6 +279,7 @@ private struct SeekableVideoPlayerBody: View {
     var onClose: () -> Void
     var onZoomed: (Bool) -> Void
     var swipeDownCloses = true
+    var slideZoom = false
     @State private var zoom = VideoZoom.Transform.identity
     /// Fill the screen (his request): a landscape video is zoomed on its center until it fills the
     /// screen top to bottom (aspect fill). Kept for every video until he taps it again.
@@ -296,6 +303,7 @@ private struct SeekableVideoPlayerBody: View {
                 onZoom: { transform, animated in setZoom(transform, animated: animated) },
                 zoom: { zoom },
                 swipeDownCloses: swipeDownCloses,
+                slideZoom: slideZoom,
                 onDismissChanged: { controller.updateDismiss($0) },
                 onDismissEnded: { drag, predicted in controller.finishDismiss(drag: drag, predicted: predicted) }
             )
@@ -474,6 +482,7 @@ private struct SeekTouchView: UIViewRepresentable {
     var onZoom: (VideoZoom.Transform, Bool) -> Void
     var zoom: () -> VideoZoom.Transform
     var swipeDownCloses = true
+    var slideZoom = false
     var onDismissChanged: (CGFloat) -> Void
     var onDismissEnded: (CGFloat, CGFloat) -> Void
 
@@ -497,6 +506,7 @@ private struct SeekTouchView: UIViewRepresentable {
         view.onZoom = onZoom
         view.zoom = zoom
         view.swipeDownCloses = swipeDownCloses
+        view.slideZoom = slideZoom
         view.onDismissChanged = onDismissChanged
         view.onDismissEnded = onDismissEnded
     }
@@ -512,6 +522,7 @@ private struct SeekTouchView: UIViewRepresentable {
         var onZoom: (VideoZoom.Transform, Bool) -> Void = { _, _ in }
         var zoom: () -> VideoZoom.Transform = { .identity }
         var swipeDownCloses = true
+        var slideZoom = false
         var onDismissChanged: (CGFloat) -> Void = { _ in }
         var onDismissEnded: (CGFloat, CGFloat) -> Void = { _, _ in }
 
@@ -522,9 +533,14 @@ private struct SeekTouchView: UIViewRepresentable {
         private let doubleTap = UITapGestureRecognizer()
         private var holdDirection: VideoSeek.Direction?
         private var holdStart: CGPoint = .zero
-        /// A hold that moved up or down: thumb zoom (up zooms in, down zooms out) instead of seeking.
+        /// A hold that moved: thumb zoom (right or up zooms in, left or down zooms out) instead of seeking.
         private var zoomingHold = false
-        private var holdZoomBase = VideoZoom.Transform.identity
+        /// The hold's zoom slides sideways (else up and down).
+        private var holdZoomSideways = false
+        /// The zoom that follows the finger, during a held zoom or a sideways slide.
+        private var slide: VideoZoom.Slide?
+        /// This one-finger drag zooms (it started sideways) instead of panning or closing.
+        private var panZooms = false
         private var pinchBase = VideoZoom.Transform.identity
         private var pinchAnchor = VideoZoom.Point.zero
         private var panOrigin = VideoZoom.Point.zero
@@ -554,6 +570,19 @@ private struct SeekTouchView: UIViewRepresentable {
             if holdDirection != nil { onHoldEnd() }
             holdDirection = nil
             zoomingHold = false
+            slide = nil
+            panZooms = false
+        }
+
+        private var viewport: VideoZoom.Size {
+            VideoZoom.Size(width: Double(bounds.width), height: Double(bounds.height))
+        }
+
+        /// Lets the pager's own scroll wait until this view has decided: a sideways slide zooms
+        /// here, anything else goes to the pager as before.
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            gesture === panGesture && slideZoom && other is UIPanGestureRecognizer && other.view is UIScrollView
         }
 
         /// A clearly sideways drag is left for the gallery pager. This pan only dismisses, or pans while zoomed.
@@ -561,6 +590,8 @@ private struct SeekTouchView: UIViewRepresentable {
             if gesture === holdGesture { return true }
             guard gesture === panGesture else { return true }
             let t = panGesture.translation(in: self)
+            panZooms = slideZoom && VideoZoom.slideZoomStarts(dx: Double(t.x), dy: Double(t.y))
+            if panZooms { return true }
             if zoom().isZoomed { return true }
             // In a vertical pager a plain drag belongs to the pager.
             if !swipeDownCloses { return false }
@@ -577,7 +608,7 @@ private struct SeekTouchView: UIViewRepresentable {
             case .began:
                 holdStart = point
                 zoomingHold = false
-                holdZoomBase = zoom()
+                slide = nil
                 let zone = VideoSeek.zone(x: Double(point.x), width: Double(bounds.width))
                 guard let direction = VideoSeek.direction(for: zone), !zoom().isZoomed else { return }
                 holdDirection = direction
@@ -585,15 +616,21 @@ private struct SeekTouchView: UIViewRepresentable {
             case .changed:
                 let dx = point.x - holdStart.x
                 let dy = point.y - holdStart.y
-                if !zoomingHold, VideoZoom.thumbZoomStarts(dx: Double(dx), dy: Double(dy)) {
-                    zoomingHold = true
-                    if holdDirection != nil { onHoldEnd(); holdDirection = nil }
+                if !zoomingHold {
+                    let sideways = abs(dx) > CGFloat(VideoZoom.thumbZoomDistance)
+                        && VideoZoom.slideZoomStarts(dx: Double(dx), dy: Double(dy))
+                    if sideways || VideoZoom.thumbZoomStarts(dx: Double(dx), dy: Double(dy)) {
+                        zoomingHold = true
+                        holdZoomSideways = sideways
+                        if holdDirection != nil { onHoldEnd(); holdDirection = nil }
+                        // Measured from where the zoom starts, so it begins at the current scale with no jump.
+                        slide = VideoZoom.Slide(base: zoom(), anchor: VideoZoom.Point(x: Double(holdStart.x), y: Double(holdStart.y)),
+                                                position: Double(sideways ? point.x : -point.y))
+                    }
                 }
-                if zoomingHold {
-                    let viewport = VideoZoom.Size(width: Double(bounds.width), height: Double(bounds.height))
-                    let anchor = VideoZoom.Point(x: Double(holdStart.x), y: Double(holdStart.y))
-                    let next = VideoZoom.pinch(start: holdZoomBase, magnification: VideoZoom.thumbMagnification(dy: Double(dy)),
-                                               startCentroid: anchor, centroid: anchor, viewport: viewport)
+                if zoomingHold, var current = slide {
+                    let next = current.move(to: Double(holdZoomSideways ? point.x : -point.y), viewport: viewport)
+                    slide = current
                     onZoom(next, false)
                 }
             case .ended, .cancelled, .failed:
@@ -604,6 +641,7 @@ private struct SeekTouchView: UIViewRepresentable {
                 }
                 holdDirection = nil
                 zoomingHold = false
+                slide = nil
             default:
                 break
             }
@@ -611,7 +649,28 @@ private struct SeekTouchView: UIViewRepresentable {
 
         @objc private func pan(_ gesture: UIPanGestureRecognizer) {
             let translation = gesture.translation(in: self)
-            let viewport = VideoZoom.Size(width: Double(bounds.width), height: Double(bounds.height))
+            if panZooms {
+                let finger = gesture.location(in: self)
+                switch gesture.state {
+                case .began:
+                    // The zoom stays on the spot first touched; it carries on from the current scale.
+                    let touched = VideoZoom.Point(x: Double(finger.x - translation.x), y: Double(finger.y - translation.y))
+                    slide = VideoZoom.Slide(base: zoom(), anchor: touched, position: Double(finger.x))
+                case .changed:
+                    if var current = slide {
+                        let next = current.move(to: Double(finger.x), viewport: viewport)
+                        slide = current
+                        onZoom(next, false)
+                    }
+                case .ended, .cancelled, .failed:
+                    if !zoom().isZoomed { onZoom(.identity, true) }
+                    slide = nil
+                    panZooms = false
+                default:
+                    break
+                }
+                return
+            }
             if zoom().isZoomed {
                 if gesture.state == .began { panOrigin = zoom().offset }
                 let moved = VideoZoom.pan(

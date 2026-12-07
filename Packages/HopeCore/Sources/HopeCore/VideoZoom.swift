@@ -79,6 +79,48 @@ public enum VideoZoom {
         return exp(-dy / 180)
     }
 
+    /// Slide zoom (his request): a one-finger slide sideways zooms, right in and left out, tied
+    /// straight to the finger with no steps. This many points of travel multiply the scale by e
+    /// (about 2.7x), so a thumb's sweep across the screen goes from 1x to the 4x limit.
+    public static let slidePointsPerE: Double = 150
+
+    /// A one-finger slide that is mostly sideways starts slide zoom.
+    public static func slideZoomStarts(dx: Double, dy: Double) -> Bool {
+        guard dx.isFinite, dy.isFinite else { return false }
+        return abs(dx) > abs(dy)
+    }
+
+    /// One slide-zoom gesture. The scale follows the finger continuously and is kept between 1x and
+    /// 4x step by step, so turning back at a limit responds at once (no dead travel). The zoom stays
+    /// on the spot where the finger first touched.
+    public struct Slide: Equatable, Sendable {
+        public private(set) var base: Transform
+        public private(set) var anchor: Point
+        public private(set) var scale: Double
+        private var last: Double
+        private let pointsPerE: Double
+
+        /// `position` is the finger's coordinate along the slide axis, growing in the zoom-in direction.
+        public init(base: Transform, anchor: Point, position: Double, pointsPerE: Double = VideoZoom.slidePointsPerE) {
+            let base = base.scale.isFinite && base.scale > 0 ? base : .identity
+            self.base = base
+            self.anchor = anchor
+            self.scale = VideoZoom.clampedScale(base.scale)
+            self.last = position.isFinite ? position : 0
+            self.pointsPerE = pointsPerE > 0 ? pointsPerE : VideoZoom.slidePointsPerE
+        }
+
+        /// Moves the finger to `position` and returns the picture's transform.
+        public mutating func move(to position: Double, viewport: Size) -> Transform {
+            if position.isFinite {
+                scale = VideoZoom.clampedScale(scale * exp((position - last) / pointsPerE))
+                last = position
+            }
+            return VideoZoom.pinch(start: base, magnification: scale / base.scale, startCentroid: anchor,
+                                   centroid: anchor, viewport: viewport)
+        }
+    }
+
     public static func pinch(start: Transform, magnification: Double, startCentroid: Point, centroid: Point,
                              viewport: Size) -> Transform {
         guard start.scale.isFinite, start.scale > 0, magnification.isFinite, magnification > 0,
