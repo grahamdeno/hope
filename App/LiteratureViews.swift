@@ -20,172 +20,6 @@ enum StoryProblem: LocalizedError {
     }
 }
 
-/// Her bookshelf: the After Dark stories she writes and the books he brings in (his own files and Project
-/// Gutenberg classics), as a Photos-style grid of tall title covers. They stay in the on-device store.
-struct LiteratureLibraryView: View {
-    @Environment(\.modelContext) private var context
-    @Query(sort: \LiteratureStory.createdAt, order: .reverse) private var stories: [LiteratureStory]
-    @State private var creating = false
-    @State private var reading: LiteratureStory?
-    @State private var importing = false
-    @State private var findingClassic = false
-    @State private var pasting = false
-    @State private var importNote: String?
-    @State private var importBusy = false
-    @State private var filter: ShelfFilter
-    @State private var pendingDelete: LiteratureStory?
-    private let afterDark = FeatureFlags.eroticLiteratureOn
-
-    init(filter: ShelfFilter = .all) {
-        _filter = State(initialValue: filter)
-    }
-
-    /// The bottom bar's filter.
-    enum ShelfFilter: String, CaseIterable, Identifiable {
-        case all = "All", reading = "Reading", finished = "Finished", imported = "Imported", gutenberg = "Gutenberg", afterDark = "After Dark"
-        var id: String { rawValue }
-        var symbol: String {
-            switch self {
-            case .all: "books.vertical"
-            case .reading: "book"
-            case .finished: "checkmark.circle"
-            case .imported: "doc"
-            case .gutenberg: "building.columns"
-            case .afterDark: "moon.stars"
-            }
-        }
-    }
-
-    private static let tall = Array(repeating: GridItem(.flexible(), spacing: GridLayout.gap), count: 3)
-
-    private func includes(_ story: LiteratureStory) -> Bool {
-        switch filter {
-        case .all: true
-        case .reading: BookProgress.state(story) == .reading
-        case .finished: BookProgress.state(story) == .finished
-        case .imported: ["pdf", "epub", "txt", "pasted"].contains(story.source)
-        case .gutenberg: story.source == "gutenberg"
-        case .afterDark: story.source.isEmpty
-        }
-    }
-
-    var body: some View {
-        let shown = stories.filter(includes)
-        ScrollView {
-            if importBusy || importNote != nil {
-                VStack(spacing: 6) {
-                    if importBusy {
-                        HStack(spacing: 10) { ProgressView(); Text("Reading the book…") }
-                    }
-                    if let importNote { Text(importNote).font(.footnote).foregroundStyle(.secondary) }
-                }
-                .padding()
-            }
-            if stories.isEmpty {
-                ContentUnavailableView(
-                    "Her bookshelf is empty",
-                    systemImage: "books.vertical",
-                    description: Text("Ask her for an After Dark story, send her a book with + in the chat, or add one here.")
-                )
-                .padding(.top, 60)
-            } else if shown.isEmpty {
-                ContentUnavailableView("Nothing here", systemImage: filter.symbol,
-                                       description: Text("Nothing on her shelf matches \(filter.rawValue)."))
-                    .padding(.top, 60)
-            }
-            LazyVGrid(columns: Self.tall, spacing: GridLayout.gap) {
-                ForEach(shown) { story in
-                    Button { reading = story } label: { BookCover(story: story) }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button("Read", systemImage: "book") { reading = story }
-                            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = story }
-                        }
-                        .accessibilityLabel(BookCover.label(story))
-                }
-            }
-            .padding(.bottom, 70)
-        }
-        .modifier(GridScrollEdge())
-        .navigationTitle(filter == .afterDark ? "After Dark" : "Her bookshelf")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    if afterDark {
-                        Button("She writes an After Dark story", systemImage: "moon.stars") { creating = true }
-                    }
-                    Button("Paste a story", systemImage: "doc.on.clipboard") { pasting = true }
-                    Button("Import a book (PDF, EPUB, text)", systemImage: "doc.badge.plus") { importing = true }
-                    Button("Find a classic (Project Gutenberg)", systemImage: "books.vertical") { findingClassic = true }
-                } label: { Image(systemName: "plus") }
-                .accessibilityLabel("Add")
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            if !stories.isEmpty {
-                GridCountBar(text: "\(shown.count.formatted()) Book\(shown.count == 1 ? "" : "s")", filtered: filter != .all) {
-                    Picker("Show", selection: $filter) {
-                        ForEach(ShelfFilter.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
-                    }
-                }
-            }
-        }
-        .confirmationDialog("Take this off her shelf?", isPresented: Binding(
-            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
-        ), titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                if let story = pendingDelete {
-                    StoryRunStore.shared.set(nil, for: story.id)
-                    context.delete(story)
-                    try? context.save()
-                }
-                pendingDelete = nil
-            }
-            Button("Cancel", role: .cancel) { pendingDelete = nil }
-        } message: {
-            Text("It's deleted from Hope. This can't be undone.")
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: BookImporter.types) { result in
-            guard case .success(let url) = result else { return }
-            importBusy = true
-            importNote = nil
-            Task {
-                let outcome = await BookImporter.importFile(url, context: context)
-                importBusy = false
-                switch outcome {
-                case .saved(let story):
-                    reading = story
-                case .failed(let message):
-                    importNote = message
-                }
-            }
-        }
-        .sheet(isPresented: $pasting) {
-            PasteStoryView { story in
-                pasting = false
-                importNote = nil
-                reading = story
-            }
-        }
-        .sheet(isPresented: $findingClassic) {
-            ClassicsSearchView { story in
-                findingClassic = false
-                reading = story
-            }
-        }
-        .sheet(isPresented: $creating) {
-            LiteratureComposeView { story in
-                creating = false
-                reading = story
-            }
-        }
-        .navigationDestination(item: $reading) { story in
-            LiteratureReader(story: story)
-        }
-    }
-}
-
 /// Where he is in a book, for the shelf's Reading and Finished filters. The paragraph count is worked out once
 /// per book (by its id and length) and kept in memory, so a long book isn't split on every redraw.
 @MainActor
@@ -195,13 +29,26 @@ enum BookProgress {
 
     static func state(_ story: LiteratureStory) -> State {
         guard story.readParagraph > 2 else { return .unread }
+        return story.readParagraph >= max(total(story) - 3, 1) ? .finished : .reading
+    }
+
+    /// Paragraphs in the book as the reader lays it out.
+    static func total(_ story: LiteratureStory) -> Int {
         let key = "\(story.id)-\(story.wordCount)"
-        let total = paragraphs[key] ?? {
-            let count = StoryLayout.blocks(story.body).count
-            paragraphs[key] = count
-            return count
-        }()
-        return story.readParagraph >= max(total - 3, 1) ? .finished : .reading
+        if let count = paragraphs[key] { return count }
+        let count = StoryLayout.blocks(story.body, title: story.title).count
+        paragraphs[key] = count
+        return count
+    }
+
+    /// 0...1 through the book.
+    static func fraction(_ story: LiteratureStory) -> Double {
+        ShelfProgress.fraction(read: story.readParagraph, total: total(story))
+    }
+
+    /// Marks it finished (the last paragraph) or back to the start.
+    static func mark(_ story: LiteratureStory, finished: Bool) {
+        story.readParagraph = finished ? max(total(story) - 1, 3) : 0
     }
 }
 
@@ -213,13 +60,22 @@ struct BookCover: View {
     private var title: String { story.title.isEmpty ? "Untitled" : story.title }
     private var isAfterDark: Bool { story.source.isEmpty }
 
-    private var colors: [Color] {
-        if isAfterDark { return [Color(red: 0.16, green: 0.05, blue: 0.14), Color(red: 0.42, green: 0.08, blue: 0.22)] }
+    private var colors: [Color] { Self.colors(story) }
+
+    /// The cover's two colors: a color from the title (After Dark stories get plum).
+    static func colors(_ story: LiteratureStory) -> [Color] {
+        if story.source.isEmpty { return [Color(red: 0.16, green: 0.05, blue: 0.14), Color(red: 0.42, green: 0.08, blue: 0.22)] }
+        let title = story.title.isEmpty ? "Untitled" : story.title
         let palette: [(Double, Double, Double)] = [(0.13, 0.25, 0.38), (0.30, 0.18, 0.12), (0.12, 0.30, 0.24),
                                                    (0.32, 0.27, 0.12), (0.22, 0.16, 0.34), (0.35, 0.14, 0.14)]
         let hash = title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
         let (r, g, b) = palette[hash % palette.count]
         return [Color(red: r, green: g, blue: b), Color(red: r * 0.55, green: g * 0.55, blue: b * 0.55)]
+    }
+
+    /// One flat color for small spines and wide tiles.
+    static func baseColor(_ story: LiteratureStory) -> Color {
+        story.source.isEmpty ? Color(red: 0.32, green: 0.12, blue: 0.26) : colors(story)[0]
     }
 
     static func label(_ story: LiteratureStory) -> String {
@@ -634,6 +490,9 @@ struct LiteratureReader: View {
     /// Laid out once; a whole book can be thousands of paragraphs.
     @State private var blocks: [StoryLayout.Block] = []
     @State private var alongNote: String?
+    /// When this sitting began, for the shelf's nightly minutes (nil while she reads it aloud, which counts itself).
+    @State private var sittingStart: Date?
+    @Environment(\.scenePhase) private var scenePhase
     private var title: String { story.title.isEmpty ? "Story" : story.title }
     /// She's reading this story aloud now (words become taps that move her; selection is off).
     private var readingThis: Bool { ReadAloudCenter.shared.storyID == story.id }
@@ -706,7 +565,17 @@ struct LiteratureReader: View {
             withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(block, anchor: .top) }
         }
         }
-        .onDisappear { try? context.save() }
+        .onAppear {
+            story.lastOpenedAt = Date()
+            sittingStart = Date()
+        }
+        .onDisappear {
+            endSitting()
+            try? context.save()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { sittingStart = Date() } else { endSitting() }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if ReadAloudCenter.shared.storyID == story.id { ReadingPaceBar() }
@@ -751,6 +620,13 @@ struct LiteratureReader: View {
                 dismiss()
             }
         }
+    }
+
+    /// Adds this sitting to tonight's minutes, unless she was reading it aloud (that time counts itself).
+    private func endSitting() {
+        guard let start = sittingStart else { return }
+        sittingStart = nil
+        if !readingThis { ShelfStore.shared.addReading(Date().timeIntervalSince(start)) }
     }
 
     /// The furthest paragraph he has scrolled to, kept so the book opens there next time.

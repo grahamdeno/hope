@@ -208,7 +208,12 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   his scheduled message on the phone and sends it when it's due while Hope is open (no notifications). Importing a book or pasting a story works like a plain
   reader: the text is kept as it is, with no content screening at import or display (his request). The adult-only
   rule (`LibraryImport.sexualizesMinor`, `ChildrenGuard.blocksText`) applies where that text goes to her AI. "Talk about it with her" puts
-  the title and about 120 words of where he is into her turn note for two hours. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
+  the title and about 120 words of where he is into her turn note for two hours. Her bookshelf (`App/BookshelfViews.swift`,
+  `App/BookshelfStore.swift`) keeps nightly reading minutes and the shelves he names in UserDefaults (ids and
+  numbers only, no book text). Her one line on its "Pick up where you left off" card is written only when her
+  chat model is already loaded, the phone is cool and she isn't reading aloud (never a warm-up); "Where we left
+  off" on a book's page only when he taps it. Both send only `LibraryImport.passage` (the adult-only rule
+  applies) and are kept in memory only. Covers are drawn from the title; the shelf never runs the photo model. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. After the files pass their checks the
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone
