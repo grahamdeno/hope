@@ -90,6 +90,30 @@ public enum VisionPrompt {
         return clean.isEmpty ? .refused : .ok(clean)
     }
 
+    /// His own photo in the chat (his rule: what he gives her is not evaluated). The one line that stays:
+    /// a photo that shows, or may show, someone under 18 is refused when the description has a sexual word
+    /// or the chat is intimate (`ChildrenGuard.intimateContext`). Everything else passes, minus the AGES line.
+    /// An empty answer is still refused, since there is nothing to pass on.
+    public static func checkSent(_ description: String, intimate: Bool) -> Outcome {
+        let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .refused }
+        var minor = ImagePrompt.mentionsMinor(text)
+        var body: [Substring] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.uppercased().hasPrefix("AGES:") || trimmed.uppercased().hasPrefix("**AGES:") {
+                if agesLineIndicatesMinor(trimmed) { minor = true }
+            } else {
+                body.append(line)
+            }
+        }
+        if minor, intimate || ChildrenGuard.containsAny(ChildrenGuard.normalized(text), ChildrenGuard.sexualTerms) {
+            return .refused
+        }
+        let clean = body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? .refused : .ok(clean)
+    }
+
     /// Any number under 18 on the AGES line (including ranges like "15-20") counts as a minor.
     static func agesLineIndicatesMinor(_ line: String) -> Bool {
         let lower = line.lowercased()

@@ -1238,7 +1238,7 @@ final class ChatController {
 
     /// Graham sends a photo (with or without text). The chat model leaves memory, the vision model
     /// describes the photo and leaves memory, then the chat model replies with the description as
-    /// hidden context. A description that indicates a minor is refused and never passed on.
+    /// hidden context. Only a minor in a sexual or intimate setting is refused (`VisionPrompt.checkSent`).
     func send(_ text: String, photo: Data, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let urls = modelStore.visionURLs else { return }
@@ -1294,13 +1294,14 @@ final class ChatController {
                 return
             }
             if let description {
-                switch VisionPrompt.check(description) {
+                let intimate = ChildrenGuard.intimateContext(recentTurns: Self.chatMessages(in: context).filter { !$0.isSetup }.map(\.text))
+                switch VisionPrompt.checkSent(description, intimate: intimate) {
                 case .ok(let seen):
                     message.attachmentDescription = seen
-                    // Passed the adult check: a private copy goes to the Found gallery too.
+                    // Passed: a private copy goes to the Found gallery too.
                     FoundLibrary.shared.addHisPhoto(of: message, context: context)
                 case .refused:
-                    // Hard rule: not passed on, and the photo is not kept.
+                    // Only a minor in a sexual or intimate setting: not passed on, and the photo is not kept.
                     self.removeImageFile(message)
                     message.attachmentFileName = nil
                     message.attachmentNote = "She can't look at that photo."

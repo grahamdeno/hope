@@ -32,7 +32,6 @@ struct CaptionedPhotosView: View {
     @State private var pendingZipItems: [ZipPhotoImport.Item] = []
     @State private var pendingZipTruncated = 0
     @State private var addingZip = false
-    @State private var confirmAdult = false
     @State private var status: String?
     @State private var selecting = false
     @State private var selected: Set<UUID> = []
@@ -211,13 +210,6 @@ struct CaptionedPhotosView: View {
             guard case .success(let url) = result else { return }
             readZip(url)
         }
-        .confirmationDialog(askCount > 1 ? "Add these \(askCount) photos?" : "Add this photo?",
-                            isPresented: $confirmAdult, titleVisibility: .visible) {
-            Button(askCount > 1 ? "Yes, anyone in them is an adult (18+)" : "Yes, anyone in it is an adult (18+)") { save() }
-            Button("Cancel", role: .cancel) { clearPending() }
-        } message: {
-            Text("Only photos where everyone is an adult. They stay inside Hope and are never saved to Photos.")
-        }
         .sheet(item: $captioning) { session in
             NavigationStack {
                 CaptionQueueView(photos: session.photos) { captioning = nil }
@@ -240,12 +232,6 @@ struct CaptionedPhotosView: View {
 }
 
 extension CaptionedPhotosView {
-    private var askCount: Int {
-        if !pendingZipItems.isEmpty { return pendingZipItems.count }
-        if pendingGIF != nil { return 1 }
-        return pending.count
-    }
-
     private func clearPending() {
         pending = []
         pendingGIF = nil
@@ -264,7 +250,7 @@ extension CaptionedPhotosView {
         // A GIF on the clipboard stays animated.
         if let gif = UIPasteboard.general.data(forPasteboardType: UTType.gif.identifier), ImageImport.kind(gif) == .gif {
             pendingGIF = gif
-            confirmAdult = true
+            save()
             return
         }
         guard let image = UIPasteboard.general.image, let data = image.pngData() else {
@@ -280,7 +266,7 @@ extension CaptionedPhotosView {
         pendingZipItems = []
         pendingZipTruncated = 0
         pending = loaded
-        confirmAdult = true
+        save()
     }
 
     private func makeCaptions() {
@@ -291,7 +277,7 @@ extension CaptionedPhotosView {
         captioning = CaptionSession(photos: chosen)
     }
 
-    /// Reads the zip off the main thread, then asks him to confirm before any photo is kept.
+    /// Reads the zip off the main thread, then keeps its photos.
     private func readZip(_ url: URL) {
         guard zipPhotoImport, !addingZip else { return }
         let scoped = url.startAccessingSecurityScopedResource()
@@ -326,7 +312,7 @@ extension CaptionedPhotosView {
             pendingZip = data
             pendingZipItems = listing.photos
             pendingZipTruncated = listing.truncated
-            confirmAdult = true
+            save()
         } catch ZipPhotoImport.Problem.tooBig {
             status = "That zip is too big to bring in at once."
         } catch ZipPhotoImport.Problem.notAZip {
@@ -370,7 +356,7 @@ extension CaptionedPhotosView {
         if added.count == 1 { editing = added[0] }
     }
 
-    /// Every image in the zip, one at a time, after he has confirmed they are of adults.
+    /// Every image in the zip, one at a time.
     private func saveZip() {
         guard zipPhotoImport else {
             clearPending()
