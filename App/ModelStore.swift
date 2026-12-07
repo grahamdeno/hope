@@ -824,6 +824,12 @@ final class ModelStore {
             try Task.checkCancellation()
             let gate = ModelUpdates.prepareGate(update: update, mode: updateMode, heat: Self.currentHeat,
                                                 charging: Self.isCharging, prepareNow: prepareNowRequested)
+            // The photo model's prepare step waits while she writes a story, unless he tapped Prepare now.
+            if gate == .go, StoryWriting.isOn, !prepareNowRequested {
+                report(.working("Waiting for her story to finish. Photos keep using the current model.", 1))
+                try await Task.sleep(for: .seconds(10))
+                continue
+            }
             if gate == .go { prepareWait = nil; return }
             prepareWait = gate
             report(.working(ModelUpdates.CardStatus.waiting(gate).words + ". Photos keep using the current model.", 1))

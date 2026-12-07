@@ -61,6 +61,7 @@ struct StoryChoicePanel: View {
     let run: StoryRun
     var onAdded: (_ firstNewBlock: Int) -> Void
     @State private var error: String?
+    @State private var darkWriting = false
 
     private var busy: Bool { StoryRunStore.shared.writing.contains(story.id) }
 
@@ -94,6 +95,7 @@ struct StoryChoicePanel: View {
         }
         .padding(.top, 28)
         .padding(.bottom, 24)
+        .storyWritingScreen(isPresented: $darkWriting)
     }
 
     private func choose(_ option: String) {
@@ -104,8 +106,12 @@ struct StoryChoicePanel: View {
         let blocksBefore = StoryLayout.blocks(story.body, title: story.title).count
         error = nil
         StoryRunStore.shared.setWriting(true, id)
+        darkWriting = true
         Task {
-            defer { StoryRunStore.shared.setWriting(false, id) }
+            defer {
+                StoryRunStore.shared.setWriting(false, id)
+                darkWriting = false
+            }
             do {
                 let result = try await chat.continueStory(run, picked: option, slower: slower, body: story.body,
                                                           modelStore: modelStore, settings: settings)

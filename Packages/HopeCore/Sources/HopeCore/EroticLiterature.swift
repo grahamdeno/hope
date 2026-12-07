@@ -183,6 +183,13 @@ public enum EroticLiterature {
         ]
     }
 
+    /// The heading over the prose so far. "Prose already written" stays at its start (withExtra looks for it).
+    static func writtenLabel(_ earlier: String) -> String {
+        earlier.contains("\n\n" + gapLine + "\n\n")
+            ? "Prose already written, its opening and then where it stopped (continue after the end; do not copy it)"
+            : "Prose already written (continue after it; do not copy it)"
+    }
+
     /// "This is part 3 of 10 …": with a plan she can pace a long story across its parts.
     static func placeLine(part: Int, words: Int, plan: [Int]?) -> String {
         guard let plan, plan.count > 1 else { return "This is part \(part). Write about \(words) words of prose in this part." }
@@ -231,7 +238,7 @@ public enum EroticLiterature {
             """
         }
         let earlier = soFar.trimmingCharacters(in: .whitespacesAndNewlines)
-        let written = earlier.isEmpty ? "" : "\n\nProse already written (continue after it; do not copy it):\n\(earlier)"
+        let written = earlier.isEmpty ? "" : "\n\n\(writtenLabel(earlier)):\n\(earlier)"
         return """
         He asked for an original adult story that she guides him through: \(asked)
 
@@ -266,7 +273,7 @@ public enum EroticLiterature {
             """
         }
         let earlier = soFar.trimmingCharacters(in: .whitespacesAndNewlines)
-        let written = earlier.isEmpty ? "" : "\n\nProse already written (continue after it; do not copy it):\n\(earlier)"
+        let written = earlier.isEmpty ? "" : "\n\n\(writtenLabel(earlier)):\n\(earlier)"
         return """
         He asked for an original adult story: \(asked)
 
@@ -326,6 +333,48 @@ public enum EroticLiterature {
 
     public static func wordCount(_ text: String) -> Int {
         text.split { $0.isWhitespace }.count
+    }
+
+    /// Words of the story's opening kept in view for a later part (who and where).
+    public static let openingWords = 80
+    /// Words of the most recent prose kept in view for a later part.
+    public static let recentWords = 340
+    /// The line that stands for the skipped middle of the story.
+    public static let gapLine = "(…)"
+
+    /// What a later part sees of the prose so far: the opening paragraph (who and where), any
+    /// choices he made, then the most recent paragraphs. A short story goes in whole. This keeps the
+    /// prompt short (less work and less heat per part) without a summary the model has to write.
+    public static func storyContext(_ text: String) -> String {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard wordCount(clean) > openingWords + recentWords + 40 else { return clean }
+        let paragraphs = clean.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let first = paragraphs.first else { return clean }
+        // The most recent whole paragraphs that fit; a single long one is cut from its start.
+        var recent: [String] = []
+        var used = 0
+        var cut = false
+        for paragraph in paragraphs.dropFirst().reversed() {
+            let count = wordCount(paragraph)
+            if used + count > recentWords {
+                if recent.isEmpty {
+                    recent.append(excerpt(paragraph, words: recentWords))
+                    cut = true
+                }
+                break
+            }
+            recent.insert(paragraph, at: 0)
+            used += count
+        }
+        if recent.isEmpty { return excerpt(clean, words: openingWords + recentWords) }
+        let recentStart = paragraphs.count - recent.count
+        let middle = paragraphs.count > 1 && recentStart > 1 ? Array(paragraphs[1..<recentStart]) : []
+        let picks = middle.filter { $0.hasPrefix("(You chose:") }
+        let opening = clip(first, words: openingWords)
+        let skipped = cut || !middle.isEmpty || opening != first
+        return ([opening] + (skipped ? [gapLine] : []) + picks + recent).joined(separator: "\n\n")
     }
 
     /// The end of the prose so far, so a later part can continue without the whole draft in the prompt.

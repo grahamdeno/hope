@@ -145,6 +145,9 @@ struct LiteratureComposeView: View {
     @State private var savedForTonight = false
     @State private var job: Task<Void, Never>?
     @State private var error: String?
+    /// The dark writing screen while she writes (his heat request; a tap leaves it).
+    @State private var darkWriting = false
+    @AppStorage("storyDarkScreen") private var darkScreen = true
     /// Categories: the one picked, and the story drafted from it.
     @State private var categories = StoryCategoryStore.shared
     @State private var active: StoryCategory?
@@ -217,6 +220,7 @@ struct LiteratureComposeView: View {
                     if active?.id == gone.id { active = nil }
                 }
             }
+            .storyWritingScreen(isPresented: $darkWriting)
             .alert("Saved for tonight", isPresented: $savedForTonight) {
                 Button("OK") { dismiss() }
             } message: {
@@ -332,6 +336,9 @@ struct LiteratureComposeView: View {
                 .onChange(of: choicesOn) { _, value in
                     if active != nil { recipe.choices = value }
                 }
+            if !writeTonight {
+                Toggle("Dark screen while she writes", isOn: $darkScreen)
+            }
         }
         .disabled(job != nil)
     }
@@ -437,7 +444,9 @@ struct LiteratureComposeView: View {
             savedForTonight = true
             return
         }
+        darkWriting = true
         job = Task {
+            defer { darkWriting = false }
             do {
                 let written = try await chat.writeStory(request: ask, brief: brief, minutes: length, choices: offerChoices,
                                                         modelStore: modelStore, settings: settings)
