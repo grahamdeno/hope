@@ -98,7 +98,6 @@ struct CallSlideshow: View {
     @State private var player: AVPlayer?
     @State private var videoEnded: NSObjectProtocol?
     @State private var picking: [PhotosPickerItem] = []
-    @State private var confirmAdult = false
     @State private var showPicker = false
     @State private var confirmRemove = false
     @State private var heat = ModelStore.currentHeat
@@ -131,14 +130,7 @@ struct CallSlideshow: View {
         }
         .onDisappear { stopVideo() }
         .photosPicker(isPresented: $showPicker, selection: $picking, maxSelectionCount: nil, matching: .images)
-        .onChange(of: picking) { if !picking.isEmpty { confirmAdult = true } }
-        .confirmationDialog(picking.count > 1 ? "Add these \(picking.count) pictures to Her?" : "Add this picture to Her?",
-                            isPresented: $confirmAdult, titleVisibility: .visible) {
-            Button(picking.count > 1 ? "Yes, anyone in them is an adult (18+)" : "Yes, anyone in it is an adult (18+)") { importPicked() }
-            Button("Cancel", role: .cancel) { picking = [] }
-        } message: {
-            Text("Only pictures where everyone is an adult. They stay inside Hope and are never saved to Photos.")
-        }
+        .onChange(of: picking) { if !picking.isEmpty { importPicked() } }
         .confirmationDialog("Remove this picture from Her?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { removeCurrent() }
         } message: {

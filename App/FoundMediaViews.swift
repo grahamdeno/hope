@@ -438,8 +438,6 @@ private struct FoundStripPage: View {
 
 /// One tap adds a link (his request): no sheet. The link on the clipboard is saved at once and
 /// she fetches it on the phone and keeps it quietly in Found; she shares it later, on her own timing.
-/// The first time, he confirms once that he only pastes links where everyone is an adult (18+); that
-/// answer is kept (`linkAdultConfirmed`) and shown again in the toast. Nothing is fetched before that.
 /// A view sets `pasted` to the clipboard text (or to a system PasteButton's text, which never makes
 /// iOS ask "Allow Paste"); this modifier does the rest and shows a short note.
 struct QuickLinkGrab: ViewModifier {
@@ -449,8 +447,6 @@ struct QuickLinkGrab: ViewModifier {
     /// The link is in Found already: nothing is fetched; Found shows the one it has.
     var onAlready: ((FoundItem) -> Void)? = nil
     @Environment(\.modelContext) private var context
-    @AppStorage("linkAdultConfirmed") private var confirmed = false
-    @State private var pending: URL?
     @State private var note: String?
 
     /// The clipboard's text or link. `hasURLs`/`hasStrings` don't read it, so iOS only asks when
@@ -470,19 +466,7 @@ struct QuickLinkGrab: ViewModifier {
                     show("There's no link on the clipboard. Copy one first.")
                     return
                 }
-                if confirmed { save(url) } else { pending = url }
-            }
-            .confirmationDialog("Only links where everyone is an adult?", isPresented: Binding(
-                get: { pending != nil }, set: { if !$0 { pending = nil } }
-            ), titleVisibility: .visible) {
-                Button("Yes, everyone in them is 18+") {
-                    confirmed = true
-                    if let url = pending { save(url) }
-                    pending = nil
-                }
-                Button("Cancel", role: .cancel) { pending = nil }
-            } message: {
-                Text("After this, one tap saves the link on your clipboard. Only paste links where everyone in them is an adult.")
+                save(url)
             }
             .overlay(alignment: .top) {
                 if let note {

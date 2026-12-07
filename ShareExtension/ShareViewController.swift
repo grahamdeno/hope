@@ -4,13 +4,14 @@ import Observation
 import UniformTypeIdentifiers
 
 /// Share > Hope. Takes one link (or one photo, GIF or video file) from Safari, Reddit, X or any app,
-/// asks him to confirm anyone in it is an adult, and leaves it in the App Group inbox
+/// and on Send leaves it in the App Group inbox
 /// (`ShareInbox/<id>.json`, plus the file beside it) for Hope to pick up the next time it opens.
 /// Hope then moves it into its own private storage, deletes it from the inbox, fetches the media on
 /// the phone and keeps it quietly (the Found gallery); she shows it to him later, on her own timing. Nothing is
 /// fetched or sent anywhere from here, and nothing is written to Photos, iCloud or Files.
 ///
-/// The record's fields match `ShareInbox.Item` in HopeCore (id, link, file, adultConfirmed, createdAt);
+/// The record's fields match `ShareInbox.Item` in HopeCore (id, link, file, adultConfirmed, createdAt; the app no
+/// longer gates on adultConfirmed, which stays only so older and newer records decode the same);
 /// `FoundMediaTests.testShareInboxRecordFromTheExtension` decodes exactly this shape.
 final class ShareViewController: UIViewController {
     private let model = ShareModel()
@@ -237,11 +238,11 @@ struct ShareCard: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
                         .truncationMode(.middle)
-                    Text("She'll fetch it on this phone and save it quietly next time you open Hope. It stays inside Hope only. Only media where everyone is an adult.")
+                    Text("She'll fetch it on this phone and save it quietly next time you open Hope. It stays inside Hope only.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button(action: onSend) {
-                        Text("Send: anyone in it is an adult (18+)")
+                        Text("Send")
                             .bold()
                             .frame(maxWidth: .infinity)
                     }

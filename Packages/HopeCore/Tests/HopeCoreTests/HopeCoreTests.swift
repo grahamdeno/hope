@@ -197,6 +197,15 @@ final class StreamThrottleTests: XCTestCase {
 }
 
 final class VisionPromptTests: XCTestCase {
+    func testHisPhotoOnlyRefusesAMinorInASexualOrIntimateSetting() {
+        let park = "AGES: 35, 8\nA man and a child in a park."
+        XCTAssertEqual(VisionPrompt.checkSent(park, intimate: false), .ok("A man and a child in a park."))
+        XCTAssertEqual(VisionPrompt.checkSent(park, intimate: true), .refused)
+        XCTAssertEqual(VisionPrompt.checkSent("AGES: teen\nA naked person.", intimate: false), .refused)
+        XCTAssertEqual(VisionPrompt.checkSent("AGES: 30\nA naked person.", intimate: true), .ok("A naked person."))
+        XCTAssertEqual(VisionPrompt.checkSent("  ", intimate: false), .refused)
+    }
+
     func testAdultAgesPassAndAgesLineIsRemoved() {
         XCTAssertEqual(VisionPrompt.check("AGES: 34, 41\nTwo people at a table."), .ok("Two people at a table."))
     }

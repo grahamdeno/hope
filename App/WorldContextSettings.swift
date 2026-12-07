@@ -153,7 +153,7 @@ struct WorldContextSettingsView: View {
             } header: {
                 Text("Public information")
             } footer: {
-                Text("Each is off by default and asks a free public service, with nothing about you: US holidays (Nager.Date, once a year), one gentle moment from history each day (Wikipedia; violent or grim events are skipped), air quality for a rough area of about 11 km (Open-Meteo, at most hourly, mentioned only when it's poor), and book search on Open Library with only the words you type.")
+                Text("Each is off by default and asks a free public service, with nothing about you: US holidays (Nager.Date, once a year), one moment from history each day (Wikipedia), air quality for a rough area of about 11 km (Open-Meteo, at most hourly, mentioned only when it's poor), and book search on Open Library with only the words you type.")
             }
 
             Section {
