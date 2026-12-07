@@ -141,13 +141,15 @@ public enum ShelfPrompts {
 
     /// Strips wrapping quotes and extra lines, and caps the length.
     public static func clean(_ raw: String, maxCharacters: Int = 260) -> String? {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        text = lines.joined(separator: " ")
         let quotes: Set<Character> = ["\"", "“", "”", "'"]
-        while let first = text.first, quotes.contains(first) { text.removeFirst() }
-        while let last = text.last, quotes.contains(last) { text.removeLast() }
-        text = text.trimmingCharacters(in: .whitespaces)
+        // Each line loses its wrapping quotes, then the lines join into one.
+        let lines = raw.components(separatedBy: .newlines).map { line -> String in
+            var one = line.trimmingCharacters(in: .whitespaces)
+            while let first = one.first, quotes.contains(first) { one.removeFirst() }
+            while let last = one.last, quotes.contains(last) { one.removeLast() }
+            return one.trimmingCharacters(in: .whitespaces)
+        }.filter { !$0.isEmpty }
+        var text = lines.joined(separator: " ")
         guard !text.isEmpty else { return nil }
         if text.count > maxCharacters {
             let cut = String(text.prefix(maxCharacters))
