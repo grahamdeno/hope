@@ -19,6 +19,9 @@ final class Dictation {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var recognizer: SFSpeechRecognizer?
+    /// Bumped at every start and stop. A result that arrives after Stop (the recognizer sends its last
+    /// one late) belongs to an old session and is dropped, so it can't refill a box just sent.
+    private var session = 0
 
     /// Starts listening. `onText` gets the whole text heard so far, added after `prefix`.
     func start(prefix: String, onText: @escaping (String) -> Void) {
@@ -45,6 +48,7 @@ final class Dictation {
 
     func stop() {
         guard isListening else { return }
+        session += 1
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
@@ -87,10 +91,12 @@ final class Dictation {
             return
         }
         isListening = true
+        session += 1
+        let mine = session
         let lead = prefix.isEmpty || prefix.hasSuffix(" ") ? prefix : prefix + " "
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.session == mine else { return }
                 if let result {
                     onText(lead + result.bestTranscription.formattedString)
                 }
