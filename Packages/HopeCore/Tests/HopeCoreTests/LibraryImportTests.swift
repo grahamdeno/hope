@@ -70,24 +70,31 @@ final class LibraryImportTests: XCTestCase {
         }
     }
 
-    func testAdultOnlyLeavesOutFlaggedParagraphAndRefusesMany() throws {
+    func testImportKeepsTextAsIs() throws {
         let paragraphs = (0..<100).map { "PARA_\($0) " + filler }
-        var text = paragraphs.joined(separator: "\n\n")
-        text += "\n\nA teen and naked."
+        let text = (paragraphs + ["PARA_FLAGGED a teen and naked."]).joined(separator: "\n\n")
         let book = try LibraryImport.finish(title: "", author: "", text: text, fallbackTitle: "FILE_A")
-        XCTAssertEqual(book.leftOut, 1)
-        XCTAssertFalse(book.text.contains("teen"))
+        XCTAssertTrue(book.text.contains("PARA_FLAGGED"))
         XCTAssertEqual(book.title, "FILE_A")
-        let bad = (paragraphs.prefix(10) + Array(repeating: "A teen and naked.", count: 5)).joined(separator: "\n\n")
-        XCTAssertThrowsError(try LibraryImport.finish(title: "", author: "", text: bad, fallbackTitle: "FILE_A")) {
-            XCTAssertEqual($0 as? LibraryImport.Problem, .refused)
-        }
+    }
+
+    func testSexualizesMinorOnlyWhenTheMinorIsInTheSexualSentence() {
+        XCTAssertFalse(LibraryImport.sexualizesMinor("They undressed and had sex in the dark. Her kids were asleep upstairs."))
+        XCTAssertFalse(LibraryImport.sexualizesMinor("Her son was 12 when they met.\nYears later they were naked together."))
+        XCTAssertTrue(LibraryImport.sexualizesMinor("The kids were asleep. A teen and naked."))
+        XCTAssertTrue(LibraryImport.sexualizesMinor("He was naked with a 15-year-old."))
+    }
+
+    func testAdultOnlyStillGuardsWhatHerAISees() throws {
+        let paragraphs = ["P_ONE " + filler, "A teen and naked.", "P_THREE short."]
+        XCTAssertFalse(LibraryImport.passage(paragraphs: paragraphs, upTo: 2).contains("teen"))
+        XCTAssertFalse(LinkPage.excerpt(paragraphs).contains("teen"))
     }
 
     func testAdultTextIsKept() throws {
         let text = (0..<20).map { _ in "She kissed him and they undressed. " + filler }.joined(separator: "\n\n")
         let book = try LibraryImport.finish(title: "TITLE_A", author: "AUTHOR_A", text: text, fallbackTitle: "FILE_A")
-        XCTAssertEqual(book.leftOut, 0)
+        XCTAssertEqual(book.text, LibraryImport.tidy(text))
     }
 
     func testGutenbergStrip() {
@@ -129,26 +136,15 @@ final class LibraryImportTests: XCTestCase {
         let book = try LibraryImport.pasted(title: "  ", text: "FACT_A goes here and stays put.")
         XCTAssertEqual(book.title, LibraryImport.pastedTitle)
         XCTAssertEqual(book.text, "FACT_A goes here and stays put.")
-        XCTAssertEqual(book.leftOut, 0)
     }
 
-    func testPastedLeavesOutNeverMentionNames() throws {
+    func testPastedKeepsTextAsIs() throws {
         ChildrenGuard.privateNames = ["NAME_A"]
         defer { ChildrenGuard.privateNames = [] }
         let book = try LibraryImport.pasted(title: "NAME_A title",
-                                            text: "First FACT_A line stays here.\n\nThen NAME_A walks in today.\n\nLast FACT_A line stays too.")
-        XCTAssertEqual(book.title, LibraryImport.pastedTitle)
-        XCTAssertFalse(book.text.contains("NAME_A"))
-        XCTAssertEqual(book.leftOut, 1)
-        XCTAssertTrue(book.text.contains("Last FACT_A"))
-    }
-
-    func testPastedOnlyNamesIsRefusedAsEmpty() {
-        ChildrenGuard.privateNames = ["NAME_A"]
-        defer { ChildrenGuard.privateNames = [] }
-        XCTAssertThrowsError(try LibraryImport.pasted(title: "", text: "NAME_A NAME_A NAME_A NAME_A NAME_A")) {
-            XCTAssertEqual($0 as? LibraryImport.Problem, .noText)
-        }
+                                            text: "First FACT_A line stays here.\n\nThen NAME_A walks in, a teen and naked.\n\nLast FACT_A line stays too.")
+        XCTAssertEqual(book.title, "NAME_A title")
+        XCTAssertTrue(book.text.contains("Then NAME_A walks in"))
     }
 
     func testPastedTooShortIsNoText() {
