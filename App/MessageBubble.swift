@@ -2,14 +2,20 @@ import SwiftUI
 import UIKit
 import HopeCore
 
-/// iMessage bubble colors, checked against Apple's system blue and the Messages gray.
-/// Outgoing is system blue: #007AFF in light, #0A84FF in dark, with white text.
+/// Bubble colors. His bubbles are plum (his request, in place of Messages blue): #8E4585 solid for
+/// buttons, and a soft top-to-bottom gradient #9B4D92 to #7B3F8C on bubbles, like iMessage's. White text
+/// on every stop passes WCAG AA (about 5.4:1 at the lightest, 7.3:1 at the darkest).
 /// Incoming is #E9E9EB in light with black text, and #26262A in dark with white text.
 enum ChatColors {
     static func outgoing(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 10.0 / 255, green: 132.0 / 255, blue: 255.0 / 255)
-            : Color(red: 0, green: 122.0 / 255, blue: 255.0 / 255)
+        Color(red: 142.0 / 255, green: 69.0 / 255, blue: 133.0 / 255)
+    }
+
+    /// His bubble fill: plum with a gentle gradient.
+    static func outgoingFill(_ scheme: ColorScheme) -> LinearGradient {
+        LinearGradient(colors: [Color(red: 155.0 / 255, green: 77.0 / 255, blue: 146.0 / 255),
+                                Color(red: 123.0 / 255, green: 63.0 / 255, blue: 140.0 / 255)],
+                       startPoint: .top, endPoint: .bottom)
     }
 
     static func incoming(_ scheme: ColorScheme) -> Color {
@@ -116,7 +122,7 @@ struct MessageBubble: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(
-                (role == .user ? ChatColors.outgoing(colorScheme) : ChatColors.incoming(colorScheme)),
+                role == .user ? AnyShapeStyle(ChatColors.outgoingFill(colorScheme)) : AnyShapeStyle(ChatColors.incoming(colorScheme)),
                 in: ChatBubbleShape(outgoing: role == .user, tail: tail)
             )
             .foregroundStyle(ChatColors.foreground(outgoing: role == .user, colorScheme))

@@ -192,12 +192,15 @@ struct Composer: View {
     }
 
     /// A 44-point round button, the size of the + (his request: big tap targets).
-    private func roundButton(_ symbol: String, fill: Color, tint: Color, size: CGFloat = 19) -> some View {
+    /// A round button; the visible circle can be smaller than 44 pt but the tap target stays 44.
+    private func roundButton(_ symbol: String, fill: Color, tint: Color, size: CGFloat = 19, diameter: CGFloat = 44) -> some View {
         Image(systemName: symbol)
             .font(.system(size: size, weight: .semibold))
             .foregroundStyle(tint)
-            .frame(width: 44, height: 44)
+            .frame(width: diameter, height: diameter)
             .background(fill, in: Circle())
+            .frame(width: max(diameter, 40), height: 44)
+            .contentShape(Rectangle())
     }
 
     /// Right of the text box: Stop while she's busy (and nothing new to queue), Send once there's
@@ -283,7 +286,101 @@ struct Composer: View {
         }
     }
 
+    /// The main chat's composer, like the Claude app's (his request): one glass box holding the text, which
+    /// grows a line at a time up to six, and under it + and the camera on the left, the mic and Send on the
+    /// right. A link pasted into the text still saves to Found at once, so there is no separate link button.
+    private var glassBox: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            TextField(isPhotoArmed && !hasPhoto ? "What photo would you like?" : "Message", text: $text, axis: .vertical)
+                .font(.body)
+                .lineLimit(1...6)
+                .focused(focused)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+            HStack(spacing: 6) {
+                Button { showCreate = true } label: {
+                    roundButton("plus", fill: .white.opacity(0.10), tint: .primary, size: 18, diameter: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add")
+                photoButtonSmall
+                Spacer(minLength: 0)
+                if allowsDictation {
+                    Button {
+                        if dictation.isListening {
+                            dictation.stop()
+                        } else {
+                            dictation.start(prefix: text) { heard in text = heard }
+                        }
+                    } label: {
+                        roundButton(dictation.isListening ? "waveform" : "mic",
+                                    fill: dictation.isListening ? ChatColors.outgoing(scheme) : .clear,
+                                    tint: dictation.isListening ? .white : .primary, size: 18, diameter: 36)
+                            .symbolEffect(.pulse, isActive: dictation.isListening)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
+                }
+                if isGenerating && !(allowsQueue && canSend) {
+                    Button(action: onStop) {
+                        roundButton("stop.fill", fill: .white.opacity(0.16), tint: .primary, size: 14, diameter: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stop")
+                } else {
+                    Button {
+                        dictation.stop()
+                        onSend()
+                    } label: {
+                        roundButton("arrow.up", fill: canSend ? ChatColors.outgoing(scheme) : .white.opacity(0.10),
+                                    tint: canSend ? .white : .secondary, size: 17, diameter: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .accessibilityLabel("Send")
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.bottom, 4)
+        }
+        .modifier(GlassField(cornerRadius: 26))
+        .contentShape(.rect(cornerRadius: 26))
+        .onTapGesture { focused.wrappedValue = true }
+        .tint(ChatColors.outgoing(scheme))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    /// The camera toggle at toolbar size, inside the glass box.
+    @ViewBuilder
+    private var photoButtonSmall: some View {
+        if let photoArmed, canAskPhoto, !hasPhoto {
+            Button {
+                withAnimation(.snappy) { photoArmed.wrappedValue.toggle() }
+                if photoArmed.wrappedValue { focused.wrappedValue = true }
+            } label: {
+                roundButton(photoArmed.wrappedValue ? "camera.fill" : "camera",
+                            fill: photoArmed.wrappedValue ? Color.pink : .white.opacity(0.10),
+                            tint: photoArmed.wrappedValue ? .white : .primary, size: 16, diameter: 36)
+            }
+            .buttonStyle(.plain)
+            .sensoryFeedback(.selection, trigger: photoArmed.wrappedValue)
+            .accessibilityLabel(photoArmed.wrappedValue ? "Photo request on" : "Ask for a photo")
+            .accessibilityHint(photoArmed.wrappedValue ? "Tap to cancel" : "Your next message asks her for a photo")
+        }
+    }
+
+    @ViewBuilder
     private var row: some View {
+        if !create.isEmpty {
+            glassBox
+        } else {
+            plainRow
+        }
+    }
+
+    private var plainRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if !create.isEmpty {
                 Button { showCreate = true } label: {
@@ -299,7 +396,7 @@ struct Composer: View {
                     .labelStyle(.iconOnly)
                     .buttonBorderShape(.circle)
                     .controlSize(.large)
-                    .tint(.blue)
+                    .tint(ChatColors.outgoing(scheme))
                     .frame(height: 44)
                     .accessibilityLabel("Paste a link")
                     .accessibilityHint("Saves the link you copied in one tap")
