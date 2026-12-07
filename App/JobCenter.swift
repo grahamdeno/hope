@@ -144,7 +144,7 @@ final class JobCenter {
     func canRetry(_ entry: JobBoard.Entry) -> Bool {
         switch entry.kind {
         case .chatPhoto, .comic, .nightly, .download: entry.status != .done
-        case .chatGIF, .caption, .gif: false
+        case .chatGIF, .caption, .gif, .story: false
         }
     }
 

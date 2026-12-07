@@ -2812,7 +2812,7 @@ final class ChatController {
         }
         if flag.value { throw PausedForChat() }
         let llm = self.engine
-        let work = Task { try await llm.complete(messages, maxTokens: maxTokens) }
+        let work = Task { try await llm.complete(messages, maxTokens: maxTokens, story: true) }
         studioPreempt = { flag.value = true; work.cancel() }
         let text = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         if flag.value { throw PausedForChat() }

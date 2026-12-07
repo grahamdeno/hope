@@ -87,3 +87,34 @@ public enum IdlePrep {
         }
     }
 }
+
+/// Story writing runs the chat model for many minutes, so it is paced the whole way, not only once
+/// the phone is hot: a short rest between tokens (a cap on tokens per second) and a longer GPU rest
+/// after every chunk, both by the phone's heat right now. Read again before every chunk, so it
+/// eases off as the phone warms and speeds up as it cools. The length of the story never changes.
+public enum StoryHeat {
+    public struct Plan: Equatable, Sendable {
+        /// Whether the draft model may help (it is a second model working beside hers).
+        public var useDraft: Bool
+        /// Seconds of rest after each step.
+        public var tokenPause: TimeInterval
+        /// Tokens written between longer rests.
+        public var chunkTokens: Int
+        /// Seconds of rest after each chunk.
+        public var chunkRest: TimeInterval
+    }
+
+    public static func plan(_ heat: ModelUpdates.Heat) -> Plan {
+        switch heat {
+        case .nominal: Plan(useDraft: true, tokenPause: 0, chunkTokens: 200, chunkRest: 1.5)
+        case .fair: Plan(useDraft: true, tokenPause: 0.02, chunkTokens: 150, chunkRest: 3)
+        case .serious: Plan(useDraft: false, tokenPause: 0.06, chunkTokens: 100, chunkRest: 6)
+        case .critical: Plan(useDraft: false, tokenPause: 0.1, chunkTokens: 60, chunkRest: 12)
+        }
+    }
+
+    /// Whether a rest is due after `produced` tokens (a chunk just finished).
+    public static func restDue(produced: Int, lastRestAt: Int, plan: Plan) -> Bool {
+        produced - lastRestAt >= plan.chunkTokens
+    }
+}

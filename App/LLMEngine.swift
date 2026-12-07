@@ -195,13 +195,14 @@ actor LLMEngine {
     }
 
     /// A full reply in one piece, used for the summary, facts, photo descriptions and captions.
-    func complete(_ messages: [PromptMessage], maxTokens: Int = 400) async throws -> String {
+    /// `story`: a long story part, paced by heat the whole way (`StoryHeat`) so the phone stays cooler.
+    func complete(_ messages: [PromptMessage], maxTokens: Int = 400, story: Bool = false) async throws -> String {
         guard runner != nil else { throw EngineError.noModel }
         let text: String
         do {
-            text = try await generate(messages, maxTokens: maxTokens, tighten: 0) { _ in }
+            text = try await generate(messages, maxTokens: maxTokens, tighten: 0, story: story) { _ in }
         } catch EngineError.tooLong, EngineError.decodeFailed {
-            text = try await generate(messages, maxTokens: maxTokens, tighten: 512) { _ in }
+            text = try await generate(messages, maxTokens: maxTokens, tighten: 512, story: story) { _ in }
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -223,7 +224,8 @@ actor LLMEngine {
     }
 
     private func generate(_ messages: [PromptMessage], maxTokens: Int, tighten: Int,
-                          paced: Bool = false, onToken: @Sendable (String) async -> Void) async throws -> String {
+                          paced: Bool = false, story: Bool = false,
+                          onToken: @Sendable (String) async -> Void) async throws -> String {
         // Implicitly unwrapped so the GPU copy can be let go before the CPU copy loads (moveToCPU).
         var runner: ChatRunner! = self.runner
         guard runner != nil else { throw EngineError.noModel }
@@ -236,7 +238,9 @@ actor LLMEngine {
         let heat = Self.heatNow()
         let plan = paced ? ChatHeat.plan(heat) : ChatHeat.plan(.nominal)
         let maxTokens = paced ? ChatHeat.replyTokens(maxTokens, heat: heat) : maxTokens
-        let parkedDraft = plan.useDraft ? nil : runner.draft
+        var storyPlan = StoryHeat.plan(heat)
+        var lastRestAt = 0
+        let parkedDraft = (plan.useDraft && (!story || storyPlan.useDraft)) ? nil : runner.draft
         if parkedDraft != nil { runner.draft = nil }
         // Weak: a GPU copy replaced mid-reply is freed at once, not kept alive by this.
         weak var parkedOn: ChatRunner? = runner
@@ -301,6 +305,15 @@ actor LLMEngine {
                 if produced >= maxTokens || Task.isCancelled { break generation }
             }
             if plan.tokenPause > 0 { try? await Task.sleep(for: .seconds(plan.tokenPause)) }
+            if story {
+                // Paced by the heat right now: a short rest after each step, a longer one per chunk.
+                if storyPlan.tokenPause > 0 { try? await Task.sleep(for: .seconds(storyPlan.tokenPause)) }
+                if StoryHeat.restDue(produced: produced, lastRestAt: lastRestAt, plan: storyPlan) {
+                    lastRestAt = produced
+                    try? await Task.sleep(for: .seconds(storyPlan.chunkRest))
+                    storyPlan = StoryHeat.plan(Self.heatNow())
+                }
+            }
         }
         if !pending.isEmpty {
             let text = String(decoding: pending, as: UTF8.self)

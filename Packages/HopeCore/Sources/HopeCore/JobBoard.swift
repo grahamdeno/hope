@@ -6,7 +6,7 @@ import Foundation
 /// come first.
 public struct JobBoard: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
-        case chatPhoto, chatGIF, caption, comic, nightly, gif, download
+        case chatPhoto, chatGIF, caption, comic, nightly, gif, download, story
         public var label: String {
             switch self {
             case .chatPhoto: "Chat photo"
@@ -16,6 +16,7 @@ public struct JobBoard: Codable, Equatable, Sendable {
             case .nightly: "Nightly comic"
             case .gif: "GIF"
             case .download: "Download"
+            case .story: "Story"
             }
         }
         public var symbol: String {
@@ -25,6 +26,7 @@ public struct JobBoard: Codable, Equatable, Sendable {
             case .caption: "textformat"
             case .comic, .nightly: "book.pages"
             case .download: "arrow.down.circle"
+            case .story: "text.book.closed"
             }
         }
     }

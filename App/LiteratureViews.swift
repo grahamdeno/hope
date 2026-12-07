@@ -140,6 +140,9 @@ struct LiteratureComposeView: View {
     @AppStorage("storyVoice") private var voice = EroticLiterature.Voice.any.rawValue
     @AppStorage("storyMinutes") private var minutes = EroticLiterature.ReadLength.five.rawValue
     @AppStorage("storyChoices") private var choicesOn = false
+    /// Write tonight: saved now, written in Night mode on the charger (keeps the phone cool by day).
+    @AppStorage("storyWriteTonight") private var writeTonight = false
+    @State private var savedForTonight = false
     @State private var job: Task<Void, Never>?
     @State private var error: String?
     /// Categories: the one picked, and the story drafted from it.
@@ -181,7 +184,7 @@ struct LiteratureComposeView: View {
                 againSection
                 statusSections
                 Section {
-                    Button(job == nil ? "Write the story" : "Stop") {
+                    Button(job == nil ? (writeTonight ? "Save for tonight" : "Write the story") : "Stop") {
                         if job != nil {
                             job?.cancel()
                             job = nil
@@ -213,6 +216,11 @@ struct LiteratureComposeView: View {
                     categories.delete(gone)
                     if active?.id == gone.id { active = nil }
                 }
+            }
+            .alert("Saved for tonight", isPresented: $savedForTonight) {
+                Button("OK") { dismiss() }
+            } message: {
+                Text("Start Night mode tonight with the phone on the charger (Jobs > Night mode) and she writes it there. It'll be under New from her in the morning.")
             }
             .alert("Save as favorite", isPresented: $namingFavorite) {
                 TextField("Name", text: $favoriteName)
@@ -315,6 +323,11 @@ struct LiteratureComposeView: View {
                     if active != nil { recipe.minutes = value }
                 }
             }
+            Picker("When", selection: $writeTonight) {
+                Text("Write now").tag(false)
+                Text("Write tonight").tag(true)
+            }
+            .pickerStyle(.segmented)
             Toggle("Let me choose at key moments", isOn: $choicesOn)
                 .onChange(of: choicesOn) { _, value in
                     if active != nil { recipe.choices = value }
@@ -414,6 +427,16 @@ struct LiteratureComposeView: View {
         let length = category == nil ? minutes : (used.minutes ?? category?.length.rawValue ?? minutes)
         let offerChoices = category == nil ? choicesOn : (used.choices ?? category?.choices ?? choicesOn)
         error = nil
+        if writeTonight {
+            guard !EroticLiterature.rejectsRequest(ask), !EroticLiterature.rejectsDraft(brief) else {
+                error = StoryProblem.refused.localizedDescription
+                return
+            }
+            TonightStories.shared.add(TonightStory(request: ask, brief: brief, minutes: length, choices: offerChoices,
+                                                   recipe: category == nil ? nil : used))
+            savedForTonight = true
+            return
+        }
         job = Task {
             do {
                 let written = try await chat.writeStory(request: ask, brief: brief, minutes: length, choices: offerChoices,

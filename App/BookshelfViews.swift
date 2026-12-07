@@ -173,6 +173,25 @@ struct LiteratureLibraryView: View {
     }
 
     @ViewBuilder private var status: some View {
+        let tonight = TonightStories.shared
+        if tonight.newOvernight > 0 || tonight.count > 0 {
+            VStack(alignment: .leading, spacing: 4) {
+                if tonight.newOvernight > 0 {
+                    Label("\(tonight.newOvernight) \(tonight.newOvernight == 1 ? "story" : "stories") written overnight, under New from her.",
+                          systemImage: "moon.stars.fill")
+                }
+                if tonight.count > 0 {
+                    Label("\(tonight.count) \(tonight.count == 1 ? "story" : "stories") waiting for Night mode tonight.",
+                          systemImage: "powerplug")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .onDisappear { TonightStories.shared.seenOvernight() }
+        }
         if importBusy || importNote != nil {
             VStack(spacing: 6) {
                 if importBusy {
