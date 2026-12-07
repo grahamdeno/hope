@@ -250,13 +250,15 @@ struct ChatNamePill: View {
             }
         }
         .sheet(item: $editingMood) { room in RoomMoodSheet(room: room) }
-        .sheet(isPresented: Binding(get: { navigation.showingDetails }, set: { navigation.showingDetails = $0 })) {
+        .sheet(isPresented: Binding(get: { navigation.showingDetails }, set: { navigation.showingDetails = $0 }),
+               // Only when the sheet itself closes. A full-screen photo opened from it also fires
+               // onDisappear here, and flipping this then moved the model guide out from under it.
+               onDismiss: { ModelGuideCenter.shared.settingsVisible = false }) {
             NavigationStack { HerDetailsView(inSheet: true) }
                 .modifier(GlassSheet())
                 // Her settings live on this sheet now, so the model guide shows from here while it's open.
                 .modifier(ModelGuideHost(inSettings: true))
                 .onAppear { ModelGuideCenter.shared.settingsVisible = true }
-                .onDisappear { ModelGuideCenter.shared.settingsVisible = false }
         }
         .accessibilityLabel(HerName.of(relationships) + (room.map { ", " + $0.name } ?? "") + ". Opens her details.")
         .accessibilityHint("Touch and hold to set the room's mood.")

@@ -20,9 +20,9 @@ struct ChatGalleryView: View {
     let onJump: (UUID) -> Void
     /// Off on her details page, where there is nothing to dismiss.
     let showsDone: Bool
+    /// The open pager. It carries the ids it swipes through (the ones the filter showed, in grid order),
+    /// so the full-screen cover never reads a separate list that may not have reached it yet.
     @State private var opened: GalleryStart?
-    /// The chat photos the pager swipes through (the ones the filter shows, in grid order).
-    @State private var pagerPhotos: [ChatMessage] = []
     @State private var viewingStudio: CaptionViewerStart?
     @State private var pendingDelete: ChatMessage?
     @State private var pendingStudioDelete: CaptionedPhoto?
@@ -184,9 +184,7 @@ struct ChatGalleryView: View {
             CaptionPhotoPager(startID: start.id, allowsEditing: true, shelf: .all) { viewingStudio = nil }
         }
         .fullScreenCover(item: $opened) { start in
-            GalleryPager(items: pagerPhotos.compactMap { m in
-                m.imageFileName.map { GalleryItem(id: m.id, fileName: $0, date: m.createdAt, hearted: m.hearted, animated: m.imageIsAnimated, canKeepLook: m.imageSeed != nil) }
-            },
+            GalleryPager(items: pagerItems(start),
                          index: start.index,
                          onJump: { id in
                              opened = nil
@@ -226,8 +224,7 @@ struct ChatGalleryView: View {
         .task {
             if UITestHarness.opensPager, !photos.isEmpty {
                 try? await Task.sleep(for: .seconds(2))
-                pagerPhotos = photos
-                opened = GalleryStart(index: 0)
+                opened = GalleryStart(index: 0, ids: photos.map(\.id))
                 // Swipe through a stretch of photos the way his thumb would.
                 for step in 1..<min(photos.count, 12) {
                     try? await Task.sleep(for: .milliseconds(600))
@@ -236,6 +233,16 @@ struct ChatGalleryView: View {
             }
         }
         #endif
+    }
+
+    /// The pager's photos, looked up live by id: a deleted one drops out and Undo puts it back.
+    private func pagerItems(_ start: GalleryStart) -> [GalleryItem] {
+        let byID = Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return start.ids.compactMap { id in
+            guard let m = byID[id], let fileName = m.imageFileName else { return nil }
+            return GalleryItem(id: m.id, fileName: fileName, date: m.createdAt, hearted: m.hearted,
+                               animated: m.imageIsAnimated, canKeepLook: m.imageSeed != nil)
+        }
     }
 
     private func countText(_ shown: [Tile]) -> String {
@@ -253,8 +260,7 @@ struct ChatGalleryView: View {
                 if selected.contains(tile.id) { selected.remove(tile.id) } else { selected.insert(tile.id) }
             } else if let message = tile.message {
                 let list = shown.compactMap(\.message)
-                pagerPhotos = list
-                opened = GalleryStart(index: list.firstIndex { $0.id == message.id } ?? 0)
+                opened = GalleryStart(index: list.firstIndex { $0.id == message.id } ?? 0, ids: list.map(\.id))
             } else if let piece = tile.studio {
                 viewingStudio = CaptionViewerStart(id: piece.id)
             }
@@ -320,7 +326,9 @@ struct ChatGalleryView: View {
 
 struct GalleryStart: Identifiable {
     let index: Int
-    var id: Int { index }
+    /// The photos it swipes through, in order.
+    var ids: [UUID] = []
+    let id = UUID()
 }
 
 struct GalleryItem: Identifiable, Equatable {
