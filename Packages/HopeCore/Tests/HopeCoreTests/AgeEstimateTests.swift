@@ -36,3 +36,14 @@ final class AgeEstimateTests: XCTestCase {
         XCTAssertFalse(AgeEstimate.Manifest(format: 1, name: "x", side: 112, files: ok.files).problems.isEmpty)
     }
 }
+
+final class AgeGuideTests: XCTestCase {
+    func testGuideStepsFollowTheDownload() {
+        XCTAssertFalse(ModelGuide.isComplete(ModelGuide.ageCheckSteps(.missing)))
+        XCTAssertEqual(ModelGuide.ageCheckSteps(.missing).first?.action, .download)
+        let done = ModelGuide.ageCheckSteps(.ready)
+        XCTAssertTrue(ModelGuide.isComplete(done))
+        XCTAssertEqual(done.map(\.id), ["download", "checksum", "ready"])
+        XCTAssertEqual(ModelGuide.ageCheckSteps(.failed("x")).first?.action, .retry)
+    }
+}

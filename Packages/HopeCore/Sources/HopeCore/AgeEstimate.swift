@@ -64,3 +64,33 @@ public enum AgeEstimate {
         }
     }
 }
+
+extension ModelGuide {
+    /// The adult check's face age model: Download, Files checked, Ready (Graham's rule: every new model
+    /// comes with guided steps). It downloads on its own; the guide only shows and confirms it.
+    public static func ageCheckSteps(_ download: DownloadPhase) -> [Step] {
+        var steps: [Step] = []
+        let ready = download == .ready
+        switch download {
+        case .missing:
+            steps.append(Step(id: "download", title: "Download the adult check's face model",
+                              detail: "About 1.3 MB, once, from your private release. It lets the check skip the big vision model.",
+                              mark: .now, action: .download))
+        case .downloading(let fraction, _):
+            steps.append(Step(id: "download", title: "Download the adult check's face model",
+                              detail: "\(Int((min(1, max(0, fraction)) * 100).rounded()))%. It keeps going if you leave.", mark: .now))
+        case .checking, .ready:
+            steps.append(Step(id: "download", title: "Download the adult check's face model", detail: "Downloaded.", mark: .done))
+        case .failed(let why):
+            steps.append(Step(id: "download", title: "Download the adult check's face model", detail: why, mark: .failed, action: .retry))
+        }
+        steps.append(Step(id: "checksum", title: "Files checked",
+                          detail: ready ? "Each file matched its SHA-256 from the release." : "Each file is checked against its SHA-256 as it arrives.",
+                          mark: ready ? .done : (download == .checking ? .now : .todo)))
+        steps.append(Step(id: "ready", title: "Ready",
+                          detail: ready ? "Each intimate photo gets a quick face check first; the vision model only loads when that isn't clear."
+                            : "After the download.",
+                          mark: ready ? .done : .todo, action: ready ? .gotIt : nil))
+        return steps
+    }
+}
