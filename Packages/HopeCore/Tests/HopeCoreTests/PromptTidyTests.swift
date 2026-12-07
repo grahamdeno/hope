@@ -78,4 +78,24 @@ final class PromptTidyTests: XCTestCase {
         XCTAssertFalse(negative.contains("2girls"), negative)
         XCTAssertTrue(negative.contains("bad anatomy"), negative)
     }
+
+    /// His words lead: her pieces about the same thing as his request are dropped.
+    func testHisRequestWinsOverHerLine() {
+        let her = "eyes closed, SCENE_A, on the bed, dim red light"
+        XCTAssertEqual(ImagePrompt.underHisRequest(her, request: "eyes open show me your face"), "SCENE_A, on the bed, dim red light")
+        XCTAssertEqual(ImagePrompt.underHisRequest(her, request: "send me a pic in the kitchen"), "eyes closed, SCENE_A, dim red light")
+        XCTAssertEqual(ImagePrompt.underHisRequest(her, request: "in bright sunlight please"), "eyes closed, SCENE_A, on the bed")
+    }
+
+    func testBareRequestAndTypedCaptionKeepHerLine() {
+        let her = "eyes closed, SCENE_A, on the bed"
+        XCTAssertEqual(ImagePrompt.underHisRequest(her, request: "send me a pic"), her)
+        XCTAssertEqual(ImagePrompt.underHisRequest("FACT_A, on the bed", request: "FACT_A, on the bed"), "FACT_A, on the bed")
+    }
+
+    func testNonIntimateRequestDropsHerIntimatePieces() {
+        let term = ChildrenGuard.sexualTerms.first { !$0.contains(" ") }!
+        XCTAssertEqual(ImagePrompt.underHisRequest("SCENE_A, \(term) FACT_A", request: "a pic of you reading"), "SCENE_A")
+        XCTAssertEqual(ImagePrompt.underHisRequest("SCENE_A, \(term) FACT_A", request: "a pic of you \(term)"), "SCENE_A, \(term) FACT_A")
+    }
 }
