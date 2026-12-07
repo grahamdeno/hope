@@ -556,8 +556,6 @@ struct ChatView: View {
                         focused = true
                     case .story:
                         creatingStory = true
-                    case .comic:
-                        creatingComic = true
                     }
                 }
             }

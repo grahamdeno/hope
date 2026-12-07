@@ -27,8 +27,6 @@ final class AppNavigation {
         case askPhoto
         /// Opens a new story.
         case story
-        /// Opens a new comic.
-        case comic
     }
 
     /// Back to the chat (closing her details and anything opened from it), scrolled to `id`.
@@ -456,7 +454,7 @@ struct HerDetailsView: View {
     private let eroticLiterature = FeatureFlags.eroticLiteratureOn
 
     enum DetailsTab: String, CaseIterable, Identifiable {
-        case info = "Info", photos = "Photos", library = "Library", memories = "Memories", made = "Stories & comics"
+        case info = "Info", photos = "Photos", library = "Library", memories = "Memories", made = "Stories"
         var id: String { rawValue }
     }
 
@@ -509,7 +507,6 @@ struct HerDetailsView: View {
                 if eroticLiterature {
                     action("After Dark", symbol: "moon.stars.fill") { close(then: .story) }
                 }
-                action("Comic", symbol: "rectangle.split.2x2.fill") { close(then: .comic) }
                 if let room = currentRoom {
                     action("Mood", symbol: "theatermasks.fill") { moodRoom = room }
                 }
@@ -611,6 +608,8 @@ struct HerDetailsView: View {
                     FoundGalleryView(herName: herName, onShared: { jump(nil) }, showsDone: false)
                 } label: { Label("Found", systemImage: "tray.and.arrow.down") }
                 NavigationLink { LiteratureLibraryView() } label: { Label("Her bookshelf", systemImage: "books.vertical") }
+                // Comics live in her library (his request); + on that page starts a new one.
+                NavigationLink { ComicsListView() } label: { Label("Comics", systemImage: "rectangle.split.2x2") }
             }
         case .memories:
             Section {
@@ -618,7 +617,6 @@ struct HerDetailsView: View {
             }
         case .made:
             Section {
-                NavigationLink { ComicsListView() } label: { Label("Comics", systemImage: "rectangle.split.2x2") }
                 if eroticLiterature {
                     NavigationLink { LiteratureLibraryView(filter: .afterDark) } label: { Label("After Dark", systemImage: "moon.stars") }
                 }
