@@ -181,7 +181,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Prepared audio (`App/PreparedAudio.swift`, his request): Prepare audio on a book or story makes her reading ahead,
   sentence by sentence (`ReadingScript` in HopeCore: sentence, paragraph and scene-break pauses, his Say it like
   list), only on the charger and a cool phone, through `VoiceGate`: in a background processing window with the
-  screen off (`com.grahamdeno.hope.prepare-audio`, requires power), in Night mode, or at once on Prepare now. Saved
+  screen off (`com.grahamdeno.hope.prepare-audio`, requires power), in Night mode, or at once on Prepare now
+  (which keeps going when he switches apps, through the same continued processing as photos with the generic
+  "Working" banner; away from Hope and off the charger it finishes only the book it started). Saved
   as AAC parts of about five minutes in Application Support/Hope/Voice/Prepared (model protection class so it
   plays locked, never backed up or shared); playback reads the files with no model, parts not made yet are read
   live. With Prepare her whole library on (default), her shelf is planned as he leaves Hope (`AudioPrepPlan`: books
