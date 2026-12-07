@@ -322,7 +322,7 @@ struct HerGlowBackground: View {
                         .blur(radius: 70, opaque: true)
                         .saturation(1.3)
                         .clipped()
-                    LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.30), .black.opacity(0.55)],
+                    LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.42), .black.opacity(0.65)],
                                    startPoint: .top, endPoint: .bottom)
                     Rectangle().fill(.ultraThinMaterial).opacity(0.35)
                 } else {
@@ -510,9 +510,9 @@ struct HerDetailsView: View {
                     .listRowInsets(EdgeInsets())
             }
             HerInfoCards(jump: jump, open: $openPlace)
-                // Glass on glass in the sheet: light translucent cards over her blurred photo, like the
-                // Contacts card (his reference), not a gray or black fill.
-                .listRowBackground(inSheet ? Rectangle().fill(.white.opacity(0.10)) : nil)
+                // Dark glass cards over her blurred photo: a light photo made white-tinted cards too pale
+                // for red and white text (his note), so the rows get a darker backing.
+                .listRowBackground(inSheet ? Rectangle().fill(.black.opacity(0.34)) : nil)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
