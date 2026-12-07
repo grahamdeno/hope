@@ -168,6 +168,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   he gives her AI is not evaluated either, except the one line that stays: sexual content involving a minor
   (`LibraryImport.sexualizesMinor`, `VisionPrompt.checkSent`) and his own Never mention list. Everything she generates
   keeps the adult-only and age rules above, as do her look and intimate reference photos.
+  His caption list (`App/CaptionListViews.swift`, rules in HopeCore `CaptionList`; his request): a plain text file,
+  one caption per line, imported from Files in the caption editor's "Pick from my list". Kept as he wrote it in
+  Application Support/Hope/CaptionList.json (complete file protection), never sent anywhere. A caption stays in the
+  list until a captioned photo is saved with exactly those words, then it is marked used. Making a picture keeps the
+  caption's adult-only check (`ImagePrompt.mentionsMinor`).
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
   Face downloader is never called), each pinned to a commit in `Hope.xcodeproj`. `ml-explore/mlx-swift` comes in

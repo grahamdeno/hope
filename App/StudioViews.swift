@@ -801,6 +801,9 @@ struct CaptionEditor: View {
     @State private var status: String?
     @State private var viewing = false
     @State private var confirmDelete = false
+    /// His imported caption list (his request): pick one; it's marked used when the photo is saved with it.
+    @State private var captionList = CaptionListStore.shared
+    @State private var pickingFromList = false
     /// The guided steps for a new picture (1 describe, 2 words, 3 where and make).
     @State private var step = 1
     /// Where the words would land while he drags on the photo.
@@ -892,7 +895,13 @@ struct CaptionEditor: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
+        .onAppear { captionList.loadIfNeeded() }
         .onDisappear { burnGIF() }
+        .sheet(isPresented: $pickingFromList) {
+            NavigationStack {
+                CaptionListPicker { picked in caption = picked }
+            }
+        }
         .toolbar {
             if let photo, !compact {
                 ToolbarItem(placement: .primaryAction) {
@@ -951,6 +960,9 @@ struct CaptionEditor: View {
         TextField("Words to put on it", text: $caption, axis: .vertical)
             .lineLimit(1...3)
             .onChange(of: caption) { rebake(save: true) }
+        Button(captionList.ready.isEmpty ? "Pick from my list" : "Pick from my list (\(captionList.ready.count) left)",
+               systemImage: "list.bullet.rectangle") { pickingFromList = true }
+            .disabled(writing)
         Button(writing ? (chat.isLooking ? "Looking…" : "Writing…") : "Let her write it") { writeCaption() }
             .disabled(busy || writeBlock != nil)
         // Shown once when both buttons are held up by the same thing.
@@ -1323,6 +1335,7 @@ struct CaptionEditor: View {
         baked = image
         guard save, let photo else { return }
         photo.caption = words
+        CaptionListStore.shared.markUsed(words)
         photo.position = position
         photo.style = style
         photo.placement = placement
@@ -1361,6 +1374,7 @@ struct CaptionEditor: View {
             && placement == photo.placement && band == photo.band && (words.isEmpty == (photo.fileName == nil))
         guard !nothingOn, !same else { done?(); return }
         photo.caption = words
+        CaptionListStore.shared.markUsed(words)
         photo.position = position
         photo.style = style
         photo.placement = placement
