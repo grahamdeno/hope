@@ -184,7 +184,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   screen off (`com.grahamdeno.hope.prepare-audio`, requires power), in Night mode, or at once on Prepare now. Saved
   as AAC parts of about five minutes in Application Support/Hope/Voice/Prepared (model protection class so it
   plays locked, never backed up or shared); playback reads the files with no model, parts not made yet are read
-  live. The engine sits behind `SpeechRenderer` (Kokoro today). The reading call screen goes black after two
+  live. With Prepare her whole library on (default), her shelf is planned as he leaves Hope (`AudioPrepPlan`: books
+  in progress, then the newest, up to his storage limit, default 1 GB); past the limit the least recently played
+  audio is let go first, and audio of a book taken off the shelf goes with it. The engine sits behind
+  `SpeechRenderer` (Kokoro today). The reading call screen goes black after two
   minutes untouched (tap to show).
 - **No guardrails outside AI generation (his rule).** Imports, saved media, Found, Her album, Studio photo and GIF
   imports, the Share extension and the Library keep what he brings in, with no content screening or 18+ prompts. What

@@ -57,6 +57,10 @@ struct PreparedAudioSettingsSection: View {
     var body: some View {
         let prep = AudioPrep.shared
         Section {
+            Toggle("Prepare her whole library", isOn: Binding(get: { prep.wholeLibrary }, set: { prep.wholeLibrary = $0 }))
+            Picker("Storage limit", selection: Binding(get: { prep.capBytes }, set: { prep.capBytes = $0 })) {
+                ForEach(AudioPrepPlan.caps, id: \.self) { Text(AudioPrepPlan.capLabel($0)).tag($0) }
+            }
             LabeledContent("Saved", value: ByteCountFormatter.string(fromByteCount: total, countStyle: .file))
             LabeledContent("Waiting", value: "\(prep.queue.count)")
             if prep.isRunning {
@@ -72,7 +76,7 @@ struct PreparedAudioSettingsSection: View {
         } header: {
             Text("Prepared audio")
         } footer: {
-            Text("Long-press a book or story in her library and pick Prepare audio. It's made while the phone charges, with the screen off or in Night mode, so later it plays without heating the phone. About 18 MB an hour. Parts not made yet are read live.")
+            Text("Made while the phone charges, with the screen off or in Night mode, so later it plays without heating the phone: books you're in the middle of first, then the newest, until the limit. Past the limit, the least recently played goes first. About 18 MB an hour. Parts not made yet are read live. Long-press a book and pick Prepare audio now to move it to the front.")
         }
         .onAppear { total = PreparedAudio.totalBytes() }
         .onChange(of: prep.revision) { total = PreparedAudio.totalBytes() }

@@ -27,6 +27,7 @@ struct HopeApp: App {
         HopeBackup.applyPendingRestore()
         container = Storage.makeContainer()
         FollowingSync.shared.attach(container: container)
+        AudioPrep.shared.attach(container: container)
     }
 
     var body: some Scene {
