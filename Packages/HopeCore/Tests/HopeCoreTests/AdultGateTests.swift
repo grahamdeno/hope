@@ -30,4 +30,24 @@ final class AdultGateTests: XCTestCase {
         XCTAssertFalse(AdultGate.needsCheck(["SCENE_A", "send me a pic of your face", nil]))
         XCTAssertGreaterThanOrEqual(AdultGate.intimateFloor, 18)
     }
+
+    /// The check asks one line only, and its answer form is the one `passes` reads.
+    func testInstructionAsksOnlyForAges() {
+        XCTAssertTrue(AdultGate.instruction.contains("AGES:"))
+        XCTAssertFalse(AdultGate.instruction.contains("WOMEN:"))
+        XCTAssertLessThanOrEqual(AdultGate.maxAnswerTokens, 32)
+    }
+
+    /// Decade and range answers: "late 20s" is 28, not 20 (it threw away her photos in build 96).
+    func testDecadeAndRangeAnswers() {
+        XCTAssertEqual(AdultGate.readAges("late 20s"), [28])
+        XCTAssertEqual(AdultGate.readAges("mid-20s"), [25])
+        XCTAssertEqual(AdultGate.readAges("early 20s"), [22])
+        XCTAssertEqual(AdultGate.readAges("25-30"), [25])
+        XCTAssertEqual(AdultGate.readAges("29, 31"), [29, 31])
+        XCTAssertTrue(AdultGate.passes("AGES: late 20s", faceInFrame: true))
+        XCTAssertTrue(AdultGate.passes("AGES: around 25 to 30", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: early 20s", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 16-18", faceInFrame: true))
+    }
 }

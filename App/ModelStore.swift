@@ -1186,6 +1186,8 @@ final class ModelStore {
         guard imageState == .ready else { return }
         // The photo upscaler (about 9 MB), once, beside the shapes.
         UpscalerModel.shared.downloadOnceIfNeeded()
+        // The adult check's face age model (about 1 MB), once, so it's ready before the first photo.
+        AgeModel.shared.downloadOnceIfNeeded()
         guard !shapes.isWorking else { return }
         for kind in [imageKind, Comics.Look.modelKind] where Self.imageFilesPresent(ImageModelCatalog.spec(kind)) {
             let missing = [ImageShape.portrait, .landscape].contains { !ShapePackStore.isInstalled(kind, $0) }

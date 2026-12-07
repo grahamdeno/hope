@@ -57,12 +57,15 @@ final class ModelGuideCenter {
         case photo(String)
         /// Her speaking voice (`HerVoice`).
         case voice
+        /// The adult check's face age model (`AgeEstimate`).
+        case ageCheck
 
         var id: String {
             switch self {
             case .chat(let id): "chat:" + id
             case .photo(let kind): "photo:" + kind
             case .voice: "voice"
+            case .ageCheck: "ageCheck"
             }
         }
 
@@ -70,6 +73,7 @@ final class ModelGuideCenter {
             if id.hasPrefix("chat:") { self = .chat(String(id.dropFirst(5))) }
             else if id.hasPrefix("photo:") { self = .photo(String(id.dropFirst(6))) }
             else if id == "voice" { self = .voice }
+            else if id == "ageCheck" { self = .ageCheck }
             else { return nil }
         }
     }
@@ -145,6 +149,13 @@ final class ModelGuideCenter {
                 return
             }
         }
+        // The adult check's face model downloads on its own; its guide opens once to show and confirm it.
+        if !seen("age." + AgeEstimate.tag) {
+            markSeen("age." + AgeEstimate.tag)
+            AgeModel.shared.downloadOnceIfNeeded()
+            open(.ageCheck)
+            return
+        }
         if store.photoUpdateReady, let tag = store.privateLatestTag, !seen("photo.private." + tag) {
             markSeen("photo.private." + tag)
             open(.photo(ImageModelSpec.Kind.privateModel.rawValue))
@@ -209,6 +220,15 @@ final class ModelGuideCenter {
                 readAloud: voice.readAloud
             )
             return Guide(title: "Give her a voice", steps: ModelGuide.voiceSteps(input))
+        case .ageCheck:
+            let phase: ModelGuide.DownloadPhase
+            switch AgeModel.shared.state {
+            case .missing: phase = .missing
+            case .working(_, let fraction): phase = .downloading(fraction, nil)
+            case .ready: phase = .ready
+            case .failed(let why): phase = .failed(why)
+            }
+            return Guide(title: "Faster adult check", steps: ModelGuide.ageCheckSteps(phase))
         }
     }
 
@@ -302,6 +322,12 @@ final class ModelGuideCenter {
             case .chooseVoice: showVoicePicker = true
             case .gotIt: presented = nil
             case .use, .prepareNow: break
+            }
+        case .ageCheck:
+            switch action {
+            case .download, .retry: AgeModel.shared.download()
+            case .gotIt: presented = nil
+            default: break
             }
         }
     }
