@@ -186,6 +186,8 @@ struct LiteratureLibraryView: View {
 
     @ViewBuilder private var status: some View {
         let tonight = TonightStories.shared
+        LibraryLinkStatus()
+            .padding(.vertical, 6)
         if tonight.newOvernight > 0 || tonight.count > 0 {
             VStack(alignment: .leading, spacing: 4) {
                 if tonight.newOvernight > 0 {
@@ -962,14 +964,10 @@ struct ShelfSheets: ViewModifier {
                 }
             }
             .sheet(isPresented: $addingLink) {
-                AddFromLinkView(onSaved: { story in
+                AddFromLinkView {
                     addingLink = false
                     importNote = nil
-                    reading = story
-                }, onComic: { _ in
-                    addingLink = false
-                    importNote = nil
-                })
+                }
             }
             .sheet(isPresented: $findingClassic) {
                 ClassicsSearchView { story in

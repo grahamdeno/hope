@@ -261,7 +261,12 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   as Referer, at most 400 pictures), kept only in Application Support/Hope/Images with complete file protection, and
   shown as a comic in the comic reader (`Comic.importedPages`; rename only, never used as an idea for her own
   comics). No screening, except the one line that stays: a gallery whose title or tags mark it as involving minors
-  (loli, shota, underage and the like) is refused and nothing of it is kept. And, only when he turns on Read links I send (her Info tab or What she notices; off by
+  (loli, shota, underage and the like) is refused and nothing of it is kept. Found links, shared files and these library links
+  all go through one saved queue (`FoundMediaCenter`, records in HopeCore `LinkQueue`, addresses and file names only,
+  UserDefaults `linkQueue`): Add from link closes at once, each job asks for background time like his photos
+  (`BackgroundRender`, `.download`), a job stopped by iOS or a lost connection runs again from the start when he's back
+  (at most `LinkQueue.maxTries` times), and nothing is saved half done (a story or comic with pages missing for that
+  reason is never kept). And, only when he turns on Read links I send (her Info tab or What she notices; off by
   default), the one web page he sends her from the chat's + > Link, or shares to Hope when it has no photo or video
   (`App/LinkReader.swift`: one plain GET, https only, ephemeral session, no cookies, size-capped, no URL literals;
   nothing about him is sent). Only a short opening of the page (`LinkPage` in HopeCore, minus anything the adult-only
