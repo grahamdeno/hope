@@ -563,6 +563,7 @@ final class ChatController {
             photoArmed = false
             photoAskIDs = Array((photoAskIDs + [message.id]).suffix(PhotoAsk.kept))
             reservePhotoTime(message.id)
+            settlePhotoReservationLater()
             // An armed message is always a photo request, never a GIF ask.
             guard !queueIfBusy(context: context, modelStore: modelStore, settings: settings) else { return }
             reply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: true)
@@ -700,6 +701,15 @@ final class ChatController {
         }
     }
 
+    /// A request that started nothing (no reply began, nothing queued) must not keep the time.
+    private func settlePhotoReservationLater() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, self.photoReservation != nil, !self.isGenerating, !self.isRendering, !self.replyQueued else { return }
+            self.dropPhotoReservation()
+        }
+    }
+
     private func startBackground(_ id: UUID, isGIF: Bool, seed: UInt32?) {
         let expire: @MainActor () -> Void = { [weak self] in self?.backgroundExpired(id) }
         if let reserved = photoReservation {
@@ -727,6 +737,9 @@ final class ChatController {
     func resumeAfterBackground(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         Storage.finishLockedWrites()
         DispatchQueue.global(qos: .utility).async { Storage.relaxPreparedModelCaches() }
+        // Background time reserved at a request that never became a photo is let go now.
+        if photoReservation != nil, !isGenerating, !isRendering { dropPhotoReservation() }
+        BackgroundRender.shared.releaseUnusedReservations(except: Set([photoReservation].compactMap { $0 }))
         try? context.save()
         if queueEnv == nil { queueEnv = (context, modelStore, settings) }
         var saved = BackgroundRender.queue
@@ -1731,6 +1744,7 @@ final class ChatController {
             try? ref.context.save()
         }
         BackgroundRender.shared.end(job: id, produced: false, keepQueued: keepQueued)
+        dropPhotoReservation()
         finishRender(id: id, failure: failure)
     }
 

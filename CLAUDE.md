@@ -144,7 +144,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   photos and her voice stop when the screen is off). iPhones get no background GPU at all, so in the background her chat model runs on the CPU (a reply
   in progress moves to a CPU copy and carries on from the same token, `LLMEngine.moveToCPU`), the background time
   is asked for at his photo request, before her writing and the photo model's load (`BackgroundRender.reserve`,
-  handed to the photo as it starts), the finishing filters run on the CPU (`App/CIRender.swift`), the photo check waits until he's back (never
+  handed to the photo as it starts; let go when no photo starts, when he's back, and after 15 minutes at most;
+  any background job whose progress stops for 20 minutes is ended, so the system indicator never stays open), the finishing filters run on the CPU (`App/CIRender.swift`), the photo check waits until he's back (never
   skipped), a background failure or stall never switches his photo model (it is redrawn, same seed, on return),
   and the Neural Engine's prepared copies in Library/Caches get the model protection class
   (`Storage.relaxPreparedModelCaches`) so they stay readable while locked. Model files come down resumably (`RangedFetch` in
