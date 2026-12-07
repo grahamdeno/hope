@@ -200,22 +200,7 @@ struct ChatNamePill: View {
             HerAvatar(size: Self.avatar)
                 .zIndex(1)
             VStack(spacing: 0) {
-                HStack(spacing: 3) {
-                    Text(HerName.of(relationships))
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if DiscreetMode.shared.isOn {
-                        // Discreet mode is on: her photos and videos are frosted.
-                        Image(systemName: "eye.slash.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .padding(.leading, 2)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.45))
-                }
+                nameRow
                 if let room {
                     Text(room.name)
                         .font(.system(size: 13))
@@ -267,9 +252,37 @@ struct ChatNamePill: View {
                 .modifier(ModelGuideHost(inSettings: true))
                 .onAppear { ModelGuideCenter.shared.settingsVisible = true }
         }
-        .accessibilityLabel(HerName.of(relationships) + (room.map { ", " + $0.name } ?? "")
-                            + (DiscreetMode.shared.isOn ? ". Photos hidden" : "") + ". Opens her details.")
+        .accessibilityLabel(pillLabel(room))
         .accessibilityHint("Touch and hold to set the room's mood.")
+    }
+}
+
+extension ChatNamePill {
+    /// Her name, the discreet-mode mark when it's on, and the chevron. Its own view so the pill type-checks quickly.
+    var nameRow: some View {
+        HStack(spacing: 3) {
+            Text(HerName.of(relationships))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            if DiscreetMode.shared.isOn {
+                // Discreet mode is on: her photos and videos are frosted.
+                Image(systemName: "eye.slash.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(.leading, 2)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.45))
+        }
+    }
+
+    func pillLabel(_ room: Room?) -> String {
+        let name = HerName.of(relationships)
+        let roomPart = room.map { ", " + $0.name } ?? ""
+        let hidden = DiscreetMode.shared.isOn ? ". Photos hidden" : ""
+        return name + roomPart + hidden + ". Opens her details."
     }
 }
 
