@@ -236,7 +236,7 @@ actor LLMEngine {
         // short rest between tokens. The draft is only set aside for this reply; it re-reads the prompt
         // (its own common prefix) the next time it is used.
         let heat = Self.heatNow()
-        let plan = paced ? ChatHeat.plan(heat) : ChatHeat.plan(.nominal)
+        var plan = paced ? ChatHeat.plan(heat) : ChatHeat.plan(.nominal)
         let maxTokens = paced ? ChatHeat.replyTokens(maxTokens, heat: heat) : maxTokens
         var storyPlan = StoryHeat.plan(heat)
         var lastRestAt = 0
@@ -261,6 +261,10 @@ actor LLMEngine {
             runner = nil
             runner = try moveToCPU(resume: [])
             stats.reusedTokens = try runner.ingest(prompt, progress: prefill)
+        }
+        if paced {
+            // Each reply should read only what's new since the last one (the rest is reused from the cache).
+            Self.note?("reply read \(prompt.count - stats.reusedTokens) new tokens, reused \(stats.reusedTokens) of \(prompt.count) from the cache, heat \(heat)")
         }
         stats.usedDraft = runner.draft != nil
         runner.resetDraftCounts()
@@ -305,6 +309,16 @@ actor LLMEngine {
                 if produced >= maxTokens || Task.isCancelled { break generation }
             }
             if plan.tokenPause > 0 { try? await Task.sleep(for: .seconds(plan.tokenPause)) }
+            if paced, ChatHeat.restDue(produced: produced, lastRestAt: lastRestAt, plan: plan) {
+                // A warm phone: a short GPU rest per chunk, then the heat is read again, so the pacing
+                // eases off as it cools and firms up as it warms (the draft and cap stay as set at the start).
+                lastRestAt = produced
+                try? await Task.sleep(for: .seconds(plan.chunkRest))
+                let now = ChatHeat.plan(Self.heatNow())
+                plan.tokenPause = now.tokenPause
+                plan.chunkTokens = now.chunkTokens
+                plan.chunkRest = now.chunkRest
+            }
             if story {
                 // Paced by the heat right now: a short rest after each step, a longer one per chunk.
                 if storyPlan.tokenPause > 0 { try? await Task.sleep(for: .seconds(storyPlan.tokenPause)) }
