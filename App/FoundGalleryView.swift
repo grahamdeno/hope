@@ -2,7 +2,6 @@ import SwiftUI
 import SwiftData
 import UIKit
 import AVFoundation
-import UniformTypeIdentifiers
 import HopeCore
 
 /// Everything he has sent her: links and files he shared (Share > Hope, the link sheet) and photos he
@@ -37,9 +36,6 @@ struct FoundGalleryView: View {
     @State private var showing = false
     /// The RedGIFs creators and tags whose new clips come in on their own.
     @State private var showFollowing = false
-    /// Import a zip: picking zips, and the one running (count shown in the message line).
-    @State private var pickingZips = false
-    @State private var importingZips = false
     private var library: FoundLibrary { FoundLibrary.shared }
 
     @State private var filter: FoundFilter = .all
@@ -151,8 +147,6 @@ struct FoundGalleryView: View {
                     }
                     .disabled(FollowingSync.shared.running || !FollowingStore.sources.contains(where: \.isOn))
                     Divider()
-                    Button("Import a zip", systemImage: "archivebox") { pickingZips = true }
-                        .disabled(importingZips)
                     Button("Remove duplicates", systemImage: "square.on.square.dashed") {
                         let removed = library.removeDuplicates(context: context)
                         message = removed == 0 ? "No duplicates in Found."
@@ -203,18 +197,6 @@ struct FoundGalleryView: View {
             Text("It's removed from Hope, including any time \(herName) showed it in the chat. You can undo for a few seconds.")
         }
         .sheet(isPresented: $showFollowing) { FollowingView() }
-        .fileImporter(isPresented: $pickingZips, allowedContentTypes: [.zip], allowsMultipleSelection: true) { picked in
-            guard case .success(let urls) = picked, !urls.isEmpty else { return }
-            importingZips = true
-            message = "Importing…"
-            Task { @MainActor in
-                let result = await FoundZipImport.run(urls, context: context) { done, total in
-                    message = "Importing \(done) of \(total)…"
-                }
-                importingZips = false
-                message = "Added \(result.added) to Found" + (result.failed > 0 ? " (\(result.failed) couldn't be read)." : ".")
-            }
-        }
         .onChange(of: FollowingSync.shared.running) { _, running in
             if !running, message?.hasPrefix("Checking the creators") == true { message = FollowingSync.shared.status }
         }

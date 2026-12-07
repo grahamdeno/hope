@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import ImageIO
 import PhotosUI
+import UniformTypeIdentifiers
 import SwiftData
 import SwiftUI
 import UIKit
@@ -43,6 +44,25 @@ enum HerAlbum {
         }
     }
 
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
+
+    nonisolated static func isVideoExtension(_ ext: String) -> Bool { videoExtensions.contains(ext.lowercased()) }
+
+    /// A clip of her (Import a zip). Kept only when it really is an MP4 or QuickTime file.
+    @discardableResult
+    nonisolated static func addVideo(_ data: Data, ext: String) -> Bool {
+        guard FoundMediaFetch.isVideoContainer(data.prefix(32)) else { return false }
+        let kept = ext.lowercased() == "mov" ? "mov" : "mp4"
+        let url = folder.appending(path: "her-\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6)).\(kept)")
+        do {
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            Storage.protect(url)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     static func remove(_ url: URL) {
         guard url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL else { return }
         try? FileManager.default.removeItem(at: url)
@@ -63,7 +83,7 @@ extension CallSlides.Source {
         let images = Storage.imagesDirectory
         switch self {
         case .her:
-            return HerAlbum.files.map { CallSlide(url: $0, isVideo: false) }
+            return HerAlbum.files.map { CallSlide(url: $0, isVideo: HerAlbum.isVideoExtension($0.pathExtension)) }
         case .moments, .nsfw:
             let photos = ChatController.chatMessages(in: context).filter {
                 $0.role == .assistant && $0.imageFileName != nil && !$0.imageIsAnimated && $0.foundKindRaw == nil
@@ -100,6 +120,9 @@ struct CallSlideshow: View {
     @State private var picking: [PhotosPickerItem] = []
     @State private var showPicker = false
     @State private var confirmRemove = false
+    /// Import a zip into Her (the clips made from her stills).
+    @State private var pickingZips = false
+    @State private var importNote: String?
     @State private var heat = ModelStore.currentHeat
 
     private var source: CallSlides.Source { CallSlides.Source(rawValue: sourceRaw) ?? .moments }
@@ -131,6 +154,25 @@ struct CallSlideshow: View {
         .onDisappear { stopVideo() }
         .photosPicker(isPresented: $showPicker, selection: $picking, maxSelectionCount: nil, matching: .images)
         .onChange(of: picking) { if !picking.isEmpty { importPicked() } }
+        .fileImporter(isPresented: $pickingZips, allowedContentTypes: [.zip], allowsMultipleSelection: true) { picked in
+            guard case .success(let urls) = picked, !urls.isEmpty else { return }
+            importNote = "Importing…"
+            Task { @MainActor in
+                let result = await HerAlbumZipImport.run(urls) { done, total in importNote = "Importing \(done) of \(total)…" }
+                importNote = "Added \(result.added) to Her" + (result.failed > 0 ? " (\(result.failed) couldn't be read)." : ".")
+                if source == .her { reload() }
+                try? await Task.sleep(for: .seconds(4))
+                importNote = nil
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let importNote {
+                Text(importNote).font(.footnote).foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.bottom, 120)
+            }
+        }
         .confirmationDialog("Remove this picture from Her?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { removeCurrent() }
         } message: {
@@ -204,6 +246,8 @@ struct CallSlideshow: View {
             if source == .her {
                 Menu {
                     Button("Add pictures", systemImage: "plus") { showPicker = true }
+                    Button("Import a zip", systemImage: "archivebox") { pickingZips = true }
+                        .disabled(importNote != nil)
                     if current != nil {
                         Button("Remove this picture", systemImage: "trash", role: .destructive) { confirmRemove = true }
                     }

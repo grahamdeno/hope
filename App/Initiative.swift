@@ -48,6 +48,7 @@ struct InitiativeSettingsView: View {
     @State private var settings = InitiativeStore.settings
     @AppStorage("surpriseExplicit") private var surpriseExplicit = true
     @AppStorage("surpriseStyleWords") private var surpriseStyleWords = ""
+    @AppStorage(HerStash.onKey) private var stashFirst = true
     @State private var permission: UNAuthorizationStatus?
 
     var body: some View {
@@ -64,13 +65,16 @@ struct InitiativeSettingsView: View {
                 Text("At random times between those hours; quiet outside them. She writes them while Hope is open, so keep it open now and then. The notification says only \"Hope\", never the message.")
             }
             Section {
+                Toggle("Send from her album first", isOn: $stashFirst)
                 Toggle("Use my style words", isOn: $surpriseExplicit)
                 TextField("Style words for photos she sends first", text: $surpriseStyleWords, axis: .vertical)
                     .disabled(!surpriseExplicit)
             } header: {
                 Text("Photos she sends first")
             } footer: {
-                Text("Mostly variations of photos you hearted, otherwise of your recent requests. These words stay on this phone. Adults only, always.")
+                Text(stashFirst
+                     ? "She sends the photos and clips in her album (the Her pictures in a video call, or Import a zip there) at random, none twice until all have gone. She draws a new one only when the album is empty: mostly variations of photos you hearted. The camera button always draws what you ask for. Adults only, always."
+                     : "Mostly variations of photos you hearted, otherwise of your recent requests. These words stay on this phone. Adults only, always.")
             }
             if permission == .denied {
                 Section {
