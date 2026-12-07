@@ -44,19 +44,18 @@ final class DailyContextTests: XCTestCase {
         XCTAssertNil(DailyContext.holidayLine(holidays, now: utc("2026-12-10T15:00:00Z"), calendar: cal))
     }
 
-    func testOnThisDaySkipsGrimEvents() throws {
+    func testOnThisDayKeepsEveryEventWithAYear() throws {
         let json = """
         {"selected": [
           {"text": "A battle is fought near TOWN_A.", "year": 1900, "pages": []},
-          {"text": "EVENT_A opens to the public.", "year": 1950},
-          {"text": "Many people died in a flood.", "year": 1960},
           {"text": "No year here."}
         ]}
         """
         let feed = try JSONDecoder().decode(DailyContext.OnThisDay.self, from: Data(json.utf8))
         let event = DailyContext.pick(feed, now: utc("2026-12-05T15:00:00Z"), calendar: cal)
-        XCTAssertEqual(DailyContext.onThisDayLine(event), "On this day in 1950: EVENT_A opens to the public.")
-        XCTAssertNil(DailyContext.pick(.init(selected: [.init(text: "A war begins.", year: 1914)]), now: Date(), calendar: cal))
+        XCTAssertEqual(DailyContext.onThisDayLine(event), "On this day in 1900: A battle is fought near TOWN_A.")
+        XCTAssertNotNil(DailyContext.pick(.init(selected: [.init(text: "A war begins.", year: 1914)]), now: Date(), calendar: cal))
+        XCTAssertNil(DailyContext.pick(.init(selected: [.init(text: "No year here.", year: nil)]), now: Date(), calendar: cal))
     }
 
     func testAirQualityOnlyWhenPoor() {

@@ -115,22 +115,13 @@ public enum DailyContext {
         }
     }
 
-    /// Words that keep an event out: violence, disaster and death, which she shouldn't bring up as small talk.
-    static let grimWords = [
-        "kill", "killed", "killing", "murder", "massacre", "bomb", "bombing", "attack", "shooting", "shot", "war",
-        "battle", "invasion", "invade", "genocide", "terror", "terrorist", "execute", "executed", "execution",
-        "dies", "died", "death", "dead", "deaths", "crash", "disaster", "earthquake", "tsunami", "hurricane",
-        "fire", "burn", "burned", "assassin", "assassinated", "hostage", "riot", "explosion", "sinks", "sank",
-        "famine", "plague", "epidemic", "lynch", "slave", "slavery", "torture", "rape", "abuse", "child",
-        "children", "boy", "girl", "suicide", "coup", "arrested", "prison",
-    ]
-
-    /// One gentle moment from history for today, the same all day, or nil when none is left after the filter.
+    /// One moment from history for today, the same all day, or nil when none is left after the filter.
     public static func pick(_ feed: OnThisDay?, now: Date, calendar: Calendar = .current) -> OnThisDay.Event? {
         let events = (feed?.selected ?? []).filter { event in
             guard let text = event.text, event.year != nil, text.count <= 220 else { return false }
-            let words = Set(text.lowercased().split { !$0.isLetter }.map(String.init))
-            return words.isDisjoint(with: grimWords) && !ChildrenGuard.blocksText(text) && !ImagePrompt.mentionsMinor(text)
+            // His rule: no content evaluation of what she reads. Only his Never mention list
+            // (`blocksText`) and sexual content involving a minor stay out.
+            return !ChildrenGuard.blocksText(text) && !LibraryImport.sexualizesMinor(text)
         }
         guard !events.isEmpty else { return nil }
         let day = calendar.ordinality(of: .day, in: .year, for: now) ?? 0

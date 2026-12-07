@@ -64,9 +64,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   model reads the picture and it is kept only when every apparent age is at least `AdultGate.intimateFloor` (23).
   No vision model, no answer, a young-sounding word or any doubt: the photo is thrown away. In the background it
   waits until he's back (her own prepared photos are skipped there). Never remove or weaken it.
-- **Her vision check is hard-coded.** `VisionPrompt.check` refuses any description of his photo that gives an age
-  under 18 or mentions a minor; a refused photo is deleted and nothing is passed to the chat model. Never remove or
-  weaken it.
+- **Her vision check is hard-coded.** `VisionPrompt.check` refuses any description that gives an age under 18 or
+  mentions a minor (her reference photos and Studio captions). His own photos in the chat use `VisionPrompt.checkSent`
+  (his rule: what he gives her is not evaluated): only a minor shown with a sexual word or while the chat is intimate is
+  refused; a refused photo is deleted and nothing is passed to the chat model. Never remove or weaken either line.
 - **Her reference photos follow the same adult-only rule.** Adding any needs an explicit 18+ confirmation, and when the
   vision model is present `VisionPrompt.check` runs on each one and on the combined look; a refused reference is
   deleted (if the combined answer is refused, all of them are). It lives only in
@@ -151,9 +152,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   message or a call), videos in Hope play without sound, and their sound comes back when she stops
   (`MediaHold`; a video's saved mute is never changed).
 - **No guardrails outside AI generation (his rule).** Imports, saved media, Found, Her album, Studio photo and GIF
-  imports, the Share extension and the Library keep what he brings in, with no content screening or 18+ prompts. The
-  adult-only and age rules above apply where content is generated or fed to her AI (chat, stories, photos, captions,
-  vision, her turn note).
+  imports, the Share extension and the Library keep what he brings in, with no content screening or 18+ prompts. What
+  he gives her AI is not evaluated either, except the one line that stays: sexual content involving a minor
+  (`LibraryImport.sexualizesMinor`, `VisionPrompt.checkSent`) and his own Never mention list. Everything she generates
+  keeps the adult-only and age rules above, as do her look and intimate reference photos.
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
   Face downloader is never called), each pinned to a commit in `Hope.xcodeproj`. `ml-explore/mlx-swift` comes in
@@ -187,7 +189,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   key or account, ephemeral session, no cookies, size-capped, a few times a day and every 15 minutes around game
   time; nothing about him is sent). The highlights link opens nhl.com in Safari only when he taps it.
   And, each only while its switch is on (off by default), small public feeds in `App/PublicFeeds.swift`: US public
-  holidays (Nager.Date, once a year), Wikipedia's on-this-day events (once a day; grim or violent ones are skipped),
+  holidays (Nager.Date, once a year), Wikipedia's on-this-day events (once a day; nothing is skipped for tone),
   Open-Meteo air quality for a location rounded to about 11 km (at most hourly), and Open Library search with only
   the words he types, plus its covers. Plain GETs, ephemeral session, no cookies, size-capped; nothing about him is
   sent. Sunrise, sunset and the moon are worked out on the phone. The weather adds feels-like, UV and rain timing
