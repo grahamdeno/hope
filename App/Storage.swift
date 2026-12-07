@@ -53,7 +53,7 @@ final class LiteratureStory {
     var request: String = ""
     var body: String = ""
     var wordCount: Int = 0
-    /// For a book he brought in: its author, and where it came from ("pdf", "epub", "txt", "gutenberg").
+    /// For a book he brought in: its author, and where it came from ("pdf", "epub", "txt", "gutenberg", "pasted", "web").
     /// Empty for her own stories.
     var author: String = ""
     var source: String = ""

@@ -26,6 +26,7 @@ struct LiteratureLibraryView: View {
     @State private var importing = false
     @State private var findingClassic = false
     @State private var pasting = false
+    @State private var addingLink = false
     @State private var importNote: String?
     @State private var importBusy = false
     @State private var naming = false
@@ -123,7 +124,7 @@ struct LiteratureLibraryView: View {
         .navigationBarTitleDisplayMode(.large)
         .toolbar { ToolbarItem(placement: .primaryAction) { addMenu } }
         .safeAreaInset(edge: .bottom, spacing: 0) { ShelfPlayerBar() }
-        .modifier(ShelfSheets(importing: $importing, pasting: $pasting, findingClassic: $findingClassic,
+        .modifier(ShelfSheets(importing: $importing, pasting: $pasting, addingLink: $addingLink, findingClassic: $findingClassic,
                               creating: $creating, newComic: $newComic, importBusy: $importBusy,
                               importNote: $importNote, reading: $reading, editingComic: $editingComic))
         .navigationDestination(item: $detail) { BookPageView(story: $0) }
@@ -352,6 +353,7 @@ struct LiteratureLibraryView: View {
                 Button("She writes an After Dark story", systemImage: "moon.stars") { creating = true }
             }
             Button("New comic", systemImage: "rectangle.split.2x2") { newComic = true }
+            Button("Add from link", systemImage: "link") { addingLink = true }
             Button("Paste a story", systemImage: "doc.on.clipboard") { pasting = true }
             Button("Import a book (PDF, EPUB, text)", systemImage: "doc.badge.plus") { importing = true }
             Button("Find a classic (Project Gutenberg)", systemImage: "books.vertical") { findingClassic = true }
@@ -393,7 +395,7 @@ enum ShelfSort: String, CaseIterable, Identifiable {
             case .reading: return BookProgress.state(story) == .reading
             case .finished: return BookProgress.state(story) == .finished
             case .unread: return BookProgress.state(story) == .unread
-            case .imported: return ["pdf", "epub", "txt", "pasted"].contains(story.source)
+            case .imported: return ["pdf", "epub", "txt", "pasted", "web"].contains(story.source)
             case .gutenberg: return story.source == "gutenberg"
             }
         case .comic(let comic):
@@ -908,6 +910,7 @@ struct ShelfSheets: ViewModifier {
     @Environment(\.modelContext) private var context
     @Binding var importing: Bool
     @Binding var pasting: Bool
+    @Binding var addingLink: Bool
     @Binding var findingClassic: Bool
     @Binding var creating: Bool
     @Binding var newComic: Bool
@@ -934,6 +937,13 @@ struct ShelfSheets: ViewModifier {
             .sheet(isPresented: $pasting) {
                 PasteStoryView { story in
                     pasting = false
+                    importNote = nil
+                    reading = story
+                }
+            }
+            .sheet(isPresented: $addingLink) {
+                AddFromLinkView { story in
+                    addingLink = false
                     importNote = nil
                     reading = story
                 }
@@ -982,6 +992,7 @@ struct BookPageView: View {
         case "pdf": parts.append("PDF")
         case "epub": parts.append("EPUB")
         case "pasted": parts.append("Pasted")
+        case "web": parts.append("From the web")
         default: break
         }
         parts.append("\(EroticLiterature.readingMinutes(story.wordCount)) min")
