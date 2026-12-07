@@ -53,6 +53,8 @@ struct HerVoiceSettingsView: View {
                     Section { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 }
 
+                PreparedAudioSettingsSection()
+
                 Section {
                     Button("Remove her voice", role: .destructive) { confirmRemove = true }
                 }

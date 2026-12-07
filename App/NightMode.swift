@@ -114,9 +114,11 @@ final class NightModeController {
         let center = JobCenter.shared
         // After an app or iOS update, the photo model is prepared again here, while he sleeps.
         let preparing = NightlyComicScheduler.shared.prepareTick(allowed: reason == nil && center.running == nil)
+        // Read-aloud audio waiting to be made, once nothing else runs (Hope in front, screen dimmed).
+        if reason != nil { AudioPrep.shared.stop() } else if !preparing { AudioPrep.shared.nightTick() }
         let runnable = center.board.queue.filter {
             $0.kind != .nightly && ($0.status != .paused || pausedByNight.contains($0.id))
-        }.count + (preparing ? 1 : 0)
+        }.count + (preparing ? 1 : 0) + (AudioPrep.shared.hasWork ? 1 : 0)
         let settings = NightlyComicStore.settings
         let state = NightlyComicStore.state
         let pending = NightMode.nightlyPending(settings: settings, state: state, now: now, endsAt: endsAt,

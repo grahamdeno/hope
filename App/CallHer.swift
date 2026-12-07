@@ -359,8 +359,12 @@ final class CallPictureInPicture: NSObject, AVPictureInPictureControllerDelegate
 
     var isAvailable: Bool { controller?.isPictureInPicturePossible == true }
 
+    /// The reading screen went dark (two minutes untouched): no frames drawn unless Picture in Picture shows them.
+    var dimmed = false
+
     private func drawFrame() {
         guard let image else { return }
+        if dimmed, controller?.isPictureInPictureActive != true { return }
         if pool == nil {
             let attributes: [String: Any] = [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -455,6 +459,10 @@ private struct DriftingPhoto: UIViewRepresentable {
 /// The call screen: her photo filling it, her name, the call state and the red button.
 struct CallView: View {
     @Query private var relationships: [Relationship]
+    /// While she reads, the screen goes dark after `ReadingScreen.darkAfter` without a touch (his
+    /// read-along glances last under two minutes; a lit screen on the charger heats the phone).
+    @State private var lastTouch = Date()
+    @State private var dark = false
 
     var body: some View {
         let call = CallCenter.shared
@@ -501,6 +509,31 @@ struct CallView: View {
             }
         }
         .statusBarHidden()
+        .simultaneousGesture(TapGesture().onEnded { wake() })
+        .overlay {
+            if dark, call.mode == .reading {
+                Color.black
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { wake() }
+                    .accessibilityLabel("Screen dark to keep the phone cool. Tap to show.")
+                    .transition(.opacity)
+            }
+        }
+        .task(id: lastTouch) {
+            guard call.mode == .reading else { return }
+            try? await Task.sleep(for: ReadingScreen.darkAfter)
+            guard !Task.isCancelled, call.mode == .reading else { return }
+            withAnimation(.easeInOut(duration: 0.6)) { dark = true }
+            call.pip.dimmed = true
+        }
+        .onDisappear { call.pip.dimmed = false }
+    }
+
+    private func wake() {
+        if dark { withAnimation(.easeInOut(duration: 0.25)) { dark = false } }
+        CallCenter.shared.pip.dimmed = false
+        lastTouch = Date()
     }
 
     private func statusText(_ phase: CallCenter.Phase) -> String {
@@ -522,4 +555,9 @@ struct CallView: View {
         }
         .accessibilityLabel(label)
     }
+}
+
+enum ReadingScreen {
+    /// How long the reading screen stays lit without a touch.
+    static let darkAfter: Duration = .seconds(120)
 }

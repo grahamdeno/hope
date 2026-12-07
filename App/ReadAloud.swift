@@ -63,10 +63,21 @@ final class ReadAloudCenter {
     func setReader(_ id: String?) {
         readerVoiceID = id
         guard isActive else { return }
+        // Audio made ahead is in one voice: another voice reads live (or its own prepared audio).
+        if prepared != nil || usingPrepared, let story {
+            let here = currentBlock
+            start(story, from: here)
+            return
+        }
         play(from: playingIndex)
     }
 
     @ObservationIgnored private var units: [ReadAloudPlan.Unit] = []
+    /// Audio made ahead on the charger for this story (`AudioPrep`): its lines are read from the
+    /// files with no model; parts not made yet are read live.
+    @ObservationIgnored private var prepared: PreparedAudio.Manifest?
+    /// This reading plays audio made ahead (shown on the player).
+    private(set) var usingPrepared = false
     /// Next piece to make.
     @ObservationIgnored private var nextToMake = 0
     /// Piece playing now.
@@ -100,8 +111,19 @@ final class ReadAloudCenter {
         }
         let blocks = StoryLayout.blocks(story.body, title: story.title)
         let begin = block ?? story.readParagraph
-        var planned = ReadAloudPlan.units(blocks, from: begin)
-        if planned.isEmpty, begin > 0 { planned = ReadAloudPlan.units(blocks) }
+        var manifest = PreparedAudio.usable(storyID: story.id, title: story.title, body: story.body,
+                                            voice: readerVoice, speed: VoiceCenter.shared.speed)
+        var planned: [ReadAloudPlan.Unit]
+        var first = 0
+        if let made = manifest {
+            planned = made.lines.map { ReadAloudPlan.Unit(text: $0.text, block: $0.block, range: $0.range) }
+            first = ReadingScript.firstLine(made.lines, atOrAfter: begin) ?? 0
+            manifest?.lastPlayedAt = Date()
+            if let manifest { PreparedAudio.save(manifest) }
+        } else {
+            planned = ReadAloudPlan.units(blocks, from: begin)
+            if planned.isEmpty, begin > 0 { planned = ReadAloudPlan.units(blocks) }
+        }
         guard !planned.isEmpty else {
             status = "There's no text in this to read. A scanned PDF has only pictures of its pages."
             return
@@ -114,11 +136,14 @@ final class ReadAloudCenter {
         self.blocks = blocks
         appendChoices(&planned)
         units = planned
+        prepared = manifest
+        usingPrepared = manifest != nil
         finishedStoryID = nil
         holding = false
         guided = EroticLiterature.isGuided(story.request)
-        status = "Getting her voice ready…"
-        play(from: 0)
+        status = manifest == nil ? "Getting her voice ready…" : nil
+        if manifest != nil { EngineLog.add("reading from audio made ahead (\(manifest?.readySections ?? 0) of \(manifest?.sections.count ?? 0) parts)") }
+        play(from: first)
         // It plays on her call screen, as her (drops into Picture in Picture when he leaves).
         CallCenter.shared.showReading(context: story.modelContext)
     }
@@ -209,6 +234,16 @@ final class ReadAloudCenter {
     /// made again from there.
     func move(to spot: ReadAlong.Spot) {
         guard isActive else { return }
+        if let prepared {
+            // Lines are whole sentences: she reads on from the start of the tapped word's sentence.
+            guard let index = ReadingScript.lineIndex(prepared.lines, block: spot.block, offset: spot.offset) else { return }
+            holding = false
+            finishedStoryID = nil
+            if let story, blocks.indices.contains(spot.block) { story.readParagraph = spot.block }
+            play(from: index)
+            showLit(at: ReadAlong.Spot(block: units[index].block, offset: units[index].range.lowerBound))
+            return
+        }
         var planned = ReadAloudPlan.units(blocks, from: spot.block, offset: spot.offset)
         guard !planned.isEmpty else { return }
         appendChoices(&planned)
@@ -222,7 +257,25 @@ final class ReadAloudCenter {
 
     /// Back (negative) or forward by about `seconds` of her reading, landing at a sentence start.
     func skip(seconds: Double) {
-        guard isActive, let here = position() else { return }
+        guard isActive else { return }
+        if let prepared {
+            // Real lengths of the lines made ahead (estimates for the rest).
+            let speed = VoiceCenter.shared.speed
+            let durations = units.indices.map { i -> Double in
+                let speech = prepared.seconds(of: i) ?? speechSeconds[i] ?? ReadAloudPlan.estimatedSeconds(units[i].text, speed: speed)
+                return speech + (prepared.lines.indices.contains(i) ? prepared.lines[i].pauseAfter : 0)
+            }
+            let elapsed = min(max(progressInPiece(), 0), 1) * (speechSeconds[playingIndex] ?? 0)
+            if let target = ReadingScript.seek(durations: durations, from: playingIndex, elapsed: elapsed, seconds: seconds) {
+                holding = false
+                finishedStoryID = nil
+                play(from: target)
+            } else if seconds > 0 {
+                finished()
+            }
+            return
+        }
+        guard let here = position() else { return }
         let speed = pace.speed(VoiceCenter.shared.speed)
         if let target = ReadAlong.seek(blocks, from: here, seconds: seconds, speed: speed) {
             move(to: target)
@@ -307,6 +360,8 @@ final class ReadAloudCenter {
         isPlaying = false
         currentBlock = nil
         units = []
+        prepared = nil
+        usingPrepared = false
         bufferedSeconds = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         CallCenter.shared.readingEnded()
@@ -357,6 +412,13 @@ final class ReadAloudCenter {
                 try? await Task.sleep(for: .seconds(1))
                 continue
             }
+            // Made ahead on the charger: read from its file, no model, no heat check needed.
+            if let prepared, let made = PreparedAudio.buffer(prepared, line: nextToMake) {
+                let index = nextToMake
+                let speech = Double(made.frameLength) / made.format.sampleRate
+                guard schedule(made, speech: speech, index: index, mine: mine, connected: &connected) else { return }
+                continue
+            }
             switch ReadAloudPlan.heatAction(ModelStore.currentHeat) {
             case .stop:
                 status = "Stopped: the phone is too hot. Tap play once it cools."
@@ -392,31 +454,41 @@ final class ReadAloudCenter {
                 return
             }
             VoiceGate.shared.endVoice()
-            guard generation == mine, let audio, let made = try? audio.makePCMBuffer(), let engine, let node else { return }
-            let atParagraphEnd = units.indices.contains(index + 1) && units[index + 1].block != unit.block
-            let quiet = ReadAloudPlan.pauseAfter(index, in: units, guided: guided)
-                + (atParagraphEnd ? pace.paragraphPause : 0)
-            let buffer = Self.withSilence(made, seconds: quiet)
-            if !connected {
-                engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
-                do { try engine.start() } catch {
-                    status = "The audio couldn't start: \(error.localizedDescription)"
-                    return
-                }
-                connected = true
-                if isPlaying { node.play() }
-                status = nil
-            }
-            let seconds = audio.durationSeconds + (buffer === made ? 0 : quiet)
-            bufferedSeconds += seconds
-            speechSeconds[index] = audio.durationSeconds
-            nextToMake += 1
-            node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
-                Task { @MainActor in ReadAloudCenter.shared.piecePlayed(index, seconds: seconds, generation: mine) }
-            }
-            // Nothing was playing, so this piece starts now.
-            if index == playingIndex, pieceStartSample == nil { pieceStartSample = playerSample()?.sample }
+            guard generation == mine, let audio, let made = try? audio.makePCMBuffer() else { return }
+            guard schedule(made, speech: audio.durationSeconds, index: index, mine: mine, connected: &connected) else { return }
         }
+    }
+
+    /// Queues one piece's speech and the quiet after it. False when the audio couldn't start.
+    private func schedule(_ made: AVAudioPCMBuffer, speech: Double, index: Int, mine: Int, connected: inout Bool) -> Bool {
+        guard generation == mine, let engine, let node, units.indices.contains(index) else { return false }
+        let unit = units[index]
+        let atParagraphEnd = units.indices.contains(index + 1) && units[index + 1].block != unit.block
+        var quiet = ReadAloudPlan.pauseAfter(index, in: units, guided: guided)
+            + (atParagraphEnd ? pace.paragraphPause : 0)
+        // Sentence lines carry their own quiet (sentence, paragraph and scene-break pauses).
+        if let prepared, prepared.lines.indices.contains(index) { quiet += prepared.lines[index].pauseAfter }
+        let buffer = Self.withSilence(made, seconds: quiet)
+        if !connected {
+            engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
+            do { try engine.start() } catch {
+                status = "The audio couldn't start: \(error.localizedDescription)"
+                return false
+            }
+            connected = true
+            if isPlaying { node.play() }
+            status = nil
+        }
+        let seconds = speech + (buffer === made ? 0 : quiet)
+        bufferedSeconds += seconds
+        speechSeconds[index] = speech
+        nextToMake += 1
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
+            Task { @MainActor in ReadAloudCenter.shared.piecePlayed(index, seconds: seconds, generation: mine) }
+        }
+        // Nothing was playing, so this piece starts now.
+        if index == playingIndex, pieceStartSample == nil { pieceStartSample = playerSample()?.sample }
+        return true
     }
 
     /// `buffer` followed by `seconds` of silence, or `buffer` itself when there is nothing to add.

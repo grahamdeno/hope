@@ -328,7 +328,7 @@ final class VoiceCenter {
                     // so does a message she's saying when it plays on headphones, Bluetooth or the car (his
                     // rule; on a speaker MediaHold pauses it until he unlocks).
                     let longListen = ReadAloudCenter.shared.isActive || CallCenter.shared.isActive
-                        || (VoiceCenter.shared.isSounding && MediaHold.privateRoute)
+                        || (VoiceCenter.shared.isSounding && MediaHold.privateRoute) || AudioPrep.shared.isRunning
                     if name == UIApplication.didEnterBackgroundNotification, longListen { return }
                     VoiceCenter.shared.stop()
                     await VoiceCenter.shared.releaseModel(reason: name == UIApplication.didReceiveMemoryWarningNotification ? "a memory warning" : "Hope going to the background")
@@ -419,7 +419,7 @@ final class VoiceCenter {
     func releaseModel(reason: String, force: Bool = false) async {
         guard tts != nil, !VoiceGate.shared.isMaking else { return }
         // Reading aloud keeps it between paragraphs, except for a photo or a memory warning.
-        if !force, ReadAloudCenter.shared.isActive, reason == "unused for a while" { return }
+        if !force, ReadAloudCenter.shared.isActive || AudioPrep.shared.isRunning, reason == "unused for a while" { return }
         tts = nil
         idleRelease?.cancel()
         EngineLog.add("her voice let go: \(reason)")
