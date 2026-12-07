@@ -68,6 +68,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   reason shows on the photo. No model to check with, no answer, a young-sounding word or any doubt: the photo is
   thrown away. In the background it
   waits until he's back (her own prepared photos are skipped there). Never remove or weaken it.
+  Chat GIFs and moving clips (`MotionClip`, HopeCore; "Make a moving clip" on a chat photo, or a GIF ask that names
+  a movement) check every drawn frame, and a clip also its source photo, before anything is written: intimate
+  ones with the full check above, the rest with the face age model (a face clearly under 18 is dropped). A clip
+  stops when its source photo fails or fewer than two keyframes pass.
 - **Her vision check is hard-coded.** `VisionPrompt.check` refuses any description that gives an age under 18 or
   mentions a minor (her reference photos and Studio captions). His own photos in the chat use `VisionPrompt.checkSent`
   (his rule: what he gives her is not evaluated): only a minor shown with a sexual word or while the chat is intimate is

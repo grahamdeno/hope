@@ -57,6 +57,8 @@ struct ChatView: View {
     private let eroticLiterature = FeatureFlags.eroticLiteratureOn
     /// A chat image just copied into Studio > Captioned photos, open in the caption editor.
     @State private var captioning: CaptionedPhoto?
+    /// The photo he picked "Make a moving clip" on; the sheet asks what she does.
+    @State private var clipSource: ChatMessage?
     /// Something he shared that she posted, open full screen.
     @State private var viewingFound: ChatMessage?
     /// Paste a link: the clipboard text, handled by `quickLinkGrab` (one tap, no sheet).
@@ -254,6 +256,9 @@ struct ChatView: View {
                                                         Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") {
                                                             chat.makeGIF(from: message, context: context, modelStore: modelStore, settings: settings)
                                                         }
+                                                        Button("Make a moving clip", systemImage: "film.stack") {
+                                                            clipSource = message
+                                                        }
                                                     }
                                                     if message.imageFileName != nil {
                                                         Button("More like this", systemImage: "square.on.square") {
@@ -313,6 +318,9 @@ struct ChatView: View {
                                                     if ChatController.gifSourceURL(message) != nil {
                                                         Button("Make a GIF", systemImage: "square.stack.3d.forward.dottedline") {
                                                             chat.makeGIF(from: message, context: context, modelStore: modelStore, settings: settings)
+                                                        }
+                                                        Button("Make a moving clip", systemImage: "film.stack") {
+                                                            clipSource = message
                                                         }
                                                     }
                                                 }
@@ -732,6 +740,14 @@ struct ChatView: View {
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) { Button("Done") { captioning = nil } }
                         }
+                }
+            }
+            .sheet(item: $clipSource) { source in
+                MotionClipSheet(warm: !chat.isFirstLoad(modelStore.imageSpec.kind, modelStore: modelStore)) { pose in
+                    clipSource = nil
+                    chat.makeGIF(from: source, pose: pose, context: context, modelStore: modelStore, settings: settings)
+                } onCancel: {
+                    clipSource = nil
                 }
             }
             .sheet(item: $editing) { message in
