@@ -6,7 +6,7 @@ import HopeCore
 
 /// Brings his own books into the Literature shelf: PDF (text pulled out with PDFKit on the phone), EPUB and
 /// TXT, DRM-free, picked from Files. The file is read once and only its text is kept, in the on-device store.
-/// The adult-only rule applies: flagged passages are left out, and a book with many is not kept.
+/// Like any reader app, the text is kept as it is: no content screening at import or display.
 @MainActor
 enum BookImporter {
     static let types: [UTType] = [.pdf, .epub, .plainText]
@@ -81,8 +81,7 @@ enum BookImporter {
         case .noText:
             return pdf ? "This PDF has no text to read. It's probably scanned pages (pictures of text), which Hope can't read yet."
                        : "Hope couldn't find any text in that file."
-        case .refused: return "Hope won't keep this book: it has passages that put a minor in a sexual context."
-        case .notABook, .none: return "Hope couldn't open that file. It needs to be a DRM-free PDF, EPUB or text file."
+        case .notABook, .refused, .none: return "Hope couldn't open that file. It needs to be a DRM-free PDF, EPUB or text file."
         }
     }
 }

@@ -2,8 +2,9 @@ import Foundation
 
 /// Books he brings into the Literature shelf: his own DRM-free EPUB, TXT (and PDF, whose text the app
 /// pulls out with PDFKit), and public-domain classics from Project Gutenberg (Gutendex search). Everything
-/// is read on the phone and kept in the on-device store. The adult-only rule applies to every book: a
-/// passage that puts a minor in a sexual context is left out, and a book with many of them is not kept.
+/// is read on the phone and kept in the on-device store. Importing and reading a file works like any
+/// ordinary reader app: no content screening. The adult-only rule applies only where book text is fed to
+/// her AI (`passage`, `LinkPage.excerpt`) and to stories he pastes onto her shelf (`pasted`).
 public enum LibraryImport {
     /// Largest file read (PDF, EPUB or TXT).
     public static let maxFileBytes = 60 * 1024 * 1024
@@ -57,15 +58,15 @@ public enum LibraryImport {
         return result
     }
 
-    /// The title, author and text cleaned up and checked; what the app saves.
+    /// The title, author and text cleaned up (layout only, no content checks); what the app saves.
     public static func finish(title: String, author: String, text: String, fallbackTitle: String, minWords: Int = 50) throws -> Book {
         var body = tidy(text)
         guard body.split(whereSeparator: \.isWhitespace).count >= minWords else { throw Problem.noText }
         if body.count > maxCharacters { body = String(body.prefix(maxCharacters)) }
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return try adultOnly(Book(title: String((cleanTitle.isEmpty ? fallbackTitle : cleanTitle).prefix(120)),
-                                  author: String(author.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)),
-                                  text: body))
+        return Book(title: String((cleanTitle.isEmpty ? fallbackTitle : cleanTitle).prefix(120)),
+                    author: String(author.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)),
+                    text: body)
     }
 
     /// The title a pasted story gets when he leaves it empty, or when his title can't be kept.
@@ -75,7 +76,7 @@ public enum LibraryImport {
     /// length floor, and every paragraph that names someone on his "Never mention" list (or puts family
     /// with a sexual or illegal word, `ChildrenGuard.blocksText`) left out and counted in `leftOut`.
     public static func pasted(title: String, text: String) throws -> Book {
-        var book = try finish(title: title, author: "", text: text, fallbackTitle: pastedTitle, minWords: 5)
+        var book = try adultOnly(finish(title: title, author: "", text: text, fallbackTitle: pastedTitle, minWords: 5))
         let paragraphs = book.text.components(separatedBy: "\n\n")
         let kept = paragraphs.filter { !ChildrenGuard.blocksText($0) }
         guard !kept.isEmpty else { throw Problem.noText }

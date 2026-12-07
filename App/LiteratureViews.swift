@@ -154,8 +154,7 @@ struct LiteratureLibraryView: View {
                 let outcome = await BookImporter.importFile(url, context: context)
                 importBusy = false
                 switch outcome {
-                case .saved(let story, let leftOut):
-                    importNote = leftOut > 0 ? "Added. \(leftOut) passage\(leftOut == 1 ? " was" : "s were") left out under the adult-only rule." : nil
+                case .saved(let story, _):
                     reading = story
                 case .failed(let message):
                     importNote = message

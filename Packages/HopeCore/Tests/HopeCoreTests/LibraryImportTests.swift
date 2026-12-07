@@ -70,18 +70,22 @@ final class LibraryImportTests: XCTestCase {
         }
     }
 
-    func testAdultOnlyLeavesOutFlaggedParagraphAndRefusesMany() throws {
+    func testImportKeepsTextAsIs() throws {
         let paragraphs = (0..<100).map { "PARA_\($0) " + filler }
-        var text = paragraphs.joined(separator: "\n\n")
-        text += "\n\nA teen and naked."
+        let text = (paragraphs + ["PARA_FLAGGED a teen and naked."]).joined(separator: "\n\n")
         let book = try LibraryImport.finish(title: "", author: "", text: text, fallbackTitle: "FILE_A")
-        XCTAssertEqual(book.leftOut, 1)
-        XCTAssertFalse(book.text.contains("teen"))
+        XCTAssertEqual(book.leftOut, 0)
+        XCTAssertTrue(book.text.contains("PARA_FLAGGED"))
         XCTAssertEqual(book.title, "FILE_A")
-        let bad = (paragraphs.prefix(10) + Array(repeating: "A teen and naked.", count: 5)).joined(separator: "\n\n")
-        XCTAssertThrowsError(try LibraryImport.finish(title: "", author: "", text: bad, fallbackTitle: "FILE_A")) {
-            XCTAssertEqual($0 as? LibraryImport.Problem, .refused)
-        }
+    }
+
+    func testAdultOnlyStillGuardsWhatHerAISees() throws {
+        let paragraphs = ["P_ONE " + filler, "A teen and naked.", "P_THREE short."]
+        XCTAssertFalse(LibraryImport.passage(paragraphs: paragraphs, upTo: 2).contains("teen"))
+        XCTAssertFalse(LinkPage.excerpt(paragraphs).contains("teen"))
+        let many = (0..<100).map { "PARA_\($0) " + filler } + ["A teen and naked."]
+        let pasted = try LibraryImport.pasted(title: "T", text: many.joined(separator: "\n\n"))
+        XCTAssertEqual(pasted.leftOut, 1)
     }
 
     func testAdultTextIsKept() throws {
