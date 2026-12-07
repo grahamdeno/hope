@@ -513,6 +513,7 @@ struct LiteratureReader: View {
     /// Laid out once; a whole book can be thousands of paragraphs.
     @State private var blocks: [StoryLayout.Block] = []
     @State private var alongNote: String?
+    @State private var editing = false
     /// When this sitting began, for the shelf's nightly minutes (nil while she reads it aloud, which counts itself).
     @State private var sittingStart: Date?
     @Environment(\.scenePhase) private var scenePhase
@@ -627,12 +628,18 @@ struct LiteratureReader: View {
                         .disabled(textSize <= 0)
                     Divider()
                     Button("Talk about it with her", systemImage: "bubble.left.and.text.bubble.right") { readAlong() }
+                    Button("Edit title and text", systemImage: "pencil") { editing = true }
                     Divider()
                     Button("Delete story", systemImage: "trash", role: .destructive) { confirmDelete = true }
                 } label: {
                     Image(systemName: "textformat.size")
                 }
                 .accessibilityLabel("Reading options")
+            }
+        }
+        .sheet(isPresented: $editing) {
+            StoryEditSheet(story: story) {
+                blocks = StoryLayout.blocks(story.body, title: story.title)
             }
         }
         .confirmationDialog("Delete this story?", isPresented: $confirmDelete, titleVisibility: .visible) {
