@@ -48,6 +48,15 @@ final class ChatController {
     private(set) var isLooking = false
     /// Writing the hidden description and caption for a photo he asked for.
     private(set) var isPickingPhoto = false
+    /// The camera button beside the composer (his rule): armed, his next message asks her for a photo
+    /// and she answers with one. Unarmed, the chat never makes a photo (no guessing, no unasked photos).
+    /// Disarms once a message is sent.
+    var photoArmed = false
+    /// His messages sent with the camera button armed (newest last, a few kept so Retry and queued
+    /// replies still know). Kept across launches.
+    private var photoAskIDs: [UUID] = (UserDefaults.standard.stringArray(forKey: "photoAskIDs") ?? []).compactMap(UUID.init(uuidString:)) {
+        didSet { UserDefaults.standard.set(photoAskIDs.map(\.uuidString), forKey: "photoAskIDs") }
+    }
     /// The room he picked in the chat: the scene for the conversation and her photos. Nil means
     /// "the room his message names, if any". Kept across launches.
     var selectedRoomID: UUID? = UserDefaults.standard.string(forKey: "selectedRoomID").flatMap(UUID.init(uuidString:)) {
@@ -550,6 +559,14 @@ final class ChatController {
         context.insert(message)
         Self.noteMoodAndDates(clean, at: message.createdAt, context: context)
         try? context.save()
+        if photoArmed {
+            photoArmed = false
+            photoAskIDs = Array((photoAskIDs + [message.id]).suffix(PhotoAsk.kept))
+            // An armed message is always a photo request, never a GIF ask.
+            guard !queueIfBusy(context: context, modelStore: modelStore, settings: settings) else { return }
+            reply(context: context, modelStore: modelStore, settings: settings, countsAsTurn: true)
+            return
+        }
         // "Turn this into a gif": her answer is the GIF of the latest photo in the chat.
         if ChatGIF.isAsk(clean), let source = Self.latestGIFSource(in: context, before: message) {
             makeGIF(from: source, context: context, modelStore: modelStore, settings: settings)
@@ -975,34 +992,33 @@ final class ChatController {
         let history = Self.chatMessages(in: context)
         let turns = self.noted(Self.promptTurns(history), history: history, context: context)
         let photos = modelStore.imageState == .ready
-        self.photosInPrompt = photos
-        // He asked for a photo in plain text: nudge her reply to include one, and make sure one is sent.
+        // Photos come only from the camera button (his rule), so her chat prompt never carries the photo
+        // line and the photo request prompt sits on top of the same text.
+        self.photosInPrompt = false
         let lastFromHim = history.last { $0.role == .user }
-        var wantsPhoto = false
-        if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil, let asked = lastFromHim?.text {
-            let herPrevious = history.dropLast().last { $0.role == .assistant && !$0.text.isEmpty }?.text
-            wantsPhoto = await self.isPhotoRequest(asked, herPrevious: herPrevious)
-        }
+        // His unanswered messages: the one sent with the camera armed is the photo request.
+        let unanswered = history.reversed().prefix { $0.role == .user }
+        let armedAsk = history.last?.role == .user
+            ? unanswered.first(where: { photoAskIDs.contains($0.id) && $0.attachmentFileName == nil }) : nil
+        let wantsPhoto = photos && armedAsk != nil
+        let asked = armedAsk.map { PhotoAsk.request($0.text) }
         // Photo continuity: "that photo" means her last one, "same but..." edits it, and by default a new
         // photo follows on from it (same setting, outfit, hair, style, light) unless he asks for something new.
         self.continuation = nil
-        if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil, let asked = lastFromHim?.text,
-           let last = Self.lastPhoto(in: history) {
+        if wantsPhoto, let asked, let last = Self.lastPhoto(in: history) {
             let state = last.sceneState ?? Self.fallbackState(last)
             let intent = PhotoContinuity.intent(asked, hasLastPhoto: true)
-            if intent == .edit { wantsPhoto = true }
-            // Talking about the last photo isn't asking for a new one unless the keywords say so.
-            if intent == .aboutLast, PhotoRequestClassifier.fastPath(asked) != .yes { wantsPhoto = false }
             let since = history.count - 1 - (history.lastIndex { $0.id == last.id } ?? 0)
             if PhotoContinuity.followsOn(intent: intent, lastAt: last.createdAt, now: Date(), messagesSince: since) {
                 self.continuation = (last.id, intent, state)
             }
         }
         // "closer" / "zoom out" right after one of her photos: the same photo again, tighter or wider.
+        // Only when her latest message is that photo, so the words in passing later never redraw it.
+        let herLatest = history.last { $0.role == .assistant }
         if photos, history.last?.role == .user, lastFromHim?.attachmentFileName == nil,
            let text = lastFromHim?.text, ImagePrompt.isZoomFollowUp(text),
-           let lastPhoto = history.last(where: { $0.role == .assistant && $0.imageScene != nil }),
-           let scene = lastPhoto.imageScene {
+           let lastPhoto = herLatest, let scene = lastPhoto.imageScene {
             if countsAsTurn { relationship.completedTurns += 1 }
             try? context.save()
             self.isGenerating = false
@@ -1020,12 +1036,12 @@ final class ChatController {
         if wantsPhoto {
             // Decided in code, not left to the free chat: a constrained prompt writes the hidden image
             // prompt, then a short caption, and the photo is always sent.
-            await self.photoReply(request: lastFromHim?.text, context: context, modelStore: modelStore,
+            await self.photoReply(request: asked, context: context, modelStore: modelStore,
                                   tokens: tokens, countsAsTurn: countsAsTurn)
             return
         }
         self.promptCompact = false
-        let prompt = self.builder(tokens: tokens, photos: photos, relationship: relationship)
+        let prompt = self.builder(tokens: tokens, photos: false, relationship: relationship)
             .build(profile: relationship.profile, facts: facts, summary: relationship.summary, turns: turns)
 
         let answer = ChatMessage(role: .assistant, text: "")
@@ -1073,6 +1089,11 @@ final class ChatController {
             answer.text = (!again.isEmpty && !ChildrenGuard.mentionsFamilyInText(again)) ? again : ChildrenGuard.intimateFallback
             live.text = answer.text
         }
+        // She answered with only a photo line, and he didn't ask for a photo: she answers in words instead.
+        if !failed, answer.text.isEmpty, photo != nil, !Task.isCancelled, let again = await self.wordsOnlyAgain(context: context, tokens: tokens) {
+            answer.text = again
+            live.text = again
+        }
         if failed || answer.text.isEmpty { context.delete(answer) }
         if failed {
             // His message stays where it is; Retry sends it again as-is.
@@ -1087,68 +1108,39 @@ final class ChatController {
         try? context.save()
         self.streamingID = nil
         // One last look before it stands: does it contradict who she is or what's pinned?
-        if photo == nil, !Task.isCancelled { await self.checkConsistency(answer, context: context, tokens: tokens) }
+        if !answer.text.isEmpty, !Task.isCancelled { await self.checkConsistency(answer, context: context, tokens: tokens) }
         Self.embed(answer)
         try? context.save()
-        var scene = photos ? photo : nil
-        var convertedCaption: String?
-        if scene == nil, photos, PhotoIntent.describesPhoto(answer.text), !Task.isCancelled {
-            // She described a photo in words without the photo line: make it a real photo, and never
-            // show the description itself.
-            let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.sceneFromReplyInstruction(answer.text))
-            if let written = try? await self.engine.complete(request, maxTokens: 160) {
-                let parsed = ImagePrompt.parsePhotoReply(written)
-                if !parsed.scene.isEmpty {
-                    scene = parsed.scene
-                    convertedCaption = parsed.caption
-                    context.delete(answer)
-                    try? context.save()
-                }
-            }
-        }
-        // Show, don't describe: her reply describes her own pose right now, so a photo of her in that pose
-        // goes with it (her text stays). Same look, seed, rooms and adult-only rules as any photo of hers.
-        var poseShot = false
-        if scene == nil, photos, !Task.isCancelled, UserDefaults.standard.object(forKey: "showPose") as? Bool ?? true {
-            let hers = Self.chatMessages(in: context).filter { $0.role == .assistant }.dropLast().map { $0.imageScene != nil }
-            if PoseIntent.allowed(herRecentHadPhoto: Array(hers)) {
-                let fast = PoseIntent.fastPath(answer.text)
-                var probability: Double?
-                if fast == .ask { probability = await engine.poseProbability(reply: answer.text) }
-                if PoseIntent.decide(fast, probability: probability), !Task.isCancelled {
-                    let request = basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.sceneFromReplyInstruction(answer.text))
-                    if let written = try? await self.engine.complete(request, maxTokens: 160) {
-                        let parsed = ImagePrompt.parsePhotoReply(written)
-                        if !parsed.scene.isEmpty {
-                            scene = parsed.scene
-                            poseShot = true
-                        }
-                    }
-                }
-            }
-        }
-        // The chat shows only the photo and a short caption she writes for it; the description stays hidden.
-        var caption = convertedCaption
-        if let scene, caption == nil, !poseShot, !Task.isCancelled {
-            caption = await self.writeCaption(scene: scene, context: context, tokens: tokens)
+        // No photo without the camera button: a photo line she writes anyway was already dropped above.
+        // A reply that describes a photo in words (as if sending one) is written once more in words only.
+        if !answer.text.isEmpty, PhotoIntent.describesPhoto(answer.text), !Task.isCancelled,
+           let again = await self.wordsOnlyAgain(context: context, tokens: tokens) {
+            answer.text = again
+            live.text = again
+            Self.embed(answer)
+            try? context.save()
         }
         self.isGenerating = false
         self.generationTask = nil
         // Read aloud when he turned that on (Settings > Her voice). Speech and the upkeep or photo
         // below never run together: whichever starts first, the other waits (VoiceGate).
-        if convertedCaption == nil, !Task.isCancelled {
+        if !Task.isCancelled {
             VoiceCenter.shared.replyFinished(answer, inBackground: Self.inBackground)
         }
         // Memory upkeep is queued first; the render waits for it, so the chat model is never unloaded
         // in the middle of it and two models are never in memory together.
-        self.scheduleUpkeep(context: context, tokens: tokens, deferred: scene != nil)
-        if let scene, !Task.isCancelled {
-            // His own words (framing, outfit, setting) go to the image prompt along with her description.
-            let request = (!poseShot && history.last?.role == .user && lastFromHim?.attachmentFileName == nil) ? lastFromHim?.text : nil
-            self.sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
-        } else {
-            self.continuation = nil
-        }
+        self.scheduleUpkeep(context: context, tokens: tokens, deferred: false)
+        self.continuation = nil
+    }
+
+    /// Her reply written again in words only, when she offered or described a photo he didn't ask for
+    /// (photos come only from the camera button). Nil when the new one still describes a photo.
+    private func wordsOnlyAgain(context: ModelContext, tokens: Int) async -> String? {
+        let request = basePrompt(context: context, tokens: tokens, instruction: PhotoAsk.wordsOnlyInstruction)
+        guard let again = try? await engine.complete(request, maxTokens: 512) else { return nil }
+        let clean = ImagePrompt.extractMarker(again).text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !PhotoIntent.describesPhoto(clean), !ChildrenGuard.mentionsFamilyInText(clean) else { return nil }
+        return clean
     }
 
     /// He asked for a photo: the hidden image prompt from a dedicated prompt (not the free chat),
@@ -1250,6 +1242,7 @@ final class ChatController {
             errorText = "Could not keep that photo: \(error.localizedDescription)"
             return
         }
+        photoArmed = false
         let message = ChatMessage(role: .user, text: clean)
         message.attachmentFileName = fileName
         context.insert(message)

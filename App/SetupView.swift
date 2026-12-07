@@ -71,6 +71,10 @@ struct Composer: View {
     /// The main chat's link button beside the + (his request: one tap, no sheet). A system PasteButton,
     /// so iOS never asks "Allow Paste"; it hands over the copied text and the chat does the rest.
     var onPasteLink: ((String) -> Void)? = nil
+    /// The main chat's camera button (his rule): armed, the next message asks her for a photo. Nil hides it.
+    var photoArmed: Binding<Bool>? = nil
+    /// Her photo model is ready, so the camera button can be armed.
+    var canAskPhoto = false
     private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
     @State private var showCreate = false
@@ -110,8 +114,10 @@ struct Composer: View {
     @State private var askVision = false
 
     private var hasPhoto: Bool { attach?.pendingPhoto.wrappedValue != nil }
+    private var isPhotoArmed: Bool { photoArmed?.wrappedValue == true }
     private var canSend: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (hasPhoto && attach?.visionState == .ready)
+            || (isPhotoArmed && !hasPhoto)
     }
 
     var body: some View {
@@ -136,6 +142,9 @@ struct Composer: View {
             }
             if allowsDictation, let problem = dictation.problem {
                 Text(problem).font(.footnote).foregroundStyle(.orange).padding(.horizontal).padding(.top, 6)
+            }
+            if isPhotoArmed, !hasPhoto {
+                armedNote
             }
             row
         }
@@ -230,6 +239,50 @@ struct Composer: View {
         }
     }
 
+    /// Shown while the camera button is armed: what Send will do, and a way to turn it off.
+    private var armedNote: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "camera.fill").foregroundStyle(.pink)
+            Text("Photo request: she answers your next message with a photo")
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button {
+                photoArmed?.wrappedValue = false
+            } label: {
+                Image(systemName: "xmark.circle.fill").font(.body).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel photo request")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.pink.opacity(0.14), in: .capsule)
+        .padding(.horizontal)
+        .padding(.top, 6)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// The camera button beside the composer: tap to arm a photo request, tap again to cancel.
+    @ViewBuilder
+    private var photoButton: some View {
+        if let photoArmed, canAskPhoto, !hasPhoto {
+            Button {
+                withAnimation(.snappy) { photoArmed.wrappedValue.toggle() }
+                if photoArmed.wrappedValue { focused.wrappedValue = true }
+            } label: {
+                roundButton(photoArmed.wrappedValue ? "camera.fill" : "camera",
+                            fill: photoArmed.wrappedValue ? Color.pink : Color(.tertiarySystemFill),
+                            tint: photoArmed.wrappedValue ? .white : .primary, size: 18)
+            }
+            .buttonStyle(.plain)
+            .sensoryFeedback(.selection, trigger: photoArmed.wrappedValue)
+            .accessibilityLabel(photoArmed.wrappedValue ? "Photo request on" : "Ask for a photo")
+            .accessibilityHint(photoArmed.wrappedValue ? "Tap to cancel" : "Your next message asks her for a photo")
+        }
+    }
+
     private var row: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if !create.isEmpty {
@@ -251,6 +304,7 @@ struct Composer: View {
                     .accessibilityLabel("Paste a link")
                     .accessibilityHint("Saves the link you copied in one tap")
                 }
+                photoButton
             } else if let attach, allowsQueue || !isGenerating {
                 Button { attachTapped(attach) } label: {
                     roundButton("paperclip", fill: Color(.tertiarySystemFill), tint: .primary)
@@ -259,7 +313,7 @@ struct Composer: View {
                 .accessibilityLabel("Attach a photo")
             }
             // One line that grows as he types (up to six), Messages-style.
-            TextField("Message", text: $text, axis: .vertical)
+            TextField(isPhotoArmed && !hasPhoto ? "What photo would you like?" : "Message", text: $text, axis: .vertical)
                 .font(.body)
                 .lineLimit(1...6)
                 .focused(focused)

@@ -526,12 +526,12 @@ struct ChatView: View {
                     if let photo = pendingPhoto {
                         chat.send(draft, photo: photo, context: context, modelStore: modelStore, settings: settings)
                         pendingPhoto = nil
-                    } else {
-                        chat.send(draft, context: context, modelStore: modelStore, settings: settings)
+                    } else if let text = PhotoAsk.outgoing(draft, armed: chat.photoArmed) {
+                        chat.send(text, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
                 }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true,
-                         onPasteLink: pasteLinkTapped)
+                         onPasteLink: pasteLinkTapped, photoArmed: Binding(get: { chat.photoArmed }, set: { chat.photoArmed = $0 }), canAskPhoto: modelStore.imageState == .ready)
             }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {
@@ -553,7 +553,8 @@ struct ChatView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                     switch action {
                     case .askPhoto:
-                        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = "Send me a photo" }
+                        // Arms the camera button: his next message is the photo request.
+                        if modelStore.imageState == .ready { chat.photoArmed = true }
                         focused = true
                     case .story:
                         creatingStory = true
