@@ -29,14 +29,29 @@ final class HeatPacingTests: XCTestCase {
     // MARK: ChatHeat
 
     func testCoolPhoneChatsAtFullSpeed() {
-        for heat in [ModelUpdates.Heat.nominal, .fair] {
-            let plan = ChatHeat.plan(heat)
-            XCTAssertTrue(plan.useDraft)
-            XCTAssertEqual(plan.tokenPause, 0)
-            XCTAssertNil(plan.replyCap)
-            XCTAssertFalse(plan.waitFirst)
-            XCTAssertEqual(ChatHeat.replyTokens(512, heat: heat), 512)
-        }
+        let plan = ChatHeat.plan(.nominal)
+        XCTAssertTrue(plan.useDraft)
+        XCTAssertEqual(plan.tokenPause, 0)
+        XCTAssertNil(plan.replyCap)
+        XCTAssertFalse(plan.waitFirst)
+        XCTAssertNil(plan.chunkTokens)
+        XCTAssertFalse(ChatHeat.restDue(produced: 1000, lastRestAt: 0, plan: plan))
+        XCTAssertEqual(ChatHeat.replyTokens(512, heat: .nominal), 512)
+    }
+
+    func testWarmPhonePacesGentlyWithoutCutting() {
+        let fair = ChatHeat.plan(.fair)
+        XCTAssertTrue(fair.useDraft)
+        XCTAssertGreaterThan(fair.tokenPause, 0)
+        XCTAssertNil(fair.replyCap)
+        XCTAssertFalse(fair.waitFirst)
+        XCTAssertEqual(ChatHeat.replyTokens(512, heat: .fair), 512)
+        XCTAssertFalse(ChatHeat.restDue(produced: 119, lastRestAt: 0, plan: fair))
+        XCTAssertTrue(ChatHeat.restDue(produced: 120, lastRestAt: 0, plan: fair))
+        let serious = ChatHeat.plan(.serious)
+        XCTAssertGreaterThan(serious.chunkRest, fair.chunkRest)
+        XCTAssertLessThan(serious.chunkTokens!, fair.chunkTokens!)
+        XCTAssertGreaterThan(ChatHeat.plan(.critical).chunkRest, serious.chunkRest)
     }
 
     func testHotPhoneDropsDraftPacesAndCaps() {

@@ -30,6 +30,9 @@ public enum HeatPacing {
 /// model and a short pause between tokens at serious, a shorter reply cap too, and at critical the reply
 /// waits (at most `maxCoolWait`) for the phone to drop back before it starts. Her voice and her own
 /// idle writing already stop at serious (`HerVoice.autoRead`, `callPrepTick`).
+/// His request (build after 109): pacing starts as soon as the phone is warm (fair), with short GPU
+/// rests every chunk of tokens, re-read before each chunk like `StoryHeat`. A cool phone (nominal)
+/// still answers at full speed. Her replies show whole, so the rests are never seen as stutter.
 public enum ChatHeat {
     public struct Plan: Equatable, Sendable {
         /// Whether the draft model may speed this reply up (it is a second model working beside hers).
@@ -40,6 +43,10 @@ public enum ChatHeat {
         public var replyCap: Int?
         /// Whether the reply waits for the phone to cool before it starts.
         public var waitFirst: Bool
+        /// Tokens written between longer GPU rests, or nil for no rests.
+        public var chunkTokens: Int? = nil
+        /// Seconds of rest after each chunk.
+        public var chunkRest: TimeInterval = 0
     }
 
     /// The longest a reply waits for a critically hot phone, then it goes ahead (paced).
@@ -49,10 +56,17 @@ public enum ChatHeat {
 
     public static func plan(_ heat: ModelUpdates.Heat) -> Plan {
         switch heat {
-        case .nominal, .fair: Plan(useDraft: true, tokenPause: 0, replyCap: nil, waitFirst: false)
-        case .serious: Plan(useDraft: false, tokenPause: 0.03, replyCap: 260, waitFirst: false)
-        case .critical: Plan(useDraft: false, tokenPause: 0.06, replyCap: 180, waitFirst: true)
+        case .nominal: Plan(useDraft: true, tokenPause: 0, replyCap: nil, waitFirst: false)
+        case .fair: Plan(useDraft: true, tokenPause: 0.015, replyCap: nil, waitFirst: false, chunkTokens: 120, chunkRest: 1.5)
+        case .serious: Plan(useDraft: false, tokenPause: 0.03, replyCap: 260, waitFirst: false, chunkTokens: 80, chunkRest: 3)
+        case .critical: Plan(useDraft: false, tokenPause: 0.06, replyCap: 180, waitFirst: true, chunkTokens: 60, chunkRest: 6)
         }
+    }
+
+    /// Whether a rest is due after `produced` tokens (a chunk just finished).
+    public static func restDue(produced: Int, lastRestAt: Int, plan: Plan) -> Bool {
+        guard let chunk = plan.chunkTokens else { return false }
+        return produced - lastRestAt >= chunk
     }
 
     /// Whether to keep waiting after `waited` seconds at `heat`.
