@@ -180,6 +180,9 @@ struct FoundMediaViewer: View {
     let startURL: URL?
     let onClose: () -> Void
     var playback: FoundPlayback = .browse
+    /// Opened from the Found gallery: the trash button shows. Not from a chat post, whose message
+    /// a delete would remove from under the chat's own viewer.
+    var canDelete = false
     @Query(sort: \FoundItem.savedAt, order: .reverse) private var items: [FoundItem]
     /// The play order (empty: newest first, as the gallery shows them).
     @State private var order: [UUID] = []
@@ -206,6 +209,7 @@ struct FoundMediaViewer: View {
         self.startURL = item?.url
         self.onClose = onClose
         self.playback = playback
+        self.canDelete = true
         _order = State(initialValue: playback == .browse ? [] : FoundPlayback.order(ids, start: item?.id, mode: playback))
     }
 
@@ -214,6 +218,22 @@ struct FoundMediaViewer: View {
         guard !order.isEmpty else { return present }
         let byID = Dictionary(present.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return order.compactMap { byID[$0] }
+    }
+
+    private var library: FoundLibrary { FoundLibrary.shared }
+
+    /// Deletes the item on screen (file and her posts of it, as the gallery's Delete does) and shows
+    /// the next one. The last one closes the viewer; the gallery's Undo bar still has it.
+    private func delete(_ item: FoundItem) {
+        let remaining = pages.count - 1
+        library.delete(item, context: modelContext)
+        zoomed = false
+        dismissDrag = 0
+        if remaining <= 0 {
+            onClose()
+        } else if index >= remaining {
+            index = remaining - 1
+        }
     }
 
     /// Playing through: the next item, or close after the last. Not while he has zoomed in.
@@ -287,6 +307,19 @@ struct FoundMediaViewer: View {
                     }
                     .accessibilityLabel(item.muted ? "Turn sound on" : "Mute")
                 }
+                if canDelete, let item = pages[safe: index] {
+                    // One tap deletes what's on screen (his request); Undo below brings it back for a few seconds.
+                    Button {
+                        delete(item)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.white.opacity(0.15), in: .circle)
+                    }
+                    .accessibilityLabel("Delete")
+                }
                 if let item = pages[safe: index], FoundTrim.canTrim(item) {
                     Menu {
                         Button("Trim", systemImage: "scissors") { trimming = item }
@@ -306,6 +339,23 @@ struct FoundMediaViewer: View {
             .padding(.top, 12)
             .opacity(dismissDrag > 0 ? 0 : 1)
         }
+        .overlay(alignment: .bottom) {
+            if library.removed != nil {
+                HStack {
+                    Text("Deleted").font(.footnote)
+                    Spacer()
+                    Button("Undo") { library.undoDelete(context: modelContext) }.font(.footnote.bold())
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color(white: 0.16), in: .capsule)
+                .padding(.horizontal)
+                .padding(.bottom, 96)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: library.removed != nil)
         .onAppear {
             if pages.isEmpty { onClose(); return }
             try? AVAudioSession.sharedInstance().setCategory(.playback)
@@ -366,18 +416,18 @@ private struct FoundStripPage: View {
                 case .video:
                     if playing, let player {
                         SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: onDismissDrag, onZoomed: onZoomed,
-                                            swipeDownCloses: false)
+                                            swipeDownCloses: false, slideZoom: true)
                     }
                 case .gif:
                     if let gif {
                         // No swipe-down close here: up and down turn the pages.
-                        ZoomableImage(image: gif, onZoomed: onZoomed, resetZoom: resetZoom)
+                        ZoomableImage(image: gif, onZoomed: onZoomed, resetZoom: resetZoom, slideZoom: true)
                     } else {
                         ProgressView().tint(.white)
                     }
                 case .image:
                     if let still {
-                        ZoomableImage(image: still, onZoomed: onZoomed, resetZoom: resetZoom)
+                        ZoomableImage(image: still, onZoomed: onZoomed, resetZoom: resetZoom, slideZoom: true)
                     } else {
                         ProgressView().tint(.white)
                     }

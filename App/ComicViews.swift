@@ -980,6 +980,9 @@ struct ZoomableImage: UIViewRepresentable {
     var onDismissEnded: ((CGFloat, CGFloat) -> Void)? = nil
     /// False when this page is not the one on screen: the zoom goes back to fitted.
     var resetZoom: Bool = false
+    /// A one-finger slide sideways zooms continuously, right in and left out (Found, his request).
+    /// Only where sideways drags turn no pages.
+    var slideZoom: Bool = false
 
     func makeUIView(context: Context) -> UIScrollView {
         let scroll = LayoutReportingScrollView()
@@ -1013,6 +1016,11 @@ struct ZoomableImage: UIViewRepresentable {
         dismiss.delegate = context.coordinator
         context.coordinator.dismissPan = dismiss
         scroll.addGestureRecognizer(dismiss)
+        let slide = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.slidePan(_:)))
+        slide.maximumNumberOfTouches = 1
+        slide.delegate = context.coordinator
+        context.coordinator.slidePan = slide
+        scroll.addGestureRecognizer(slide)
         scroll.isAccessibilityElement = true
         scroll.accessibilityLabel = "Photo"
         scroll.accessibilityHint = "Pinch or double-tap to zoom. Swipe sideways for the next one."
@@ -1024,6 +1032,8 @@ struct ZoomableImage: UIViewRepresentable {
         context.coordinator.onZoomed = onZoomed
         context.coordinator.onDismissChanged = onDismissChanged
         context.coordinator.onDismissEnded = onDismissEnded
+        context.coordinator.slideZoom = slideZoom
+        if slideZoom { scroll.accessibilityHint = "Pinch, double-tap or slide sideways to zoom." }
         if resetZoom, scroll.zoomScale > 1.01 {
             scroll.setZoomScale(1, animated: false)
             scroll.isScrollEnabled = false
@@ -1042,6 +1052,12 @@ struct ZoomableImage: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         weak var imageView: UIImageView?
         weak var dismissPan: UIPanGestureRecognizer?
+        weak var slidePan: UIPanGestureRecognizer?
+        var slideZoom = false
+        /// The current sideways slide: the zoom follows the finger (`VideoZoom.Slide` gives the scale).
+        private var slide: VideoZoom.Slide?
+        /// Where the slide first touched, on the screen (scroll view frame coordinates).
+        private var slideAnchor: CGPoint = .zero
         var onTap: () -> Void
         var onZoomed: (Bool) -> Void = { _ in }
         var onDismissChanged: ((CGFloat) -> Void)?
@@ -1078,6 +1094,11 @@ struct ZoomableImage: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            if let pan = gesture as? UIPanGestureRecognizer, pan === slidePan {
+                guard slideZoom else { return false }
+                let t = pan.translation(in: pan.view)
+                return VideoZoom.slideZoomStarts(dx: Double(t.x), dy: Double(t.y))
+            }
             guard let pan = gesture as? UIPanGestureRecognizer, pan === dismissPan,
                   onDismissChanged != nil || onDismissEnded != nil else { return false }
             let scroll = pan.view as? UIScrollView
@@ -1085,6 +1106,54 @@ struct ZoomableImage: UIViewRepresentable {
             let t = pan.translation(in: pan.view)
             if MediaStrip.turnsPage(dx: Double(t.x), dy: Double(t.y), zoomed: false, minimum: 8) { return false }
             return t.y > abs(t.x) && t.y > 8
+        }
+
+        /// The pager's scroll, and this view's own panning while zoomed, wait until a slide has
+        /// been ruled out: a sideways slide zooms; anything else goes on as before.
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            gesture === slidePan && slideZoom && other is UIPanGestureRecognizer && other.view is UIScrollView
+        }
+
+        /// Sideways slide zoom on the spot first touched, straight from the finger (no animation),
+        /// carrying on from the current zoom. Kept between 1x and the scroll view's maximum.
+        @objc func slidePan(_ gesture: UIPanGestureRecognizer) {
+            guard let scroll = gesture.view as? UIScrollView else { return }
+            let finger = gesture.location(in: scroll)
+            switch gesture.state {
+            case .began:
+                let t = gesture.translation(in: scroll)
+                slideAnchor = CGPoint(x: finger.x - t.x - scroll.contentOffset.x, y: finger.y - t.y - scroll.contentOffset.y)
+                slide = VideoZoom.Slide(base: VideoZoom.Transform(scale: Double(scroll.zoomScale), offset: .zero),
+                                        anchor: .zero, position: Double(finger.x - scroll.contentOffset.x))
+            case .changed:
+                guard var current = slide else { return }
+                // Only the scale is used; the scroll view keeps the touched spot still below.
+                let size = VideoZoom.Size(width: Double(scroll.bounds.width), height: Double(scroll.bounds.height))
+                _ = current.move(to: Double(finger.x - scroll.contentOffset.x), viewport: size)
+                slide = current
+                let scale = min(scroll.maximumZoomScale, max(scroll.minimumZoomScale, CGFloat(current.scale)))
+                zoom(scroll, to: scale, keeping: slideAnchor)
+            case .ended, .cancelled, .failed:
+                slide = nil
+                if scroll.zoomScale <= 1.01 { scroll.setZoomScale(1, animated: true) }
+            default:
+                break
+            }
+        }
+
+        /// Sets the zoom so the content under `anchor` (a point on the screen) stays under it.
+        private func zoom(_ scroll: UIScrollView, to scale: CGFloat, keeping anchor: CGPoint) {
+            let old = scroll.zoomScale
+            guard old > 0, scale != old else { return }
+            let content = CGPoint(x: (anchor.x + scroll.contentOffset.x) / old, y: (anchor.y + scroll.contentOffset.y) / old)
+            scroll.setZoomScale(scale, animated: false)
+            let inset = scroll.contentInset
+            let maxX = max(-inset.left, scroll.contentSize.width - scroll.bounds.width + inset.right)
+            let maxY = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
+            let x = min(maxX, max(-inset.left, content.x * scale - anchor.x))
+            let y = min(maxY, max(-inset.top, content.y * scale - anchor.y))
+            scroll.contentOffset = CGPoint(x: x, y: y)
         }
 
         @objc func dismissPan(_ gesture: UIPanGestureRecognizer) {
