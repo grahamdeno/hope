@@ -83,6 +83,34 @@ struct Composer: View {
     @State private var showCamera = false
     @State private var showPhotos = false
     @State private var photoItem: PhotosPickerItem?
+    /// What was in the box when Send was tapped, for a moment after. The keyboard can commit its
+    /// pending autocorrect or inline prediction just after the chat empties the box, which put the
+    /// sent words straight back; the dictation's last result could do the same.
+    @State private var justSent: (text: String, until: Date)?
+
+    private func sendTapped() {
+        dictation.stop()
+        let sent = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        onSend()
+        guard !sent.isEmpty else { return }
+        justSent = (sent, Date().addingTimeInterval(0.8))
+        clearIfEcho(text)
+        // A second pass on the next turn of the run loop, after the keyboard's own commit.
+        Task { @MainActor in
+            await Task.yield()
+            clearIfEcho(text)
+        }
+    }
+
+    /// Empties the box when the sent words come back on their own (the same words, or them plus a word
+    /// the keyboard predicted), only in that short moment after Send.
+    private func clearIfEcho(_ new: String) {
+        guard let echo = justSent else { return }
+        guard Date() < echo.until else { justSent = nil; return }
+        let now = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !now.isEmpty else { return }
+        if now.hasPrefix(echo.text) || echo.text.hasPrefix(now) { text = "" } else { justSent = nil }
+    }
 
     /// Can he attach a photo for her to see right now (or be offered the vision download)?
     private var canAttach: Bool {
@@ -121,6 +149,10 @@ struct Composer: View {
     }
 
     var body: some View {
+        content.onChange(of: text) { _, new in clearIfEcho(new) }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             if let attach {
                 if case .downloading(let fraction) = attach.visionState {
@@ -215,8 +247,7 @@ struct Composer: View {
             .accessibilityLabel("Stop")
         } else if canSend || !allowsDictation {
             Button {
-                dictation.stop()
-                onSend()
+                sendTapped()
             } label: {
                 roundButton("arrow.up", fill: canSend ? ChatColors.outgoing(scheme) : Color(.tertiarySystemFill),
                             tint: canSend ? .white : .secondary)
@@ -330,8 +361,7 @@ struct Composer: View {
                     .accessibilityLabel("Stop")
                 } else {
                     Button {
-                        dictation.stop()
-                        onSend()
+                        sendTapped()
                     } label: {
                         roundButton("arrow.up", fill: canSend ? ChatColors.outgoing(scheme) : .white.opacity(0.10),
                                     tint: canSend ? .white : .secondary, size: 17, diameter: 36)
