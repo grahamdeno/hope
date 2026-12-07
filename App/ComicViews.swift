@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UIKit
+import ImageIO
 import HopeCore
 
 /// The comics she and he make together. Kept inside Hope only; there is no export.
@@ -41,7 +42,7 @@ struct ComicsListView: View {
     private static let tall = Array(repeating: GridItem(.flexible(), spacing: GridLayout.gap), count: 3)
 
     private func readable(_ comic: Comic) -> Bool {
-        comic.pages.contains { page in page.panels.contains { $0.fileName != nil } }
+        comic.isImported || comic.pages.contains { page in page.panels.contains { $0.fileName != nil } }
     }
 
     private var shown: [Comic] {
@@ -92,7 +93,7 @@ struct ComicsListView: View {
                             Text(trouble)
                         }
                         if canRead { Button("Read", systemImage: "book") { open(comic, read: true) } }
-                        Button("Edit", systemImage: "pencil") { open(comic, read: false) }
+                        if !comic.isImported { Button("Edit", systemImage: "pencil") { open(comic, read: false) } }
                         Button(comic.hearted ? "Remove heart" : "Heart", systemImage: comic.hearted ? "heart.slash" : "heart") {
                             comic.hearted.toggle()
                             try? context.save()
@@ -120,7 +121,7 @@ struct ComicsListView: View {
         .navigationDestination(for: Comic.self) { ComicEditor(comic: $0) }
         .navigationDestination(item: $opened) { ComicEditor(comic: $0) }
         .fullScreenCover(item: $reading) { comic in
-            ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName,
+            ComicReader(pages: comic.pages, title: comic.title, cover: comic.coverFileName, images: comic.importedPages,
                         hearted: comic.hearted,
                         onHeart: { comic.hearted.toggle(); try? context.save() },
                         onHeartPanel: { ComicJobs.shared.toggleHeart(comic, panelID: $0, context: context) },
@@ -854,6 +855,8 @@ struct ComicReader: View {
     var title: String = ""
     /// The cover picture; with one, the cover (title lettering over it) is the first page.
     var cover: String? = nil
+    /// A comic from a web gallery: its page pictures, shown as they are, one per page (then `pages` is empty).
+    var images: [String] = []
     var hearted: Bool = false
     var onHeart: (() -> Void)? = nil
     /// Long-press a page to heart one of its panels.
@@ -866,7 +869,17 @@ struct ComicReader: View {
     @State private var showChrome = true
     private static let coverID = UUID()
 
-    private var sheetIDs: [UUID] { (cover == nil ? [] : [Self.coverID]) + pages.map(\.id) }
+    private var sheetIDs: [UUID] {
+        if !images.isEmpty { return images.indices.map(Self.imageID) }
+        return (cover == nil ? [] : [Self.coverID]) + pages.map(\.id)
+    }
+
+    private var pageCount: Int { images.isEmpty ? pages.count : images.count }
+
+    /// A fixed id for picture page `index` of an imported comic.
+    private static func imageID(_ index: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-4000-8000-%012x", index)) ?? UUID()
+    }
 
     var body: some View {
         ZStack {
@@ -923,8 +936,9 @@ struct ComicReader: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if showChrome, !pages.isEmpty {
-                Text(cover != nil && selection == 0 ? "Cover" : "Page \(selection + (cover == nil ? 1 : 0)) of \(pages.count)")
+            if showChrome, pageCount > 0 {
+                Text(images.isEmpty && cover != nil && selection == 0 ? "Cover"
+                     : "Page \(selection + (cover == nil || !images.isEmpty ? 1 : 0)) of \(pageCount)")
                     .font(.footnote.bold()).foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(.white.opacity(0.15), in: .capsule)
@@ -953,6 +967,10 @@ struct ComicReader: View {
     /// The page as one image, only for this in-app reader (never saved or shared). Pages are
     /// 1414 x 2000 in proportion.
     @MainActor private func render(_ id: UUID) -> UIImage? {
+        if !images.isEmpty {
+            guard let index = images.indices.first(where: { Self.imageID($0) == id }) else { return nil }
+            return ImportedComicPage.load(images[index])
+        }
         let size = CGSize(width: 1080, height: 1080 / Comics.pageAspect)
         let content: AnyView
         if id == Self.coverID, let cover {
@@ -1383,5 +1401,29 @@ struct PanelViewer: View {
 
     private func preview(_ item: Item, edit: String) {
         jobs.previewPanel(comic, panelID: item.id, edit: edit, chat: chat, context: context, modelStore: modelStore)
+    }
+}
+
+/// A page picture of a comic from a web gallery, read at a size the reader can show (never the full file in memory
+/// for a huge picture). Long strips keep more pixels along their length.
+enum ImportedComicPage {
+    static func load(_ fileName: String) -> UIImage? {
+        let url = Storage.imagesDirectory.appending(path: fileName)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        var longest = 3000
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int,
+           width > 0, height > 0 {
+            let ratio = Double(max(width, height)) / Double(min(width, height))
+            longest = min(max(width, height), ratio > 2.5 ? Int(2000 * ratio) : 3000)
+            longest = min(longest, 12_000)
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: longest,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 }

@@ -24,6 +24,9 @@ final class Comic {
     var isNew: Bool = false
     /// He hearted this comic. Its premise can inform the next overnight one.
     var hearted: Bool = false
+    /// A comic he brought in from a web gallery (Add from link): its page pictures in order, file names in
+    /// Images. Empty for her own comics. Never used as an idea for her own comics.
+    var importedData: Data = Data()
 
     init(title: String, premise: String) {
         self.title = title
@@ -40,7 +43,16 @@ final class Comic {
         set { pagesData = (try? JSONEncoder().encode(newValue)) ?? Data() }
     }
 
-    var fileNames: [String] { [coverFileName].compactMap { $0 } + pages.flatMap { $0.panels.compactMap(\.fileName) } }
+    var importedPages: [String] {
+        get { (try? JSONDecoder().decode([String].self, from: importedData)) ?? [] }
+        set { importedData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    var isImported: Bool { !importedData.isEmpty }
+
+    var fileNames: [String] {
+        [coverFileName].compactMap { $0 } + pages.flatMap { $0.panels.compactMap(\.fileName) } + importedPages
+    }
 }
 
 /// A prose story written in the Studio. Kept in the on-device store, like a comic. Never exported.

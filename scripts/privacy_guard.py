@@ -27,7 +27,9 @@
   holds no URL literals and sends nothing about him.
 - Add from link (Library, or Share > Hope > Add to her library): App/StoryLinkFetch.swift fetches only the pages of
   the one story he adds (page 2, 3 ...), only when he taps Add, https only, ephemeral session, no cookies,
-  size-capped, no web view; it holds no URL literals and sends nothing about him.
+  size-capped, no web view; it holds no URL literals and sends nothing about him. When the link is a comic gallery,
+  App/ComicLinkFetch.swift downloads only that gallery's page pictures the same way (the gallery page as Referer),
+  kept only inside the app.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift, and only for the optional "She writes first" setting (they say only "Hope";
   never message text, and never a ready-notice for a picture, GIF, comic or download).
@@ -51,7 +53,7 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift", "App/StoryLinkFetch.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift", "App/StoryLinkFetch.swift", "App/ComicLinkFetch.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml", "https://github.com/ml-explore/mlx-swift"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},

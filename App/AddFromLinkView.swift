@@ -2,11 +2,12 @@ import SwiftUI
 import SwiftData
 import HopeCore
 
-/// Library > Add from link: a story's web address (pasted, or typed). On Add, its pages are fetched on the phone
-/// and joined into one plain book on her shelf, with the title and author from the page (`StoryLinkImport`).
-/// Kept as it is, with no content screening; it can be edited afterwards like any shelf story.
+/// Library > Add from link: a story's or a comic gallery's web address (pasted, or typed). On Add, its pages are
+/// fetched on the phone and kept on her shelf: a story as one plain book with its title and author, a gallery as a
+/// comic for the comic reader (`LibraryLinkImport`). A story can be edited afterwards like any shelf story.
 struct AddFromLinkView: View {
     let onSaved: (LiteratureStory) -> Void
+    var onComic: (Comic) -> Void = { _ in }
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var link = ""
@@ -20,7 +21,7 @@ struct AddFromLinkView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Story link", text: $link)
+                    TextField("Story or comic link", text: $link)
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
@@ -38,7 +39,7 @@ struct AddFromLinkView: View {
                     .labelStyle(.titleAndIcon)
                     .disabled(working != nil)
                 } footer: {
-                    Text("Hope opens that story's pages on this phone (page 2, 3 and on) and keeps just the story as one book, with its title and author. From Safari you can also use Share > Hope.")
+                    Text("Hope opens the pages on this phone (page 2, 3 and on). A story becomes one book with its title and author; a comic gallery becomes a comic with its pages in order. From Safari you can also use Share > Hope.")
                 }
                 if let working {
                     Section {
@@ -72,13 +73,14 @@ struct AddFromLinkView: View {
     private func add() {
         guard let url, working == nil else { return }
         problem = nil
-        working = "Opening the story…"
+        working = "Opening the page…"
         task = Task { @MainActor in
-            let outcome = await StoryLinkImport.run(url, context: context) { line in working = line }
+            let outcome = await LibraryLinkImport.run(url, context: context) { line in working = line }
             working = nil
             guard !Task.isCancelled else { return }
             switch outcome {
-            case .saved(let story): onSaved(story)
+            case .story(let story): onSaved(story)
+            case .comic(let comic): onComic(comic)
             case .failed(let message): problem = message
             }
         }

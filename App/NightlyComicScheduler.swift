@@ -413,7 +413,7 @@ final class NightlyComicScheduler {
         var descriptor = FetchDescriptor<Comic>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
         descriptor.fetchLimit = 8
         let comics = (try? context.fetch(descriptor)) ?? []
-        for comic in comics {
+        for comic in comics where !comic.isImported {
             let text = comic.storyPrompt.flatMap { $0.isEmpty ? nil : $0 } ?? (comic.premise.isEmpty ? nil : comic.premise)
             if let text, !Comics.mentionsMinor([text]) { return text }
         }
@@ -428,7 +428,7 @@ final class NightlyComicScheduler {
         }
         let hearted = (try? context.fetch(FetchDescriptor<Comic>(predicate: #Predicate { $0.hearted },
                                                                  sortBy: [SortDescriptor(\.createdAt, order: .reverse)]))) ?? []
-        for comic in hearted {
+        for comic in hearted where !comic.isImported {
             let line = [comic.title, comic.premise].filter { !$0.isEmpty }.joined(separator: " — ")
             if !line.isEmpty, !Comics.mentionsMinor([line]) { notes.append(line) }
         }
