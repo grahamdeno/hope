@@ -362,7 +362,11 @@ struct WhoSheIsPage: View {
                     }
                 }
             }
-            HerProfileSection()
+            Section {
+                NavigationLink { HerProfileView() } label: { Label("Her profile file", systemImage: "doc.badge.arrow.up") }
+            } footer: {
+                Text("Import, save or undo her personal details only.")
+            }
         }
         .navigationTitle("Who she is")
     }
