@@ -1148,7 +1148,8 @@ final class ChatController {
         }
         if countsAsTurn { relationship.completedTurns += 1 }
         try? context.save()
-        self.streamingID = nil
+        // The typing dots stay up through the checks below, so the reply he sees is the final one,
+        // shown whole (his request: no word-by-word, no visible rewrite).
         // One last look before it stands: does it contradict who she is or what's pinned?
         if !answer.text.isEmpty, !Task.isCancelled { await self.checkConsistency(answer, context: context, tokens: tokens) }
         Self.embed(answer)
@@ -1162,6 +1163,7 @@ final class ChatController {
             Self.embed(answer)
             try? context.save()
         }
+        self.streamingID = nil
         self.isGenerating = false
         self.generationTask = nil
         // Read aloud when he turned that on (Settings > Her voice). Speech and the upkeep or photo

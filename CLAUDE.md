@@ -81,7 +81,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   deleted (if the combined answer is refused, all of them are). It lives only in
   Application Support/Hope/Images and is never committed, exported or written to Photos.
 - **Her image descriptions are never shown.** `ImagePrompt.extractMarker` strips every description form from what the
-  chat shows, and `visibleWhileStreaming` hides half-written ones; photos show only the image and her caption.
+  chat shows, and her replies appear whole (typing dots while she writes, his request), so a half-written one is never shown; photos show only the image and her caption.
 - **Photos stay inside the app.** Application Support/Hope/Images with complete file protection, behind the same
   Face ID lock. This covers both her photos and the ones he attaches. Never write to Photos, never share out.
   The one exception is his encrypted backup (`App/Backup.swift`, Settings > Backup, his request): everything in
