@@ -104,7 +104,7 @@ struct HerInfoCards: View {
                 }
             }
         } header: {
-            Text("Photos")
+            Text("Photos").sheetHeading()
         }
 
         Section {
@@ -117,7 +117,7 @@ struct HerInfoCards: View {
             }
             .padding(.vertical, 4)
         } header: {
-            Text("Her library")
+            Text("Her library").sheetHeading()
         }
 
         Section {
@@ -134,7 +134,7 @@ struct HerInfoCards: View {
                 MoodEmojiEditor(entries: $emoji)
             }
         } header: {
-            Text("Between you two")
+            Text("Between you two").sheetHeading()
         }
 
         Section {
@@ -152,7 +152,7 @@ struct HerInfoCards: View {
                 JobsView()
             }
         } header: {
-            Text("How she works")
+            Text("How she works").sheetHeading()
         }
 
         Section {
@@ -167,7 +167,7 @@ struct HerInfoCards: View {
                 WhatSheNoticesPage()
             }
         } header: {
-            Text("What she does on her own")
+            Text("What she does on her own").sheetHeading()
         }
 
         Section {
@@ -178,19 +178,21 @@ struct HerInfoCards: View {
                 HerMemoryPage()
             }
         } header: {
-            Text("Privacy")
+            Text("Privacy").sheetHeading()
         }
 
         Section {
             Button("Start fresh with her photos", role: .destructive) { confirmPhotos = true }
-                .foregroundStyle(.red)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(SheetText.danger)
                 .frame(maxWidth: .infinity)
             Button("Clear her memories", role: .destructive) { confirmMemories = true }
-                .foregroundStyle(.red)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(SheetText.danger)
                 .frame(maxWidth: .infinity)
             if let doneNote { Text(doneNote).font(.footnote) }
         } footer: {
-            Text("Start fresh with her photos: forgets the kept look and the \"less of this\" words; your photos stay. Clear her memories: deletes what she remembers and her summary; your chat, her persona and her photos stay.")
+            Text("Start fresh with her photos: forgets the kept look and the \"less of this\" words; your photos stay. Clear her memories: deletes what she remembers and her summary; your chat, her persona and her photos stay.").sheetNote()
         }
         .confirmationDialog("Start fresh with her photos?", isPresented: $confirmPhotos, titleVisibility: .visible) {
             Button("Start fresh", role: .destructive) {
@@ -304,7 +306,7 @@ struct MoodEmojiEditor: View {
                     entries.append(MoodEmoji.Entry(emoji: "", meaning: ""))
                 }
             } footer: {
-                Text("Kept on this phone only. She sees the meaning only when your whole message is that one emoji.")
+                Text("Kept on this phone only. She sees the meaning only when your whole message is that one emoji.").sheetNote()
             }
             Section {
                 Button("Back to the starter set") { entries = MoodEmoji.starters }
@@ -325,7 +327,7 @@ struct HerMemoryPage: View {
                 NavigationLink("Storage") { StorageView() }
                 NavigationLink("Backup") { BackupView() }
             } footer: {
-                Text("Her profile (import, save, undo) is under Who she is on her profile.")
+                Text("Her profile (import, save, undo) is under Who she is on her profile.").sheetNote()
             }
         }
         .navigationTitle("Storage and backup")
@@ -365,7 +367,7 @@ struct WhoSheIsPage: View {
             Section {
                 NavigationLink { HerProfileView() } label: { Label("Her profile file", systemImage: "doc.badge.arrow.up") }
             } footer: {
-                Text("Import, save or undo her personal details only.")
+                Text("Import, save or undo her personal details only.").sheetNote()
             }
         }
         .navigationTitle("Who she is")
@@ -417,9 +419,9 @@ struct WhatSheNoticesPage: View {
             Toggle("Read links I send", isOn: $readLinks)
             NavigationLink("More of what she notices") { WorldContextSettingsView() }
         } header: {
-            Text("What she notices")
+            Text("What she notices").sheetHeading()
         } footer: {
-            Text("Weather, Capitals games and links use the internet (off by default; nothing about you is sent). The rest is read on this phone only.")
+            Text("Weather, Capitals games and links use the internet (off by default; nothing about you is sent). The rest is read on this phone only.").sheetNote()
         }
         .onChange(of: readLinks) { _, on in LinkReader.enabled = on }
 
@@ -431,9 +433,9 @@ struct WhatSheNoticesPage: View {
                 }))
             Toggle("She writes first", isOn: $initiative.enabled)
         } header: {
-            Text("What she can do")
+            Text("What she can do").sheetHeading()
         } footer: {
-            Text("Reminders and events wait for your Add tap. Photos in the chat come only from the camera beside the message box. She writes first: her own messages while Hope is open; the rest is in She writes first above.")
+            Text("Reminders and events wait for your Add tap. Photos in the chat come only from the camera beside the message box. She writes first: her own messages while Hope is open; the rest is in She writes first above.").sheetNote()
         }
         .onChange(of: initiative) {
             InitiativeStore.settings = initiative
@@ -463,5 +465,25 @@ struct RecentPhotoTile: View {
                     UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 240, height: 240))
                 }.value
             }
+    }
+}
+
+
+/// Readable text on her glass sheet (his note: red on light glass and gray footers were hard to read).
+/// `.primary` is white on the dark sheet and black where a page is pushed in light mode.
+enum SheetText {
+    /// A brighter red than the system one, so a destructive row stands out on dark glass.
+    static let danger = Color(red: 1.0, green: 0.42, blue: 0.40)
+}
+
+extension View {
+    /// Section footer on her sheet: brighter than the default gray.
+    func sheetNote() -> some View {
+        font(.footnote).foregroundStyle(Color.primary.opacity(0.82))
+    }
+
+    /// Section header on her sheet: brighter than the default gray.
+    func sheetHeading() -> some View {
+        font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.78))
     }
 }
