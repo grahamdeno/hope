@@ -426,7 +426,7 @@ final class AudioPrep {
 
     /// Prepare now (his tap): runs even with Hope open, still only while the phone is cool.
     func runNow() {
-        start(reason: "tapped")
+        start(reason: "tapped", keepGoing: true)
     }
 
     /// Night mode's tick, while it allows work and nothing else runs.
@@ -437,13 +437,16 @@ final class AudioPrep {
 
     var hasWork: Bool { !queue.isEmpty && VoiceModelStore.isInstalled }
 
-    private func start(reason: String, onEnd: (@MainActor (Bool) -> Void)? = nil) {
+    private func start(reason: String, keepGoing: Bool = false, onEnd: (@MainActor (Bool) -> Void)? = nil) {
         guard task == nil else { return }
         guard VoiceModelStore.isInstalled else { note = "Download her voice first (Settings > Her voice)."; return }
         EngineLog.add("preparing read-aloud audio (\(reason))")
+        // Prepare now: keeps going when he switches apps (his request), like a photo does.
+        if keepGoing { holdBackgroundTime() }
         task = Task { [weak self] in
             let finished = await self?.work() ?? false
             guard let self else { return }
+            self.releaseBackgroundTime(success: finished)
             self.task = nil
             self.running = nil
             self.progress = nil
@@ -457,7 +460,13 @@ final class AudioPrep {
 
     /// True when the queue is empty at the end.
     private func work() async -> Bool {
+        var storiesDone = 0
         while !Task.isCancelled, let id = queue.first {
+            // Away from Hope and off the charger, Prepare now finishes the book it started, no more.
+            if storiesDone > 0, holdsBackgroundTime, UIApplication.shared.applicationState != .active, !Self.charging {
+                return false
+            }
+            storiesDone += 1
             guard var manifest = PreparedAudio.load(id) else { queue = queue.filter { $0 != id }; continue }
             running = id
             revision += 1
@@ -472,6 +481,7 @@ final class AudioPrep {
                 guard await makeSection(&manifest, index) else { return false }
                 PreparedAudio.save(manifest)
                 revision += 1
+                showProgress(Double(manifest.readySections) / Double(max(1, manifest.sections.count)))
             }
             if manifest.isComplete {
                 queue = queue.filter { $0 != id }
@@ -529,6 +539,85 @@ final class AudioPrep {
             note = "Saving audio failed: \(error.localizedDescription)"
             EngineLog.add("read-aloud prep save failed: \(error)")
             return false
+        }
+    }
+
+    // MARK: Keeps going when he leaves Hope (Prepare now)
+
+    @ObservationIgnored private var shortTime: UIBackgroundTaskIdentifier = .invalid
+    /// The iOS 26 continued-processing task (generic "Working" banner, never names the work).
+    @ObservationIgnored private var continued: AnyObject?
+    private var holdsBackgroundTime: Bool { shortTime != .invalid || continued != nil }
+
+    private static var charging: Bool {
+        let device = UIDevice.current
+        if !device.isBatteryMonitoringEnabled { device.isBatteryMonitoringEnabled = true }
+        return device.batteryState == .charging || device.batteryState == .full
+    }
+
+    /// Asked for while Hope is in front (iOS allows it only then).
+    private func holdBackgroundTime() {
+        guard UIApplication.shared.applicationState == .active, !holdsBackgroundTime else { return }
+        shortTime = UIApplication.shared.beginBackgroundTask(withName: "task") { [weak self] in
+            MainActor.assumeIsolated { self?.shortTimeEnded() }
+        }
+        if #available(iOS 26.0, *) { submitContinued() }
+    }
+
+    private func shortTimeEnded() {
+        let ending = shortTime
+        shortTime = .invalid
+        // Without continued processing (or a charger window) the work stops here; finished parts are kept.
+        if continued == nil, Self.held == nil { stop() }
+        if ending != .invalid { UIApplication.shared.endBackgroundTask(ending) }
+    }
+
+    private func releaseBackgroundTime(success: Bool) {
+        if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
+            if success { task.progress.completedUnitCount = task.progress.totalUnitCount }
+            task.setTaskCompleted(success: success)
+        }
+        continued = nil
+        if shortTime != .invalid {
+            UIApplication.shared.endBackgroundTask(shortTime)
+            shortTime = .invalid
+        }
+    }
+
+    private func showProgress(_ fraction: Double) {
+        if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
+            task.progress.totalUnitCount = 1000
+            task.progress.completedUnitCount = Int64((min(max(fraction, 0), 1) * 1000).rounded())
+            task.updateTitle(BackgroundPolicy.title(.download), subtitle: BackgroundPolicy.subtitle(fraction: fraction))
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func submitContinued() {
+        // A fresh identifier each time: registering one twice ends the app.
+        let identifier = BackgroundPolicy.identifier(job: UUID())
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
+            MainActor.assumeIsolated {
+                guard let task = task as? BGContinuedProcessingTask else { return }
+                let prep = AudioPrep.shared
+                guard prep.task != nil else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                task.progress.totalUnitCount = 1000
+                task.expirationHandler = {
+                    // He stopped it from the system banner, or iOS needed the time back.
+                    Task { @MainActor in AudioPrep.shared.stop() }
+                }
+                prep.continued = task
+            }
+        }
+        guard registered else { return }
+        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: BackgroundPolicy.title(.download),
+                                                       subtitle: BackgroundPolicy.subtitle(fraction: 0))
+        request.strategy = .fail
+        do { try BGTaskScheduler.shared.submit(request) } catch {
+            EngineLog.add("read-aloud prep: continued processing refused (\(error.localizedDescription))")
         }
     }
 
