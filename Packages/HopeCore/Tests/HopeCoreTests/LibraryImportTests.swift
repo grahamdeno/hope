@@ -78,6 +78,13 @@ final class LibraryImportTests: XCTestCase {
         XCTAssertEqual(book.title, "FILE_A")
     }
 
+    func testSexualizesMinorOnlyWhenTheMinorIsInTheSexualSentence() {
+        XCTAssertFalse(LibraryImport.sexualizesMinor("They undressed and had sex in the dark. Her kids were asleep upstairs."))
+        XCTAssertFalse(LibraryImport.sexualizesMinor("Her son was 12 when they met.\nYears later they were naked together."))
+        XCTAssertTrue(LibraryImport.sexualizesMinor("The kids were asleep. A teen and naked."))
+        XCTAssertTrue(LibraryImport.sexualizesMinor("He was naked with a 15-year-old."))
+    }
+
     func testAdultOnlyStillGuardsWhatHerAISees() throws {
         let paragraphs = ["P_ONE " + filler, "A teen and naked.", "P_THREE short."]
         XCTAssertFalse(LibraryImport.passage(paragraphs: paragraphs, upTo: 2).contains("teen"))

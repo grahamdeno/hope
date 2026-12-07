@@ -30,10 +30,23 @@ public enum LibraryImport {
 
     // MARK: The adult-only rule (only for text that goes to her AI)
 
-    /// A paragraph that names a minor (or an age under 18) together with a sexual word.
-    public static func sexualizesMinor(_ paragraph: String) -> Bool {
-        guard ImagePrompt.mentionsMinorTerms(paragraph, countBaby: false) else { return false }
-        return ChildrenGuard.containsAny(ChildrenGuard.normalized(paragraph), ChildrenGuard.sexualTerms)
+    /// Sexual content involving a minor: one sentence that names a minor (or an age under 18) together with a
+    /// sexual word. Checked sentence by sentence, so an adult scene that also mentions the couple's kids, family
+    /// or an age in another sentence is not flagged (his request: books are about adults who have children).
+    public static func sexualizesMinor(_ text: String) -> Bool {
+        guard ImagePrompt.mentionsMinorTerms(text, countBaby: false) else { return false }
+        return sentences(text).contains { sentence in
+            ImagePrompt.mentionsMinorTerms(sentence, countBaby: false)
+                && ChildrenGuard.containsAny(ChildrenGuard.normalized(sentence), ChildrenGuard.sexualTerms)
+        }
+    }
+
+    /// Splits on sentence ends (. ! ? ; … and line breaks). Rough on purpose: a missed split only keeps
+    /// two sentences together, which errs toward flagging.
+    static func sentences(_ text: String) -> [String] {
+        text.components(separatedBy: CharacterSet(charactersIn: ".!?;\u{2026}\n"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     /// The title, author and text cleaned up (layout only, no content checks); what the app saves.
