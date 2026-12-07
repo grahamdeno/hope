@@ -42,8 +42,8 @@
   Hope can keep MLX on the CPU), each pinned to a commit. kokoro-coreml has its own Hugging Face downloader;
   Hope never calls it (the guard refuses it): her voice comes from his private release through
   App/PrivateModel.swift and is loaded only from its folder.
-- The Chatterbox reading-voice trial (iliasaz/chatterbox-coreml, with its iliasaz/ruaccent-coreml and
-  iliasaz/perth-coreml, each pinned to a commit): its files come from Hugging Face only through
+- The Chatterbox reading-voice trial (iliasaz/chatterbox-coreml, pinned to a commit; its own
+  iliasaz/ruaccent-coreml and iliasaz/perth-coreml come in through it): its files come from Hugging Face only through
   App/ChatterboxVoice.swift, once, when he taps Download. The package's own downloaders are refused.
 - No model files, and testflight.yml runs only by hand.
 - No GitHub tokens in the repository: App/ModelsTokenSeed.swift keeps its arrays empty (the
@@ -57,7 +57,7 @@ import sys
 import tempfile
 
 NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift", "App/StoryLinkFetch.swift", "App/ComicLinkFetch.swift", "App/ChatterboxVoice.swift"}
-ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml", "https://github.com/ml-explore/mlx-swift", "https://github.com/iliasaz/chatterbox-coreml", "https://github.com/iliasaz/ruaccent-coreml", "https://github.com/iliasaz/perth-coreml"]
+ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml", "https://github.com/ml-explore/mlx-swift", "https://github.com/iliasaz/chatterbox-coreml"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},

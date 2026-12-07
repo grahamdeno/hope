@@ -208,9 +208,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   caption's adult-only check (`ImagePrompt.mentionsMinor`).
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
-  Face downloader is never called) and `iliasaz/chatterbox-coreml` (the Chatterbox reading-voice trial, with its
-  `iliasaz/ruaccent-coreml` and `iliasaz/perth-coreml`, also listed directly; none of their Hugging Face downloaders
-  is ever called), each pinned to a commit in `Hope.xcodeproj`. `ml-explore/mlx-swift` comes in
+  Face downloader is never called) and `iliasaz/chatterbox-coreml` (the Chatterbox reading-voice trial; its
+  `iliasaz/ruaccent-coreml` and `iliasaz/perth-coreml` come in through it on their `main` branch, as it declares, so
+  they can't be pinned separately; Hope never calls their Hugging Face downloaders, and the watermark encoder loads
+  from the trial's own folder, though the package would fetch it from Hugging Face if that local copy failed to
+  load), each pinned to a commit in `Hope.xcodeproj`. `ml-explore/mlx-swift` comes in
   with kokoro-coreml and is also listed directly (same 0.31.4 commit) only so Hope can set MLX to the CPU before her voice first loads (never at launch: MLX's Metal setup aborts on the Simulator)
   (`VoiceMLX` in `App/HerVoiceEngine.swift`): on the GPU it heated the phone and crashed in the background. The only
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in

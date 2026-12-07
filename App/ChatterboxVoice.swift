@@ -4,7 +4,6 @@ import CoreML
 import Foundation
 import HopeCore
 import Observation
-import PerthCoreML
 import UIKit
 
 /// The Chatterbox trial (Graham, 2026-12-07: "Multilingual (emphasis control)"): a more natural reading
@@ -252,12 +251,10 @@ final class ChatterboxEngine {
         let began = Date()
         let folder = ChatterboxStore.folder
         let units = PipelineComputeUnits.neuralEngine
-        let mark: AudioWatermarking
-        if let perth = try? PerthWatermarker(modelDirectory: folder, computeUnits: .cpuAndNeuralEngine) {
-            mark = PerthWatermark(watermarker: perth)
-        } else {
-            mark = NoWatermark()
-        }
+        // The watermark encoder came down beside the model, so the package loads it from this folder
+        // (nil = its own watermark from the model folder). Without it, no watermark rather than a fetch.
+        let hasEncoder = FileManager.default.fileExists(atPath: folder.appending(path: "PerthEncoder.mlpackage").path)
+        let mark: AudioWatermarking? = hasEncoder ? nil : NoWatermark()
         let loaded = try await ChatterboxCoreMLModel.load(from: folder, watermarker: mark, computeUnits: units)
         // Its compiled copies live in Application Support; keep them readable with the screen locked.
         for name in ["com.chatterbox.coreml", "com.perth.coreml"] {
