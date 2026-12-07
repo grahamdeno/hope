@@ -25,6 +25,8 @@ final class AppNavigation {
     enum DetailsAction: Equatable {
         /// Puts a photo request in the text box (he sends it, or changes it first).
         case askPhoto
+        /// Starts a voice or video call with her (the chat's call menu).
+        case voiceCall, videoCall
         /// Opens a new story.
         case story
     }
@@ -469,15 +471,10 @@ struct HerDetailsView: View {
     @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
     /// True when shown as the glass sheet (Done closes it); false when pushed (Back).
     var inSheet = false
-    @State private var tab: DetailsTab = .info
     @State private var editing = false
     @State private var moodRoom: Room?
+    @State private var openPlace: HerInfoCards.Place?
     private let eroticLiterature = FeatureFlags.eroticLiteratureOn
-
-    enum DetailsTab: String, CaseIterable, Identifiable {
-        case info = "Info", photos = "Photos", library = "Library", memories = "Memories", made = "Stories"
-        var id: String { rawValue }
-    }
 
     private var herName: String { HerName.of(relationships) }
     private var currentRoom: Room? { PickedRoom.of(rooms, id: chat.selectedRoomID) }
@@ -489,12 +486,7 @@ struct HerDetailsView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
             }
-            Section {
-                tabRow
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-            }
-            cards
+            HerInfoCards(jump: jump, open: $openPlace)
                 // Glass on glass in the sheet: light translucent cards over her blurred photo, like the
                 // Contacts card (his reference), not a gray or black fill.
                 .listRowBackground(inSheet ? Rectangle().fill(.white.opacity(0.10)) : nil)
@@ -516,46 +508,74 @@ struct HerDetailsView: View {
             }
         }
         .navigationDestination(isPresented: $editing) { PersonaEditor() }
+        .navigationDestination(item: $openPlace) { place in
+            HerInfoCards.destination(place, herName: herName, jump: jump)
+        }
         .sheet(item: $moodRoom) { room in RoomMoodSheet(room: room) }
     }
 
     private var header: some View {
-        VStack(spacing: 10) {
-            HerAvatar(size: 96)
-            Text(herName).font(.title2.bold())
-            HStack(spacing: 12) {
-                action("Ask for a photo", symbol: "camera.fill") { close(then: .askPhoto) }
-                if eroticLiterature {
-                    action("After Dark", symbol: "moon.stars.fill") { close(then: .story) }
+        VStack(spacing: 8) {
+            HerAvatar(size: 112)
+            Text(herName).font(.title.bold())
+            // The room and its mood, one tap to change the mood (as in his approved mockup).
+            if let room = currentRoom {
+                Button { moodRoom = room } label: {
+                    let mood = Rooms.cleanMood(room.mood)
+                    HStack(spacing: 4) {
+                        Text(mood.isEmpty ? room.name : "\(room.name) · \(mood)").lineLimit(1)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(.white.opacity(0.12), in: Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(room.name). Change the mood.")
+            }
+            HStack(spacing: 10) {
+                action("Photo", symbol: "camera.fill") { close(then: .askPhoto) }
+                Menu {
+                    Button("Voice call", systemImage: "phone") { close(then: .voiceCall) }
+                    Button("Video call", systemImage: "video") { close(then: .videoCall) }
+                } label: { actionFace("Call", symbol: "phone.fill") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Call her")
                 if let room = currentRoom {
                     action("Mood", symbol: "theatermasks.fill") { moodRoom = room }
                 }
+                if eroticLiterature {
+                    action("After Dark", symbol: "moon.stars.fill") { close(then: .story) }
+                }
             }
-            .padding(.top, 6)
+            .padding(.top, 8)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
     }
 
-    /// A round glass button with a short label under it.
+    /// A glass tile with a short label, four across like the Contacts card's buttons.
     private func action(_ title: String, symbol: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            VStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 56, height: 56)
-                    .modifier(GlassField(cornerRadius: 28))
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
+        Button(action: perform) { actionFace(title, symbol: symbol) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+    }
+
+    private func actionFace(_ title: String, symbol: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .semibold))
+            Text(title)
+                .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity, minHeight: 58)
+        .modifier(GlassField(cornerRadius: 16))
+        .contentShape(.rect(cornerRadius: 16))
     }
 
     /// Closes the sheet (or goes back) and has the chat do the action.
@@ -564,102 +584,11 @@ struct HerDetailsView: View {
         if inSheet { navigation.showingDetails = false } else { dismiss() }
     }
 
-    private var tabRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(DetailsTab.allCases) { item in
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) { tab = item }
-                    } label: {
-                        Text(item.rawValue)
-                            .font(.body.weight(tab == item ? .semibold : .regular))
-                            .foregroundStyle(tab == item ? Color.primary : Color.secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background {
-                                if tab == item {
-                                    Capsule().fill(Color(.tertiarySystemFill))
-                                        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(tab == item ? .isSelected : [])
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-        .padding(.vertical, 2)
-    }
-
     private func jump(_ id: UUID?) {
         navigation.showInChat(id)
         if !inSheet { dismiss() }
     }
 
-    @ViewBuilder private var cards: some View {
-        switch tab {
-        case .info:
-            HerInfoCards()
-            Section {
-                NavigationLink { PersonaEditor() } label: { Label("Persona", systemImage: "person.text.rectangle") }
-            }
-            Section {
-                if let room = currentRoom {
-                    LabeledContent("Room", value: room.name)
-                }
-                NavigationLink { RoomsView() } label: { Label("Rooms", systemImage: "house") }
-            }
-            Section {
-                NavigationLink { JobsView() } label: { jobsLabel }
-            }
-        case .photos:
-            Section {
-                NavigationLink {
-                    ChatGalleryView(showsDone: false) { id in jump(id) }
-                } label: { Label("Her photos", systemImage: "photo.on.rectangle") }
-            }
-            Section {
-                NavigationLink { CaptionedPhotosView(shelf: .stills) } label: { Label("Captioned", systemImage: "text.below.photo") }
-                NavigationLink { CaptionedPhotosView(shelf: .gifs) } label: { Label("GIFs", systemImage: "square.stack.3d.forward.dottedline") }
-            }
-        case .library:
-            Section {
-                NavigationLink {
-                    FoundGalleryView(herName: herName, onShared: { jump(nil) }, showsDone: false)
-                } label: { Label("Found", systemImage: "tray.and.arrow.down") }
-                NavigationLink { LiteratureLibraryView() } label: { Label("Her bookshelf", systemImage: "books.vertical") }
-                // Comics live in her library (his request); + on that page starts a new one.
-                NavigationLink { ComicsListView() } label: { Label("Comics", systemImage: "rectangle.split.2x2") }
-            }
-        case .memories:
-            Section {
-                NavigationLink { MemoryView() } label: { Label("Memory", systemImage: "brain") }
-            }
-        case .made:
-            Section {
-                if eroticLiterature {
-                    NavigationLink { LiteratureLibraryView(filter: .afterDark) } label: { Label("After Dark", systemImage: "moon.stars") }
-                }
-            }
-        }
-    }
-
-    /// Jobs, with the running job's line under it while one runs or waits.
-    private var jobsLabel: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Jobs")
-                    if !JobCenter.shared.board.queue.isEmpty, let line = JobCenter.shared.board.capsuleLine {
-                        Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                }
-            } icon: {
-                Image(systemName: "paintbrush.pointed")
-            }
-        }
-    }
 }
 
 /// Lets the sheet's frosted background show through the navigation stack (iOS 18+).

@@ -556,6 +556,10 @@ struct ChatView: View {
                         focused = true
                     case .story:
                         creatingStory = true
+                    case .voiceCall:
+                        CallCenter.shared.start(.voice, chat: chat, context: context, modelStore: modelStore, settings: settings)
+                    case .videoCall:
+                        CallCenter.shared.start(.video, chat: chat, context: context, modelStore: modelStore, settings: settings)
                     }
                 }
             }
