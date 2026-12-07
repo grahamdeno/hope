@@ -112,7 +112,7 @@ final class ReadAloudCenter {
         let blocks = StoryLayout.blocks(story.body, title: story.title)
         let begin = block ?? story.readParagraph
         var manifest = PreparedAudio.usable(storyID: story.id, title: story.title, body: story.body,
-                                            voice: readerVoice, speed: VoiceCenter.shared.speed)
+                                            voice: PreparedAudio.prepVoice, speed: VoiceCenter.shared.speed)
         var planned: [ReadAloudPlan.Unit]
         var first = 0
         if let made = manifest {

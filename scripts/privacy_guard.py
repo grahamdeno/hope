@@ -42,6 +42,9 @@
   Hope can keep MLX on the CPU), each pinned to a commit. kokoro-coreml has its own Hugging Face downloader;
   Hope never calls it (the guard refuses it): her voice comes from his private release through
   App/PrivateModel.swift and is loaded only from its folder.
+- The Chatterbox reading-voice trial (iliasaz/chatterbox-coreml, with its iliasaz/ruaccent-coreml and
+  iliasaz/perth-coreml, each pinned to a commit): its files come from Hugging Face only through
+  App/ChatterboxVoice.swift, once, when he taps Download. The package's own downloaders are refused.
 - No model files, and testflight.yml runs only by hand.
 - No GitHub tokens in the repository: App/ModelsTokenSeed.swift keeps its arrays empty (the
   TestFlight workflow fills them at build time from an Actions secret).
@@ -53,11 +56,13 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift", "App/StoryLinkFetch.swift", "App/ComicLinkFetch.swift"}
-ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml", "https://github.com/ml-explore/mlx-swift"]
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift", "App/StoryLinkFetch.swift", "App/ComicLinkFetch.swift", "App/ChatterboxVoice.swift"}
+ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml", "https://github.com/ml-explore/mlx-swift", "https://github.com/iliasaz/chatterbox-coreml", "https://github.com/iliasaz/ruaccent-coreml", "https://github.com/iliasaz/perth-coreml"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},
+    # The Chatterbox reading-voice trial: its files from Hugging Face, once, when he taps Download.
+    "App/ChatterboxVoice.swift": {"huggingface.co"},
     # Capitals games (opt-in): the NHL's public schedule API, and nhl.com for the highlights link he taps.
     "App/HockeyFeed.swift": {"api-web.nhle.com", "www.nhl.com"},
     # Opt-in public feeds: holidays, on this day, air quality (rounded location), book search and covers.
@@ -75,6 +80,7 @@ SMOKE_PACKAGE = "Tools/ImageSmoke/Package.swift"
 MOTION_PACKAGE = "Tools/MotionBench/Package.swift"
 BENCH_PACKAGE = "Tools/ChatBench/Package.swift"
 
+CHATTERBOX_DOWNLOADER = re.compile(r"ModelRepository\.download|RuAccentStress\.makeOrFallback|PerthWatermark\.makeOrFallback|HubApi\b")
 KOKORO_DOWNLOADER = re.compile(r"resources:\s*\.huggingFace\(|KokoroResourceProvider\.huggingFace|KokoroDownloadedModelStore|KokoroHostedModels")
 NETWORK = re.compile(r"\b(URLSession|URLRequest|NWConnection|NWPathMonitor|CFNetwork|dataTask|uploadTask|WKWebView|SFSafariViewController)\b")
 WEB_URL = re.compile(r"https?://([A-Za-z0-9.-]+)")
@@ -111,6 +117,8 @@ def check(root):
                 problems.append(f"{rel}: weather or location API outside App/WorldContextCenter.swift")
             elif "WorldContext.coarse(" not in text:
                 problems.append(f"{rel}: the location sent for weather must be rounded with WorldContext.coarse")
+        if CHATTERBOX_DOWNLOADER.search(text):
+            problems.append(f"{rel}: Chatterbox is loaded only from its folder, never the package's own downloaders")
         if KOKORO_DOWNLOADER.search(text):
             problems.append(f"{rel}: her voice is loaded only from its folder, never kokoro-coreml's own downloader")
         if NETWORK.search(text) and rel not in NETWORK_ALLOWED:
@@ -225,8 +233,10 @@ def self_test():
         )
         open(os.path.join(tmp, "App", "Sky.swift"), "w").write("import WeatherKit\nlet w = WeatherService.shared\n")
         open(os.path.join(tmp, "App", "Voice.swift"), "w").write("let t = try await KokoroTTS.load(resources: .huggingFace())\n")
+        open(os.path.join(tmp, "App", "Reader.swift"), "w").write("let d = try await ModelRepository.download(repoId: r)\n")
         problems = check(tmp)
         assert any("kokoro-coreml's own downloader" in p for p in problems), problems
+        assert any("the package's own downloaders" in p for p in problems), problems
         assert any("weather or location API" in p for p in problems), problems
         assert any("requiresOnDeviceRecognition" in p for p in problems), problems
         assert any("network API" in p for p in problems), problems

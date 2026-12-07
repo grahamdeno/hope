@@ -417,9 +417,12 @@ final class VoiceCenter {
 
     /// Lets the voice model go (never while speech is being made; playing finished audio is fine).
     func releaseModel(reason: String, force: Bool = false) async {
-        guard tts != nil, !VoiceGate.shared.isMaking else { return }
+        guard !VoiceGate.shared.isMaking else { return }
         // Reading aloud keeps it between paragraphs, except for a photo or a memory warning.
         if !force, ReadAloudCenter.shared.isActive || AudioPrep.shared.isRunning, reason == "unused for a while" { return }
+        // The Chatterbox trial goes by the same rules (before every photo, idle, memory warning).
+        ChatterboxEngine.shared.release(reason: reason)
+        guard tts != nil else { return }
         tts = nil
         idleRelease?.cancel()
         EngineLog.add("her voice let go: \(reason)")
@@ -556,6 +559,13 @@ final class VoiceCenter {
         }
     }
 
+    /// Lets Kokoro go at once so the Chatterbox trial can load (one voice model in memory at a time).
+    func dropKokoroForChatterbox() {
+        guard tts != nil else { return }
+        tts = nil
+        EngineLog.add("her voice let go: Chatterbox loading")
+    }
+
     /// Her voice model for reading aloud and calls (loaded on first use, same rules as above).
     func speechModel() async throws -> KokoroTTS {
         try await loadedTTS()
@@ -575,6 +585,7 @@ final class VoiceCenter {
     private func loadedTTS() async throws -> KokoroTTS {
         if let tts { return tts }
         let began = Date()
+        ChatterboxEngine.shared.release(reason: "Kokoro loading")
         setenv("KOKORO_HYBRID_GENERATOR", "0", 1)
         try FileManager.default.createDirectory(at: VoiceModelStore.compiledFolder, withIntermediateDirectories: true)
         Storage.protectModel(VoiceModelStore.compiledFolder)
