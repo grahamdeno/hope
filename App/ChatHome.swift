@@ -279,25 +279,46 @@ struct GlassSheet: ViewModifier {
 struct HerGlowBackground: View {
     @Query private var relationships: [Relationship]
     @State private var tint: Color?
+    @State private var poster: UIImage?
 
     private var fileName: String? { relationships.first?.lookRefs.first?.fileName }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            // The blur alone, darkened a little so text reads; no opaque or light fill on top (a
-            // brightening glow turned the whole sheet flat gray over a light photo).
-            Rectangle().fill(.ultraThinMaterial)
-            Rectangle().fill(.black.opacity(0.18))
-            if let tint {
-                RadialGradient(colors: [tint.opacity(0.22), tint.opacity(0.06), .clear],
-                               center: .init(x: 0.5, y: 0.1), startRadius: 10, endRadius: 420)
-                    .allowsHitTesting(false)
+        // Like the Contacts card (his reference): her own photo, hugely blurred, fills the sheet as
+        // colored glass; it darkens toward the bottom so rows stay readable. Without a photo, frost
+        // with a faint tint.
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                if let poster {
+                    Image(uiImage: poster)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .blur(radius: 70, opaque: true)
+                        .saturation(1.3)
+                        .clipped()
+                    LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.30), .black.opacity(0.55)],
+                                   startPoint: .top, endPoint: .bottom)
+                    Rectangle().fill(.ultraThinMaterial).opacity(0.35)
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+                    Rectangle().fill(.black.opacity(0.18))
+                    if let tint {
+                        RadialGradient(colors: [tint.opacity(0.22), tint.opacity(0.06), .clear],
+                                       center: .init(x: 0.5, y: 0.1), startRadius: 10, endRadius: 420)
+                    }
+                }
             }
         }
+        .allowsHitTesting(false)
         .ignoresSafeArea()
         .task(id: fileName) {
-            guard let fileName else { tint = nil; return }
+            guard let fileName else { tint = nil; poster = nil; return }
             let url = Storage.imagesDirectory.appending(path: fileName)
+            // Small is enough under a 70-point blur, and keeps memory low.
+            poster = await Task.detached(priority: .utility) {
+                UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 160, height: 160))
+            }.value
             let rgb = await Task.detached(priority: .utility) { Self.average(url) }.value
             tint = rgb.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
         }
@@ -474,9 +495,9 @@ struct HerDetailsView: View {
                     .listRowInsets(EdgeInsets())
             }
             cards
-                // Glass on glass in the sheet: dark translucent cards with the chat still blurred through,
-                // like the contact card in Messages (his reference), not a gray fill.
-                .listRowBackground(inSheet ? Rectangle().fill(.black.opacity(0.28)) : nil)
+                // Glass on glass in the sheet: light translucent cards over her blurred photo, like the
+                // Contacts card (his reference), not a gray or black fill.
+                .listRowBackground(inSheet ? Rectangle().fill(.white.opacity(0.10)) : nil)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
