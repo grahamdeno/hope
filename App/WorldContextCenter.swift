@@ -468,6 +468,13 @@ final class WorldContextCenter: NSObject {
         return CLLocation(latitude: spot.latitude, longitude: spot.longitude)
     }
 
+    /// For discreet mode's "away from home": whether he's away from his saved home spot right now. Nil
+    /// when Hope can't tell (no home spot, or location not allowed). Never asks for location; never sent.
+    func isAwayFromHome() async -> Bool? {
+        guard let home = spot(.home), locationAuthorized, let here = await currentLocation() else { return nil }
+        return DiscreetAuto.isAway(distanceFromHome: here.distance(from: home))
+    }
+
     func enablePlace() async {
         placeOn = true
         askLocationIfNeeded()

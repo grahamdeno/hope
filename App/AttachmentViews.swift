@@ -131,6 +131,7 @@ struct AttachmentThumb: View {
                     .clipShape(.rect(cornerRadius: 16))
                     .contentShape(.rect(cornerRadius: 16))
                     .onTapGesture { openImage(ViewedImage(url: url)) }
+                    .discreet(cornerRadius: 16)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Opens the photo full screen")
             }

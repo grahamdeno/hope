@@ -48,6 +48,7 @@ struct FoundMediaBubble: View {
                 .clipShape(.rect(cornerRadius: 18))
                 .contentShape(.rect(cornerRadius: 18))
                 .onTapGesture(perform: onOpen)
+                .discreet()
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(label)
                 .accessibilityHint("Opens it full screen")
