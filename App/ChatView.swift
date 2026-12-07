@@ -839,7 +839,7 @@ struct ChatView: View {
     }
 
     /// The link button beside the +: one tap, no sheet. Same routing as + > Link: a photo, GIF or video
-    /// link goes to Found (one-time 18+ confirm, duplicates skipped, "Saved to Found" note); any other
+    /// link goes to Found (duplicates skipped, "Saved to Found" note); any other
     /// page she reads when Read links I send is on, otherwise it goes to Found too (its shared picture).
     private func pasteLinkTapped(_ text: String) {
         if FoundMedia.loneMediaLink(text) == nil, LinkReader.enabled,

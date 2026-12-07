@@ -535,7 +535,7 @@ public enum ShareInbox {
         public var link: String?
         /// A file the extension copied beside the record (a photo, GIF or video), if it was a file.
         public var file: String?
-        /// He confirmed in the Share sheet that anyone in it is an adult (18+).
+        /// Always true from the Share sheet; kept only so records decode the same. The app does not gate on it.
         public var adultConfirmed: Bool
         /// Seconds since 1970.
         public var createdAt: Double

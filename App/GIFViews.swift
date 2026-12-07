@@ -693,7 +693,6 @@ struct GIFFromLinkView: View {
     @State private var downloading = false
     @State private var status: String?
     @State private var pending: (data: Data, kind: ImageImport.Kind, source: String?)?
-    @State private var confirmAdult = false
     /// A Reddit gallery: he picks which item.
     @State private var choices: [RedditLink.Media] = []
     @State private var choosing = false
@@ -739,26 +738,20 @@ struct GIFFromLinkView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .confirmationDialog("Add this to your library?", isPresented: $confirmAdult, titleVisibility: .visible) {
-            Button("Yes, anyone in it is an adult (18+)") { save() }
-            Button("Cancel", role: .cancel) { pending = nil }
-        } message: {
-            Text("Only images where everyone is an adult.")
-        }
     }
 
     private func paste() {
         let board = UIPasteboard.general
         if let gif = board.data(forPasteboardType: UTType.gif.identifier), ImageImport.kind(gif) == .gif {
             pending = (gif, .gif, nil)
-            confirmAdult = true
+            save()
         } else if let url = board.url {
             link = url.absoluteString
         } else if let text = board.string {
             link = text
         } else if let image = board.image, let png = image.pngData() {
             pending = (png, .png, nil)
-            confirmAdult = true
+            save()
         } else {
             status = "There's no link or GIF on the clipboard."
         }
@@ -794,7 +787,7 @@ struct GIFFromLinkView: View {
             do {
                 let result = try await LinkImageDownload.fetch(text)
                 pending = (result.data, result.kind, result.url.absoluteString)
-                confirmAdult = true
+                save()
             } catch {
                 status = error.localizedDescription
             }
@@ -820,7 +813,7 @@ struct GIFFromLinkView: View {
                     throw LinkImageDownload.Failure.notImage
                 }
                 status = nil
-                confirmAdult = true
+                save()
             } catch {
                 status = error.localizedDescription
             }

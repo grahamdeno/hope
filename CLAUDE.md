@@ -94,8 +94,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   deleting the message in the chat. Select on that grid picks several photos (GIFs too); its trash button asks once,
   then removes them and their messages together, with no undo. Select is always shown there; the Send to Captions
   switch below only hides that action.
-  Studio > Captioned photos can take a zip (From a zip). Every image in it is kept inside Hope after he confirms
-  anyone in them is an adult; nothing is written to Photos. Select on that gallery opens the caption editor for the
+  Studio > Captioned photos can take a zip (From a zip). Every image in it is kept inside Hope; nothing is written to
+  Photos. Select on that gallery opens the caption editor for the
   photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
   (Send to Captions, the one the chat already uses). Both are Settings switches, on by default. Off hides the control.
   Photos already on the phone stay.
@@ -140,7 +140,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   while the phone is charging and her chat model is already loaded (`ChatController.callPrepTick`); its text and audio stay on the phone
   (UserDefaults `callReady`, Application Support/Hope/Voice) and her words go into the chat after the call. The
   video call's slideshow (`App/CallSlideshow.swift`) shows only pictures already in Hope: Her (his own album,
-  Images/HerAlbum, picked from Photos by hand after an 18+ confirmation, complete file protection, never written
+  Images/HerAlbum, picked from Photos by hand, complete file protection, never written
   to Photos), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
   videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
   it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off, on her call screen (big
@@ -150,6 +150,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   asks for still draws, and the reading plays on from what's already made. While she is speaking (reading, a
   message or a call), videos in Hope play without sound, and their sound comes back when she stops
   (`MediaHold`; a video's saved mute is never changed).
+- **No guardrails outside AI generation (his rule).** Imports, saved media, Found, Her album, Studio photo and GIF
+  imports, the Share extension and the Library keep what he brings in, with no content screening or 18+ prompts. The
+  adult-only and age rules above apply where content is generated or fed to her AI (chat, stories, photos, captions,
+  vision, her turn note).
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
   Face downloader is never called), each pinned to a commit in `Hope.xcodeproj`. `ml-explore/mlx-swift` comes in
@@ -163,7 +167,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   only when he taps it) (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he
   taps Download); and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
   post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
-  GIF on the phone in `App/VideoGIF.swift`); and, only when he shares a link to Hope (Share > Hope, or, after he has confirmed once (kept as `linkAdultConfirmed`) that he only pastes links where everyone is 18+, a link he
+  GIF on the phone in `App/VideoGIF.swift`); and, only when he shares a link to Hope (Share > Hope, or a link he
   pastes into the chat's text box or saves with Paste a link / Found's Paste button), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post (and, when
   Reddit only has a still of a link post, the page it links to), an X post's public embed answer, a RedGIFs clip
   through RedGIFs' public API with a guest token (no account), or a page's shared image or video tags or a direct

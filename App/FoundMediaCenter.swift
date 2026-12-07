@@ -182,10 +182,6 @@ final class FoundMediaCenter {
             if let file = item.file {
                 claimed.insert(file)
                 let shared = inbox.appending(path: file)
-                guard item.adultConfirmed else {
-                    try? fm.removeItem(at: shared)
-                    continue
-                }
                 let ext = shared.pathExtension.isEmpty ? "bin" : shared.pathExtension.lowercased()
                 let local = FoundMediaFetch.tempDirectory.appending(path: "\(UUID().uuidString).\(ext)")
                 if (try? fm.moveItem(at: shared, to: local)) != nil {
@@ -193,7 +189,7 @@ final class FoundMediaCenter {
                 } else {
                     try? fm.removeItem(at: shared)
                 }
-            } else if item.adultConfirmed, let link = item.link.flatMap(ImageImport.link) {
+            } else if let link = item.link.flatMap(ImageImport.link) {
                 jobs.append((at: item.createdAt, job: Job.link(link)))
             }
         }
