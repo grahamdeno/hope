@@ -259,6 +259,9 @@ final class FoundItem {
     /// Pulled on its own from a RedGIFs creator or tag he follows: that source's label ("@name" or
     /// "#tag"). Nil for everything he saved himself.
     var followLabel: String?
+    /// A captioned copy made in the Found viewer: plays over and over in the viewer (his request), so
+    /// the caption (and her reading of it) repeats like a GIF.
+    var loops: Bool = false
 
     init(kind: FoundMedia.Kind, fileName: String, sourceURL: String?, hasAudio: Bool, savedAt: Date = Date()) {
         self.kindRaw = kind.rawValue

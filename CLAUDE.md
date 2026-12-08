@@ -99,7 +99,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   caption editor's controls and his caption list on one still frame, then save a NEW captioned copy in Found (no
   link on it); the original is never changed. A video's sound can be kept, taken out, or replaced by her voice
   reading the words once (Kokoro, through `VoiceGate` like any speech). No photo or chat model is loaded and
-  nothing is screened (his rule for what he brings in). Videos are re-encoded only while Hope is open. The App Group container is only the hand-off
+  nothing is screened (his rule for what he brings in). Videos are re-encoded only while Hope is open. A captioned copy (`FoundItem.loops`)
+  plays over and over in the viewer, like a GIF, unless he is playing the gallery through. The App Group container is only the hand-off
   between the extension and the app.
   The chat's photo gallery (`App/ChatGallery.swift`, his request) has Share and Save to Files for one of her photos at a
   time, only when he taps them; Save to Photos is left out of the share sheet and nothing is ever shared on its own.

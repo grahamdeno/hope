@@ -489,6 +489,12 @@ private struct FoundStripPage: View {
                         onFinished()
                         break
                     }
+                } else if item.loops, let current = next.currentItem {
+                    // A captioned copy plays over and over, like a GIF, until he moves on.
+                    for await _ in NotificationCenter.default.notifications(named: .AVPlayerItemDidPlayToEndTime, object: current) {
+                        await next.seek(to: .zero)
+                        next.play()
+                    }
                 }
             case .gif:
                 let url = item.url

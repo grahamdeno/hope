@@ -248,6 +248,7 @@ struct FoundCaptionSheet: View {
                 // With her voice on it, it plays with sound; otherwise his mute carries over.
                 copy.muted = chosen == .keep ? source.muted : false
                 copy.hearted = source.hearted
+                copy.loops = true
                 context.insert(copy)
                 try? context.save()
                 CaptionListStore.shared.markUsed(words)
