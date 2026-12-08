@@ -188,9 +188,15 @@ final class ChatController {
     /// True until a picture of it has finished, and again after an app or iOS update or when a
     /// prepared copy is gone, for any of its installed shapes (each TestFlight install drops them,
     /// and the old flag alone stayed set, so a 5 to 7 minute reload was called stuck at 5 minutes).
-    func isFirstLoad(_ kind: ImageModelSpec.Kind, modelStore: ModelStore) -> Bool {
+    /// With `shape`, only the shape about to be drawn counts: a shape pack he never draws in (landscape,
+    /// say) is never prepared, and it made every load say "the first time".
+    func isFirstLoad(_ kind: ImageModelSpec.Kind, shape: ImageShape? = nil, modelStore: ModelStore) -> Bool {
         if !UserDefaults.standard.bool(forKey: "imageLoaded.\(kind.rawValue)") { return true }
         let base = ModelStore.imageFolder(kind)
+        if let shape {
+            guard let folder = modelStore.shapes.folder(kind, shape, baseFolder: base) else { return false }
+            return !SpecializationRecord.isPrepared(folder: folder)
+        }
         return modelStore.shapes.usable(kind, baseFolder: base)
             .compactMap { modelStore.shapes.folder(kind, $0, baseFolder: base) }
             .contains { !SpecializationRecord.isPrepared(folder: $0) }
@@ -1570,15 +1576,17 @@ final class ChatController {
                     }
                     image = kept.0
                     useSeed = kept.1
-                } else if AdultGate.needsCheck([scene, message.imageRequest, self.lastRecipe?.prompt]) {
-                    // Hard rule: an intimate photo is checked as an adult even with "Check each photo" off.
+                } else {
+                    // Hard rule: every chat photo is checked as an adult even with "Check each photo" off. Not only
+                    // the ones his words make intimate: her photo-real model can undress her when he asked for clothes.
                     try await self.waitInFrontForCheck(id: id, generation: generation)
                     var verdict = await self.adultGate(image, scene: scene, request: message.imageRequest, modelStore: modelStore)
                     // One redraw (new seed) when the picture read too young; never more, never a loop.
                     if case .readYoung = verdict, self.renderSlot.isCurrent(generation) {
-                        EngineLog.add("adult check: redrawing once with a new seed")
+                        EngineLog.add("adult check: redrawing once with a new seed and older age words")
+                        // The one redraw leads with older age words, so the new picture reads as the adult she is.
                         let again = try await self.makePicture(
-                            scene: scene, request: message.imageRequest, seed: UInt32.random(in: 1...UInt32.max), roomID: message.imageRoomID,
+                            scene: AdultGate.olderLook + ", " + scene, request: message.imageRequest, seed: UInt32.random(in: 1...UInt32.max), roomID: message.imageRoomID,
                             continueFrom: continues, edit: edit, startFrom: chainStart,
                             fixedChatPhoto: FeatureFlags.chatPhotoFixOn, context: context, modelStore: modelStore
                         ) { _ in }
@@ -1969,7 +1977,10 @@ final class ChatController {
         var setScene = scene
         if let room {
             setScene = Rooms.setting(room.name) + ", " + scene
-            if modelStore.canUseReference, let index = Rooms.photoIndex(count: room.photos.count, seed: useSeed) {
+            // Not on her character model: a starting photo that isn't her pulls her toward its face and hair (only
+            // 62% is redrawn). The room still comes through as words.
+            if modelStore.canUseReference, spec.kind != .character,
+               let index = Rooms.photoIndex(count: room.photos.count, seed: useSeed) {
                 reference = Self.roomStartImage(room.photos[index], width: pixels.width, height: pixels.height)
                 strength = Rooms.defaultStrength
             }
@@ -1986,7 +1997,9 @@ final class ChatController {
         }
         // The intimate reference set guides likeness only when the request calls for it (a matching
         // body part, a close-up of her face, an explicit full-body ask) and no room photo is in use.
-        if reference == nil, !comic, modelStore.canUseReference,
+        // Not on her character model: her look is trained into it, and a reference photo of anyone else under
+        // the picture pulled her toward that photo's face and hair.
+        if reference == nil, !comic, modelStore.canUseReference, spec.kind != .character,
            let ref = PrivateRef.pick(relationship.privateRefs, request: request, framing: shot, extraParts: extraParts, seed: useSeed),
            let start = Self.roomStartImage(ref.fileName, width: pixels.width, height: pixels.height) {
             reference = start
@@ -2083,7 +2096,7 @@ final class ChatController {
         await engine.unload()
         try await waitForCoolerPhone()
         let steps = spec.stepCount
-        pictureFirstLoad = isFirstLoad(spec.kind, modelStore: modelStore)
+        pictureFirstLoad = isFirstLoad(spec.kind, shape: shape, modelStore: modelStore)
         notePicture(.loading)
         let inBackground = Self.inBackground
         let faceDetail = !comic && (UserDefaults.standard.object(forKey: "faceDetail") as? Bool ?? true)
@@ -2315,8 +2328,10 @@ final class ChatController {
             EngineLog.add("adult check (fast): \(read.isEmpty ? "no face" : read) -> \(decision) in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
             switch decision {
             case .pass: return .pass
-            case .fail: return .readYoung(read)
-            case .unsure: break
+            // The face age model was trained on photos: on an illustrated face it reads far too young, so
+            // there a low reading goes to the vision model instead of failing at once.
+            case .fail where !modelStore.imageSpec.illustrated: return .readYoung(read)
+            case .fail, .unsure: break
             }
         }
         guard modelStore.visionURLs != nil else {
@@ -3984,8 +3999,9 @@ extension ChatController {
                 ) else { return }
                 image = kept.0
                 seed = kept.1
-            } else if AdultGate.needsCheck([choice.scene, choice.request, lastRecipe?.prompt]) {
-                // Hard rule: an intimate photo is checked as an adult first. The vision model can't run
+            } else {
+                // Hard rule: every photo she prepares is checked as an adult first (her model can undress her
+                // whatever the words said). The vision model can't run
                 // in the background, so there this one is skipped.
                 guard !Self.inBackground, UIApplication.shared.applicationState != .background,
                       case .pass = await adultGate(image, scene: choice.scene, request: choice.request, modelStore: modelStore) else {

@@ -62,4 +62,21 @@ final class CharacterPromptTests: XCTestCase {
                                            enabled: true, illustrated: true, trigger: CharacterModel.trigger)
         XCTAssertEqual(made, .refused)
     }
+
+    // Her character model knows her hair and eye color: only his words change them.
+    func testHerLineCannotRecolorHerOnTheCharacterModel() {
+        func prompt(_ request: String) -> String {
+            guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(
+                appearance: CharacterModel.look, scene: "long blonde hair, green eyes, SCENE_A", request: request,
+                enabled: true, illustrated: false, artStyle: .realistic, trigger: CharacterModel.trigger
+            ) else { XCTFail("refused"); return "" }
+            return prompt
+        }
+        let plain = prompt("send me a pic")
+        XCTAssertFalse(plain.contains("blonde"), plain)
+        XCTAssertFalse(plain.contains("green eyes"), plain)
+        XCTAssertTrue(plain.contains("SCENE_A"), plain)
+        XCTAssertTrue(prompt("send me a pic with blonde hair").contains("blonde"))
+        XCTAssertEqual(ImagePrompt.withoutLookColors("dark brown hair, SCENE_A, red hair, messy bun"), "SCENE_A, messy bun")
+    }
 }

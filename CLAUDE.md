@@ -59,8 +59,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   photo-real, so it gets the plain photo opening, her trigger, "adult woman" and the age words from her look), all before anything else that describes the
   picture. The row's text goes through the same minor check, and the minor terms stay first in the negative.
   The comic judge (`ComicJudge`) throws a panel away when its AGES line indicates anyone under 18.
-- **Every intimate photo of her is checked as an adult** (`AdultGate`, HopeCore), whatever "Check each photo"
-  says: chat photos (only from the camera button beside the message box, his rule) and the photos she prepares on her own. The vision
+- **Every photo of her is checked as an adult** (`AdultGate`, HopeCore), whatever "Check each photo"
+  says and whatever his words were (her photo-real model can undress her when he asked for clothes): chat photos
+  (only from the camera button beside the message box, his rule) and the photos she prepares on her own. The vision
   model reads the picture and it is kept only when every apparent age is at least `AdultGate.intimateFloor` (23).
   A small face age model (`AgeEstimate`, `App/AgeModel.swift`, Core ML on the CPU and Neural Engine) looks first;
   only its clear answers are used (every face well above the floor, or a face clearly under 18) and anything else
@@ -334,6 +335,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 
 ## Model updates
 
+- Her photo-real character model (`wren-photo-v1`) is off the phone at his request (2026-12-08):
+  `ModelStore.retireCharacterModelOnce` switches the photo model to his own private model once, deletes the
+  character folder and its shape packs, and `installCharacterModel` never downloads it again. His private model,
+  its download, update and token path are unchanged.
 - Settings > Models has one card per model (chat, photo, vision) and one Updates switch (`ModelUpdates.Mode`).
 - While a working photo model is on the phone, an update downloads beside it, then prepares (compiles) only while
   charging and cool, or after Prepare now, and never on a hot phone (`ModelUpdates.prepareGate`). Nothing is loaded
