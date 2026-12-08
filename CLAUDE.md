@@ -95,8 +95,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   until all have been shown, paced by the "Show me what I've sent her" setting, only while Hope is open). No share,
   save or export button, no AirPlay, never in her photo gallery. Trim (videos and GIFs, `App/FoundTrim.swift`) works on a
   temporary file inside the app and replaces the original under the same name only after he confirms. Captions
-  (videos and GIFs, the captions button in the Found viewer, `App/FoundCaptionEditor.swift`, his request) use the
-  caption editor's controls and his caption list on one still frame, then save a NEW captioned copy in Found (no
+  (videos and GIFs, the captions button in the Found viewer, `App/FoundCaptionEditor.swift`, his request) open a
+  full-screen story-style editor on one paused still (tap to type on it, drag to move, pinch to size, `FreeCaption`
+  in HopeCore; Style, Sound and his caption list as small pop-ups), then save a NEW captioned copy in Found (no
   link on it); the original is never changed. A video's sound can be kept, taken out, or replaced by her voice
   reading the words once (Kokoro, through `VoiceGate` like any speech). No photo or chat model is loaded and
   nothing is screened (his rule for what he brings in). Videos are re-encoded only while Hope is open. A captioned copy (`FoundItem.loops`)

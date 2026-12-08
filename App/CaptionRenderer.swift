@@ -88,17 +88,39 @@ enum CaptionRenderer {
         }
     }
 
-    /// The words alone on a clear canvas the size of a video frame (plus a band when the words sit
-    /// above or below, with a clear hole where the frame goes). `bandColor` comes from one frame so
-    /// the band never flickers.
-    static func overlay(size: CGSize, text: String, position: CaptionOverlay.Position, style: CaptionOverlay.Style,
-                        placement: CaptionLayout.Placement, band: CaptionLayout.Band, bandColor: UIColor?) -> UIImage {
+    /// Freely placed words (the story-style editor): drawn on a clear canvas `size` big, centred on
+    /// `spot` and sized by its scale, kept whole on the frame.
+    static func free(size: CGSize, text: String, style: CaptionOverlay.Style, spot: FreeCaption) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
-        let clear = UIGraphicsImageRenderer(size: size, format: format).image { _ in }
-        return bake(clear, text: text, position: position, style: style, placement: placement, band: band,
-                    fixedColor: bandColor, transparent: true)
+        let caption = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            guard !caption.isEmpty else { return }
+            let fontSize = CGFloat(spot.fontSize(width: Double(size.width), text: caption))
+            let maxWidth = CGFloat(CaptionLayout.textWidth(imageWidth: Double(size.width)))
+            let drawn: NSAttributedString = switch style {
+            case .outline: string(caption, fontSize: fontSize, outline: false)
+            case .bar: string(caption, fontSize: fontSize * 0.85, outline: false, weight: .semibold)
+            case .soft: string(caption, fontSize: fontSize * 0.9, outline: false, weight: .medium, shadow: true)
+            }
+            let measured = measure(drawn, width: maxWidth)
+            let box = CGSize(width: maxWidth, height: (measured.height + fontSize * 0.12).rounded(.up))
+            let rect = spot.rect(canvas: size, textSize: box)
+            switch style {
+            case .outline:
+                string(caption, fontSize: fontSize, outline: true).draw(with: rect, options: .usesLineFragmentOrigin, context: nil)
+                drawn.draw(with: rect, options: .usesLineFragmentOrigin, context: nil)
+            case .bar:
+                let pad = fontSize * 0.35
+                let band = CGRect(x: 0, y: rect.minY - pad, width: size.width, height: rect.height + pad * 2)
+                UIColor.black.withAlphaComponent(0.62).setFill()
+                UIRectFillUsingBlendMode(band, .normal)
+                drawn.draw(with: rect.insetBy(dx: 0, dy: fontSize * 0.07), options: .usesLineFragmentOrigin, context: nil)
+            case .soft:
+                drawn.draw(with: rect, options: .usesLineFragmentOrigin, context: nil)
+            }
+        }
     }
 
     /// Black, white, or a deep version of the photo's average color (so the band suits the picture).

@@ -6,222 +6,295 @@ import UIKit
 import HopeCore
 
 /// Captions on a Found video or GIF (his request), opened from the Found viewer's captions button.
-/// The same caption controls as the Studio caption editor (his words or his list, Where, Style, band,
-/// drag to place) on one still frame with the words live; Save makes a NEW captioned copy in Found
-/// and the original stays as it was. No model is loaded: the words are drawn, never generated, and
-/// nothing is screened (his rule for what he brings in). Everything stays inside Hope.
+/// A full-screen editor like a story editor: the paused frame fills the screen, a tap types right on
+/// it, a drag moves the words and a pinch sizes them. A slim row at the bottom holds Style, Sound
+/// (videos: its own, none, or her voice reading the words) and Pick from my list, each a small pop-up.
+/// Cancel and Save sit at the top. Save makes a NEW captioned copy in Found; the original stays.
+/// Only a still frame is shown (no looping preview), no photo or chat model is loaded, and nothing is
+/// screened (his rule for what he brings in). Everything stays inside Hope.
 struct FoundCaptionSheet: View {
     let item: FoundItem
-    /// Called with the new copy's id after a save, or nil when he closes without saving.
+    /// Called with the new copy's id after a save, or nil when he cancels.
     var onDone: (UUID?) -> Void
 
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("captionPlacement") private var lastPlacement = CaptionLayout.Placement.onPhoto.rawValue
-    @AppStorage("captionBand") private var lastBand = CaptionLayout.Band.auto.rawValue
+    @AppStorage("foundCaptionStyle") private var styleRaw = CaptionOverlay.Style.outline.rawValue
+    /// What the new video sounds like (his request): its own sound, none, or her voice reading the words.
+    @AppStorage("foundCaptionSound") private var soundRaw = VideoCaptionBurn.Sound.keep.rawValue
     @State private var caption = ""
-    @State private var position: CaptionOverlay.Position = .bottom
-    @State private var style: CaptionOverlay.Style = .outline
-    @State private var placement: CaptionLayout.Placement = .onPhoto
-    @State private var band: CaptionLayout.Band = .auto
+    @State private var spot = FreeCaption.start
     @State private var frame: UIImage?
     @State private var loadFailed = false
-    @State private var dragSpot: CaptionSpot?
+    /// The words drawn at the still's size, laid over it (made again after each change).
+    @State private var overlay: UIImage?
+    @State private var editing = false
+    @FocusState private var typing: Bool
+    /// Live drag and pinch, applied to the overlay until the gesture ends.
+    @State private var dragOffset: CGSize = .zero
+    @State private var pinch: CGFloat = 1
     @State private var captionList = CaptionListStore.shared
     @State private var pickingFromList = false
     /// 0...1 while the captioned copy is being made.
     @State private var progress: Double?
     @State private var status: String?
     @State private var job: Task<Void, Never>?
-    /// What the new video sounds like (his request): its own sound, none, or her voice reading the words.
-    @AppStorage("foundCaptionSound") private var soundRaw = VideoCaptionBurn.Sound.keep.rawValue
+
+    private var words: String { CaptionOverlay.verbatim(caption) }
+    private var style: CaptionOverlay.Style { CaptionOverlay.Style(rawValue: styleRaw) ?? .outline }
     private var voiceReady: Bool { VoiceModelStore.isInstalled }
     private var sound: VideoCaptionBurn.Sound {
         let picked = VideoCaptionBurn.Sound(rawValue: soundRaw) ?? .keep
         return picked == .herVoice && !voiceReady ? .keep : picked
     }
 
-    private var words: String { CaptionOverlay.verbatim(caption) }
-
     var body: some View {
-        NavigationStack {
-            // The picture stays pinned above the options (his request): scrolling the options never
-            // touches it, and only a drag on the picture itself moves the words.
+        ZStack {
+            Color.black.ignoresSafeArea()
+            canvas
+            controls
+            if editing { textEntry }
+            if progress != nil { savingCover }
+        }
+        .statusBarHidden()
+        .sheet(isPresented: $pickingFromList) {
+            NavigationStack {
+                CaptionListPicker { picked in
+                    caption = picked
+                    render()
+                }
+            }
+        }
+        .onChange(of: styleRaw) { render() }
+        .onChange(of: scenePhase) {
+            // The video encoder needs the GPU, which iOS doesn't give apps in the background.
+            if scenePhase == .background, item.kind == .video { job?.cancel() }
+        }
+        .task {
+            captionList.loadIfNeeded()
+            frame = await VideoCaptionBurn.still(of: item.url, video: item.kind == .video, maxSide: 1080)
+            loadFailed = frame == nil
+            if frame != nil, caption.isEmpty { startEditing() }
+        }
+    }
+
+    // MARK: The picture and the words on it
+
+    @ViewBuilder private var canvas: some View {
+        if let frame {
+            GeometryReader { geo in
+                let fit = Self.fit(frame.size, in: geo.size)
+                ZStack {
+                    Image(uiImage: frame).resizable()
+                    if let overlay, !editing {
+                        Image(uiImage: overlay).resizable()
+                            .scaleEffect(pinch, anchor: UnitPoint(x: spot.centerX, y: spot.centerY))
+                            .offset(dragOffset)
+                    }
+                }
+                .frame(width: fit.width, height: fit.height)
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                .contentShape(Rectangle())
+                .onTapGesture { startEditing() }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 4)
+                        .onChanged { value in
+                            guard progress == nil else { return }
+                            dragOffset = value.translation
+                        }
+                        .onEnded { value in
+                            guard progress == nil else { return }
+                            spot = spot.moved(dx: value.translation.width, dy: value.translation.height,
+                                              width: fit.width, height: fit.height)
+                            dragOffset = .zero
+                            render()
+                        })
+                .simultaneousGesture(
+                    MagnifyGesture()
+                        .onChanged { value in
+                            guard progress == nil else { return }
+                            pinch = value.magnification
+                        }
+                        .onEnded { value in
+                            guard progress == nil else { return }
+                            spot = spot.scaled(by: value.magnification)
+                            pinch = 1
+                            render()
+                        })
+            }
+            .ignoresSafeArea()
+        } else if loadFailed {
+            Text("This file can't be read.").foregroundStyle(.white.opacity(0.7))
+        } else {
+            ProgressView().tint(.white)
+        }
+    }
+
+    /// The still fitted into the screen (whole, centered).
+    private static func fit(_ image: CGSize, in box: CGSize) -> CGSize {
+        guard image.width > 0, image.height > 0 else { return box }
+        let scale = min(box.width / image.width, box.height / image.height)
+        return CGSize(width: image.width * scale, height: image.height * scale)
+    }
+
+    private func render() {
+        guard let frame else { overlay = nil; return }
+        overlay = words.isEmpty ? nil : CaptionRenderer.free(size: frame.size, text: words, style: style, spot: spot)
+    }
+
+    // MARK: Top and bottom bars
+
+    @ViewBuilder private var controls: some View {
+        if !editing {
             VStack(spacing: 0) {
-            VStack(spacing: 6) {
-                preview
-                    .frame(maxWidth: .infinity, maxHeight: 300)
-                    .clipShape(.rect(cornerRadius: 10))
-                Text("Drag up or down on the picture to move the words.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            Form {
-                Section("Caption") {
-                    TextField("Words to put on it", text: $caption, axis: .vertical)
-                        .lineLimit(1...3)
-                    Button(captionList.ready.isEmpty ? "Pick from my list" : "Pick from my list (\(captionList.ready.count) left)",
-                           systemImage: "list.bullet.rectangle") { pickingFromList = true }
-                    styleRows
-                }
-                if item.kind == .video {
-                    Section {
-                        Picker("Sound", selection: $soundRaw) {
-                            ForEach(VideoCaptionBurn.Sound.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
-                        }
-                        .pickerStyle(.segmented)
-                    } header: {
-                        Text("Sound")
-                    } footer: {
-                        if (VideoCaptionBurn.Sound(rawValue: soundRaw) ?? .keep) == .herVoice && !voiceReady {
-                            Text("Download her voice first (her Info page > Her voice). Until then the video keeps its own sound.")
-                        } else {
-                            switch sound {
-                            case .keep: Text(item.hasAudio ? "The video keeps its own sound." : "This video has no sound of its own.")
-                            case .off: Text("The new video is silent.")
-                            case .herVoice: Text("The video's own sound is taken out and she reads the words once, from the start, in her voice. Anything past the end of the video is cut.")
-                            }
-                        }
-                    }
-                }
-                Section {
-                    if let progress {
-                        HStack(spacing: 10) {
-                            ProgressView(value: progress)
-                            Text("\(Int(progress * 100))%").font(.footnote.monospacedDigit())
-                            Button("Stop") { job?.cancel() }.font(.footnote)
-                        }
-                    } else {
-                        Button("Save captioned copy", systemImage: "square.and.arrow.down") { save() }
-                            .disabled(words.isEmpty || frame == nil)
-                    }
-                    if let status {
-                        Text(status).font(.footnote).foregroundStyle(.secondary)
-                    }
-                } footer: {
-                    Text(item.kind == .video
-                         ? "Makes a new video in Found with the words on every frame; the original stays. Keep Hope open until it's done (a minute or so for a long clip)."
-                         : "Makes a new GIF in Found with the words on every frame; the original stays.")
-                }
-            }
-            }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle(item.kind == .video ? "Caption video" : "Caption GIF")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
+                HStack {
+                    Button("Cancel") {
                         job?.cancel()
                         onDone(nil)
                     }
+                    .buttonStyle(StoryBarButton())
+                    Spacer()
+                    Button("Save") { save() }
+                        .buttonStyle(StoryBarButton(prominent: true))
+                        .disabled(words.isEmpty || frame == nil || progress != nil)
                 }
-            }
-            .sheet(isPresented: $pickingFromList) {
-                NavigationStack {
-                    CaptionListPicker { picked in caption = picked }
+                .padding(.horizontal)
+                .padding(.top, 8)
+                Spacer()
+                if let status {
+                    Text(status)
+                        .font(.footnote)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.black.opacity(0.6), in: .capsule)
+                        .padding(.bottom, 10)
+                } else if words.isEmpty, frame != nil {
+                    Text("Tap to add words")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.black.opacity(0.5), in: .capsule)
+                        .padding(.bottom, 12)
+                        .allowsHitTesting(false)
+                } else if frame != nil {
+                    Text("Tap to type · drag to move · pinch to resize")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.bottom, 10)
+                        .allowsHitTesting(false)
                 }
-            }
-            // Close button only: a downward drag on the picture moves the words, never closes the sheet.
-            .interactiveDismissDisabled(true)
-            .onChange(of: placement) { lastPlacement = placement.rawValue }
-            .onChange(of: band) { lastBand = band.rawValue }
-            .onChange(of: scenePhase) {
-                // The video encoder needs the GPU, which iOS doesn't give apps in the background.
-                if scenePhase == .background, item.kind == .video { job?.cancel() }
-            }
-            .task {
-                captionList.loadIfNeeded()
-                placement = CaptionLayout.Placement(rawValue: lastPlacement) ?? .onPhoto
-                band = CaptionLayout.Band(rawValue: lastBand) ?? .auto
-                frame = await VideoCaptionBurn.still(of: item.url, video: item.kind == .video, maxSide: 1024)
-                loadFailed = frame == nil
+                bottomRow
             }
         }
     }
 
-    /// Same rows as the Studio caption editor.
-    @ViewBuilder private var styleRows: some View {
-        Picker("Where", selection: Binding(
-            get: { CaptionSpot(placement: placement, position: position) },
-            set: { spot in
-                placement = spot.placement
-                if let at = spot.position { position = at }
-            })) {
-            ForEach(CaptionSpot.allCases, id: \.self) { Text($0.label).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        if placement.isOffPhoto {
-            Picker("Band color", selection: $band) {
-                ForEach(CaptionLayout.Band.allCases, id: \.self) { Text($0.label).tag($0) }
+    private var bottomRow: some View {
+        HStack(spacing: 28) {
+            Menu {
+                Picker("Style", selection: $styleRaw) {
+                    ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+            } label: {
+                StoryIcon(system: "textformat", title: "Style")
             }
-            .pickerStyle(.segmented)
-            Text("The words sit in a band \(placement == .above ? "above" : "below") the video, so none of it is covered.")
-                .font(.caption).foregroundStyle(.secondary)
-        } else {
-            Picker("Style", selection: $style) {
-                ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-        }
-    }
-
-    private var baked: UIImage? {
-        guard let frame else { return nil }
-        guard !words.isEmpty else { return frame }
-        return CaptionRenderer.bake(frame, text: words, position: position, style: style, placement: placement, band: band)
-    }
-
-    @ViewBuilder private var preview: some View {
-        let image = baked
-        ZStack {
-            Color(white: 0.1)
-            if let image {
-                GeometryReader { geo in
-                    Image(uiImage: image).resizable().scaledToFit()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .highPriorityGesture(DragGesture(minimumDistance: 10)
-                            .onChanged { value in
-                                guard progress == nil else { return }
-                                dragSpot = CaptionSpot.forDrag(fraction: value.location.y / max(1, geo.size.height))
-                            }
-                            .onEnded { _ in
-                                guard let spot = dragSpot else { return }
-                                dragSpot = nil
-                                placement = spot.placement
-                                if let at = spot.position { position = at }
-                            })
-                        .overlay(alignment: .top) {
-                            if let dragSpot {
-                                Text(dragSpot.label)
-                                    .font(.footnote.bold())
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(.black.opacity(0.7), in: .capsule)
-                                    .foregroundStyle(.white)
-                                    .offset(y: dragSpot.guideFraction * geo.size.height - 14)
-                                    .allowsHitTesting(false)
-                            }
+            if item.kind == .video {
+                Menu {
+                    Picker("Sound", selection: $soundRaw) {
+                        Text("Its own sound").tag(VideoCaptionBurn.Sound.keep.rawValue)
+                        Text("No sound").tag(VideoCaptionBurn.Sound.off.rawValue)
+                        if voiceReady {
+                            Text("Her voice reads it").tag(VideoCaptionBurn.Sound.herVoice.rawValue)
                         }
+                    }
+                    if !voiceReady {
+                        Text("Her voice: download it first (her Info page > Her voice)")
+                    }
+                } label: {
+                    StoryIcon(system: soundIcon, title: "Sound")
                 }
-            } else if loadFailed {
-                Text("This file can't be read.").font(.footnote).foregroundStyle(.secondary)
-            } else {
-                ProgressView()
+            }
+            Button { pickingFromList = true } label: {
+                StoryIcon(system: "list.bullet.rectangle",
+                          title: captionList.ready.isEmpty ? "My list" : "My list (\(captionList.ready.count))")
             }
         }
-        .aspectRatio(aspect(image), contentMode: .fit)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 24)
+        .background(.black.opacity(0.45), in: .capsule)
+        .padding(.bottom, 14)
     }
 
-    private func aspect(_ image: UIImage?) -> CGFloat {
-        guard let image, image.size.height > 0 else { return 1 }
-        return min(max(image.size.width / image.size.height, 0.5), 2)
+    private var soundIcon: String {
+        switch sound {
+        case .keep: "speaker.wave.2.fill"
+        case .off: "speaker.slash.fill"
+        case .herVoice: "person.wave.2.fill"
+        }
+    }
+
+    // MARK: Typing on the picture
+
+    private func startEditing() {
+        guard progress == nil, frame != nil else { return }
+        editing = true
+        typing = true
+    }
+
+    private var textEntry: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+                .onTapGesture { finishEditing() }
+            VStack {
+                HStack {
+                    Spacer()
+                    Button("Done") { finishEditing() }
+                        .buttonStyle(StoryBarButton(prominent: true))
+                }
+                .padding(.horizontal)
+                .padding(.top, 8)
+                Spacer()
+                TextField("", text: $caption, prompt: Text("Type your words").foregroundStyle(.white.opacity(0.5)), axis: .vertical)
+                    .font(.system(size: 30, weight: .heavy))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white)
+                    .tint(.white)
+                    .lineLimit(1...5)
+                    .focused($typing)
+                    .padding(.horizontal, 28)
+                Spacer()
+            }
+        }
+    }
+
+    private func finishEditing() {
+        typing = false
+        editing = false
+        render()
+    }
+
+    // MARK: Saving
+
+    private var savingCover: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            VStack(spacing: 14) {
+                ProgressView(value: progress ?? 0)
+                    .tint(.white)
+                    .frame(width: 200)
+                Text(status ?? "Saving… \(Int((progress ?? 0) * 100))%")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.white)
+                Button("Stop") { job?.cancel() }
+                    .buttonStyle(StoryBarButton())
+            }
+        }
     }
 
     private func save() {
         let words = words
         guard !words.isEmpty else { return }
         let source = item, kind = item.kind, url = item.url
-        let position = position, style = style, placement = placement, band = band
+        let style = style, spot = spot
         let chosen = kind == .video ? sound : .keep
         status = nil
         progress = 0
@@ -242,14 +315,12 @@ struct FoundCaptionSheet: View {
                         status = nil
                     }
                     defer { if let voiceFile { try? FileManager.default.removeItem(at: voiceFile) } }
-                    name = try await VideoCaptionBurn.burnVideo(url, text: words, position: position, style: style,
-                                                                placement: placement, band: band,
+                    name = try await VideoCaptionBurn.burnVideo(url, text: words, style: style, spot: spot,
                                                                 sound: chosen, voice: voiceFile) { fraction in
                         Task { @MainActor in if progress != nil { progress = fraction } }
                     }
                 } else {
-                    name = try await VideoCaptionBurn.burnGIF(url, text: words, position: position, style: style,
-                                                              placement: placement, band: band)
+                    name = try await VideoCaptionBurn.burnGIF(url, text: words, style: style, spot: spot)
                 }
                 // A new row; no link on it, so Remove duplicates never takes it for a copy of the original.
                 let copy = FoundItem(kind: kind, fileName: name, sourceURL: nil,
@@ -273,8 +344,38 @@ struct FoundCaptionSheet: View {
     }
 }
 
+/// A round icon with a small label, for the editor's bottom row.
+private struct StoryIcon: View {
+    let system: String
+    let title: String
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: system).font(.title3.weight(.semibold))
+            Text(title).font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(.white)
+        .frame(minWidth: 52, minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Cancel / Save / Done in the editor's top bar.
+private struct StoryBarButton: ButtonStyle {
+    var prominent = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(prominent ? .black : .white)
+            .padding(.horizontal, 16).padding(.vertical, 9)
+            .background(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.black.opacity(0.5)), in: .capsule)
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+    }
+}
+
 /// Draws words onto every frame of a video (re-encoded on the phone with AVFoundation; its own sound
-/// kept, taken out, or replaced by her reading of the words) or a GIF. Writes a new file in Application Support/Hope/Images with complete file protection.
+/// kept, taken out, or replaced by her reading of the words) or a GIF. Writes a new file in
+/// Application Support/Hope/Images with complete file protection.
 enum VideoCaptionBurn {
     enum Failure: LocalizedError {
         case unreadable, exportFailed, voiceFailed
@@ -289,19 +390,12 @@ enum VideoCaptionBurn {
 
     enum Sound: String, CaseIterable {
         case keep, off, herVoice
-        var label: String {
-            switch self {
-            case .keep: "Its own"
-            case .off: "None"
-            case .herVoice: "Her voice"
-            }
-        }
     }
 
     /// Her reading starts a moment in, so the first word isn't clipped by the player starting.
     static let voiceStart = CMTime(seconds: 0.3, preferredTimescale: 600)
 
-    /// One frame for the preview: a moment in (the very first frame is often black), or a GIF's first frame.
+    /// One frame for the editor: a moment in (the very first frame is often black), or a GIF's first frame.
     static func still(of url: URL, video: Bool, maxSide: CGFloat) async -> UIImage? {
         if video {
             let asset = AVURLAsset(url: url)
@@ -321,11 +415,21 @@ enum VideoCaptionBurn {
         }.value
     }
 
-    static func burnGIF(_ url: URL, text: String, position: CaptionOverlay.Position, style: CaptionOverlay.Style,
-                        placement: CaptionLayout.Placement, band: CaptionLayout.Band) async throws -> String {
+    static func burnGIF(_ url: URL, text: String, style: CaptionOverlay.Style, spot: FreeCaption) async throws -> String {
         let made = await Task.detached(priority: .userInitiated) { () -> Data? in
-            guard let data = try? Data(contentsOf: url) else { return nil }
-            return GIFTools.captioned(data, text: text, position: position, style: style, placement: placement, band: band)
+            guard let data = try? Data(contentsOf: url), var frames = GIFTools.frames(data),
+                  let first = frames.images.first else { return nil }
+            let size = CGSize(width: first.width, height: first.height)
+            let words = CaptionRenderer.free(size: size, text: text, style: style, spot: spot)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            frames.images = frames.images.map { image in
+                UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                    UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: size))
+                    words.draw(in: CGRect(origin: .zero, size: size))
+                }.cgImage ?? image
+            }
+            return GIFTools.encode(frames)
         }.value
         try Task.checkCancellation()
         guard let made else { throw Failure.unreadable }
@@ -334,8 +438,7 @@ enum VideoCaptionBurn {
         return name
     }
 
-    static func burnVideo(_ url: URL, text: String, position: CaptionOverlay.Position, style: CaptionOverlay.Style,
-                          placement: CaptionLayout.Placement, band: CaptionLayout.Band,
+    static func burnVideo(_ url: URL, text: String, style: CaptionOverlay.Style, spot: FreeCaption,
                           sound: Sound = .keep, voice: URL? = nil,
                           progress: @escaping @Sendable (Double) -> Void) async throws -> String {
         let source = AVURLAsset(url: url)
@@ -372,29 +475,18 @@ enum VideoCaptionBurn {
         let size = CGSize(width: abs(turned.width).rounded(), height: abs(turned.height).rounded())
         guard size.width > 0, size.height > 0 else { throw Failure.unreadable }
 
-        // Band color from one frame, so it never flickers.
-        var color: UIColor?
-        if placement.isOffPhoto {
-            let frame = await still(of: url, video: true, maxSide: 256)
-            color = frame.map { CaptionRenderer.bandColor(band, image: $0) } ?? .black
-        }
-        let overlayImage = CaptionRenderer.overlay(size: size, text: text, position: position, style: style,
-                                                   placement: placement, band: band, bandColor: color)
+        let overlayImage = CaptionRenderer.free(size: size, text: text, style: style, spot: spot)
         guard let overlayCG = overlayImage.cgImage else { throw Failure.exportFailed }
         let overlay = CIImage(cgImage: overlayCG)
-        let canvas = overlay.extent.size
         // H.264 wants even sizes.
-        let render = CGSize(width: (canvas.width / 2).rounded(.up) * 2, height: (canvas.height / 2).rounded(.up) * 2)
-        // Where the frame sits, in Core Image's bottom-left coordinates: at the top of the canvas when
-        // the band is below, at the bottom when the band is above, or the whole canvas on the frame.
-        let frameY: CGFloat = placement == .below ? render.height - size.height : 0
-        let overlayY: CGFloat = render.height - canvas.height
+        let render = CGSize(width: (size.width / 2).rounded(.up) * 2, height: (size.height / 2).rounded(.up) * 2)
+        let lift = render.height - size.height
         let background = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: render))
 
         let composition = try await AVMutableVideoComposition.videoComposition(with: asset) { request in
             var frame = request.sourceImage
-            frame = frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: frameY - frame.extent.minY))
-            let words = overlay.transformed(by: CGAffineTransform(translationX: 0, y: overlayY))
+            frame = frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: lift - frame.extent.minY))
+            let words = overlay.transformed(by: CGAffineTransform(translationX: 0, y: lift))
             let out = words.composited(over: frame.composited(over: background))
                 .cropped(to: CGRect(origin: .zero, size: render))
             request.finish(with: out, context: nil)
