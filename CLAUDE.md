@@ -326,6 +326,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 
 ## Model updates
 
+- Her photo-real character model (`wren-photo-v1`) is off the phone at his request (2026-12-08):
+  `ModelStore.retireCharacterModelOnce` switches the photo model to his own private model once, deletes the
+  character folder and its shape packs, and `installCharacterModel` never downloads it again. His private model,
+  its download, update and token path are unchanged.
 - Settings > Models has one card per model (chat, photo, vision) and one Updates switch (`ModelUpdates.Mode`).
 - While a working photo model is on the phone, an update downloads beside it, then prepares (compiles) only while
   charging and cool, or after Prepare now, and never on a hot phone (`ModelUpdates.prepareGate`). Nothing is loaded
