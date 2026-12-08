@@ -114,7 +114,7 @@ struct PhotoSettingsView: View {
         Form {
             Section {
                 NavigationLink { ModelSettingsView() } label: {
-                    LabeledContent("Photo model", value: photoName)
+                    LabeledContent("Photo model", value: ModelSettingsView.shortName(photoName))
                 }
                 Picker("Photo shape", selection: Binding(get: { shapes.preference }, set: { shapes.preference = $0 })) {
                     ForEach(ShapePackStore.Preference.allCases) { Text($0.label).tag($0) }
@@ -463,6 +463,9 @@ private struct SummaryEditor: View {
 /// Settings > Models: one card each for the chat, photo and vision models, with one status and one
 /// button per card, and the one updates switch. Photo look and behavior live in Settings > Photos.
 struct ModelSettingsView: View {
+    /// False: the plain Her mind page (names and one button each). True: Models > Advanced > Photo model
+    /// details (status, size, update check, switch back, GitHub token).
+    var detailed = false
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("loadedContextTokens") private var loadedContext = 0
     @State private var photoBytes: Int64 = 0
@@ -483,20 +486,27 @@ struct ModelSettingsView: View {
 
     var body: some View {
         Form {
-            ModelGuideBanner()
-            ChatModelChoiceSection()
-            photoSection
-            visionSection
-            Section {
-                NavigationLink("Advanced") { AdvancedModelSettingsView() }
-            } footer: {
-                Text("Updates, other chat models, temperature and repair tools.")
+            if detailed {
+                photoSection
+                visionSection
+            } else {
+                ModelGuideBanner()
+                ChatModelChoiceSection()
+                photoSection
+                visionSection
+                Section {
+                    NavigationLink("Advanced") { AdvancedModelSettingsView() }
+                }
             }
         }
-        .navigationTitle("Models")
+        .navigationTitle(detailed ? "Model details" : "Her mind")
         .onAppear {
             measure()
-            ModelGuideCenter.shared.announceIfNeeded()
+            if !detailed {
+                ModelGuideCenter.shared.announceIfNeeded()
+                // Updates are checked on their own (at most every few hours), so there's no button to tap.
+                modelStore.checkForUpdatesIfStale()
+            }
         }
         .onChange(of: modelStore.imageKind) { _, _ in measure() }
         .confirmationDialog("Remove the previous photo model?", isPresented: $confirmRemovePrevious, titleVisibility: .visible) {
@@ -547,12 +557,16 @@ struct ModelSettingsView: View {
     private var photoSection: some View {
         let status = photoStatus
         return Section {
-            LabeledContent("Model", value: photoName)
-            LabeledContent("Status") {
-                Text(ModelUpdates.photoHeadline(status, checked: photoChecked))
-                    .foregroundStyle(status == .ready ? Color.green : (ModelUpdates.primaryAction(status) == .update ? Color.pink : Color.secondary))
+            if !detailed {
+                Text(Self.shortName(photoName))
+            } else {
+                LabeledContent("Model", value: photoName)
+                LabeledContent("Status") {
+                    Text(ModelUpdates.photoHeadline(status, checked: photoChecked))
+                        .foregroundStyle(status == .ready ? Color.green : (ModelUpdates.primaryAction(status) == .update ? Color.pink : Color.secondary))
+                }
             }
-            if photoBytes > 0 {
+            if detailed, photoBytes > 0 {
                 LabeledContent("On this phone", value: ByteCountFormatter.string(fromByteCount: photoBytes, countStyle: .file))
             }
             if case .working(let what, let fraction) = activeInstall {
@@ -566,6 +580,7 @@ struct ModelSettingsView: View {
             if status != .ready, ModelUpdates.primaryAction(status) == .prepareNow {
                 Button("Stop", role: .destructive) { stopPhotoWork() }
             }
+            if detailed {
             // His GitHub model may be a plain base with no training of her: say so on its card.
             if modelStore.imageKind == .privateModel, let warning = PrivateModelLikeness.cardWarning(hasHer: modelStore.privateLatestHasHer) {
                 Label(warning, systemImage: "info.circle")
@@ -599,9 +614,6 @@ struct ModelSettingsView: View {
                 }
                 .disabled(isWorking)
             }
-            if let note = modelStore.imageFallbackNote {
-                Text(note).font(.footnote).foregroundStyle(.secondary)
-            }
             if modelStore.canUseSDXL {
                 NavigationLink {
                     PrivateModelTokenView()
@@ -610,11 +622,19 @@ struct ModelSettingsView: View {
                         .font(.subheadline)
                 }
             }
+            }
+            if let note = modelStore.imageFallbackNote {
+                Text(note).font(.footnote).foregroundStyle(.secondary)
+            }
         } header: {
             Text("Photo model")
-        } footer: {
-            Text("Update shows only when a newer model is out.")
         }
+    }
+
+    /// "Private illustrated model v2 (SDXL, 1024 x 1024)" -> "Private illustrated model v2".
+    static func shortName(_ name: String) -> String {
+        guard let cut = name.range(of: " (") else { return name }
+        return String(name[..<cut.lowerBound])
     }
 
     /// False only for his private release before any update check, so the card never claims
@@ -762,23 +782,27 @@ struct ModelSettingsView: View {
 
     private var visionSection: some View {
         Section {
-            LabeledContent("Model", value: modelStore.visionSpec.displayName)
-            LabeledContent("Status", value: text(for: modelStore.visionState))
-            LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.visionSpec.sizeBytes, countStyle: .file))
+            if detailed {
+                LabeledContent("Model", value: modelStore.visionSpec.displayName)
+                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.visionSpec.sizeBytes, countStyle: .file))
+            } else {
+                Text(Self.shortName(modelStore.visionSpec.displayName))
+            }
+            if detailed || modelStore.visionState != .ready {
+                LabeledContent("Status", value: text(for: modelStore.visionState))
+            }
             switch modelStore.visionState {
             case .missing:
                 Button("Download") { modelStore.startVisionDownload() }
             case .failed:
                 Button("Try again") { modelStore.retryVision() }
             case .ready:
-                Button("Remove", role: .destructive) { modelStore.removeVision() }
+                if detailed { Button("Remove", role: .destructive) { modelStore.removeVision() } }
             case .downloading, .checking:
                 EmptyView()
             }
         } header: {
             Text("Seeing your photos")
-        } footer: {
-            Text("Optional. Lets her see photos you send her.")
         }
     }
 
@@ -820,6 +844,9 @@ struct AdvancedModelSettingsView: View {
                 }
             } footer: {
                 Text("Heavy preparing waits for the charger and a cool phone.")
+            }
+            Section {
+                NavigationLink("Photo model details") { ModelSettingsView(detailed: true) }
             }
             ChatModelChoiceSection(part: .more)
             TemperatureSection()

@@ -52,13 +52,9 @@ struct ChatModelChoiceSection: View {
         Section {
             if part == .main {
                 // What she actually loads now: the hosted pick only once it's on the phone.
-                LabeledContent("She runs on", value: hosted.chosenURL != nil ? Self.plainName(hosted.choice) : "Lexi")
-                LabeledContent("Status") {
-                    Text(inUseReady ? "Ready" : status(inUse))
-                        .foregroundStyle(inUseReady ? Color.green : Color.secondary)
-                }
-                if inUseReady {
-                    LabeledContent("On this phone", value: size(inUse?.size ?? modelStore.installed?.sizeBytes ?? 0))
+                Text(hosted.chosenURL != nil ? Self.plainName(hosted.choice) : "Lexi")
+                if !inUseReady {
+                    LabeledContent("Status", value: status(inUse))
                 }
                 if let inUse, !inUseReady {
                     // Still coming down, or stopped: its download controls.
@@ -68,6 +64,10 @@ struct ChatModelChoiceSection: View {
                     LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
                 }
             } else {
+                if inUseReady {
+                    LabeledContent("She runs on", value: hosted.chosenURL != nil ? Self.plainName(hosted.choice) : "Lexi")
+                    LabeledContent("On this phone", value: size(inUse?.size ?? modelStore.installed?.sizeBytes ?? 0))
+                }
                 if inUseReady, loadedContext > 0 {
                     LabeledContent("Context", value: "\(loadedContext) tokens")
                 }
@@ -110,9 +110,7 @@ struct ChatModelChoiceSection: View {
                 }
             }
         } header: {
-            Text(part == .main ? "Chat model" : "Other chat models")
-        } footer: {
-            Text(part == .main ? "Only one model is loaded at a time." : "Models here aren't in use.")
+            Text(part == .main ? "Chat model" : "Chat model details")
         }
         .confirmationDialog("Remove Lexi to free space?", isPresented: $confirmRemoveSetup, titleVisibility: .visible) {
             Button("Remove Lexi", role: .destructive) { modelStore.removeSetupModel() }
