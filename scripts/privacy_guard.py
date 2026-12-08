@@ -42,7 +42,7 @@
   Hope can keep MLX on the CPU), each pinned to a commit. kokoro-coreml has its own Hugging Face downloader;
   Hope never calls it (the guard refuses it): her voice comes from his private release through
   App/PrivateModel.swift and is loaded only from its folder.
-- The Chatterbox reading-voice trial (iliasaz/chatterbox-coreml, pinned to a commit; its own
+- Chatterbox, her prepared-audio reading voice (iliasaz/chatterbox-coreml, pinned to a commit; its own
   iliasaz/ruaccent-coreml and iliasaz/perth-coreml come in through it): its files come from Hugging Face only through
   App/ChatterboxVoice.swift, once, when he taps Download. The package's own downloaders are refused.
 - No model files, and testflight.yml runs only by hand.
@@ -61,7 +61,7 @@ ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.c
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},
-    # The Chatterbox reading-voice trial: its files from Hugging Face, once, when he taps Download.
+    # Chatterbox, her prepared-audio reading voice: its files from Hugging Face, once, when he taps Download.
     "App/ChatterboxVoice.swift": {"huggingface.co"},
     # Capitals games (opt-in): the NHL's public schedule API, and nhl.com for the highlights link he taps.
     "App/HockeyFeed.swift": {"api-web.nhle.com", "www.nhl.com"},

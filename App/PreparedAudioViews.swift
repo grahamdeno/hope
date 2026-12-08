@@ -48,66 +48,37 @@ struct PreparedAudioLine: View {
     }
 }
 
-/// Settings > Her voice > Prepared audio: what's saved, Delete all, and his "Say it like" list.
+/// Settings > Her voice > Prepared audio: Chatterbox's download (until it's here), Prepare her whole
+/// library, Prepare now, and his "Say it like" list.
 struct PreparedAudioSettingsSection: View {
-    @State private var total: Int64 = 0
-    @State private var confirmDelete = false
     @State private var sayLike: [ReadingScript.SayLike] = PreparedAudio.sayLike
-
-    @AppStorage(ChatterboxVoice.engineKey) private var useChatterbox = true
-    @AppStorage(ChatterboxVoice.emphasisKey) private var emphasis: Double = Double(ChatterboxVoice.defaultEmphasis)
 
     var body: some View {
         let prep = AudioPrep.shared
         let store = ChatterboxStore.shared
-        let sample = ChatterboxSample.shared
         let herVoice = HerChatterboxVoice.shared
         Section {
-            Picker("Reading engine", selection: $useChatterbox) {
-                Text("Kokoro").tag(false)
-                Text("Chatterbox (trial)").tag(true)
-            }
-            .disabled(!ChatterboxStore.isInstalled && !useChatterbox)
-            LabeledContent("Chatterbox", value: store.statusText)
             switch store.state {
             case .missing, .failed:
+                LabeledContent("Chatterbox", value: store.statusText)
                 Button("Download Chatterbox (about 1.3 GB)") { store.download() }
             case .working:
+                LabeledContent("Chatterbox", value: store.statusText)
                 Button("Cancel download", role: .destructive) { store.cancel() }
             case .ready:
                 if store.needsVoiceFiles {
                     Button("Download voice files (about 172 MB)") { store.download() }
+                } else if !ChatterboxVoices.herIsMade {
+                    if herVoice.busy {
+                        Text(herVoice.status ?? "Learning her voice…").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        if let status = herVoice.status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+                        Button("Try again: learn her voice") { herVoice.make() }
+                            .disabled(!VoiceModelStore.isInstalled)
+                    }
                 }
-                if !ChatterboxVoices.herIsMade {
-                    Button("Make her Chatterbox voice (Nicole)") { herVoice.make() }
-                        .disabled(herVoice.busy || store.needsVoiceFiles || !VoiceModelStore.isInstalled)
-                }
-                if let status = herVoice.status { Text(status).font(.footnote).foregroundStyle(.secondary) }
-                VStack(alignment: .leading) {
-                    Text("Emphasis \(String(format: "%.2f", emphasis))")
-                    Slider(value: $emphasis, in: Double(ChatterboxVoice.emphasisRange.lowerBound)...Double(ChatterboxVoice.emphasisRange.upperBound), step: 0.05)
-                }
-                Button("Play a sample: Chatterbox") { sample.play(chatterbox: true) }.disabled(sample.busy)
-                Button("Play a sample: Kokoro") { sample.play(chatterbox: false) }.disabled(sample.busy || !VoiceModelStore.isInstalled)
-                if let status = sample.status { Text(status).font(.footnote).foregroundStyle(.secondary) }
-                if let summary = ChatterboxStats.summary { Text(summary).font(.footnote).foregroundStyle(.secondary) }
-                Button("Remove Chatterbox", role: .destructive) { store.remove() }
             }
-        } header: {
-            Text("Reading engine")
-        } footer: {
-            Text("Chatterbox is a more natural voice for prepared audio, on trial. It reads in her voice, Nicole, learned on the phone from a short Kokoro clip. It runs on the Neural Engine, never the GPU, and only makes prepared audio; live reading stays Kokoro. Emphasis sets how expressive it is (default 0.50); exclamations and quoted speech get a little more. Switching engine or emphasis makes her library's audio again.")
-        }
-        .onChange(of: useChatterbox) { prep.planLibrary() }
-        .onChange(of: emphasis) { prep.planLibrary() }
-
-        Section {
             Toggle("Prepare her whole library", isOn: Binding(get: { prep.wholeLibrary }, set: { prep.wholeLibrary = $0 }))
-            Picker("Storage limit", selection: Binding(get: { prep.capBytes }, set: { prep.capBytes = $0 })) {
-                ForEach(AudioPrepPlan.caps, id: \.self) { Text(AudioPrepPlan.capLabel($0)).tag($0) }
-            }
-            LabeledContent("Saved", value: ByteCountFormatter.string(fromByteCount: total, countStyle: .file))
-            LabeledContent("Waiting", value: "\(prep.queue.count)")
             if prep.isRunning {
                 Button("Stop preparing", role: .destructive) { prep.stop() }
             } else if prep.hasWork {
@@ -116,20 +87,10 @@ struct PreparedAudioSettingsSection: View {
             if let note = prep.note {
                 Text(note).font(.footnote).foregroundStyle(.secondary)
             }
-            Button("Delete all prepared audio", role: .destructive) { confirmDelete = true }
-                .disabled(total == 0 && prep.queue.isEmpty)
         } header: {
             Text("Prepared audio")
         } footer: {
-            Text("Made while the phone charges, with the screen off or in Night mode, so later it plays without heating the phone: books you're in the middle of first, then the newest, until the limit. Past the limit, the least recently played goes first. About 18 MB an hour. Parts not made yet are read live. Long-press a book and pick Prepare audio now to move it to the front.")
-        }
-        .onAppear { total = PreparedAudio.totalBytes() }
-        .onChange(of: prep.revision) { total = PreparedAudio.totalBytes() }
-        .confirmationDialog("Delete all prepared audio?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete all", role: .destructive) {
-                prep.removeAll()
-                total = 0
-            }
+            Text("Made on the charger so later it plays without heating the phone.")
         }
 
         Section {
@@ -149,11 +110,64 @@ struct PreparedAudioSettingsSection: View {
         } header: {
             Text("Say it like")
         } footer: {
-            Text("For names or words she says wrong: type the word, then how it sounds (for example, spelled the way it's said). Used when she reads a book or story aloud.")
+            Text("For words she says wrong: the word, then how it sounds.")
         }
         .onChange(of: sayLike) {
             let kept = sayLike.filter { !$0.word.trimmingCharacters(in: .whitespaces).isEmpty }
             if let data = try? JSONEncoder().encode(kept) { UserDefaults.standard.set(data, forKey: "readingSayLike") }
+        }
+    }
+}
+
+/// Settings > Her voice > Advanced: emphasis, Chatterbox's speed so far, storage limit, and the delete
+/// and remove buttons.
+struct PreparedAudioAdvancedSections: View {
+    @State private var total: Int64 = 0
+    @State private var confirmDelete = false
+    @AppStorage(ChatterboxVoice.emphasisKey) private var emphasis: Double = Double(ChatterboxVoice.defaultEmphasis)
+
+    var body: some View {
+        let prep = AudioPrep.shared
+        let store = ChatterboxStore.shared
+        Section {
+            VStack(alignment: .leading) {
+                Text("Emphasis \(String(format: "%.2f", emphasis))")
+                Slider(value: $emphasis, in: Double(ChatterboxVoice.emphasisRange.lowerBound)...Double(ChatterboxVoice.emphasisRange.upperBound), step: 0.05)
+            }
+            if let summary = ChatterboxStats.summary { Text(summary).font(.footnote).foregroundStyle(.secondary) }
+        } header: {
+            Text("Chatterbox")
+        } footer: {
+            Text("Default 0.50. Changing it makes her library's audio again.")
+        }
+        .onChange(of: emphasis) { prep.planLibrary() }
+
+        Section {
+            Picker("Storage limit", selection: Binding(get: { prep.capBytes }, set: { prep.capBytes = $0 })) {
+                ForEach(AudioPrepPlan.caps, id: \.self) { Text(AudioPrepPlan.capLabel($0)).tag($0) }
+            }
+            LabeledContent("Saved", value: ByteCountFormatter.string(fromByteCount: total, countStyle: .file))
+            LabeledContent("Waiting", value: "\(prep.queue.count)")
+        } header: {
+            Text("Storage")
+        } footer: {
+            Text("Past the limit, the least recently played goes first.")
+        }
+        .onAppear { total = PreparedAudio.totalBytes() }
+        .onChange(of: prep.revision) { total = PreparedAudio.totalBytes() }
+
+        Section {
+            Button("Delete all prepared audio", role: .destructive) { confirmDelete = true }
+                .disabled(total == 0 && prep.queue.isEmpty)
+            if store.state == .ready {
+                Button("Remove Chatterbox", role: .destructive) { store.remove() }
+            }
+        }
+        .confirmationDialog("Delete all prepared audio?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete all", role: .destructive) {
+                prep.removeAll()
+                total = 0
+            }
         }
     }
 }

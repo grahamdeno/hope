@@ -351,7 +351,6 @@ final class VoiceCenter {
     }
 
     static func key(_ message: ChatMessage) -> String { "message-" + message.id.uuidString }
-    static func sampleKey(_ voice: String) -> String { "sample-" + voice }
 
     /// The speaker under one of her messages: speaks it, or stops it if it's the one playing.
     /// `busy` says whether her chat is working (writing or drawing) right now.
@@ -365,17 +364,6 @@ final class VoiceCenter {
             return
         }
         start(key: key, words: words, voice: voiceID, busy: busy)
-    }
-
-    /// A sample of one voice on the voice list.
-    func playSample(_ voice: String) {
-        let key = Self.sampleKey(voice)
-        if state(for: key) != .idle { stop(); return }
-        guard HerVoice.tapAllowed(heat: ModelStore.currentHeat) else {
-            note = "The phone is too hot to make speech right now. Try again once it cools."
-            return
-        }
-        start(key: key, words: HerVoice.sampleLine, voice: voice, busy: nil)
     }
 
     /// A reply that just finished, when Read her replies aloud is on.
@@ -423,7 +411,7 @@ final class VoiceCenter {
         guard !VoiceGate.shared.isMaking else { return }
         // Reading aloud keeps it between paragraphs, except for a photo or a memory warning.
         if !force, ReadAloudCenter.shared.isActive || AudioPrep.shared.isRunning, reason == "unused for a while" { return }
-        // The Chatterbox trial goes by the same rules (before every photo, idle, memory warning).
+        // Chatterbox goes by the same rules (before every photo, idle, memory warning).
         ChatterboxEngine.shared.release(reason: reason)
         guard tts != nil else { return }
         tts = nil
@@ -562,7 +550,7 @@ final class VoiceCenter {
         }
     }
 
-    /// Lets Kokoro go at once so the Chatterbox trial can load (one voice model in memory at a time).
+    /// Lets Kokoro go at once so Chatterbox can load (one voice model in memory at a time).
     func dropKokoroForChatterbox() {
         guard tts != nil else { return }
         tts = nil

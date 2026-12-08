@@ -6,14 +6,13 @@ import HopeCore
 import Observation
 import UIKit
 
-/// The Chatterbox trial (Graham, 2026-12-07: "Multilingual (emphasis control)"): a more natural reading
+/// Chatterbox (Graham, 2026-12-07: "Multilingual (emphasis control)"; his pick for prepared audio): a more natural reading
 /// voice for prepared audio only, Chatterbox Multilingual (Resemble AI, MIT) as the Core ML port in
 /// `iliasaz/chatterbox-coreml` (Apache-2.0). Every stage is pinned to the CPU and Neural Engine
 /// (`PipelineComputeUnits.neuralEngine`, never the GPU), so it can run with the screen off like Kokoro.
 /// Live reading stays on Kokoro. The package's own Hugging Face downloaders are never called (the
 /// privacy guard refuses them): the files come down here, once, when he taps Download.
 enum ChatterboxVoice {
-    static let engineKey = "readingEngineChatterbox"
     static let emphasisKey = "chatterboxEmphasis"
     static let defaultEmphasis: Float = 0.5
     static let emphasisRange: ClosedRange<Float> = 0.25...1.0
@@ -66,7 +65,7 @@ enum ChatterboxVoice {
     static func keepWatermark(_ path: String) -> Bool { path.hasPrefix("PerthEncoder.mlpackage/") }
 }
 
-/// The trial's download (about 1.3 GB, once, only when he taps Download) from Hugging Face, at the
+/// The download (about 1.3 GB, once, only when he taps Download) from Hugging Face, at the
 /// commit `main` points to when he taps it. Each large file is checked against its SHA-256 from the
 /// listing; the commit is kept beside the files.
 @MainActor
@@ -126,7 +125,6 @@ final class ChatterboxStore {
         guard task == nil else { return }
         ChatterboxEngine.shared.release(reason: "removing Chatterbox")
         try? FileManager.default.removeItem(at: Self.folder)
-        UserDefaults.standard.set(false, forKey: ChatterboxVoice.engineKey)
         state = .missing
         AudioPrep.shared.planLibrary()
     }
@@ -376,7 +374,7 @@ final class HerChatterboxVoice {
             do {
                 ChatterboxEngine.shared.release(reason: "making her voice")
                 let samples = try await KokoroRenderer().render(Self.passage, voice: kokoro, speed: 1.0)
-                try ChatterboxSample.writeCAF(samples, sampleRate: 24_000, to: clip)
+                try ChatterboxVoice.writeCAF(samples, sampleRate: 24_000, to: clip)
                 VoiceCenter.shared.dropKokoroForChatterbox()
                 if select { status = "Learning \(name)…" }
                 let folder = ChatterboxStore.folder
@@ -392,9 +390,7 @@ final class HerChatterboxVoice {
                 EngineLog.add("Chatterbox learned \(kokoro) (\(String(format: "%.1f", Double(samples.count) / 24_000))s clip)")
                 if select {
                     UserDefaults.standard.set("her", forKey: ChatterboxVoices.choiceKey)
-                    // His pick (2026-12-08): prepared audio is Chatterbox reading as Nicole.
-                    UserDefaults.standard.set(true, forKey: ChatterboxVoice.engineKey)
-                    status = "Done. Chatterbox now reads in her voice. Play a sample to hear it."
+                    status = nil
                     AudioPrep.shared.planLibrary()
                 }
                 return true
@@ -472,7 +468,7 @@ struct ChatterboxRenderer: SpeechRenderer {
     }
 }
 
-/// Speed of the trial on his phone (seconds of speech per second of work), shown in Settings and the log.
+/// Speed of Chatterbox on his phone (seconds of speech per second of work), shown in Settings and the log.
 @MainActor
 enum ChatterboxStats {
     private(set) static var audio: Double = UserDefaults.standard.double(forKey: "chatterboxStatsAudio")
@@ -502,17 +498,8 @@ enum ChatterboxStats {
     }
 }
 
-/// "Play a sample": one neutral passage in Chatterbox, then the same in Kokoro, for an A/B by ear.
-@MainActor
-@Observable
-final class ChatterboxSample {
-    static let shared = ChatterboxSample()
-    static let passage = "The rain had stopped by the time she reached the station. She stood under the clock for a moment, listening to the last of the water running down the gutters, and smiled. It was going to be a good evening."
-
-    private(set) var status: String?
-    private(set) var busy = false
-    @ObservationIgnored private var player: AVAudioPlayer?
-
+extension ChatterboxVoice {
+    /// Writes mono samples to a CAF file (the Kokoro clip her Chatterbox voice is learned from).
     nonisolated static func writeCAF(_ samples: [Float], sampleRate: Double, to url: URL) throws {
         try? FileManager.default.removeItem(at: url)
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
@@ -523,39 +510,5 @@ final class ChatterboxSample {
         samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
         let file = try AVAudioFile(forWriting: url, settings: format.settings)
         try file.write(from: buffer)
-    }
-
-    func play(chatterbox: Bool) {
-        guard !busy else { return }
-        busy = true
-        status = chatterbox ? "Chatterbox is reading it (the first time loads the model, up to a minute or two)…" : "Kokoro is reading it…"
-        Task {
-            defer { busy = false }
-            let began = Date()
-            while ImageEngine.shared.activity.isBusy || !VoiceGate.shared.tryBeginVoice(stop: {}) {
-                if Date().timeIntervalSince(began) > 30 { status = "Busy with a photo or her reply. Try again in a moment."; return }
-                try? await Task.sleep(for: .milliseconds(500))
-            }
-            let renderer: any SpeechRenderer = chatterbox ? ChatterboxRenderer() : KokoroRenderer()
-            let start = Date()
-            do {
-                let samples = try await renderer.render(Self.passage, voice: ReadAloudCenter.shared.readerVoice, speed: VoiceCenter.shared.speed)
-                VoiceGate.shared.endVoice()
-                let took = Date().timeIntervalSince(start)
-                let url = FileManager.default.temporaryDirectory.appending(path: "voice-sample.caf")
-                try Self.writeCAF(samples, sampleRate: renderer.sampleRate, to: url)
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-                try? AVAudioSession.sharedInstance().setActive(true)
-                player = try AVAudioPlayer(contentsOf: url)
-                player?.play()
-                status = String(format: "%@: %.1fs of speech made in %.1fs.", chatterbox ? "Chatterbox" : "Kokoro",
-                                Double(samples.count) / renderer.sampleRate, took)
-                VoiceCenter.shared.scheduleIdleRelease()
-            } catch {
-                VoiceGate.shared.endVoice()
-                status = "It didn't work: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
-                EngineLog.add("voice sample failed: \(error)")
-            }
-        }
     }
 }
