@@ -1,11 +1,10 @@
 import SwiftUI
 import HopeCore
 
-/// Settings > Her voice (and the voice guide's Pick step): download, the voice list with a sample
-/// for each, Read her replies aloud, and speed.
+/// Settings > Her voice: download, Read her replies aloud, speed, prepared audio and his Say it like list.
+/// Her voice is Nicole for good (his call, 2026-12-08), so there's nothing to pick; the rarely touched
+/// settings and the remove buttons sit behind Advanced.
 struct HerVoiceSettingsView: View {
-    @State private var confirmRemove = false
-
     var body: some View {
         let store = VoiceModelStore.shared
         let voice = VoiceCenter.shared
@@ -21,16 +20,10 @@ struct HerVoiceSettingsView: View {
                     EmptyView()
                 }
             } footer: {
-                Text("Kokoro, an open voice model, runs entirely on this phone. Its voices are synthetic, not copies of anyone. Speech is made only after she finishes writing, never while a photo is drawing, and never on a very hot phone.")
+                Text("Her voice runs entirely on this phone.")
             }
 
             if store.state == .ready {
-                Section {
-                    LabeledContent("Voice", value: HerVoice.option(voice.voiceID).name)
-                } header: {
-                    Text("Her voice")
-                }
-
                 Section {
                     Toggle("Read her replies aloud", isOn: Binding(get: { voice.readAloud }, set: { voice.readAloud = $0 }))
                     Picker("Speed", selection: Binding(get: { voice.speed }, set: { voice.speed = $0 })) {
@@ -39,7 +32,7 @@ struct HerVoiceSettingsView: View {
                         }
                     }
                 } footer: {
-                    Text("Off by default. When on, each new reply is read once it's finished, only while Hope is open and the phone isn't hot. The speaker under any of her messages works either way.")
+                    Text("The speaker under any of her messages works either way.")
                 }
 
                 if let note = voice.note {
@@ -49,53 +42,34 @@ struct HerVoiceSettingsView: View {
                 PreparedAudioSettingsSection()
 
                 Section {
-                    Button("Remove her voice", role: .destructive) { confirmRemove = true }
+                    NavigationLink("Advanced") { HerVoiceAdvancedView() }
                 }
             }
         }
         .navigationTitle("Her voice")
         .onAppear { store.refresh() }
-        .onDisappear {
-            if case .speaking(let key) = voice.phase, key.hasPrefix("sample-") { voice.stop() }
+    }
+}
+
+/// Settings > Her voice > Advanced: emphasis, speed numbers, storage, and the remove buttons.
+struct HerVoiceAdvancedView: View {
+    @State private var confirmRemove = false
+
+    var body: some View {
+        let store = VoiceModelStore.shared
+        Form {
+            PreparedAudioAdvancedSections()
+            Section {
+                Button("Remove her voice", role: .destructive) { confirmRemove = true }
+                    .disabled(store.state != .ready)
+            }
         }
+        .navigationTitle("Advanced")
         .confirmationDialog("Remove her voice?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { store.remove() }
         } message: {
             Text("Her messages stay as they are. Hearing her again means downloading the voice again.")
         }
-    }
-}
-
-private struct VoiceOptionRow: View {
-    let option: HerVoice.Option
-    let chosen: Bool
-    let pick: () -> Void
-
-    var body: some View {
-        let voice = VoiceCenter.shared
-        let state = voice.state(for: VoiceCenter.sampleKey(option.id))
-        HStack(spacing: 12) {
-            Button(action: pick) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(option.name).foregroundStyle(.primary)
-                    Text(option.note).font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            if chosen {
-                Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityLabel("Chosen")
-            }
-            Button {
-                voice.playSample(option.id)
-            } label: {
-                SpeakerGlyph(state: state, idle: "play.circle.fill").font(.title2)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(state == .idle ? "Play a sample of \(option.name)" : "Stop the sample")
-        }
-        .accessibilityElement(children: .contain)
     }
 }
 

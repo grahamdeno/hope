@@ -198,8 +198,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   live. With Prepare her whole library on (default), her shelf is planned as he leaves Hope (`AudioPrepPlan`: books
   in progress, then the newest, up to his storage limit, default 1 GB); past the limit the least recently played
   audio is let go first, and audio of a book taken off the shelf goes with it. The engine sits behind
-  `SpeechRenderer`: Kokoro, or the Chatterbox trial (`App/ChatterboxVoice.swift`, Settings > Her voice > Reading
-  engine; Chatterbox Multilingual, English, never its stock voice (his call: it sounds male). Her one voice is Kokoro's Nicole (his call,
+  `SpeechRenderer`: Chatterbox once it's downloaded and her voice file is made, Kokoro until then (`App/ChatterboxVoice.swift`,
+  his pick, no engine switch; Settings > Her voice, with Emphasis and the remove buttons under Advanced; Chatterbox Multilingual, English, never its stock voice (his call: it sounds male). Her one voice is Kokoro's Nicole (his call,
   2026-12-08: no voice pickers anywhere; every speaker, call, reading and prepared audio uses it); Chatterbox reads
   in Nicole's voice, learned on the phone (`VoiceCloner`, CPU only) from a 20-second Kokoro clip of a neutral
   passage, the clip deleted after; any other Chatterbox voice file is deleted. His Emphasis setting with a little more on
@@ -220,15 +220,15 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   caption's adult-only check (`ImagePrompt.mentionsMinor`).
 - **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
-  Face downloader is never called) and `iliasaz/chatterbox-coreml` (the Chatterbox reading-voice trial; its
+  Face downloader is never called) and `iliasaz/chatterbox-coreml` (Chatterbox, her prepared-audio reading voice; its
   `iliasaz/ruaccent-coreml` and `iliasaz/perth-coreml` come in through it on their `main` branch, as it declares, so
   they can't be pinned separately; Hope never calls their Hugging Face downloaders, and the watermark encoder loads
-  from the trial's own folder, though the package would fetch it from Hugging Face if that local copy failed to
+  from Chatterbox's own folder, though the package would fetch it from Hugging Face if that local copy failed to
   load), each pinned to a commit in `Hope.xcodeproj`. `ml-explore/mlx-swift` comes in
   with kokoro-coreml and is also listed directly (same 0.31.4 commit) only so Hope can set MLX to the CPU before her voice first loads (never at launch: MLX's Metal setup aborts on the Simulator)
   (`VoiceMLX` in `App/HerVoiceEngine.swift`): on the GPU it heated the phone and crashed in the background. The only
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
-  `App/ModelStore.swift`, the Chatterbox trial's files (Chatterbox Multilingual Core ML and its watermark encoder,
+  `App/ModelStore.swift`, Chatterbox's files (Chatterbox Multilingual Core ML and its watermark encoder,
   about 1.3 GB, plus its voice encoders, about 170 MB) in `App/ChatterboxVoice.swift` only when he taps Download (at the commit `main`
   names then, each large file checked against its SHA-256), and the optional downloads from his private `grahamdeno/hope-models` releases (his
   private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, the adult check's face age model `age-v1`, her voice `voice-v1` (only when he taps Download), the hosted chat
