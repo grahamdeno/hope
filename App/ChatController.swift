@@ -2103,6 +2103,8 @@ final class ChatController {
                     self?.notePicture(PictureProgress.phase(fraction: fraction, of: steps))
                 }
             },
+            // Photo Booth keeps the model in memory for its next prompt (one load for all).
+            keepLoaded: keepModelLoaded,
             owner: owner, label: ownerLabel, attempt: attempt,
             // The face detail pass (Settings > Photos, on by default): the face is redrawn by the
             // model already loaded, a few steps more, before the model is let go.
@@ -2113,9 +2115,7 @@ final class ChatController {
                 Task { @MainActor [weak self] in
                     self?.notePicture(.detailing(step: step, of: total))
                 }
-            },
-            // The photo test batch keeps the model in memory for its next prompt (one load for all).
-            keepLoaded: keepModelLoaded
+            }
         )
         } catch {
             let firstLoad = pictureFirstLoad
