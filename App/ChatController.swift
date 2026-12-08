@@ -133,6 +133,9 @@ final class ChatController {
         var choice: PhotoReviewChoice?
         /// False once the judge's answer may show anyone under 18. Keep is not offered then.
         var offerKeep: Bool
+        /// True for the photo judge (Keep and Let it go under the picture). False for the adult check's
+        /// preview, which only shows the picture, frosted, until the check passes.
+        var judging = true
         var url: URL { Storage.imagesDirectory.appending(path: fileName) }
     }
 
@@ -154,6 +157,8 @@ final class ChatController {
         var firstFraction = 0.0
         var fraction = 0.0
         var lastChange = Date()
+        /// Set when the check didn't pass and a new picture is being drawn; the status bubble says so.
+        var retryNote: String?
         var loading: Bool { fraction <= 0 }
         /// Seconds left, from the pace of the steps so far (nil until a few steps are done).
         var secondsLeft: Double? {
@@ -1529,20 +1534,34 @@ final class ChatController {
                     // Hard rule: every chat photo is checked as an adult even with "Check each photo" off. Not only
                     // the ones his words make intimate: her photo-real model can undress her when he asked for clothes.
                     try await self.waitInFrontForCheck(id: id, generation: generation)
+                    // His request: the finished picture shows at full size while it's checked, frosted, and
+                    // clears only when the check passes. A picture that fails is never shown unfrosted.
+                    var preview = self.showCheckPreview(image, messageID: id, generation: generation)
                     var verdict = await self.adultGate(image, scene: scene, request: message.imageRequest, modelStore: modelStore)
                     // One redraw (new seed) when the picture read too young; never more, never a loop.
                     if case .readYoung = verdict, self.renderSlot.isCurrent(generation) {
                         EngineLog.add("adult check: redrawing once with a new seed and older age words")
+                        if let preview { self.closeReview(of: preview) }
+                        preview = nil
+                        self.startRedrawStatus(id: id, note: "Didn't pass the check. Drawing a new one…")
                         // The one redraw leads with older age words, so the new picture reads as the adult she is.
                         let again = try await self.makePicture(
                             scene: AdultGate.olderLook + ", " + scene, request: message.imageRequest, seed: UInt32.random(in: 1...UInt32.max), roomID: message.imageRoomID,
                             continueFrom: continues, edit: edit, startFrom: chainStart,
                             fixedChatPhoto: FeatureFlags.chatPhotoFixOn, context: context, modelStore: modelStore
-                        ) { _ in }
+                        ) { fraction in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.renderSlot.isCurrent(generation) else { return }
+                                self.noteRenderStep(id: id, fraction: fraction)
+                            }
+                        }
+                        try await self.waitInFrontForCheck(id: id, generation: generation)
+                        preview = self.showCheckPreview(again.0, messageID: id, generation: generation)
                         verdict = await self.adultGate(again.0, scene: scene, request: message.imageRequest, modelStore: modelStore)
                         if case .pass = verdict { (image, useSeed) = again }
                     }
                     if case .pass = verdict {} else {
+                        if let preview { self.closeReview(of: preview) }
                         guard self.renderSlot.isCurrent(generation) else { return }
                         message.imageNote = verdict.note
                         EngineLog.add("adult check: photo not kept: \(verdict.note)")
@@ -2185,6 +2204,7 @@ final class ChatController {
                     info.fraction = 0
                     info.stepsStartedAt = nil
                     info.firstFraction = 0
+                    info.retryNote = "Drawing a better one…"
                     renderInfo = info
                 }
                 notePicture(.loading)
@@ -2330,6 +2350,42 @@ final class ChatController {
     private func beginPhotoReview(fileName: String, messageID: UUID?, generation: Int?) {
         guard !Self.inBackground, let messageID, reviewIsCurrent(generation) else { return }
         photoCheck = PhotoCheck(messageID: messageID, fileName: fileName, choice: nil, offerKeep: true)
+    }
+
+    /// The adult check's preview: the finished picture on screen, frosted, with no choices. Returns the
+    /// check copy's name (removed when the render ends, or by `closeReview` when it fails).
+    private func showCheckPreview(_ image: CGImage, messageID: UUID, generation: Int) -> String? {
+        guard !Self.inBackground, reviewIsCurrent(generation), let name = stash(image) else { return nil }
+        if let old = photoCheck?.fileName, photoCheck?.messageID == messageID { removeStash(old) }
+        photoCheck = PhotoCheck(messageID: messageID, fileName: name, choice: nil, offerKeep: false, judging: false)
+        return name
+    }
+
+    /// A new picture is being drawn after the check: the status bubble comes back with why.
+    private func startRedrawStatus(id: UUID, note: String) {
+        renderProgress[id] = 0
+        guard var info = renderInfo, info.messageID == id else { return }
+        info.fraction = 0
+        info.stepsStartedAt = nil
+        info.firstFraction = 0
+        info.lastChange = Date()
+        info.retryNote = note
+        renderInfo = info
+        notePicture(.loading)
+    }
+
+    /// One step of a redraw, for the status bubble and the watchdog.
+    private func noteRenderStep(id: UUID, fraction: Double) {
+        renderProgress[id] = fraction
+        JobCenter.shared.progress(id, fraction, detail: pictureStatus)
+        guard var info = renderInfo, info.messageID == id else { return }
+        if info.stepsStartedAt == nil {
+            info.stepsStartedAt = Date()
+            info.firstFraction = fraction
+        }
+        info.fraction = fraction
+        info.lastChange = Date()
+        renderInfo = info
     }
 
     private func reviewChoice(for fileName: String) -> PhotoReviewChoice? {

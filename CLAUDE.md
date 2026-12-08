@@ -66,7 +66,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   A small face age model (`AgeEstimate`, `App/AgeModel.swift`, Core ML on the CPU and Neural Engine) looks first;
   only its clear answers are used (every face well above the floor, or a face clearly under 18) and anything else
   goes to the vision model. A photo that reads too young is redrawn once with a new seed, never more, and the
-  reason shows on the photo. No model to check with, no answer, a young-sounding word or any doubt: the photo is
+  reason shows on the photo. In the chat the finished picture shows at full size while it's checked, frosted (blurred) until the check passes, so a photo that fails is never shown clear (his request: her words first, then a live status bubble, then the photo). No model to check with, no answer, a young-sounding word or any doubt: the photo is
   thrown away. In the background it
   waits until he's back (her own prepared photos are skipped there). Never remove or weaken it.
   Chat GIFs and moving clips (`MotionClip`, HopeCore; "Make a moving clip" on a chat photo, or a GIF ask that names
