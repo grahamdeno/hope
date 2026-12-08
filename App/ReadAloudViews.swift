@@ -116,33 +116,6 @@ struct ReadToMeSheet: View {
     }
 }
 
-/// The reader voices as menu items: her voice, then every installed voice.
-struct ReaderVoiceChoices: View {
-    var body: some View {
-        let reading = ReadAloudCenter.shared
-        let installed = Set(VoiceModelStore.installedVoices)
-        Button {
-            reading.setReader(nil)
-        } label: {
-            let name = HerVoice.option(VoiceCenter.shared.voiceID).name
-            Label("Her voice (\(name))", systemImage: reading.readerVoiceID == nil ? "checkmark" : "person.wave.2")
-        }
-        Section("Another reader") {
-            ForEach(HerVoice.options.filter { installed.contains($0.id) }) { option in
-                Button {
-                    reading.setReader(option.id)
-                } label: {
-                    if reading.readerVoiceID == option.id {
-                        Label(option.name, systemImage: "checkmark")
-                    } else {
-                        Text(option.name)
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// The video call's slideshow on its own, silent, with the reading player on top (he keeps listening).
 struct ListeningSlideshow: View {
     @Environment(\.dismiss) private var dismiss
@@ -204,11 +177,6 @@ struct ReadingCallControls: View {
                     control("goforward.30", "Ahead 30") { reading.skip(seconds: ReadAlong.forwardSeconds) }
                 }
                 HStack(spacing: 22) {
-                    Menu {
-                        ReaderVoiceChoices()
-                    } label: {
-                        controlFace("person.wave.2", "Reader")
-                    }
                     Menu {
                         Button("Found", systemImage: "square.grid.2x2") { look(.found) }
                         Button("Her photos", systemImage: "photo.on.rectangle") { look(.photos) }
