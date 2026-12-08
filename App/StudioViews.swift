@@ -623,6 +623,8 @@ struct CaptionPhotoPager: View {
     @Environment(ModelStore.self) private var modelStore
     @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var photos: [CaptionedPhoto]
     @State private var index = 0
+    /// The page the vertical pager rests on (kept in step with `index`).
+    @State private var position: Int?
     @State private var zoomed = false
     @State private var chrome = true
     @State private var editing: CaptionedPhoto?
@@ -637,16 +639,25 @@ struct CaptionPhotoPager: View {
     }
 
     var body: some View {
-        TabView(selection: $index) {
-            ForEach(Array(pages.enumerated()), id: \.element.id) { offset, photo in
-                StudioStripPage(photo: photo, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
-                                resetZoom: offset != index, onClose: onClose,
-                                onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } },
-                                onZoomed: { if offset == index { zoomed = $0 } })
-                    .tag(offset)
+        let pages = pages
+        // Flick up for the next one, down for the one before (his request, like Found and comics).
+        // Close with the X.
+        ScrollView(.vertical) {
+            LazyVStack(spacing: 0) {
+                ForEach(pages.indices, id: \.self) { offset in
+                    StudioStripPage(photo: pages[offset], loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
+                                    resetZoom: offset != index, onClose: onClose,
+                                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } },
+                                    onZoomed: { if offset == index { zoomed = $0 } })
+                        .id(offset)
+                        .containerRelativeFrame([.horizontal, .vertical])
+                }
             }
+            .scrollTargetLayout()
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $position)
+        .scrollIndicators(.hidden)
         // While the edit sheet is up, the photo under it stays put.
         .scrollDisabled(zoomed || editing != nil)
         .background(Color.black.ignoresSafeArea())
@@ -724,8 +735,15 @@ struct CaptionPhotoPager: View {
         }
         .onAppear {
             if let found = pages.firstIndex(where: { $0.id == startID }) { index = found }
+            position = index
         }
-        .onChange(of: index) { _, _ in zoomed = false }
+        .onChange(of: position) { _, new in
+            if let new, new != index { index = new }
+        }
+        .onChange(of: index) { _, new in
+            zoomed = false
+            if position != new { withAnimation { position = new } }
+        }
         .statusBarHidden()
     }
 }
@@ -746,12 +764,8 @@ private struct StudioStripPage: View {
         ZStack {
             Color.black
             if loaded, let image {
-                ZoomableImage(image: image, onTap: onTap, onZoomed: onZoomed,
-                              onDismissChanged: { _ in },
-                              onDismissEnded: { drag, predicted in
-                                  if drag > 120 || predicted > 300 { onClose() }
-                              },
-                              resetZoom: resetZoom)
+                // No swipe-down close here: up and down turn the pages.
+                ZoomableImage(image: image, onTap: onTap, onZoomed: onZoomed, resetZoom: resetZoom)
                     // A redrawn caption is a new picture: a fresh view fits it again.
                     .id(loadKey)
             } else if loaded {

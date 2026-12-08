@@ -88,17 +88,63 @@ enum CaptionRenderer {
         }
     }
 
-    /// The words alone on a clear canvas the size of a video frame (plus a band when the words sit
-    /// above or below, with a clear hole where the frame goes). `bandColor` comes from one frame so
-    /// the band never flickers.
-    static func overlay(size: CGSize, text: String, position: CaptionOverlay.Position, style: CaptionOverlay.Style,
-                        placement: CaptionLayout.Placement, band: CaptionLayout.Band, bandColor: UIColor?) -> UIImage {
+    /// One freely placed block of words (the story-style editor).
+    struct FreePart {
+        var text: String
+        var spot: FreeCaption
+    }
+
+    /// Freely placed words (the story-style editor): each part drawn on one clear canvas `size` big,
+    /// centred on its spot and sized by its scale, shrunk when needed so it never takes more than
+    /// `FreeCaption.maxHeightShare` of the frame, and kept whole on the frame.
+    static func free(size: CGSize, parts: [FreePart], style: CaptionOverlay.Style, split: Bool) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
-        let clear = UIGraphicsImageRenderer(size: size, format: format).image { _ in }
-        return bake(clear, text: text, position: position, style: style, placement: placement, band: band,
-                    fixedColor: bandColor, transparent: true)
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            for part in parts {
+                drawFree(part.text, spot: part.spot, style: style, canvas: size,
+                         maxHeight: size.height * CGFloat(FreeCaption.maxHeightShare(split: split)))
+            }
+        }
+    }
+
+    private static func drawFree(_ text: String, spot: FreeCaption, style: CaptionOverlay.Style, canvas size: CGSize,
+                                 maxHeight: CGFloat) {
+        let caption = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !caption.isEmpty else { return }
+        let maxWidth = CGFloat(CaptionLayout.textWidth(imageWidth: Double(size.width)))
+        func drawn(_ fontSize: CGFloat) -> NSAttributedString {
+            switch style {
+            case .outline: string(caption, fontSize: fontSize, outline: false)
+            case .bar: string(caption, fontSize: fontSize * 0.85, outline: false, weight: .semibold)
+            case .soft: string(caption, fontSize: fontSize * 0.9, outline: false, weight: .medium, shadow: true)
+            }
+        }
+        func height(_ fontSize: CGFloat) -> CGFloat {
+            (measure(drawn(fontSize), width: maxWidth).height + fontSize * 0.12).rounded(.up)
+        }
+        var fontSize = CGFloat(spot.fontSize(width: Double(size.width), text: caption))
+        let floor = size.width * 0.03
+        var boxHeight = height(fontSize)
+        while boxHeight > maxHeight, fontSize > floor {
+            fontSize *= 0.92
+            boxHeight = height(fontSize)
+        }
+        let rect = spot.rect(canvas: size, textSize: CGSize(width: maxWidth, height: boxHeight))
+        switch style {
+        case .outline:
+            string(caption, fontSize: fontSize, outline: true).draw(with: rect, options: .usesLineFragmentOrigin, context: nil)
+            drawn(fontSize).draw(with: rect, options: .usesLineFragmentOrigin, context: nil)
+        case .bar:
+            let pad = fontSize * 0.35
+            let band = CGRect(x: 0, y: rect.minY - pad, width: size.width, height: rect.height + pad * 2)
+            UIColor.black.withAlphaComponent(0.62).setFill()
+            UIRectFillUsingBlendMode(band, .normal)
+            drawn(fontSize).draw(with: rect.insetBy(dx: 0, dy: fontSize * 0.07), options: .usesLineFragmentOrigin, context: nil)
+        case .soft:
+            drawn(fontSize).draw(with: rect, options: .usesLineFragmentOrigin, context: nil)
+        }
     }
 
     /// Black, white, or a deep version of the photo's average color (so the band suits the picture).

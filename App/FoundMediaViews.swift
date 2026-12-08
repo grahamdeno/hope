@@ -402,7 +402,7 @@ struct FoundMediaViewer: View {
                 trimCount += 1
             }
         }
-        .sheet(item: $captioning) { item in
+        .fullScreenCover(item: $captioning) { item in
             FoundCaptionSheet(item: item) { saved in
                 captioning = nil
                 // Show the new captioned copy (newest first, so it's at the top of the gallery order).
