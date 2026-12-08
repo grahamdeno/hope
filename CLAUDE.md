@@ -165,9 +165,12 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Images/HerAlbum, picked from Photos by hand, complete file protection, never written
   to Photos; its ⋯ menu's Import a zip, `App/HerAlbumZipImport.swift` with `ZipMediaImport` in HopeCore, adds every
   video, GIF and picture in the zips he picks from Files, with no network: the clips made from her stills go here,
-  never to Found, his choice; its videos play muted. It is also her stash (`HerStash` in HopeCore, his request): with
-  "Send from her album first" on (default), the photos she sends first are copies of its files picked at random among the
-  ones sent fewest times (round after round; later imports first; counts in UserDefaults), with no model loaded; she draws one only when it is empty), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
+  never to Found, his choice; its videos play muted. It is also her secret stash (`HerStash` in HopeCore, his request): what he loads
+  stays hidden (the Her source shows only files she has sent; a count says how many wait) until she sends it. With
+  "Send from her secret stash first" on (default), her next message she writes first (a photo slot, or a text slot while
+  anything is unsent) carries a copy of the oldest unsent file, picked only as it goes into the chat, and only then is it
+  counted as sent (UserDefaults) and shown; after all are sent, a random one among those sent fewest times. No model is
+  loaded for it; she draws one only when it is empty), Moments (her chat photos), NSFW (hearted, or a scene in the intimate word list), Found (photos, and
   videos always muted, one at a time, at screen size, none at serious heat). It never draws a new picture. Read
   it to me (`App/ReadAloud.swift`) reads a story or a book from where he left off, on her call screen (big
   FaceTime-style controls, a reader voice for reading only, Picture in Picture when he leaves for the chat or another

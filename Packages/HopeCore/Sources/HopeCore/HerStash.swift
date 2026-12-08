@@ -1,9 +1,10 @@
 import Foundation
 
-/// Her stash (his request): the photos and clips of her already on the phone (Her album, filled from
-/// his Photos or Import a zip) are what she sends first, at random, instead of drawing a new picture.
-/// Nothing repeats until everything has been sent once; then round 2, 3 and on, with new imports first. She draws a new one only when the stash is
-/// empty (or the switch is off); what he asks for with the camera button is always drawn.
+/// Her secret stash (his request): the photos and clips he loads into Her (from his Photos or Import a
+/// zip) stay hidden from him until she sends one in a message she writes first, oldest first. A file
+/// counts as sent only once it is in the chat, and only then shows in Her pictures. When everything
+/// has been sent, she goes round again at random. She draws a new one only when the album is empty (or
+/// the switch is off); what he asks for with the camera button is always drawn.
 public enum HerStash {
     public static let sentKey = "herStashSentCounts"
     public static let onKey = "herStashFirst"
@@ -19,18 +20,33 @@ public enum HerStash {
         }
     }
 
-    /// One file from those sent the fewest times so far, and the counts after it. So she goes through
-    /// everything once, then a second round, a third and on (his request); files he imports later have
-    /// been sent 0 times, so they all go out before any repeat. Names no longer in the album drop out.
+    /// The next file to send. Unsent files go first, oldest first (file names start with the import
+    /// time, so name order is import order): her secret stash (his request), each kept hidden until she
+    /// sends it. Once everything has been sent, she goes round again: a random one among those sent the
+    /// fewest times. Names no longer in the album drop out of the counts.
     public static func pick(from files: [String], counts: [String: Int], random: Int) -> (file: String, counts: [String: Int])? {
         let usable = files.filter { kind(ofExtension: ($0 as NSString).pathExtension) != nil }
         guard !usable.isEmpty else { return nil }
         var kept = counts.filter { usable.contains($0.key) }
-        let fewest = usable.map { kept[$0] ?? 0 }.min() ?? 0
-        let fresh = usable.filter { (kept[$0] ?? 0) == fewest }
-        let file = fresh[((random % fresh.count) + fresh.count) % fresh.count]
+        let file: String
+        if let oldestUnsent = usable.sorted().first(where: { (kept[$0] ?? 0) == 0 }) {
+            file = oldestUnsent
+        } else {
+            let fewest = usable.map { kept[$0] ?? 0 }.min() ?? 0
+            let fresh = usable.filter { (kept[$0] ?? 0) == fewest }
+            file = fresh[((random % fresh.count) + fresh.count) % fresh.count]
+        }
         kept[file, default: 0] += 1
         return (file, kept)
+    }
+
+    /// Whether this file has been sent to him at least once. Only sent files show in Her pictures;
+    /// the rest stay hidden in her stash until she sends them.
+    public static func isRevealed(_ file: String, counts: [String: Int]) -> Bool { (counts[file] ?? 0) > 0 }
+
+    /// How many files are still waiting in her stash (never sent).
+    public static func waitingCount(_ files: [String], counts: [String: Int]) -> Int {
+        files.filter { kind(ofExtension: ($0 as NSString).pathExtension) != nil && !isRevealed($0, counts: counts) }.count
     }
 
     /// Her line when her chat model isn't already loaded (a stash photo never loads a model).
