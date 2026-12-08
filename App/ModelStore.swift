@@ -130,6 +130,17 @@ final class ModelStore {
             startDownload()
         }
         retireCharacterModelOnce()
+        clearFalseUpdateOnce()
+    }
+
+    /// 2026-12-08: a training-set release marked "latest" in his repository showed as "Update
+    /// available" and couldn't install. The saved latest tag is cleared once, so that badge goes away
+    /// until his next Check for updates, which now counts only complete photo model releases.
+    private func clearFalseUpdateOnce() {
+        let key = "privateLatestCleared1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        privateLatestTag = nil
     }
 
     /// Graham, 2026-12-08: her photo-real character model (`CharacterModel.tag`) comes off the phone and
@@ -810,7 +821,7 @@ final class ModelStore {
             guard let self else { return }
             defer { self.checkingForUpdates = false }
             do {
-                let (tag, _, hasHer) = try await installer.latestAssets()
+                let (tag, _, hasHer) = try await installer.latestAssets(installedTag: UserDefaults.standard.string(forKey: "privateModelTag"))
                 self.privateLatestTag = tag
                 self.privateLatestHasHer = hasHer
                 self.privateCheckedAt = .now
@@ -952,19 +963,29 @@ final class ModelStore {
         privateInstall = .working("Checking the release…", 0)
         imageTask = Task { [weak self] in
             guard let self else { return }
+            // An update that fails beside a working private model leaves that model as it was: the
+            // card goes back to it, with the reason as the update note, never a stuck Try again.
+            let hadWorkingModel = self.imageKind == .privateModel && Self.imageFilesPresent(ImageModelCatalog.privateModel)
+                && !self.privateModelNeedsUpdate
             do {
                 try await self.runPrivateInstall(installer)
             } catch is CancellationError {
                 self.privateInstall = nil
             } catch {
-                self.privateInstall = .failed(error.localizedDescription)
+                if hadWorkingModel {
+                    self.privateInstall = nil
+                    self.privateLatestTag = UserDefaults.standard.string(forKey: "privateModelTag")
+                    self.updateCheckNote = "The update didn't download (\(error.localizedDescription)) Your photo model is unchanged."
+                } else {
+                    self.privateInstall = .failed(error.localizedDescription)
+                }
             }
             self.imageTask = nil
         }
     }
 
     private func runPrivateInstall(_ installer: PrivateModelInstaller) async throws {
-        let (tag, assets, hasHer) = try await installer.latestAssets()
+        let (tag, assets, hasHer) = try await installer.latestAssets(installedTag: UserDefaults.standard.string(forKey: "privateModelTag"))
         privateLatestHasHer = hasHer
         guard !PrivateModelRelease.broken.contains(tag) else {
             throw PrivateModelInstaller.InstallError.badManifest("release \(tag) is the old one that made textured photos; a fixed release is needed")

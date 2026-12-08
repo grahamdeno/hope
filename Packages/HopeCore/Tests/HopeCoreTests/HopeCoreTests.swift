@@ -883,6 +883,19 @@ final class DetailFramingTests: XCTestCase {
 }
 
 final class PrivateModelReleaseTests: XCTestCase {
+    func testOnlyCompletePhotoModelReleasesCountAsUpdates() {
+        let model = ["manifest.json", "UnetChunk1.mlmodelc.zip", "TextEncoder.Manifest.json"]
+        XCTAssertTrue(PrivateModelRelease.isPhotoModel(tag: "illustrated-v2", assetNames: model))
+        // A training-set release marked latest: no manifest, no model parts.
+        XCTAssertFalse(PrivateModelRelease.isPhotoModel(tag: "training-set", assetNames: ["faces.tar", "body.tar"]))
+        // A LoRA release with a manifest but no Core ML model.
+        XCTAssertFalse(PrivateModelRelease.isPhotoModel(tag: "lora", assetNames: ["manifest.json", "lora.safetensors"]))
+        XCTAssertFalse(PrivateModelRelease.isPhotoModel(tag: "illustrated-v1", assetNames: model))
+        XCTAssertFalse(PrivateModelRelease.isPhotoModel(tag: CharacterModel.tag, assetNames: model))
+        XCTAssertFalse(PrivateModelRelease.isPhotoModel(tag: " ", assetNames: model))
+        XCTAssertFalse(PrivateModelRelease.broken.contains(PrivateModelRelease.fallbackTag))
+    }
+
     func testBrokenReleaseIsReplaced() {
         XCTAssertTrue(PrivateModelRelease.needsReplacing(installedTag: nil))
         XCTAssertTrue(PrivateModelRelease.needsReplacing(installedTag: ""))

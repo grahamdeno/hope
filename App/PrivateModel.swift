@@ -109,13 +109,33 @@ struct PrivateModelInstaller {
     }
 
     /// `hasHer`: the release's tag, name or notes carry her trigger word (`PrivateModelLikeness`).
-    func latestAssets() async throws -> (tag: String, assets: [Asset], hasHer: Bool) {
+    /// Only a complete photo model release counts (`PrivateModelRelease.isPhotoModel`). When the
+    /// release marked "latest" is something else (a training set, a chat model), the answer is the
+    /// release already on the phone (`installedTag`), or `PrivateModelRelease.fallbackTag`, so the
+    /// check reports "up to date" instead of an update that can't be installed.
+    func latestAssets(installedTag: String? = nil) async throws -> (tag: String, assets: [Asset], hasHer: Bool) {
         guard PrivateModelManifest.isValidRepo(repo) else { throw InstallError.badRepo }
-        let (data, response) = try await URLSession.shared.data(for: apiRequest("/releases/latest"))
+        let latest = try await self.release(path: "/releases/latest")
+        if PrivateModelRelease.isPhotoModel(tag: latest.tag_name, assetNames: latest.assets.map(\.name)) {
+            return Self.answer(latest)
+        }
+        for candidate in [installedTag, PrivateModelRelease.fallbackTag].compactMap({ $0 }) {
+            guard let found = try? await release(path: "/releases/tags/\(candidate)"),
+                  PrivateModelRelease.isPhotoModel(tag: found.tag_name, assetNames: found.assets.map(\.name)) else { continue }
+            return Self.answer(found)
+        }
+        throw InstallError.noManifest
+    }
+
+    private func release(path: String) async throws -> Release {
+        let (data, response) = try await URLSession.shared.data(for: apiRequest(path))
         try Self.check(response)
-        let release = try JSONDecoder().decode(Release.self, from: data)
-        return (release.tag_name, release.assets,
-                PrivateModelLikeness.hasHer(tag: release.tag_name, name: release.name, notes: release.body))
+        return try JSONDecoder().decode(Release.self, from: data)
+    }
+
+    private static func answer(_ release: Release) -> (tag: String, assets: [Asset], hasHer: Bool) {
+        (release.tag_name, release.assets,
+         PrivateModelLikeness.hasHer(tag: release.tag_name, name: release.name, notes: release.body))
     }
 
     /// A release by its fixed tag (shape packs, chat models), never "latest".
