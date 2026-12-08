@@ -36,17 +36,6 @@ public enum ImagePrompt {
     static let negativeFramingCap = 6
     /// His learned soft negatives get only a few tokens, after quality and anatomy.
     static let negativeAvoidCap = 8
-    /// What must not show when he asked for clothes and nothing intimate (`clothesStayOn`).
-    static let negativeUncoveredTerms = ["nude", "naked", "topless", "bottomless", "nsfw", "see-through"]
-    static let negativeUncoveredCap = 14
-
-    /// True when his words name clothing and carry nothing intimate: the clothes he named stay on.
-    public static func clothesStayOn(request: String?) -> Bool {
-        let his = requestTerms(request ?? "").lowercased()
-        guard !his.isEmpty, !readsIntimate(his) else { return false }
-        if his.range(of: "\\b(naked|nude|topless|bottomless|undress\\w*|strip\\w*|lingerie|bra|panties|thong|see-through|sheer|nothing)\\b", options: .regularExpression) != nil { return false }
-        return his.range(of: requestTopics[2], options: .regularExpression) != nil
-    }
 
     /// Who-is-in-the-frame terms from a director row: the people count ("2girls", "1boy", "multiple girls",
     /// "extra person", "solo", "female") and, with more than one person, the scale terms ("size difference",
@@ -81,7 +70,7 @@ public enum ImagePrompt {
     /// Before this, the count, framing and comic terms filled the budget and no quality or anatomy term
     /// reached the model, and the comic look's negative was appended after the cut.
     public static func negative(for framing: Framing, illustrated: Bool = false, avoid: [String] = [], director: [String] = [],
-                                lead: [String] = [], style: [String] = [], covered: Bool = false) -> String {
+                                lead: [String] = [], style: [String] = []) -> String {
         let youth = negativeMinorTerms + (illustrated ? negativeIllustratedYouthTerms : [])
         let framingTerms: [String]
         switch framing {
@@ -109,9 +98,6 @@ public enum ImagePrompt {
         }
         // 1. Minor terms always first, whole.
         slot(youth, cap: clipBudget)
-        // 1b. He asked for clothes and nothing intimate: her photo-real model (trained mostly on nude photos)
-        // undressed her anyway, so the undressed words go right after the minor terms.
-        if covered { slot(negativeUncoveredTerms, cap: negativeUncoveredCap) }
         // 2. Who is in the frame. Photo models weren't trained on the booru count tags ("2girls", "1boy"),
         // so they get only the plain words ("extra person", and the chat photo's "duplicate", "two heads").
         let count = director.filter(isCountTerm).filter { illustrated || !isBooruCount($0) }
@@ -546,7 +532,6 @@ public enum ImagePrompt {
         // Stable Diffusion can't draw text, so caption words and quotes never reach it.
         let scene = withoutText(fullScene)
         let request = withoutText(fullRequest)
-        let covered = clothesStayOn(request: request)
         // A chat photo's crop and view are decided before the prompt (`ChatPhotoRecipe.plan`); everything
         // else reads the framing from the words.
         let found = photoShot.map { (framing: $0.framing, part: $0.part) }
@@ -575,7 +560,7 @@ public enum ImagePrompt {
         if let director, sceneFirst {
             return directed(director, appearance: look, scene: setScene, illustrated: illustrated, trigger: trigger,
                             favored: favored, avoid: avoid, artStyle: artStyle, styleOverride: styleOverride, lead: lead,
-                            styleNegative: styleNegative, covered: covered)
+                            styleNegative: styleNegative)
         }
         let opening = director.map { DirectorSheet.castTags($0, illustrated: illustrated, trigger: trigger) }
         var parts = opening.map { [$0.joined(separator: ", ")] } ?? (illustrated ? [adultPrefix, trigger == nil ? illustratedAdultTags : CharacterModel.ageTag] : [adultPrefix])
@@ -602,7 +587,7 @@ public enum ImagePrompt {
             let styleTerms = style.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             let styleFit = fit(styleTerms, budget: clipBudget - used() - 1)
             if !styleFit.isEmpty { parts.append(styleFit) }
-            return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: withoutOverlap(avoid.filter { !mentionsMinor($0) }, prompt: parts.joined(separator: ", ")), director: directorNegative, lead: lead, style: styleNegative, covered: covered))
+            return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: withoutOverlap(avoid.filter { !mentionsMinor($0) }, prompt: parts.joined(separator: ", ")), director: directorNegative, lead: lead, style: styleNegative))
         }
         parts.append(framingWords)
         // The row's placement and angle (when it has more than her alone at eye level), right after the framing.
@@ -662,7 +647,7 @@ public enum ImagePrompt {
             let fitted = fit(terms, budget: clipBudget - used() - 1)
             if !fitted.isEmpty { parts.append(fitted) }
         }
-        return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: withoutOverlap(avoid.filter { !mentionsMinor($0) }, prompt: parts.joined(separator: ", ")), director: directorNegative, lead: lead, style: styleNegative, covered: covered))
+        return .ok(prompt: tidied(parts.joined(separator: ", ")), negative: negative(for: shot, illustrated: illustrated, avoid: withoutOverlap(avoid.filter { !mentionsMinor($0) }, prompt: parts.joined(separator: ", ")), director: directorNegative, lead: lead, style: styleNegative))
     }
 
     /// A comic panel (or cover) drawn from its director row: the opening, placement and scale, camera,
@@ -671,7 +656,7 @@ public enum ImagePrompt {
     /// own scene fills in when the row has no action.
     static func directed(_ row: DirectorRow, appearance: String, scene: String, illustrated: Bool, trigger: String?,
                          favored: [String], avoid: [String], artStyle: Style, styleOverride: String?, lead: [String] = [],
-                         styleNegative: [String] = [], covered: Bool = false) -> Outcome {
+                         styleNegative: [String] = []) -> Outcome {
         var row = row
         if row.action.isEmpty { row.action = scene }
         for i in row.people.indices where row.people[i].isHer && row.people[i].look.isEmpty { row.people[i].look = appearance }
@@ -683,7 +668,7 @@ public enum ImagePrompt {
         if !liked.isEmpty { style = liked + ", " + style }
         let prompt = DirectorSheet.prompt(row, illustrated: illustrated, trigger: trigger, style: style)
         let terms = negative(for: row.camera.shot.framing, illustrated: illustrated, avoid: withoutOverlap(avoid.filter { !mentionsMinor($0) }, prompt: prompt + ", " + scene),
-                             director: DirectorSheet.negativeTerms(row, holdOrdinary: true), lead: lead, style: styleNegative, covered: covered)
+                             director: DirectorSheet.negativeTerms(row, holdOrdinary: true), lead: lead, style: styleNegative)
         return .ok(prompt: prompt, negative: terms)
     }
 

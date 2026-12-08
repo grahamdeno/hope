@@ -98,28 +98,4 @@ final class NegativePromptTests: XCTestCase {
             XCTAssertFalse(ImagePrompt.isCountTerm(term), term)
         }
     }
-
-    // MARK: Clothes he named stay on
-
-    func testClothesHeNamedKeepUndressedWordsInTheNegative() {
-        XCTAssertTrue(ImagePrompt.clothesStayOn(request: "full body photo of you standing in jeans and a white t-shirt"))
-        let negative = chatPhoto(illustrated: false, request: "full body photo of you standing in jeans and a white t-shirt")
-        XCTAssertTrue(negative.hasPrefix(minorPrefix), negative)
-        XCTAssertTrue(negative.contains("nude"), negative)
-        XCTAssertTrue(negative.contains("topless"), negative)
-        XCTAssertTrue(negative.contains("bottomless"), negative)
-        // The undressed words come before the anatomy terms, and the anatomy terms still fit.
-        let nude = negative.range(of: "nude")!.lowerBound
-        let anatomy = negative.range(of: "bad anatomy")!.lowerBound
-        XCTAssertLessThan(nude, anatomy)
-        XCTAssertLessThanOrEqual(ImagePrompt.clipCount(negative), ImagePrompt.clipBudget)
-    }
-
-    func testNoClothesOrUndressedAskAddsNothing() {
-        XCTAssertFalse(ImagePrompt.clothesStayOn(request: "send me a pic"))
-        XCTAssertFalse(ImagePrompt.clothesStayOn(request: "photo of you wearing nothing"))
-        XCTAssertFalse(ImagePrompt.clothesStayOn(request: "photo of you in lingerie"))
-        XCTAssertFalse(ImagePrompt.clothesStayOn(request: "topless photo in jeans"))
-        XCTAssertFalse(chatPhoto(illustrated: false, request: "send me a pic").contains("bottomless"))
-    }
 }
