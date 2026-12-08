@@ -208,7 +208,7 @@ struct PhotoBoothView: View {
             } header: {
                 Text("Setup")
             } footer: {
-                Text("One model and one shape for the whole run, so the model loads once. Testing another model doesn't change the one she uses.")
+                Text("The model loads once for the run.")
             }
             Section {
                 ForEach(prompts.indices, id: \.self) { index in
@@ -225,7 +225,7 @@ struct PhotoBoothView: View {
             } header: {
                 Text("Prompts (up to \(PhotoBatch.maxPrompts))")
             } footer: {
-                Text("Default set: waist up, full body, face close-up, a room scene, and the first one again to see if her face and hair hold. Leave a line empty to skip it.")
+                Text("Leave a line empty to skip it.")
             }
             Section {
                 LabeledContent("Phone heat", value: PhotoDiagnostics.heatWord(heat).capitalized)
@@ -248,7 +248,7 @@ struct PhotoBoothView: View {
             } header: {
                 Text("Run")
             } footer: {
-                Text("Keep Hope open; the screen stays on while it runs. A seriously hot phone pauses it until it cools. Every picture still goes through the adult check, and only those that pass are kept.")
+                Text("Keep Hope open while it runs.")
             }
             if !runner.shots.isEmpty {
                 Section {

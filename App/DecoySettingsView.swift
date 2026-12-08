@@ -25,7 +25,7 @@ struct DecoySettingsView: View {
                     }
                 ))
             } footer: {
-                Text("When Hope opens (after Face ID, if that's on) it shows a simple journal instead of the real app. Draw your secret pattern on that screen to open Hope. Leaving Hope brings the journal back next time. It starts the next time you leave Hope.")
+                Text("Draw your pattern on the journal to open Hope.")
             }
             Section {
                 Button(settings.decoyPatternSet ? "Change secret pattern" : "Set secret pattern") {
@@ -40,12 +40,12 @@ struct DecoySettingsView: View {
                     }
                 }
             } footer: {
-                Text("The pattern connects at least 4 of 9 points on an invisible 3 × 3 grid that covers the whole screen. Nothing is drawn on the decoy, so draw it in the same place you set it. It's kept only in this phone's Keychain, as a salted hash.")
+                Text("Draw it in the same place you set it.")
             }
             Section {
                 EmptyView()
             } footer: {
-                Text("Forgot it? In the iPhone Settings app, open Apps > Hope and turn on Reset start screen, then open Hope. After Face ID or your passcode, the decoy is turned off and the pattern removed.")
+                Text("Forgot it? iPhone Settings > Apps > Hope > Reset start screen.")
             }
         }
         .navigationTitle("Decoy journal")

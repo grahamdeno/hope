@@ -128,9 +128,9 @@ struct PrivateReferenceView: View {
     }
 
     private var footer: String {
-        var text = "Used only when a request calls for it: a photo of a body part uses one tagged with that part, a close-up of her face uses \"face\", and an explicit full-body request uses \"full body\". Otherwise photos use her written look and seed."
+        var text = "Used only when a photo asks for that part."
         if !modelStore.canUseReference {
-            text += " The current photo model can't start from a photo, so these aren't used with it."
+            text += " Not used by the current photo model."
         }
         return text
     }

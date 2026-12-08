@@ -101,10 +101,9 @@ struct LookReferenceSection: View {
     // The photos are never a starting image (that made every picture a headshot), so there is no framing tag
     // or closeness slider: they are read once to write her look as short tags.
     private var footer: String {
-        var parts = ["Up to \(LookReference.maxReferences) photos of her. The first one is her picture in Hope. They're read to write her look as short tags; the photos themselves aren't drawn from."]
-        parts.append("Her look is used on your own photo model. Her character model uses the look it was trained on.")
+        var parts = ["Up to \(LookReference.maxReferences) photos. The first is her picture in Hope."]
         if !visionReady {
-            parts.append("Write her look by hand, or download \"Seeing your photos\" in Model to have it written for you.")
+            parts.append("Or write her look by hand.")
         }
         return parts.joined(separator: " ")
     }

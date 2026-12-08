@@ -112,7 +112,7 @@ struct ChatModelChoiceSection: View {
         } header: {
             Text(part == .main ? "Chat model" : "Other chat models")
         } footer: {
-            Text(part == .main ? "Only one model is loaded at a time." : "Models here aren't used; remove one to free space. Faster replies loads a small helper beside her model.")
+            Text(part == .main ? "Only one model is loaded at a time." : "Models here aren't in use.")
         }
         .confirmationDialog("Remove Lexi to free space?", isPresented: $confirmRemoveSetup, titleVisibility: .visible) {
             Button("Remove Lexi", role: .destructive) { modelStore.removeSetupModel() }
@@ -291,7 +291,7 @@ struct PhotoShapeSection: View {
         } header: {
             Text("Photo shapes")
         } footer: {
-            Text("Portrait and landscape packs for each photo model. Without them, photos stay square.")
+            Text("Without them, photos stay square.")
         }
     }
 
@@ -347,7 +347,7 @@ struct DatedMemorySection: View {
         } header: {
             Text("Dates she remembers")
         } footer: {
-            Text("She also notes days you mention (\"tomorrow\", \"Friday\", \"June 3\") and brings them up when they come round.")
+            Text("She also notes days you mention.")
         }
     }
 }
@@ -377,7 +377,7 @@ struct BackupView: View {
             } header: {
                 Text("Back up")
             } footer: {
-                Text("At least 8 characters. Encrypted on this phone with AES-256-GCM and a key made from your passphrase; without it the file can't be opened, and it can't be recovered. You choose where it's saved. Hope never puts it in iCloud on its own. Downloaded models aren't included.")
+                Text("At least 8 characters. Without it the file can't be opened.")
             }
             Section {
                 Button("Restore from a file") { showImporter = true }.disabled(working != nil)
@@ -388,7 +388,7 @@ struct BackupView: View {
             } header: {
                 Text("Restore")
             } footer: {
-                Text("Restoring replaces everything in Hope with the backup the next time Hope opens. The models on this phone stay.")
+                Text("Replaces everything in Hope. Models stay.")
             }
             Section {
                 NavigationLink("Her profile") { HerProfileView() }
@@ -483,7 +483,7 @@ struct NeverMentionSection: View {
         } header: {
             Text("Never mention")
         } footer: {
-            Text("Names here are blocked everywhere: she never brings them up, they are never remembered, and no photo, comic, caption or GIF with them is made. Don't list family she should talk about; put them under Family instead. Kept only on this phone.")
+            Text("She never brings these up.")
         }
         Section {
             TextField("Names, separated by commas", text: $family, axis: .vertical)
@@ -493,7 +493,7 @@ struct NeverMentionSection: View {
         } header: {
             Text("Family")
         } footer: {
-            Text("She may talk about your family warmly in everyday chat and remember their birthdays. They never come up in intimate chat, and children are always kept out of photos, comics, captions and GIFs. Kept only on this phone.")
+            Text("Never in intimate chat or pictures.")
         }
     }
 }

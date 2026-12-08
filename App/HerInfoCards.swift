@@ -192,7 +192,7 @@ struct HerInfoCards: View {
                 .frame(maxWidth: .infinity)
             if let doneNote { Text(doneNote).font(.footnote) }
         } footer: {
-            Text("Start fresh with her photos: forgets the kept look and the \"less of this\" words; your photos stay. Clear her memories: deletes what she remembers and her summary; your chat, her persona and her photos stay.").sheetNote()
+            Text("Your chat and photos stay either way.").sheetNote()
         }
         .confirmationDialog("Start fresh with her photos?", isPresented: $confirmPhotos, titleVisibility: .visible) {
             Button("Start fresh", role: .destructive) {
@@ -306,7 +306,7 @@ struct MoodEmojiEditor: View {
                     entries.append(MoodEmoji.Entry(emoji: "", meaning: ""))
                 }
             } footer: {
-                Text("Kept on this phone only. She sees the meaning only when your whole message is that one emoji.").sheetNote()
+                Text("Used when your message is just that emoji.").sheetNote()
             }
             Section {
                 Button("Back to the starter set") { entries = MoodEmoji.starters }
@@ -326,8 +326,6 @@ struct HerMemoryPage: View {
                 NavigationLink("What she remembers") { MemoryView() }
                 NavigationLink("Storage") { StorageView() }
                 NavigationLink("Backup") { BackupView() }
-            } footer: {
-                Text("Her profile (import, save, undo) is under Who she is on her profile.").sheetNote()
             }
         }
         .navigationTitle("Storage and backup")
@@ -415,7 +413,7 @@ struct WhatSheNoticesPage: View {
                 }))
             Toggle("Read links I send", isOn: $readLinks)
         } footer: {
-            Text("All off by default. Read on this phone; weather uses only a rough location.").sheetNote()
+            Text("All off by default.").sheetNote()
         }
         .onChange(of: readLinks) { _, on in LinkReader.enabled = on }
 
@@ -432,7 +430,7 @@ struct WhatSheNoticesPage: View {
         Section {
             NavigationLink("Advanced") { WorldContextSettingsView() }
         } footer: {
-            Text("Where you are, reminders, sun and moon, battery, holidays, history, air quality, your book.").sheetNote()
+            Text("Location, holidays, air quality and more.").sheetNote()
         }
 
         }

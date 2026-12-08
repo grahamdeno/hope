@@ -292,7 +292,7 @@ struct IntruderLogView: View {
                     EmptyView()
                 }
             } footer: {
-                Text("Hope quietly takes one front-camera photo: no preview and no shutter, but iPhone's green camera dot still shows. The decoy photo is taken after \(Int(IntruderLog.decoySeconds)) seconds of use without the pattern. Photos stay only inside Hope, never in the chat or Photos. You see a notice the next time you open Hope.")
+                Text("One quiet front-camera photo, kept only in Hope.")
             }
             Section(log.entries.isEmpty ? "No photos" : "Photos") {
                 ForEach(log.entries) { entry in

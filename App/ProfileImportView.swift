@@ -85,7 +85,7 @@ struct HerProfileView: View {
         } header: {
             Text("Her profile")
         } footer: {
-            Text("Importing overwrites only her personal details (name, background, personality, look words and the rest of her persona, plus her photo model if you choose). Chats, memories, photos, library, rooms and other settings stay as they are. Her old details are kept so you can undo.")
+            Text("Changes only her details. You can undo.")
         }
         }
         .navigationTitle("Her profile")

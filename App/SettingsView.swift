@@ -183,7 +183,7 @@ struct PhotoAdvancedSettingsView: View {
                 Toggle("Check each photo", isOn: $photoCheck)
                 Toggle("Learn from hearted photos", isOn: $heartHints)
             } footer: {
-                Text("Check each photo loads another model, so it's off by default. Long-press a photo for Redraw instead.")
+                Text("Off: long-press a photo for Redraw instead.")
             }
             PhotoShapeSection(showsPicker: false)
         }
@@ -365,7 +365,7 @@ struct MemoryView: View {
             } header: {
                 Text("She remembers")
             } footer: {
-                Text("Pinned memories are always in her mind; the rest fade with time by importance. New notes that update or contradict one replace it.")
+                Text("Pinned ones always stay; the rest fade.")
             }
             if let relationship = relationships.first {
                 Section {
@@ -373,13 +373,13 @@ struct MemoryView: View {
                 } header: {
                     Text("Summary")
                 } footer: {
-                    Text("She rewrites this after every 20 turns.")
+                    Text("Updated by her as you talk.")
                 }
             }
             Section {
                 Button("Clear everything", role: .destructive) { confirmClear = true }
             } footer: {
-                Text("Deletes every message, everything she remembers and the summary. Her persona stays.")
+                Text("Her persona stays.")
             }
         }
         .navigationTitle("Memory")
@@ -436,7 +436,7 @@ private struct CoreEditor: View {
         } header: {
             Text("Core identity")
         } footer: {
-            Text("Read on every turn and never summarized away.")
+            Text("Always in her mind.")
         }
         Section {
             TextField("One line per example", text: $relationship.voiceExamplesText, axis: .vertical)
@@ -444,7 +444,7 @@ private struct CoreEditor: View {
         } header: {
             Text("How she texts")
         } footer: {
-            Text("Example lines in her voice. Replies of hers you heart are used the same way when they fit.")
+            Text("A few example lines in her voice.")
         }
         .onDisappear { try? context.save() }
     }
@@ -613,7 +613,7 @@ struct ModelSettingsView: View {
         } header: {
             Text("Photo model")
         } footer: {
-            Text("Nothing to do while it says up to date. Update appears here only when a newer model is out. Only one model is ever loaded; the one you switch away from stays for Switch back until you remove it.")
+            Text("Update shows only when a newer model is out.")
         }
     }
 
@@ -851,7 +851,7 @@ struct AdvancedModelSettingsView: View {
             } header: {
                 Text("Photo diagnostics")
             } footer: {
-                Text("Send photo diagnostics makes one zip of the recent photos (settings, prompts, timings, heat, engine log, and the pictures that passed the adult check) for the share sheet. Photo Booth draws up to five test prompts on one model load and exports them the same way.")
+                Text("For troubleshooting photos.")
             }
             Section {
                 NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
@@ -923,7 +923,7 @@ struct PrivateModelTokenView: View {
                     if saveFailed { Text("Couldn't save the token.").font(.footnote).foregroundStyle(.red) }
                 }
             } footer: {
-                Text("Used only to check for and download your own photo model from your private GitHub releases. It stays in this phone's Keychain. Removing it leaves the model on the phone.")
+                Text("Kept in this phone's Keychain.")
             }
             // Only when photos aren't on his own model already: the one-time switch to it.
             if modelStore.imageKind != .privateModel {
@@ -982,7 +982,7 @@ struct NightlyComicSettingsView: View {
                 Stepper("Pages: \(settings.pageCount)", value: $settings.pageCount, in: 1...Comics.maxPages)
                 Stepper("Ready by \(hour(settings.readyByHour))", value: $settings.readyByHour, in: 0...23)
             } footer: {
-                Text("Each night she writes a new \(settings.pageCount)-page comic from the last comic's premise, the pictures you've hearted, and your recent conversation. \(NightlyComic.durationLabel(pageCount: settings.pageCount)) of drawing, so leave the phone plugged in overnight; it pauses if the phone gets too warm and picks up when it cools or when you open Hope. If it isn't finished by morning, Comics offers a Finish now button. While it runs, a discreet system banner may appear; no ready notice is sent. Off by default. Adults only, always.")
+                Text("Leave the phone on the charger overnight.")
             }
             if settings.enabled {
                 // Offered when the comic is scheduled (t269u): iOS rarely gives Hope enough time with it
@@ -995,7 +995,7 @@ struct NightlyComicSettingsView: View {
                               systemImage: "moon.zzz")
                     }
                 } footer: {
-                    Text("iOS doesn't let a big picture job run with Hope closed, so the comic may not get made overnight on its own. Before bed, start Night mode and leave Hope open on the charger: the screen goes almost black and the comic starts at midnight.")
+                    Text("Most reliable with Night mode on at bedtime.")
                 }
             }
         }
