@@ -173,11 +173,9 @@ struct PhotoBubble: View {
     var onRetry: (() -> Void)? = nil
     @Environment(\.openImage) private var openImage
 
-    /// The saved photo wins once it has a file. Until then, the check copy is what he sees.
-    private var shownURL: URL? {
-        if message.imageFileName == nil, let review { return review.url }
-        return ChatController.imageURL(message)
-    }
+    /// Only the saved photo is ever shown (his call, 2026-12-08): nothing appears while it's checked,
+    /// so a picture that fails the check is never on screen.
+    private var shownURL: URL? { ChatController.imageURL(message) }
 
     /// A finished photo's frame: 240 wide at its own shape, between 160 and 320 tall.
     private func bareSize(_ image: UIImage) -> CGSize {
@@ -187,115 +185,152 @@ struct PhotoBubble: View {
 
     var body: some View {
         let image = message.imageIsAnimated ? nil : shownURL.flatMap { UIImage(contentsOfFile: $0.path) }
-        // A finished photo stands on its own, without a bubble behind it, like Messages.
-        let bare = image != nil && review == nil && progress == nil
-        // Before there is any picture, a small placeholder bubble (Messages-like), not a big card.
-        let placeholder = CGSize(width: 220, height: 132)
-        let size = image.map { bare ? bareSize($0) : CGSize(width: 240, height: 240) }
-            ?? (message.imageIsAnimated ? CGSize(width: 240, height: 240) : placeholder)
+        // His order (2026-12-08): her words first, then a status bubble that updates while the photo is
+        // made and checked, then one reveal: the photo, clear and full size, after the check passes.
+        let finished = image != nil && review == nil && progress == nil
+        let redrawingOld = image != nil && review == nil && progress != nil
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                ZStack {
-                    if !bare {
-                        RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
-                    }
-                    if message.imageIsAnimated, let url = ChatController.imageURL(message) {
-                        // A still of the first frame. The GIF plays only in the full-screen viewer.
-                        ChatFrameStill(url: url)
-                            .frame(width: 240, height: 240)
-                            .clipShape(.rect(cornerRadius: 18))
-                            .overlay(alignment: .bottomLeading) { ChatGIFMark() }
-                            .discreet()
-                            .opacity(progress == nil ? 1 : 0.35)
-                            .accessibilityLabel("GIF")
-                    } else if let image {
-                        // The check shows the whole picture, so a second figure or a broken edge is not cropped off.
-                        // A saved photo fills its own-shaped frame.
-                        Image(uiImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: review == nil ? .fill : .fit)
-                            .frame(width: size.width, height: size.height)
-                            .clipShape(.rect(cornerRadius: 18))
-                            .discreet()
-                            .opacity(progress == nil || review != nil ? 1 : 0.35)
-                            .accessibilityLabel(review == nil ? "Photo" : "Photo being checked")
-                    }
-                    if review == nil, let progress {
-                        RenderProgressCard(progress: info?.fraction ?? progress, info: info, compact: image == nil)
-                    } else if review == nil, message.imageFileName == nil {
-                        VStack(spacing: 10) {
-                            Text(message.imageNote ?? "Photo")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                            if let onRetry {
-                                Button("Try again", systemImage: "arrow.clockwise", action: onRetry)
-                                    .font(.footnote.bold())
-                                    .buttonStyle(.bordered)
-                            }
-                        }
-                        .padding()
-                    }
-                }
-                .frame(width: size.width, height: size.height)
-                .contentShape(.rect(cornerRadius: 18))
-                .onTapGesture {
-                    guard review == nil, progress == nil, let url = ChatController.imageURL(message),
-                          FileManager.default.fileExists(atPath: url.path) else { return }
-                    openImage(ViewedImage(url: url, messageID: message.id))
-                }
-                .accessibilityAddTraits(review == nil && progress == nil ? AccessibilityTraits.isButton : [])
-                .accessibilityHint(review == nil ? (message.imageIsAnimated ? "Opens the GIF full screen" : "Opens the photo full screen") : "On screen while the photo is checked")
-                if let review {
-                    PhotoReviewBar(check: review, onChoice: { onReviewChoice?($0) })
-                }
                 let caption = ImagePrompt.extractMarker(message.text).text
                 if !caption.isEmpty {
                     Text(caption)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(ChatColors.incoming(colorScheme), in: ChatBubbleShape(outgoing: false, tail: true))
+                        .background(ChatColors.incoming(colorScheme), in: ChatBubbleShape(outgoing: false, tail: false))
                         .foregroundStyle(ChatColors.foreground(outgoing: false, colorScheme))
                         .frame(maxWidth: 240, alignment: .leading)
                 }
+                if message.imageIsAnimated, let url = ChatController.imageURL(message) {
+                    // A still of the first frame. The GIF plays only in the full-screen viewer.
+                    ChatFrameStill(url: url)
+                        .frame(width: 240, height: 240)
+                        .clipShape(.rect(cornerRadius: 18))
+                        .overlay(alignment: .bottomLeading) { ChatGIFMark() }
+                        .discreet()
+                        .opacity(progress == nil ? 1 : 0.35)
+                        .contentShape(.rect(cornerRadius: 18))
+                        .onTapGesture { openFullScreen() }
+                        .accessibilityLabel("GIF")
+                        .accessibilityAddTraits(progress == nil ? AccessibilityTraits.isButton : [])
+                        .accessibilityHint("Opens the GIF full screen")
+                } else if let image, finished || redrawingOld {
+                    let size = bareSize(image)
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: size.width, height: size.height)
+                        .clipShape(.rect(cornerRadius: 18))
+                        .discreet()
+                        .opacity(redrawingOld ? 0.35 : 1)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        .contentShape(.rect(cornerRadius: 18))
+                        .onTapGesture { if finished { openFullScreen() } }
+                        .accessibilityLabel("Photo")
+                        .accessibilityAddTraits(finished ? AccessibilityTraits.isButton : [])
+                        .accessibilityHint(finished ? "Opens the photo full screen" : "")
+                }
+                if let progress {
+                    PhotoStatusBubble(progress: progress, info: info)
+                } else if image == nil, message.imageFileName == nil {
+                    PhotoNoteBubble(note: message.imageNote ?? "Photo", onRetry: onRetry)
+                }
             }
+            .animation(.easeOut(duration: 0.35), value: progress == nil)
             Spacer(minLength: 48)
+        }
+    }
+
+    private func openFullScreen() {
+        guard review == nil, progress == nil, let url = ChatController.imageURL(message),
+              FileManager.default.fileExists(atPath: url.path) else { return }
+        openImage(ViewedImage(url: url, messageID: message.id))
+    }
+}
+
+/// The live status bubble while her photo is made (his request): one plain line that changes from
+/// warming up to drawing to finishing to the check, a thin bar while drawing, and the technical line
+/// (steps, clock) when he taps it.
+struct PhotoStatusBubble: View {
+    let progress: Double
+    let info: ChatController.RenderInfo?
+    @Environment(ChatController.self) private var chat
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showDetails = false
+
+    var body: some View {
+        // Redrawn every few seconds so the time left keeps counting down between steps.
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
+            let phase = info == nil ? nil : chat.picturePhase
+            let line = PhotoStatusLine.line(phase: phase, fraction: progress,
+                                            secondsLeft: info?.secondsLeft, firstLoad: info?.firstLoad ?? false,
+                                            retryNote: info?.retryNote)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    icon(line.stage)
+                    Text(line.title)
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+                if let fraction = line.fraction {
+                    ProgressView(value: min(max(fraction, 0), 1))
+                        .tint(.pink)
+                        .frame(width: 180)
+                }
+                if let detail = line.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                if showDetails, let technical = info == nil ? nil : chat.pictureStatus {
+                    Text(technical).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .animation(.easeOut(duration: 0.25), value: line.stage)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .foregroundStyle(ChatColors.foreground(outgoing: false, colorScheme))
+            .background(ChatColors.incoming(colorScheme).opacity(0.6), in: ChatBubbleShape(outgoing: false, tail: true))
+            .frame(maxWidth: 260, alignment: .leading)
+            .contentShape(.rect)
+            .onTapGesture { showDetails.toggle() }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([line.title, line.detail].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityHint("Shows more detail")
+        }
+    }
+
+    @ViewBuilder private func icon(_ stage: PhotoStatusLine.Stage) -> some View {
+        switch stage {
+        case .warming, .redrawing: ProgressView().controlSize(.small)
+        case .cooling: Image(systemName: "thermometer.medium").foregroundStyle(.orange)
+        case .drawing: Image(systemName: "paintbrush.pointed.fill").foregroundStyle(.pink)
+        case .finishing: Image(systemName: "sparkles").foregroundStyle(.pink)
+        case .checking: Image(systemName: "checkmark.shield").foregroundStyle(.secondary)
         }
     }
 }
 
-/// Keep and Let it go, under the photo, while the judge is looking. Keep is absent once the answer
-/// may show anyone under 18.
-private struct PhotoReviewBar: View {
-    let check: ChatController.PhotoCheck
-    let onChoice: (PhotoReviewChoice) -> Void
+/// A photo that didn't come out (or is waiting): the reason in a quiet bubble, with Try again.
+private struct PhotoNoteBubble: View {
+    let note: String
+    let onRetry: (() -> Void)?
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Checking the photo…")
-                .font(.caption)
+            Text(note)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: 240, alignment: .leading)
-            HStack(spacing: 8) {
-                if check.offerKeep {
-                    choiceButton("Keep", choice: .keep,
-                                 hint: "Keeps this picture even if the check would drop it for another woman or a broken body")
-                }
-                choiceButton("Let it go", choice: .letGo, hint: "Leaves this picture to the check")
+            if let onRetry {
+                Button("Try again", systemImage: "arrow.clockwise", action: onRetry)
+                    .font(.footnote.bold())
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
             }
         }
-        .frame(maxWidth: 240, alignment: .leading)
-    }
-
-    private func choiceButton(_ title: String, choice: PhotoReviewChoice, hint: String) -> some View {
-        let chosen = check.choice == choice
-        return Button(title) { onChoice(choice) }
-            .font(.footnote.bold())
-            .buttonStyle(.bordered)
-            .tint(chosen ? Color.pink : Color.secondary)
-            .controlSize(.small)
-            .accessibilityHint(hint)
-            .accessibilityAddTraits(chosen ? AccessibilityTraits.isSelected : [])
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(ChatColors.incoming(colorScheme).opacity(0.6), in: ChatBubbleShape(outgoing: false, tail: true))
+        .frame(maxWidth: 260, alignment: .leading)
     }
 }
 
