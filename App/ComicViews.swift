@@ -24,6 +24,9 @@ struct ComicsListView: View {
 
     @State private var filter: ComicFilter = .all
     @State private var pendingDelete: Comic?
+    @State private var selecting = false
+    @State private var selected: Set<UUID> = []
+    @State private var confirmDeleteMany = false
 
     /// The bottom bar's filter.
     enum ComicFilter: String, CaseIterable, Identifiable {
@@ -80,12 +83,22 @@ struct ComicsListView: View {
             LazyVGrid(columns: Self.tall, spacing: GridLayout.gap) {
                 ForEach(shown) { comic in
                     let canRead = readable(comic)
-                    Button { open(comic, read: canRead) } label: {
+                    let picked = selecting && selected.contains(comic.id)
+                    Button {
+                        if selecting {
+                            if selected.contains(comic.id) { selected.remove(comic.id) } else { selected.insert(comic.id) }
+                        } else {
+                            open(comic, read: canRead)
+                        }
+                    } label: {
                         ComicTile(comic: comic, progress: ComicJobs.shared.progress[comic.id]?.fraction,
                                   needsHim: trouble(comic) != nil)
+                            .overlay(alignment: .topTrailing) { if selecting { TilePickMark(picked: picked) } }
+                            .overlay { if picked { Color.white.opacity(0.18).allowsHitTesting(false) } }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel((comic.title.isEmpty ? "Untitled" : comic.title) + (canRead ? ", tap to read" : ", not drawn yet"))
+                    .accessibilityAddTraits(picked ? .isSelected : [])
+                    .accessibilityLabel((comic.title.isEmpty ? "Untitled" : comic.title) + (selecting ? "" : canRead ? ", tap to read" : ", not drawn yet"))
                     .contextMenu {
                         if let job = ComicJobs.shared.progress[comic.id] {
                             Text(job.phase)
@@ -106,16 +119,26 @@ struct ComicsListView: View {
             .padding(.bottom, 90)
         }
         .modifier(GridScrollEdge())
-        .confirmationDialog("Delete this comic?", isPresented: Binding(
+        .confirmationDialog(ComicActions.confirmTitle(1), isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
         ), titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
-                if let comic = pendingDelete { delete(comic) }
+                if let comic = pendingDelete { ComicActions.delete([comic], context: context) }
                 pendingDelete = nil
             }
             Button("Cancel", role: .cancel) { pendingDelete = nil }
         } message: {
-            Text("Its pages and pictures are deleted from Hope. This can't be undone.")
+            Text(ComicActions.note)
+        }
+        .confirmationDialog(ComicActions.confirmTitle(selected.count), isPresented: $confirmDeleteMany, titleVisibility: .visible) {
+            Button(selected.count == 1 ? "Delete" : "Delete \(selected.count) comics", role: .destructive) {
+                ComicActions.delete(comics.filter { selected.contains($0.id) }, context: context)
+                selected = []
+                selecting = false
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(ComicActions.note)
         }
         .navigationTitle("Comics")
         .navigationDestination(for: Comic.self) { ComicEditor(comic: $0) }
@@ -125,14 +148,29 @@ struct ComicsListView: View {
                         hearted: comic.hearted,
                         onHeart: { comic.hearted.toggle(); try? context.save() },
                         onHeartPanel: { ComicJobs.shared.toggleHeart(comic, panelID: $0, context: context) },
+                        onDelete: {
+                            reading = nil
+                            ComicActions.deleteAfterClose(comic, context: context)
+                        },
                         onClose: { reading = nil })
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { creating = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("New comic")
+            if !comics.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(selecting ? "Cancel" : "Select") {
+                        selecting.toggle()
+                        if !selecting { selected = [] }
+                    }
+                }
+            }
+            if !selecting {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { creating = true } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("New comic")
+                }
             }
         }
+        .onChange(of: filter) { selected = selected.intersection(shown.map(\.id)) }
         .sheet(isPresented: $creating) {
             NewComicSheet { comic in
                 creating = false
@@ -140,6 +178,13 @@ struct ComicsListView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
+          if selecting {
+            ComicSelectionBar(count: selected.count, total: shown.count,
+                              onToggleAll: {
+                                  if selected.count == shown.count { selected = [] } else { selected = Set(shown.map(\.id)) }
+                              },
+                              onDelete: { confirmDeleteMany = true })
+          } else {
           VStack(spacing: 4) {
             if TonightComics.count > 0 {
                 Text("\(TonightComics.count) comic\(TonightComics.count == 1 ? "" : "s") waiting for Night mode tonight.")
@@ -161,6 +206,7 @@ struct ComicsListView: View {
                     }
                 }
             }
+          }
           }
         }
     }
@@ -189,14 +235,67 @@ struct ComicsListView: View {
         NightlyComicScheduler.shared.finishNow(comic: comic, chat: chat, context: context, modelStore: modelStore, settings: settings)
     }
 
-    private func delete(_ comic: Comic) {
-        ComicJobs.shared.stop(comic)
-        for name in comic.fileNames {
-            try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name))
+}
+
+/// Deleting comics, from Comics, the bookshelf or the reader: the job stops, everything waiting for it
+/// (Draw tonight, a background run, a redrawn panel) is dropped, every picture file goes (cover, panels,
+/// imported pages), it leaves his shelves, then the comic itself. No undo.
+/// Select's bottom bar for comics (Comics and the bookshelf): Select all / none, the count, and the trash.
+struct ComicSelectionBar: View {
+    let count: Int
+    let total: Int
+    var noun = "comic"
+    let onToggleAll: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack {
+            Button(count == total && total > 0 ? "Select none" : "Select all", action: onToggleAll)
+            Spacer()
+            Text("\(count) selected").font(.footnote).foregroundStyle(.secondary)
+            Spacer()
+            Button(role: .destructive, action: onDelete) {
+                Label("Delete", systemImage: "trash")
+            }
+            .disabled(count == 0)
+            .accessibilityLabel("Delete the picked \(noun)s")
         }
-        context.delete(comic)
+        .font(.footnote.bold())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(minHeight: 44)
+        .background(.bar)
+    }
+}
+
+@MainActor
+enum ComicActions {
+    static func delete(_ comics: [Comic], context: ModelContext) {
+        for comic in comics {
+            ComicJobs.shared.forget(comic)
+            TonightComics.remove(comic.id)
+            ShelfStore.shared.forget(comic.id)
+            for name in Set(comic.fileNames) {
+                try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name))
+            }
+            context.delete(comic)
+        }
         try? context.save()
     }
+
+    /// From the reader: the cover closes first, then the comic goes, so nothing on screen still reads it.
+    static func deleteAfterClose(_ comic: Comic, context: ModelContext) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            delete([comic], context: context)
+        }
+    }
+
+    static func confirmTitle(_ count: Int) -> String {
+        count == 1 ? "Delete this comic?" : "Delete \(count) comics?"
+    }
+
+    static let note = "Its pages and pictures are deleted from Hope. This can't be undone."
 }
 
 /// A comic as a tall 2:3 tile: its cover (or first drawn panel), the title along the bottom, New and heart
@@ -861,9 +960,14 @@ struct ComicReader: View {
     var onHeart: (() -> Void)? = nil
     /// Long-press a page to heart one of its panels.
     var onHeartPanel: ((UUID) -> Void)? = nil
+    /// Set where the comic can be deleted from the reader (it asks first, then the reader closes).
+    var onDelete: (() -> Void)? = nil
     let onClose: () -> Void
+    @State private var confirmDelete = false
     @State private var heartedPanels: Set<UUID> = []
     @State private var selection = 0
+    /// The page on screen is zoomed in: it pans, and the strip doesn't page.
+    @State private var zoomed = false
     @State private var isHearted = false
     @State private var rendered: [UUID: UIImage] = [:]
     @State private var showChrome = true
@@ -884,16 +988,22 @@ struct ComicReader: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            TabView(selection: $selection) {
+            // Swipe up for the next page, down for the one before (his request), one page at a time.
+            // At 1x the page takes no drag, so the strip pages; zoomed in, it pans and the strip holds still.
+            ScrollView(.vertical) {
+              LazyVStack(spacing: 0) {
                 ForEach(Array(sheetIDs.enumerated()), id: \.element) { index, id in
                     Group {
                         if let image = rendered[id] {
-                            ZoomableImage(image: image) { withAnimation { showChrome.toggle() } }
+                            ZoomableImage(image: image, onTap: { withAnimation { showChrome.toggle() } },
+                                          onZoomed: { if index == selection { zoomed = $0 } },
+                                          resetZoom: index != selection)
                         } else {
                             ProgressView().tint(.white)
                         }
                     }
-                    .tag(index)
+                    .containerRelativeFrame([.horizontal, .vertical])
+                    .id(index)
                     .onAppear { renderAround(index) }
                     .contextMenu {
                         if let onHeartPanel, let page = pages.first(where: { $0.id == id }) {
@@ -907,9 +1017,18 @@ struct ComicReader: View {
                         }
                     }
                 }
+              }
+              .scrollTargetLayout()
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: Binding<Int?>(get: { selection }, set: { if let page = $0 { selection = page } }))
+            .scrollIndicators(.hidden)
+            .scrollDisabled(zoomed)
             .ignoresSafeArea()
+        }
+        .onChange(of: selection) { _, page in
+            zoomed = false
+            renderAround(page)
         }
         .overlay(alignment: .top) {
             if showChrome {
@@ -923,6 +1042,13 @@ struct ComicReader: View {
                                 .padding(12).background(.white.opacity(0.15), in: .circle)
                         }
                         .accessibilityLabel(isHearted ? "Remove heart" : "Heart")
+                    }
+                    if onDelete != nil {
+                        Button { confirmDelete = true } label: {
+                            Image(systemName: "trash").font(.body.weight(.semibold)).foregroundStyle(.white)
+                                .padding(12).background(.white.opacity(0.15), in: .circle)
+                        }
+                        .accessibilityLabel("Delete comic")
                     }
                     Button(action: onClose) {
                         Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(.white)
@@ -947,6 +1073,12 @@ struct ComicReader: View {
             }
         }
         .statusBarHidden(!showChrome)
+        .confirmationDialog(ComicActions.confirmTitle(1), isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { onDelete?() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(ComicActions.note)
+        }
         .onAppear {
             isHearted = hearted
             heartedPanels = Set(pages.flatMap(\.panels).filter(\.isHearted).map(\.id))

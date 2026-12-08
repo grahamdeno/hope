@@ -35,6 +35,10 @@ struct LiteratureLibraryView: View {
     @State private var shelfName = ""
     @State private var renaming: BookShelf?
     @State private var pendingDelete: LiteratureStory?
+    @State private var pendingComicDelete: Comic?
+    @State private var selecting = false
+    @State private var selected: Set<UUID> = []
+    @State private var confirmDeleteMany = false
     private let afterDark = FeatureFlags.eroticLiteratureOn
     private var shelf: ShelfStore { ShelfStore.shared }
 
@@ -124,8 +128,29 @@ struct LiteratureLibraryView: View {
         .modifier(GridScrollEdge())
         .navigationTitle(kind == .afterDark ? "After Dark" : "Her bookshelf")
         .navigationBarTitleDisplayMode(.large)
-        .toolbar { ToolbarItem(placement: .primaryAction) { addMenu } }
-        .safeAreaInset(edge: .bottom, spacing: 0) { ShelfPlayerBar() }
+        .toolbar {
+            if !(stories.isEmpty && comics.isEmpty) {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(selecting ? "Cancel" : "Select") {
+                        selecting.toggle()
+                        if !selecting { selected = [] }
+                    }
+                }
+            }
+            if !selecting { ToolbarItem(placement: .primaryAction) { addMenu } }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if selecting {
+                let total = gridItems.count
+                ComicSelectionBar(count: pickedItems.count, total: total, noun: "item",
+                                  onToggleAll: {
+                                      if pickedItems.count == total { selected = [] } else { selected = Set(gridItems.map(\.id)) }
+                                  },
+                                  onDelete: { confirmDeleteMany = true })
+            } else {
+                ShelfPlayerBar()
+            }
+        }
         .modifier(ShelfSheets(importing: $importing, pasting: $pasting, addingLink: $addingLink, findingClassic: $findingClassic,
                               creating: $creating, newComic: $newComic, importBusy: $importBusy,
                               importNote: $importNote, reading: $reading, editingComic: $editingComic))
@@ -137,6 +162,10 @@ struct LiteratureLibraryView: View {
                         hearted: comic.hearted,
                         onHeart: { comic.hearted.toggle(); try? context.save() },
                         onHeartPanel: { ComicJobs.shared.toggleHeart(comic, panelID: $0, context: context) },
+                        onDelete: {
+                            readingComic = nil
+                            ComicActions.deleteAfterClose(comic, context: context)
+                        },
                         onClose: { readingComic = nil })
         }
         .alert("Rename comic", isPresented: Binding(get: { renamingComic != nil }, set: { if !$0 { renamingComic = nil } })) {
@@ -174,6 +203,23 @@ struct LiteratureLibraryView: View {
             Button("Cancel", role: .cancel) { pendingDelete = nil }
         } message: {
             Text("It's deleted from Hope. This can't be undone.")
+        }
+        .confirmationDialog(ComicActions.confirmTitle(1), isPresented: Binding(
+            get: { pendingComicDelete != nil }, set: { if !$0 { pendingComicDelete = nil } }
+        ), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let comic = pendingComicDelete { ComicActions.delete([comic], context: context) }
+                pendingComicDelete = nil
+            }
+            Button("Cancel", role: .cancel) { pendingComicDelete = nil }
+        } message: {
+            Text(ComicActions.note)
+        }
+        .confirmationDialog(deleteManyTitle, isPresented: $confirmDeleteMany, titleVisibility: .visible) {
+            Button(pickedItems.count == 1 ? "Delete" : "Delete \(pickedItems.count)", role: .destructive) { deletePicked() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They're deleted from Hope, with their pictures and any prepared audio. This can't be undone.")
         }
         .onAppear(perform: askForLine)
         .onChange(of: continueBook?.id) { askForLine() }
@@ -313,12 +359,69 @@ struct LiteratureLibraryView: View {
             }
             LazyVGrid(columns: Self.columns, spacing: 18) {
                 ForEach(items) { item in
-                    gridCell(item)
+                    if selecting {
+                        pickCell(item)
+                    } else {
+                        gridCell(item)
+                    }
                 }
             }
             .padding(.horizontal, 20)
             .padding(.top, 6)
         }
+    }
+
+    /// A cover while Select is on: a tap picks it.
+    private func pickCell(_ item: ShelfItem) -> some View {
+        let picked = selected.contains(item.id)
+        return Button {
+            if picked { selected.remove(item.id) } else { selected.insert(item.id) }
+        } label: {
+            Group {
+                switch item {
+                case .book(let story): ShelfBookCell(story: story)
+                case .comic(let comic): ShelfComicCell(comic: comic)
+                }
+            }
+            .overlay(alignment: .topTrailing) { TilePickMark(picked: picked) }
+            .opacity(picked ? 0.75 : 1)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityLabel(itemLabel(item))
+    }
+
+    private func itemLabel(_ item: ShelfItem) -> String {
+        switch item {
+        case .book(let story): BookCover.label(story)
+        case .comic(let comic): "Comic: " + (comic.title.isEmpty ? "Untitled" : comic.title)
+        }
+    }
+
+    /// What Select has picked, in the grid as it is now.
+    private var pickedItems: [ShelfItem] { gridItems.filter { selected.contains($0.id) } }
+
+    private var deleteManyTitle: String {
+        let picked = pickedItems
+        let comicCount = picked.filter { if case .comic = $0 { true } else { false } }.count
+        if comicCount == picked.count { return ComicActions.confirmTitle(comicCount) }
+        if comicCount == 0 { return picked.count == 1 ? "Take this off her shelf?" : "Delete \(picked.count) books?" }
+        return "Delete \(picked.count) items?"
+    }
+
+    private func deletePicked() {
+        var books: [LiteratureStory] = []
+        var picks: [Comic] = []
+        for item in pickedItems {
+            switch item {
+            case .book(let story): books.append(story)
+            case .comic(let comic): picks.append(comic)
+            }
+        }
+        for story in books { ShelfActions.delete(story, context: context) }
+        if !picks.isEmpty { ComicActions.delete(picks, context: context) }
+        selected = []
+        selecting = false
     }
 
     @ViewBuilder private func gridCell(_ item: ShelfItem) -> some View {
@@ -351,6 +454,7 @@ struct LiteratureLibraryView: View {
                         Button("Edit", systemImage: "pencil") { editingComic = comic }
                     }
                     ShelfMenu(item: comic.id)
+                    Button("Delete", systemImage: "trash", role: .destructive) { pendingComicDelete = comic }
                 }
         }
     }
