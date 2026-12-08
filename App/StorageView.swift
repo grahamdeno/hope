@@ -22,7 +22,7 @@ struct StorageView: View {
                     Button("Clear caches", role: .destructive) { confirmClear = true }
                         .disabled(phase != .idle || clearableBytes == 0)
                 } footer: {
-                    Text("Deletes the contents of Library/Caches and temporary files (\(Self.format(clearableBytes))). Leaves Application Support, including models, images, clips and the conversation store, plus Documents, the share inbox and restore folders.")
+                    Text("Frees \(Self.format(clearableBytes)). Your models, photos and chats stay.")
                 }
             }
             if !clearFailures.isEmpty {
@@ -46,7 +46,7 @@ struct StorageView: View {
                     LabeledContent("Total", value: Self.format(report.total))
                         .font(.headline)
                 } footer: {
-                    Text("The total is the rows at the left edge. Rows under another are already included in the row above them. Sizes are the space the files take on disk. iOS Settings can also count copies this screen cannot open. Clear caches deletes the contents of Library/Caches and temporary files, and only after you confirm.")
+                    Text("Indented rows are included in the row above.")
                 }
                 Section {
                     ForEach(report.lines) { line in

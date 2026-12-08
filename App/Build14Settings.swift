@@ -7,6 +7,9 @@ import HopeCore
 /// chat model still on the phone, plainly marked "Fallback, not in use" with Remove, then Faster
 /// replies and its small helper model.
 struct ChatModelChoiceSection: View {
+    /// Her mind shows only what she runs on; Advanced shows the other models, Faster replies and the numbers.
+    enum Part { case main, more }
+    var part: Part = .main
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("loadedContextTokens") private var loadedContext = 0
     @State private var stats: ReplyStats?
@@ -47,66 +50,69 @@ struct ChatModelChoiceSection: View {
         let hosted = modelStore.hosted
         let inUse = hosted.choice.hosted
         Section {
-            // What she actually loads now: the hosted pick only once it's on the phone.
-            LabeledContent("She runs on", value: hosted.chosenURL != nil ? Self.plainName(hosted.choice) : "Lexi")
-            LabeledContent("Status") {
-                Text(inUseReady ? "Ready" : status(inUse))
-                    .foregroundStyle(inUseReady ? Color.green : Color.secondary)
-            }
-            if inUseReady {
-                LabeledContent("On this phone", value: size(inUse?.size ?? modelStore.installed?.sizeBytes ?? 0))
-                if loadedContext > 0 {
+            if part == .main {
+                // What she actually loads now: the hosted pick only once it's on the phone.
+                LabeledContent("She runs on", value: hosted.chosenURL != nil ? Self.plainName(hosted.choice) : "Lexi")
+                LabeledContent("Status") {
+                    Text(inUseReady ? "Ready" : status(inUse))
+                        .foregroundStyle(inUseReady ? Color.green : Color.secondary)
+                }
+                if inUseReady {
+                    LabeledContent("On this phone", value: size(inUse?.size ?? modelStore.installed?.sizeBytes ?? 0))
+                }
+                if let inUse, !inUseReady {
+                    // Still coming down, or stopped: its download controls.
+                    row(inUse, inUse: true)
+                }
+                if let progress = modelStore.upgradeProgress, inUse == nil {
+                    LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
+                }
+            } else {
+                if inUseReady, loadedContext > 0 {
                     LabeledContent("Context", value: "\(loadedContext) tokens")
                 }
-            }
-            if let inUse, !inUseReady {
-                // Still coming down, or stopped: its download controls.
-                row(inUse, inUse: true)
-            }
-            if let progress = modelStore.upgradeProgress, inUse == nil {
-                LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
-            }
-            if let running = modelStore.runningChatModelName {
-                Text(running).font(.caption2).foregroundStyle(.secondary)
-            }
-
-            // Other chat models still on the phone: not loaded, only taking space.
-            if inUse != nil, modelStore.canRemoveSetupModel, let setup = modelStore.installed {
-                fallbackRow(name: "Lexi", bytes: setup.sizeBytes, detail: setup.displayName) {
-                    confirmRemoveSetup = true
+                if let running = modelStore.runningChatModelName {
+                    Text(running).font(.caption2).foregroundStyle(.secondary)
                 }
-            }
-            ForEach([HostedCatalog.wren, HostedCatalog.wren2, HostedCatalog.wren22, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
-                if model != inUse, HostedModelStore.isReady(model) {
-                    fallbackRow(name: Self.plainName(model), bytes: model.size, detail: model.displayName,
-                                use: useAction(model)) {
-                        hosted.remove(model)
+
+                // Other chat models still on the phone: not loaded, only taking space.
+                if inUse != nil, modelStore.canRemoveSetupModel, let setup = modelStore.installed {
+                    fallbackRow(name: "Lexi", bytes: setup.sizeBytes, detail: setup.displayName) {
+                        confirmRemoveSetup = true
                     }
                 }
-            }
-            // The retrained Wren, to try: download it, then switch. Wren 1 stays on the phone to switch back.
-            if inUse != HostedCatalog.wren2, !HostedModelStore.isReady(HostedCatalog.wren2) {
-                row(HostedCatalog.wren2, inUse: false, title: "Try Wren 2 (retrained)")
-            }
-            // Wren 2.2: bolder banter, more photos. Same switch-back as Wren 2.
-            if inUse != HostedCatalog.wren22, !HostedModelStore.isReady(HostedCatalog.wren22) {
-                row(HostedCatalog.wren22, inUse: false, title: "Try Wren 2.2 (bolder)")
-            }
+                ForEach([HostedCatalog.wren, HostedCatalog.wren2, HostedCatalog.wren22, HostedCatalog.lunaris, HostedCatalog.stheno]) { model in
+                    if model != inUse, HostedModelStore.isReady(model) {
+                        fallbackRow(name: Self.plainName(model), bytes: model.size, detail: model.displayName,
+                                    use: useAction(model)) {
+                            hosted.remove(model)
+                        }
+                    }
+                }
+                // The retrained Wren, to try: download it, then switch. Wren 1 stays on the phone to switch back.
+                if inUse != HostedCatalog.wren2, !HostedModelStore.isReady(HostedCatalog.wren2) {
+                    row(HostedCatalog.wren2, inUse: false, title: "Try Wren 2 (retrained)")
+                }
+                // Wren 2.2: bolder banter, more photos. Same switch-back as Wren 2.
+                if inUse != HostedCatalog.wren22, !HostedModelStore.isReady(HostedCatalog.wren22) {
+                    row(HostedCatalog.wren22, inUse: false, title: "Try Wren 2.2 (bolder)")
+                }
 
-            Toggle("Faster replies", isOn: Binding(get: { hosted.fasterReplies }, set: { value in
-                hosted.fasterReplies = value
-                if value { hosted.fetchDraftIfNeeded() }
-            }))
-            if hosted.fasterReplies || HostedModelStore.isReady(HostedCatalog.draft) {
-                row(HostedCatalog.draft, inUse: false, title: "Speed helper (small 1B model)")
-            }
-            if let stats {
-                LabeledContent("Last reply", value: Self.describe(stats, draft: hasDraft))
+                Toggle("Faster replies", isOn: Binding(get: { hosted.fasterReplies }, set: { value in
+                    hosted.fasterReplies = value
+                    if value { hosted.fetchDraftIfNeeded() }
+                }))
+                if hosted.fasterReplies || HostedModelStore.isReady(HostedCatalog.draft) {
+                    row(HostedCatalog.draft, inUse: false, title: "Speed helper (small 1B model)")
+                }
+                if let stats {
+                    LabeledContent("Last reply", value: Self.describe(stats, draft: hasDraft))
+                }
             }
         } header: {
-            Text("Chat model")
+            Text(part == .main ? "Chat model" : "Other chat models")
         } footer: {
-            Text("Only one chat model is loaded at a time. A fallback isn't used; remove it to free space. Faster replies loads the small helper next to her model when memory allows; replies read the same, just sooner.")
+            Text(part == .main ? "Only one model is loaded at a time." : "Models here aren't in use.")
         }
         .confirmationDialog("Remove Lexi to free space?", isPresented: $confirmRemoveSetup, titleVisibility: .visible) {
             Button("Remove Lexi", role: .destructive) { modelStore.removeSetupModel() }
@@ -241,6 +247,8 @@ struct ChatModelChoiceSection: View {
 /// Portrait and landscape photos: his preference and the shape packs for the photo model in use.
 struct PhotoShapeSection: View {
     @Environment(ModelStore.self) private var modelStore
+    /// Her camera shows the picker on its main page; Advanced shows only the packs.
+    var showsPicker = true
 
     var body: some View {
         let shapes = modelStore.shapes
@@ -248,8 +256,10 @@ struct PhotoShapeSection: View {
             .filter { ModelStore.imageFilesPresent(ImageModelCatalog.spec($0)) }
             .sorted { $0.rawValue < $1.rawValue }
         Section {
-            Picker("Photo shape", selection: Binding(get: { shapes.preference }, set: { shapes.preference = $0 })) {
-                ForEach(ShapePackStore.Preference.allCases) { Text($0.label).tag($0) }
+            if showsPicker {
+                Picker("Photo shape", selection: Binding(get: { shapes.preference }, set: { shapes.preference = $0 })) {
+                    ForEach(ShapePackStore.Preference.allCases) { Text($0.label).tag($0) }
+                }
             }
             ForEach(kinds, id: \.self) { kind in
                 let spec = ImageModelCatalog.spec(kind)
@@ -279,9 +289,9 @@ struct PhotoShapeSection: View {
                 }
             }
         } header: {
-            Text("Photo shape")
+            Text("Photo shapes")
         } footer: {
-            Text("Automatic picks portrait for full-length photos and landscape for wide scenes, and follows words like \"portrait\" or \"landscape\" in your request. Comic panels use the shape closest to their frame. Without the shapes, photos stay square. A new shape is used on its own only after one picture with it has finished (ask for portrait or landscape, or pick it above, to try it). A shape whose picture stalls while finishing goes back to square until you tap Try again.")
+            Text("Without them, photos stay square.")
         }
     }
 
@@ -337,7 +347,7 @@ struct DatedMemorySection: View {
         } header: {
             Text("Dates she remembers")
         } footer: {
-            Text("She also notes days you mention (\"tomorrow\", \"Friday\", \"June 3\") and brings them up when they come round.")
+            Text("She also notes days you mention.")
         }
     }
 }
@@ -367,7 +377,7 @@ struct BackupView: View {
             } header: {
                 Text("Back up")
             } footer: {
-                Text("At least 8 characters. Encrypted on this phone with AES-256-GCM and a key made from your passphrase; without it the file can't be opened, and it can't be recovered. You choose where it's saved. Hope never puts it in iCloud on its own. Downloaded models aren't included.")
+                Text("At least 8 characters. Without it the file can't be opened.")
             }
             Section {
                 Button("Restore from a file") { showImporter = true }.disabled(working != nil)
@@ -378,7 +388,7 @@ struct BackupView: View {
             } header: {
                 Text("Restore")
             } footer: {
-                Text("Restoring replaces everything in Hope with the backup the next time Hope opens. The models on this phone stay.")
+                Text("Replaces everything in Hope. Models stay.")
             }
             Section {
                 NavigationLink("Her profile") { HerProfileView() }
@@ -473,7 +483,7 @@ struct NeverMentionSection: View {
         } header: {
             Text("Never mention")
         } footer: {
-            Text("Names here are blocked everywhere: she never brings them up, they are never remembered, and no photo, comic, caption or GIF with them is made. Don't list family she should talk about; put them under Family instead. Kept only on this phone.")
+            Text("She never brings these up.")
         }
         Section {
             TextField("Names, separated by commas", text: $family, axis: .vertical)
@@ -483,7 +493,7 @@ struct NeverMentionSection: View {
         } header: {
             Text("Family")
         } footer: {
-            Text("She may talk about your family warmly in everyday chat and remember their birthdays. They never come up in intimate chat, and children are always kept out of photos, comics, captions and GIFs. Kept only on this phone.")
+            Text("Never in intimate chat or pictures.")
         }
     }
 }

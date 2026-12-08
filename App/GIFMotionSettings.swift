@@ -34,7 +34,7 @@ struct GIFMotionSection: View {
         } header: {
             Text("GIF motion")
         } footer: {
-            Text("Current swaps separately drawn frames. Warp moves one picture smoothly (no drawing, quick). In-between fills in frames along the motion. AI video draws real motion with a separate model, on this phone only. The GIF maker can make all of them from the same picture to compare.")
+            Text("AI video is optional and runs on this phone.")
         }
         .onAppear { video.refresh() }
     }

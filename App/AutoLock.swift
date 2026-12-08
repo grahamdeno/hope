@@ -387,30 +387,23 @@ struct AutoLockOverlay: View {
     }
 }
 
-/// Settings > Between us > Auto-lock.
+/// Settings > Between us > Auto-lock. Face-down lock is under Between us > Advanced.
 struct AutoLockSection: View {
     @Environment(AppSettings.self) private var settings
     @AppStorage(AutoLock.minutesKey) private var minutes = 2
-    @AppStorage(AutoLock.faceDownKey) private var faceDown = true
 
     var body: some View {
         Section {
-            Picker("Lock when left alone", selection: $minutes) {
+            Picker("Auto-lock", selection: $minutes) {
                 Text("Off").tag(0)
                 Text("1 minute").tag(1)
                 Text("2 minutes").tag(2)
                 Text("5 minutes").tag(5)
             }
-            Toggle("Lock when face down", isOn: $faceDown)
-                .onChange(of: faceDown) { AutoLock.shared.settingsChanged() }
-        } header: {
-            Text("Auto-lock")
         } footer: {
-            if settings.faceIDLock || settings.decoyActive {
-                Text("Hope goes back behind Face ID and the decoy journal when nothing on the screen has been touched for that long, when the phone is put face down, and whenever you leave Hope. If her voice, a reading or a video is playing, a 10-second warning with Stay open comes first. After it locks, audio keeps going on headphones or in the car; on the phone's speaker it pauses and picks up where it left off when you unlock.")
-            } else {
-                Text("Turn on Face ID lock or the decoy journal first. Auto-lock needs something to lock to.")
-            }
+            Text(settings.faceIDLock || settings.decoyActive
+                 ? "Also locks when you leave Hope. Audio on headphones keeps playing."
+                 : "Turn on Face ID lock or the decoy journal first.")
         }
     }
 }

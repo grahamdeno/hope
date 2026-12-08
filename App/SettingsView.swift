@@ -93,13 +93,53 @@ struct TemperatureSection: View {
         } header: {
             Text("Temperature")
         } footer: {
-            Text("Higher is looser and more surprising; lower is steadier. The consistency check lives in Persona.")
+            Text("Higher is looser; lower is steadier.")
         }
     }
 }
 
-/// Settings > Photos: how her photos look and behave. Which model draws them is in Models.
+/// Her camera: only what he'd change in normal use (photo model, shape, his look, intimate reference).
+/// Quality passes, the photo check and the shape packs sit behind Advanced; their defaults are unchanged.
 struct PhotoSettingsView: View {
+    @Environment(ModelStore.self) private var modelStore
+    @AppStorage("hisLook") private var hisLook = ""
+
+    private var photoName: String {
+        if modelStore.imageKind == .privateModel, let name = modelStore.privateModelName { return name }
+        return modelStore.imageSpec.displayName
+    }
+
+    var body: some View {
+        let shapes = modelStore.shapes
+        Form {
+            Section {
+                NavigationLink { ModelSettingsView() } label: {
+                    LabeledContent("Photo model", value: photoName)
+                }
+                Picker("Photo shape", selection: Binding(get: { shapes.preference }, set: { shapes.preference = $0 })) {
+                    ForEach(ShapePackStore.Preference.allCases) { Text($0.label).tag($0) }
+                }
+            } footer: {
+                Text("Photos come only when you tap the camera beside the message box.")
+            }
+            Section {
+                TextField("Hair, build, facial hair", text: $hisLook, axis: .vertical)
+            } header: {
+                Text("Your look")
+            } footer: {
+                Text("Used when a photo shows the two of you.")
+            }
+            Section {
+                NavigationLink("Intimate reference") { PrivateReferenceView() }
+                NavigationLink("Advanced") { PhotoAdvancedSettingsView() }
+            }
+        }
+        .navigationTitle("Her camera")
+    }
+}
+
+/// Her camera > Advanced: the quality passes, the photo check, hints from hearts and the shape packs.
+struct PhotoAdvancedSettingsView: View {
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("imageStyle") private var imageStyle = ImagePrompt.Style.painterly.rawValue
     @AppStorage("faceTouchUp") private var faceTouchUp = true
@@ -108,105 +148,74 @@ struct PhotoSettingsView: View {
     @AppStorage("handDetail") private var handDetail = true
     @AppStorage("photoMoreSteps") private var photoMoreSteps = true
     @State private var upscaler = UpscalerModel.shared
-    @AppStorage("hisLook") private var hisLook = ""
     @AppStorage(ChatController.photoCheckKey) private var photoCheck = false
-    @AppStorage(ChatController.lookKeptKey) private var lookKept = false
     @AppStorage(ChatController.heartHintsKey) private var heartHints = true
-    @Environment(\.modelContext) private var context
-    @State private var confirmForget = false
-    @State private var forgotten = false
 
     var body: some View {
         Form {
             Section {
-                NavigationLink("Her photo model") { ModelSettingsView() }
-            }
-            Section {
-                // Illustrated models (his own model, her character model, WAI-Illustrious) draw in
-                // their own style and ignore this.
+                // Illustrated models (his own model, WAI-Illustrious) draw in their own style and ignore this.
                 if !modelStore.imageSpec.illustrated {
                     Picker("Photo style", selection: $imageStyle) {
                         ForEach(ImagePrompt.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                     }
                 }
                 Toggle("More detail (28 steps)", isOn: $photoMoreSteps)
-                Toggle("Face detail pass", isOn: $faceDetail)
-                Toggle("Hand detail pass", isOn: $handDetail)
-                Toggle("Sharper photos (upscaler)", isOn: $photoUpscale)
-                if photoUpscale {
+                Toggle("Redraw the face", isOn: $faceDetail)
+                Toggle("Redraw the hands", isOn: $handDetail)
+                Toggle("Sharper photos", isOn: $photoUpscale)
+                if photoUpscale, !UpscalerModel.isInstalled {
                     HStack {
                         Text(upscaler.statusText).font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        if !UpscalerModel.isInstalled, !upscaler.isWorking {
+                        if !upscaler.isWorking {
                             Button("Download") { upscaler.download() }.buttonStyle(.borderless).font(.caption)
                         }
                     }
                 }
                 Toggle(modelStore.imageSpec.illustrated ? "Face touch-up" : "Face touch-up and film grain", isOn: $faceTouchUp)
-                NavigationLink("Intimate reference") { PrivateReferenceView() }
-            } footer: {
-                Text("Face detail pass: after a photo is drawn, the face is redrawn larger with the same model and blended back in. Sharper eyes and features; about 40% longer per photo, no extra model load. Skipped when the face is already large or none is found. Hand detail pass: the same for the largest hand, when one is found.\n\n" + "More detail: 28 drawing steps instead of 20 for finer detail, about 40% longer per photo.\n\n" + "Sharper photos: after the photo model is done, an upscaler redraws the photo at twice the size with cleaner lines (about 9 MB, once). Adds 10 to 30 seconds; skipped while the phone is hot, and on photo-real models (it is made for illustrated pictures).\n\n" + "Photos in the chat come only when you ask: tap the camera beside the message box, then send what you'd like. Photos are rendered on this phone and stay inside Hope.")
-            }
-            Section {
-                TextField("Hair, build, facial hair (comma separated)", text: $hisLook, axis: .vertical)
             } header: {
-                Text("Your look")
+                Text("Quality")
             } footer: {
-                Text("Used for the man when a photo is of the two of you, so he's drawn as you and not as a second her. A few comma-separated words work best. Kept on this phone only.")
+                Text("All on by default. Turning one off makes photos a little faster.")
             }
             Section {
                 Toggle("Check each photo", isOn: $photoCheck)
+                Toggle("Learn from hearted photos", isOn: $heartHints)
             } footer: {
-                Text("On: after each chat photo the vision model looks at it and redraws it once if it's wrong. That's another model load, so it adds heat and waiting. Off: long-press a photo and tap Redraw when you want another.")
+                Text("Off: long-press a photo for Redraw instead.")
             }
-            Section {
-                Button("Forget kept look") { ChatController.forgetLook(context: context) }
-                    .disabled(!lookKept)
-                Toggle("Hints from hearted photos", isOn: $heartHints)
-                Button(forgotten ? "Redraws forgotten" : "Forget redraws and deletes") { confirmForget = true }
-                    .disabled(forgotten)
-                    .confirmationDialog("Forget which photos you redrew or deleted?", isPresented: $confirmForget, titleVisibility: .visible) {
-                        Button("Forget them", role: .destructive) {
-                            ChatController.forgetRejected(context: context)
-                            forgotten = true
-                        }
-                    } message: {
-                        Text("Photos stay as they are. Only the \"less of this\" words go.")
-                    }
-            } header: {
-                Text("Start fresh")
-            } footer: {
-                Text("Forget kept look: after Keep this look, every photo starts from that photo's seed. This goes back to a new random seed for each photo. Hints from hearted photos: off, the words from photos you hearted are no longer added (your hearts stay). Forget redraws and deletes: clears the \"less of this\" words learned from photos you redrew or deleted.")
-            }
-            PhotoShapeSection()
+            PhotoShapeSection(showsPicker: false)
         }
-        .navigationTitle("Her camera")
+        .navigationTitle("Advanced")
     }
 }
 
-/// Settings > Studio: the tools outside the chat, and what she brings back from the Found gallery.
+/// What she makes: what she brings back from Found, and the nightly comic. GIF motion is under Advanced.
 struct StudioSettingsView: View {
     @AppStorage(FoundLibrary.frequencyKey) private var foundFrequency = FoundFrequency.default.rawValue
 
     var body: some View {
         Form {
-            GIFMotionSection()
-            Section {
-                NavigationLink("Nightly comic") { NightlyComicSettingsView() }
-            }
             Section {
                 Picker("Show me what I've sent her", selection: $foundFrequency) {
                     ForEach(FoundFrequency.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                 }
             } footer: {
-                Text("Links, files and photos you send her are kept quietly in the Found gallery. She shows you one now and then as her own message, never the same one twice until she has shown you all of them, and only while Hope is open. Sometimes is about once every three hours at most; Often is hourly; Rarely about twice a day. Off keeps them in the gallery only. \"Show me one now\" in the gallery works whatever this says.")
+                Text("Now and then she shows you something from Found, only while Hope is open.")
+            }
+            Section {
+                NavigationLink("Nightly comic") { NightlyComicSettingsView() }
+                NavigationLink("Advanced") {
+                    Form { GIFMotionSection() }.navigationTitle("Advanced")
+                }
             }
         }
-        .navigationTitle("Studio")
+        .navigationTitle("What she makes")
     }
 }
 
-/// Settings > Privacy. Night mode starts from Jobs.
+/// Between us: the lock, auto-lock and the decoy. Face-down lock and intruder photos are under Advanced.
 struct PhonePrivacySettingsView: View {
     @Environment(AppSettings.self) private var settings
 
@@ -220,13 +229,31 @@ struct PhonePrivacySettingsView: View {
                 } label: {
                     LabeledContent("Decoy journal", value: settings.decoyActive ? "On" : "Off")
                 }
-                NavigationLink("Intruder photos") { IntruderLogView() }
-            } footer: {
-                Text("Hope makes no network calls once the model is checked, except the model downloads and update checks you start in Models, and the weather (a rough location to Apple) if you turn it on in What she notices. It never sends notifications.")
             }
             AutoLockSection()
+            Section {
+                NavigationLink("Advanced") { PrivacyAdvancedView() }
+            } footer: {
+                Text("Hope only goes online for downloads you start and extras you turn on.")
+            }
         }
         .navigationTitle("Between us")
+    }
+}
+
+/// Between us > Advanced: face-down lock and intruder photos (both on by default).
+struct PrivacyAdvancedView: View {
+    @AppStorage(AutoLock.faceDownKey) private var faceDown = true
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Lock when face down", isOn: $faceDown)
+                    .onChange(of: faceDown) { AutoLock.shared.settingsChanged() }
+                NavigationLink("Intruder photos") { IntruderLogView() }
+            }
+        }
+        .navigationTitle("Advanced")
     }
 }
 
@@ -338,7 +365,7 @@ struct MemoryView: View {
             } header: {
                 Text("She remembers")
             } footer: {
-                Text("Pinned memories are always in her mind; the rest fade with time by importance. New notes that update or contradict one replace it.")
+                Text("Pinned ones always stay; the rest fade.")
             }
             if let relationship = relationships.first {
                 Section {
@@ -346,13 +373,13 @@ struct MemoryView: View {
                 } header: {
                     Text("Summary")
                 } footer: {
-                    Text("She rewrites this after every 20 turns.")
+                    Text("Updated by her as you talk.")
                 }
             }
             Section {
                 Button("Clear everything", role: .destructive) { confirmClear = true }
             } footer: {
-                Text("Deletes every message, everything she remembers and the summary. Her persona stays.")
+                Text("Her persona stays.")
             }
         }
         .navigationTitle("Memory")
@@ -402,7 +429,6 @@ private struct FactRow: View {
 private struct CoreEditor: View {
     @Environment(\.modelContext) private var context
     @Bindable var relationship: Relationship
-    @AppStorage("consistencyCheck") private var consistencyCheck = true
     var body: some View {
         Section {
             TextField("Who she is, in your words", text: $relationship.coreSheet, axis: .vertical)
@@ -410,7 +436,7 @@ private struct CoreEditor: View {
         } header: {
             Text("Core identity")
         } footer: {
-            Text("Read on every turn and never summarized away.")
+            Text("Always in her mind.")
         }
         Section {
             TextField("One line per example", text: $relationship.voiceExamplesText, axis: .vertical)
@@ -418,12 +444,7 @@ private struct CoreEditor: View {
         } header: {
             Text("How she texts")
         } footer: {
-            Text("Example lines in her voice. Replies of hers you heart are used the same way when they fit.")
-        }
-        Section {
-            Toggle("Check replies against her core and pinned memories", isOn: $consistencyCheck)
-        } footer: {
-            Text("Before a reply stands, she rereads it and fixes anything that contradicts them. Adds a moment per reply.")
+            Text("A few example lines in her voice.")
         }
         .onDisappear { try? context.save() }
     }
@@ -463,14 +484,13 @@ struct ModelSettingsView: View {
     var body: some View {
         Form {
             ModelGuideBanner()
-            updatesSection
             ChatModelChoiceSection()
             photoSection
             visionSection
             Section {
                 NavigationLink("Advanced") { AdvancedModelSettingsView() }
             } footer: {
-                Text("Temperature, importing a chat model from Files, replacing the chat model, and the photo prompt log.")
+                Text("Updates, other chat models, temperature and repair tools.")
             }
         }
         .navigationTitle("Models")
@@ -519,18 +539,6 @@ struct ModelSettingsView: View {
         Task {
             await modelStore.switchBackPhotoModel()
             measure()
-        }
-    }
-
-    // MARK: Updates
-
-    private var updatesSection: some View {
-        Section {
-            Picker("Updates", selection: Binding(get: { modelStore.updateMode }, set: { modelStore.updateMode = $0 })) {
-                ForEach(ModelUpdates.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-        } footer: {
-            Text("Downloading is light. Preparing a new model for this phone is the heavy step, so with \"while charging\" it waits for the charger and a cool phone, and pauses if the phone gets hot. Photos keep using the current model the whole time. Nothing is loaded just to prepare it: your next photo does the one warm-up it needs.")
         }
     }
 
@@ -605,7 +613,7 @@ struct ModelSettingsView: View {
         } header: {
             Text("Photo model")
         } footer: {
-            Text("Nothing to do while it says up to date. Update appears here only when a newer model is out. Only one model is ever loaded; the one you switch away from stays for Switch back until you remove it.")
+            Text("Update shows only when a newer model is out.")
         }
     }
 
@@ -770,7 +778,7 @@ struct ModelSettingsView: View {
         } header: {
             Text("Seeing your photos")
         } footer: {
-            Text("Optional. Lets her look at photos you attach. The photo is described on this phone, then she replies. Your photos stay inside Hope and are never saved to Photos.")
+            Text("Optional. Lets her see photos you send her.")
         }
     }
 
@@ -806,6 +814,14 @@ struct AdvancedModelSettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                Picker("Updates", selection: Binding(get: { modelStore.updateMode }, set: { modelStore.updateMode = $0 })) {
+                    ForEach(ModelUpdates.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+            } footer: {
+                Text("Heavy preparing waits for the charger and a cool phone.")
+            }
+            ChatModelChoiceSection(part: .more)
             TemperatureSection()
             Section {
                 LabeledContent("She runs on", value: modelStore.runningChatModelName ?? "Not downloaded yet")
@@ -835,7 +851,7 @@ struct AdvancedModelSettingsView: View {
             } header: {
                 Text("Photo diagnostics")
             } footer: {
-                Text("Send photo diagnostics makes one zip of the recent photos (settings, prompts, timings, heat, engine log, and the pictures that passed the adult check) for the share sheet. Photo Booth draws up to five test prompts on one model load and exports them the same way.")
+                Text("For troubleshooting photos.")
             }
             Section {
                 NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
@@ -907,7 +923,7 @@ struct PrivateModelTokenView: View {
                     if saveFailed { Text("Couldn't save the token.").font(.footnote).foregroundStyle(.red) }
                 }
             } footer: {
-                Text("Used only to check for and download your own photo model from your private GitHub releases. It stays in this phone's Keychain. Removing it leaves the model on the phone.")
+                Text("Kept in this phone's Keychain.")
             }
             // Only when photos aren't on his own model already: the one-time switch to it.
             if modelStore.imageKind != .privateModel {
@@ -966,7 +982,7 @@ struct NightlyComicSettingsView: View {
                 Stepper("Pages: \(settings.pageCount)", value: $settings.pageCount, in: 1...Comics.maxPages)
                 Stepper("Ready by \(hour(settings.readyByHour))", value: $settings.readyByHour, in: 0...23)
             } footer: {
-                Text("Each night she writes a new \(settings.pageCount)-page comic from the last comic's premise, the pictures you've hearted, and your recent conversation. \(NightlyComic.durationLabel(pageCount: settings.pageCount)) of drawing, so leave the phone plugged in overnight; it pauses if the phone gets too warm and picks up when it cools or when you open Hope. If it isn't finished by morning, Comics offers a Finish now button. While it runs, a discreet system banner may appear; no ready notice is sent. Off by default. Adults only, always.")
+                Text("Leave the phone on the charger overnight.")
             }
             if settings.enabled {
                 // Offered when the comic is scheduled (t269u): iOS rarely gives Hope enough time with it
@@ -979,7 +995,7 @@ struct NightlyComicSettingsView: View {
                               systemImage: "moon.zzz")
                     }
                 } footer: {
-                    Text("iOS doesn't let a big picture job run with Hope closed, so the comic may not get made overnight on its own. Before bed, start Night mode and leave Hope open on the charger: the screen goes almost black and the comic starts at midnight.")
+                    Text("Most reliable with Night mode on at bedtime.")
                 }
             }
         }
@@ -996,44 +1012,5 @@ struct NightlyComicSettingsView: View {
         c.hour = h
         let date = Calendar.current.date(from: c) ?? Date()
         return date.formatted(date: .omitted, time: .shortened)
-    }
-}
-
-/// Her character model (t139): downloaded on demand from the private release, with byte progress,
-/// Stop, and carry-on after a stop or when he leaves the app.
-struct CharacterModelRow: View {
-    @Environment(ModelStore.self) private var modelStore
-
-    var body: some View {
-        switch modelStore.characterInstall {
-        case .working(let what, let fraction):
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Her character model: \(what)").font(.footnote)
-                ProgressView(value: fraction)
-                Text(fraction.formatted(.percent.precision(.fractionLength(0)))).font(.caption2).foregroundStyle(.secondary)
-            }
-            Button("Stop the download", role: .destructive) { modelStore.cancelCharacterInstall() }
-        case .failed(let why):
-            Text("Her character model: \(why)").font(.footnote).foregroundStyle(.red)
-            Button("Download her character model") { modelStore.installCharacterModel() }
-        case .installed:
-            Text("Her character model is installed. Photos now use it.").font(.footnote)
-        case nil:
-            if modelStore.characterModelNeedsUpdate {
-                Text("An older character model is on this phone. Hope downloads the new one and replaces it. Photos stay on the model you picked.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Button("Download the new character model (\(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))") {
-                    modelStore.updateCharacterModel()
-                }
-            } else if modelStore.imageKind == .character {
-                Text("Photos use her character model.").font(.footnote).foregroundStyle(.secondary)
-            } else if !ModelStore.imageFilesPresent(ImageModelCatalog.character) {
-                Button("Download her character model (\(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))") {
-                    modelStore.installCharacterModel()
-                }
-            } else {
-                Text("Her character model is on this phone. Photos stay on the model you picked.").font(.footnote).foregroundStyle(.secondary)
-            }
-        }
     }
 }

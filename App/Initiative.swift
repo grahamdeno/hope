@@ -42,48 +42,80 @@ enum InitiativeStore {
     }
 }
 
+/// How often she writes first, as one choice. Each pace is a preset of the daily text and photo ranges.
+enum InitiativePace: String, CaseIterable, Identifiable {
+    case off, rarely, sometimes, often, custom
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .rarely: "Rarely"
+        case .sometimes: "Sometimes"
+        case .often: "Often"
+        case .custom: "Custom"
+        }
+    }
+
+    /// Texts and photos a day (min...max) for each preset.
+    private var ranges: (texts: ClosedRange<Int>, photos: ClosedRange<Int>)? {
+        switch self {
+        case .rarely: (1...2, 0...0)
+        case .sometimes: (2...4, 0...1)
+        case .often: (4...8, 1...2)
+        case .off, .custom: nil
+        }
+    }
+
+    static func of(_ s: InitiativeSettings) -> InitiativePace {
+        guard s.enabled else { return .off }
+        return [.rarely, .sometimes, .often].first {
+            guard let r = $0.ranges else { return false }
+            return r.texts == s.textsMin...s.textsMax && r.photos == s.photosMin...s.photosMax
+        } ?? .custom
+    }
+
+    func apply(to s: inout InitiativeSettings) {
+        if self == .off { s.enabled = false; return }
+        s.enabled = true
+        guard let r = ranges else { return }
+        s.textsMin = r.texts.lowerBound
+        s.textsMax = r.texts.upperBound
+        s.photosMin = r.photos.lowerBound
+        s.photosMax = r.photos.upperBound
+    }
+}
+
+/// She writes first: one "How often" choice. Exact counts, hours and the photo options are under Advanced.
 struct InitiativeSettingsView: View {
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
     @State private var settings = InitiativeStore.settings
-    @AppStorage("surpriseExplicit") private var surpriseExplicit = true
-    @AppStorage("surpriseStyleWords") private var surpriseStyleWords = ""
-    @AppStorage(HerStash.onKey) private var stashFirst = true
     @State private var permission: UNAuthorizationStatus?
 
     var body: some View {
+        let pace = InitiativePace.of(settings)
         Form {
             Section {
-                Toggle("She writes first", isOn: $settings.enabled)
-                Stepper("Texts a day: at least \(settings.textsMin)", value: $settings.textsMin, in: 0...12)
-                Stepper("Texts a day: at most \(settings.textsMax)", value: $settings.textsMax, in: 0...12)
-                Stepper("Photos a day: at least \(settings.photosMin)", value: $settings.photosMin, in: 0...6)
-                Stepper("Photos a day: at most \(settings.photosMax)", value: $settings.photosMax, in: 0...6)
-                Stepper("From \(hour(settings.startHour))", value: $settings.startHour, in: 0...23)
-                Stepper("Until \(hour(settings.endHour))", value: $settings.endHour, in: 1...24)
+                Picker("How often", selection: Binding(get: { pace }, set: { $0.apply(to: &settings) })) {
+                    ForEach(InitiativePace.allCases.filter { $0 != .custom || pace == .custom }) { Text($0.title).tag($0) }
+                }
             } footer: {
-                Text("At random times between those hours; quiet outside them. She writes them while Hope is open, so keep it open now and then. The notification says only \"Hope\", never the message.")
+                Text(settings.enabled
+                     ? "At random times, \(InitiativeHours.label(settings.startHour)) to \(InitiativeHours.label(settings.endHour)), while Hope is open."
+                     : "She only replies to you.")
+            }
+            if permission == .denied, settings.enabled {
+                Section {
+                    Text("Notifications are off for Hope, so her messages wait in the chat.").font(.footnote)
+                }
             }
             Section {
-                Toggle("Send from her secret stash first", isOn: $stashFirst)
-                Toggle("Use my style words", isOn: $surpriseExplicit)
-                TextField("Style words for photos she sends first", text: $surpriseStyleWords, axis: .vertical)
-                    .disabled(!surpriseExplicit)
-            } header: {
-                Text("Photos she sends first")
-            } footer: {
-                Text(stashFirst
-                     ? "The pictures and clips you load into Her (Add pictures or Import a zip, in a video call) are her secret stash: they stay hidden until she sends them. Her next message she writes first brings the oldest one she hasn't sent, and only then does it show in Her. After everything has been sent, she goes round again at random. She draws a new one only when Her is empty: mostly variations of photos you hearted. The camera button always draws what you ask for. Adults only, always."
-                     : "Mostly variations of photos you hearted, otherwise of your recent requests. These words stay on this phone. Adults only, always.")
-            }
-            if permission == .denied {
-                Section {
-                    Text("Notifications are off for Hope in iOS Settings, so her messages wait in the chat until you open it.")
-                        .font(.footnote)
-                }
+                NavigationLink("Advanced") { InitiativeAdvancedView() }
             }
         }
         .navigationTitle("She writes first")
+        .onAppear { settings = InitiativeStore.settings }
         .onChange(of: settings) {
             InitiativeStore.settings = settings
             chat.replanInitiative(context: context)
@@ -93,8 +125,51 @@ struct InitiativeSettingsView: View {
             permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         }
     }
+}
 
-    private func hour(_ h: Int) -> String {
+/// She writes first > Advanced: the exact daily ranges, her hours, and the photos she sends first.
+struct InitiativeAdvancedView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(ChatController.self) private var chat
+    @State private var settings = InitiativeStore.settings
+    @AppStorage("surpriseExplicit") private var surpriseExplicit = true
+    @AppStorage("surpriseStyleWords") private var surpriseStyleWords = ""
+    @AppStorage(HerStash.onKey) private var stashFirst = true
+
+    var body: some View {
+        Form {
+            Section {
+                Stepper("Texts a day: at least \(settings.textsMin)", value: $settings.textsMin, in: 0...12)
+                Stepper("Texts a day: at most \(settings.textsMax)", value: $settings.textsMax, in: 0...12)
+                Stepper("Photos a day: at least \(settings.photosMin)", value: $settings.photosMin, in: 0...6)
+                Stepper("Photos a day: at most \(settings.photosMax)", value: $settings.photosMax, in: 0...6)
+                Stepper("From \(InitiativeHours.label(settings.startHour))", value: $settings.startHour, in: 0...23)
+                Stepper("Until \(InitiativeHours.label(settings.endHour))", value: $settings.endHour, in: 1...24)
+            } footer: {
+                Text("Quiet outside these hours.")
+            }
+            Section {
+                Toggle("Send from her secret stash first", isOn: $stashFirst)
+                Toggle("Use my style words", isOn: $surpriseExplicit)
+                TextField("Style words for photos she sends first", text: $surpriseStyleWords, axis: .vertical)
+                    .disabled(!surpriseExplicit)
+            } header: {
+                Text("Photos she sends first")
+            } footer: {
+                Text("Her stash is what you load into Her in a video call. Adults only, always.")
+            }
+        }
+        .navigationTitle("Advanced")
+        .onAppear { settings = InitiativeStore.settings }
+        .onChange(of: settings) {
+            InitiativeStore.settings = settings
+            chat.replanInitiative(context: context)
+        }
+    }
+}
+
+enum InitiativeHours {
+    static func label(_ h: Int) -> String {
         var c = DateComponents()
         c.hour = h % 24
         let date = Calendar.current.date(from: c) ?? Date()

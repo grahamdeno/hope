@@ -139,7 +139,7 @@ struct HerInfoCards: View {
             herRow("Her mind", detail: "Her chat model and downloads", symbol: "brain.head.profile", tint: .purple) {
                 ModelSettingsView()
             }
-            herRow("Her camera", detail: "Photo model, photo quality", symbol: "camera.fill", tint: .orange) {
+            herRow("Her camera", detail: "Photo model, shape, your look", symbol: "camera.fill", tint: .orange) {
                 PhotoSettingsView()
             }
             herRow("Her voice", detail: "Voice, speed, read aloud", symbol: "waveform", tint: .red) {
@@ -190,7 +190,7 @@ struct HerInfoCards: View {
                 .frame(maxWidth: .infinity)
             if let doneNote { Text(doneNote).font(.footnote) }
         } footer: {
-            Text("Start fresh with her photos: forgets the kept look and the \"less of this\" words; your photos stay. Clear her memories: deletes what she remembers and her summary; your chat, her persona and her photos stay.").sheetNote()
+            Text("Your chat and photos stay either way.").sheetNote()
         }
         .confirmationDialog("Start fresh with her photos?", isPresented: $confirmPhotos, titleVisibility: .visible) {
             Button("Start fresh", role: .destructive) {
@@ -304,7 +304,7 @@ struct MoodEmojiEditor: View {
                     entries.append(MoodEmoji.Entry(emoji: "", meaning: ""))
                 }
             } footer: {
-                Text("Kept on this phone only. She sees the meaning only when your whole message is that one emoji.").sheetNote()
+                Text("Used when your message is just that emoji.").sheetNote()
             }
             Section {
                 Button("Back to the starter set") { entries = MoodEmoji.starters }
@@ -324,8 +324,6 @@ struct HerMemoryPage: View {
                 NavigationLink("What she remembers") { MemoryView() }
                 NavigationLink("Storage") { StorageView() }
                 NavigationLink("Backup") { BackupView() }
-            } footer: {
-                Text("Her profile (import, save, undo) is under Who she is on her profile.").sheetNote()
             }
         }
         .navigationTitle("Storage and backup")
@@ -374,11 +372,8 @@ struct WhoSheIsPage: View {
 
 /// Her profile sheet > What she notices: every switch for what she notices and what she can do.
 struct WhatSheNoticesPage: View {
-    @Environment(\.modelContext) private var context
-    @Environment(ChatController.self) private var chat
     @State private var center = WorldContextCenter.shared
     @State private var hockey = HockeyFeed.shared
-    @State private var initiative = InitiativeStore.settings
     @State private var readLinks = LinkReader.enabled
 
     var body: some View {
@@ -415,11 +410,8 @@ struct WhatSheNoticesPage: View {
                     if on { Task { await hockey.refreshIfStale(force: true) } }
                 }))
             Toggle("Read links I send", isOn: $readLinks)
-            NavigationLink("More of what she notices") { WorldContextSettingsView() }
-        } header: {
-            Text("What she notices").sheetHeading()
         } footer: {
-            Text("Weather, Capitals games and links use the internet (off by default; nothing about you is sent). The rest is read on this phone only.").sheetNote()
+            Text("All off by default.").sheetNote()
         }
         .onChange(of: readLinks) { _, on in LinkReader.enabled = on }
 
@@ -429,15 +421,14 @@ struct WhatSheNoticesPage: View {
                 set: { on in
                     if on { Task { await center.requestActions() } } else { center.actionsOn = false }
                 }))
-            Toggle("She writes first", isOn: $initiative.enabled)
-        } header: {
-            Text("What she can do").sheetHeading()
         } footer: {
-            Text("Reminders and events wait for your Add tap. Photos in the chat come only from the camera beside the message box. She writes first: her own messages while Hope is open; the rest is in She writes first above.").sheetNote()
+            Text("Nothing is saved until you tap Add.").sheetNote()
         }
-        .onChange(of: initiative) {
-            InitiativeStore.settings = initiative
-            chat.replanInitiative(context: context)
+
+        Section {
+            NavigationLink("Advanced") { WorldContextSettingsView() }
+        } footer: {
+            Text("Location, holidays, air quality and more.").sheetNote()
         }
 
         }

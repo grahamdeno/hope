@@ -21,7 +21,7 @@ struct JobsView: View {
             Section {
                 PictureModelRow(activity: ImageEngine.shared.activity)
             } footer: {
-                Text("A model load can't be stopped part-way. When a picture is stopped during one, the photo model stays busy here until the load ends, and Try again on that photo picks the load up instead of starting over.")
+                Text("A model load can't be stopped part-way.")
             }
             Section {
                 if jobs.board.queue.isEmpty {
@@ -58,7 +58,7 @@ struct JobsView: View {
                 Text("Running and waiting")
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Drag to change what runs next; the running job stays on top. Swipe left to cancel, right to pause or resume. Pausing takes effect before its next step. Her replies to you always come first.")
+                    Text("Drag to reorder. Swipe to cancel or pause.")
                     if !jobs.board.queue.isEmpty {
                         Button("Clear stuck jobs", role: .destructive) {
                             jobs.clearStuck(keeping: chat.currentLivePhoto)
