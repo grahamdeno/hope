@@ -826,6 +826,18 @@ struct AdvancedModelSettingsView: View {
                 Text(footer)
             }
             Section {
+                PhotoDiagnosticsShareButton()
+                NavigationLink {
+                    PhotoBoothView()
+                } label: {
+                    Label("Photo Booth", systemImage: "camera.aperture")
+                }
+            } header: {
+                Text("Photo diagnostics")
+            } footer: {
+                Text("Send photo diagnostics makes one zip of the recent photos (settings, prompts, timings, heat, engine log, and the pictures that passed the adult check) for the share sheet. Photo Booth draws up to five test prompts on one model load and exports them the same way.")
+            }
+            Section {
                 NavigationLink("Photo prompts (this phone only)") { PhotoDebugView() }
                 NavigationLink("Picture engine log") { EngineLogView() }
             }

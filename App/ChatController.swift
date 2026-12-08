@@ -252,6 +252,10 @@ final class ChatController {
         pictureChangedAt = Date()
     }
 
+    /// The photo diagnostics entry of the picture drawn last (`PhotoDebugLog`), so the adult check and
+    /// the photo test batch can add to it.
+    @ObservationIgnored private(set) var lastDebugID: UUID?
+
     /// The Studio picture running now can be stopped at once (see studioPicture).
     private var studioAbort: (() -> Void)?
     /// Sets the running Studio step aside so she can answer him first (t135u).
@@ -1883,6 +1887,7 @@ final class ChatController {
     func makePicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
                      shape wantedShape: ImageShape? = nil, continueFrom: ChatMessage? = nil, edit: Bool = false,
                      startFrom: ChatMessage? = nil, director: DirectorRow? = nil, fixedChatPhoto: Bool = false,
+                     keepModelLoaded: Bool = false, modelKind: ImageModelSpec.Kind? = nil,
                      context: ModelContext, modelStore: ModelStore,
                      progress: @escaping @Sendable (Double) -> Void) async throws -> (CGImage, UInt32) {
         if backgroundTask != nil, !Self.inBackground { notePicture(.waiting("her to stop what she was preparing on her own")) }
@@ -1918,6 +1923,11 @@ final class ChatController {
         // photo touch-ups, so every panel matches.
         var spec = modelStore.imageSpec
         var folder = modelStore.imageFolder
+        // Photo Booth can test another installed photo model without switching his (read only).
+        if !comic, let modelKind, modelKind != spec.kind, ModelStore.imageFilesPresent(ImageModelCatalog.spec(modelKind)) {
+            spec = ImageModelCatalog.spec(modelKind)
+            folder = ModelStore.imageFolder(modelKind)
+        }
         if comic {
             let wai = ImageModelCatalog.spec(Comics.Look.modelKind)
             // Her character model draws every panel when it is illustrated (she stars in every comic, so she
@@ -2039,12 +2049,26 @@ final class ChatController {
             style: UserDefaults.standard.string(forKey: "imageStyle") ?? "", seed: useSeed,
             width: pixels.width, height: pixels.height, model: spec.displayName, roomID: room?.id
         )
-        PhotoDebugLog.add(PhotoDebugEntry(
+        var debugEntry = PhotoDebugEntry(
             model: spec.displayName, framing: shot.label, request: request ?? "", prompt: prompt, negative: negativeUsed,
             start: startNote + ", \(shape.rawValue) \(pixels.width) x \(pixels.height)"
                 + (row.map { "; director: " + DirectorSheet.summary($0) } ?? ""),
             steps: spec.stepCount, size: spec.imageSize
-        ))
+        )
+        debugEntry.seed = useSeed
+        debugEntry.guidance = spec.guidanceScale
+        debugEntry.sampler = PhotoDiagnosticsExport.samplerLine(spec)
+        debugEntry.kind = spec.kind.rawValue
+        debugEntry.folder = folder.lastPathComponent
+        debugEntry.release = PhotoDiagnosticsExport.releaseLine(spec.kind)
+        debugEntry.lora = PhotoDiagnosticsExport.loraLine(spec.kind)
+        debugEntry.width = pixels.width
+        debugEntry.height = pixels.height
+        debugEntry.referenceStrength = reference == nil ? nil : strength
+        debugEntry.outcome = "started"
+        PhotoDebugLog.add(debugEntry)
+        let debugID = debugEntry.id
+        lastDebugID = debugID
         // Memory upkeep finishes first, then the chat model leaves memory before the image model loads.
         if upkeepTask != nil { notePicture(.waiting("her to finish saving what she remembers")) }
         try await waitForUpkeepBounded()
@@ -2063,20 +2087,29 @@ final class ChatController {
         notePicture(.loading)
         let inBackground = Self.inBackground
         let faceDetail = !comic && (UserDefaults.standard.object(forKey: "faceDetail") as? Bool ?? true)
-        let image = try await images.render(
+        let handDetail = !comic && (UserDefaults.standard.object(forKey: "handDetail") as? Bool ?? true)
+        let heatBefore = PhotoDiagnostics.heatWord(ModelStore.currentHeat)
+        let renderStarted = Date()
+        let firstStepClock = FirstStepClock()
+        let image: CGImage
+        do {
+        image = try await images.render(
             spec: spec, folder: folder, prompt: prompt, negative: negativeUsed, seed: useSeed,
             reference: reference, strength: strength, progress: { [weak self] fraction in
+                firstStepClock.mark()
                 progress(fraction)
                 guard !inBackground else { return }
                 Task { @MainActor [weak self] in
                     self?.notePicture(PictureProgress.phase(fraction: fraction, of: steps))
                 }
             },
+            // Photo Booth keeps the model in memory for its next prompt (one load for all).
+            keepLoaded: keepModelLoaded,
             owner: owner, label: ownerLabel, attempt: attempt,
             // The face detail pass (Settings > Photos, on by default): the face is redrawn by the
             // model already loaded, a few steps more, before the model is let go.
             faceDetail: faceDetail,
-            handDetail: !comic && (UserDefaults.standard.object(forKey: "handDetail") as? Bool ?? true),
+            handDetail: handDetail,
             detailProgress: { [weak self] step, total in
                 guard !inBackground else { return }
                 Task { @MainActor [weak self] in
@@ -2084,6 +2117,17 @@ final class ChatController {
                 }
             }
         )
+        } catch {
+            let firstLoad = pictureFirstLoad
+            PhotoDebugLog.update(debugID) {
+                $0.outcome = error is CancellationError ? "stopped" : "failed: \(error.localizedDescription)"
+                $0.firstLoad = firstLoad
+                $0.totalSeconds = Date().timeIntervalSince(renderStarted)
+                $0.heatBefore = heatBefore
+                $0.heatAfter = PhotoDiagnostics.heatWord(ModelStore.currentHeat)
+            }
+            throw error
+        }
         UserDefaults.standard.set(true, forKey: "imageLoaded.\(spec.kind.rawValue)")
         // The decoder finished: this shape's pack has made a picture on this phone (build 30).
         modelStore.shapes.pictureFinished(spec.kind, shape)
@@ -2092,7 +2136,8 @@ final class ChatController {
         var finished = image
         // The upscaler is an anime-art model: on a photo-real model it smears skin and leaves white flecks.
         if !comic, !spec.sharpensWithUpscaler { EngineLog.add("upscaler skipped: photo-real model") }
-        if !comic, spec.sharpensWithUpscaler {
+        // With the model kept loaded (photo test batch) the upscaler and touch-up wait for the batch's end.
+        if !comic, !keepModelLoaded, spec.sharpensWithUpscaler {
             let stop = UpscaleStop()
             finished = await withTaskCancellationHandler {
                 await UpscalerModel.sharpen(image, shouldStop: { stop.isStopped }, progress: { [weak self] tile, total in
@@ -2104,8 +2149,29 @@ final class ChatController {
             }
             try Task.checkCancellation()
         }
-        let touchUp = !comic && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
-        return (touchUp ? PhotoFinish.apply(finished, grain: !spec.illustrated) : finished, useSeed)
+        let touchUp = !comic && !keepModelLoaded && (UserDefaults.standard.object(forKey: "faceTouchUp") as? Bool ?? true)
+        let result = touchUp ? PhotoFinish.apply(finished, grain: !spec.illustrated) : finished
+        let firstLoad = pictureFirstLoad
+        let upscalerNote: String = comic ? "off (comic)"
+            : !spec.sharpensWithUpscaler ? "skipped (photo-real model)"
+            : !UpscalerModel.isEnabled ? "off (setting)"
+            : !UpscalerModel.isInstalled ? "not downloaded"
+            : keepModelLoaded ? "after the batch" : "on"
+        PhotoDebugLog.update(debugID) {
+            $0.outcome = "drawn"
+            $0.faceDetail = faceDetail && spec.supportsReference
+            $0.handDetail = handDetail && spec.supportsReference
+            $0.touchUp = touchUp
+            $0.upscaler = upscalerNote
+            $0.firstLoad = firstLoad
+            $0.readySeconds = firstStepClock.firstStep.map { $0.timeIntervalSince(renderStarted) }
+            $0.totalSeconds = Date().timeIntervalSince(renderStarted)
+            $0.heatBefore = heatBefore
+            $0.heatAfter = PhotoDiagnostics.heatWord(ModelStore.currentHeat)
+        }
+        // A copy for the diagnostics zip; it goes in only if this photo's adult check passes.
+        if !comic { PhotoDebugLog.saveImage(result, id: debugID) }
+        return (result, useSeed)
     }
 
     /// With the chat-photo switch on, the vision judge looks at the finished picture. More than one
@@ -2224,7 +2290,21 @@ final class ChatController {
     /// Hard rule (`AdultGate`): an intimate photo of her is kept only when every apparent age is at or
     /// above the floor. A small face age model looks first (no big model load); only an unclear answer
     /// goes to the vision model. No model to check with, no answer, or any doubt: not kept.
-    private func adultGate(_ image: CGImage, scene: String, request: String?, modelStore: ModelStore) async -> AdultVerdict {
+    func adultGate(_ image: CGImage, scene: String, request: String?, modelStore: ModelStore, debugID: UUID? = nil) async -> AdultVerdict {
+        let verdict = await adultGateCheck(image, scene: scene, request: request, modelStore: modelStore)
+        // The photo diagnostics record the answer; only pictures that passed go into a zip.
+        let note: String
+        switch verdict {
+        case .pass: note = PhotoDiagnostics.passed
+        case .readYoung(let ages): note = "not kept: read as \(ages)"
+        case .noVisionModel: note = "not kept: no vision model to check with"
+        case .noAnswer: note = "not kept: no answer in time"
+        }
+        PhotoDebugLog.update(debugID ?? lastDebugID) { $0.adultCheck = note }
+        return verdict
+    }
+
+    private func adultGateCheck(_ image: CGImage, scene: String, request: String?, modelStore: ModelStore) async -> AdultVerdict {
         let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords, hisLook: Self.hisLook)
         let faceInFrame = plan.framing != .detail
         AgeModel.shared.downloadOnceIfNeeded()
@@ -2378,6 +2458,7 @@ final class ChatController {
     /// as soon as the load ends; see ImageEngine.render).
     func studioPicture(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
                        shape: ImageShape? = nil, director: DirectorRow? = nil, fixedChatPhoto: Bool = false,
+                       keepModelLoaded: Bool = false, modelKind: ImageModelSpec.Kind? = nil,
                        context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         var pauses = 0
         while true {
@@ -2385,6 +2466,7 @@ final class ChatController {
             do {
                 return try await studioPictureOnce(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic,
                                                    shape: shape, director: director, fixedChatPhoto: fixedChatPhoto,
+                                                   keepModelLoaded: keepModelLoaded, modelKind: modelKind,
                                                    context: context, modelStore: modelStore)
             } catch is PausedForChat where pauses < 6 {
                 pauses += 1
@@ -2434,6 +2516,7 @@ final class ChatController {
 
     private func studioPictureOnce(scene: String, request: String?, seed: UInt32?, roomID: UUID? = nil, comic: Bool = false,
                                    shape: ImageShape? = nil, director: DirectorRow? = nil, fixedChatPhoto: Bool = false,
+                                   keepModelLoaded: Bool = false, modelKind: ImageModelSpec.Kind? = nil,
                                    context: ModelContext, modelStore: ModelStore) async throws -> (CGImage, UInt32) {
         guard !isBusy else { throw StudioBusy(message: busyReason.map { "She's \($0). Try again when she's done." } ?? StudioBusy().message) }
         isRendering = true
@@ -2461,6 +2544,7 @@ final class ChatController {
             guard let self else { throw CancellationError() }
             return try await self.makePicture(scene: scene, request: request, seed: seed, roomID: roomID, comic: comic, shape: shape,
                                               director: director, fixedChatPhoto: fixedChatPhoto && !comic,
+                                              keepModelLoaded: keepModelLoaded, modelKind: modelKind,
                                               context: context, modelStore: modelStore) { fraction in
                 Task { @MainActor [weak self] in
                     if self?.studioToken == token {

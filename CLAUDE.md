@@ -110,6 +110,15 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   deleting the message in the chat. Select on that grid picks several photos (GIFs too); its trash button asks once,
   then removes them and their messages together, with no undo. Select is always shown there; the Send to Captions
   switch below only hides that action.
+  Photo diagnostics (`App/PhotoDiagnosticsExport.swift`, `App/PhotoBoothView.swift`, rules in HopeCore
+  `PhotoDiagnostics`/`PhotoBatch`; his request): Settings > Models > Advanced > Send photo diagnostics makes one zip
+  (report, photos.json, the picture engine log, and copies of the recent photos) and hands it only to the share sheet
+  when he taps it; it is a temporary file, deleted when the sheet closes. A photo's picture goes in only when its
+  adult check ran and passed. No token, chat text or anything else goes in. Photo Booth (same page) draws up to five
+  prompts on one load of the photo model he picks, in one shape (`keepModelLoaded`, never beside another model: the
+  upscaler, touch-up and adult check run after the photo model is let go), waits while the phone is seriously hot
+  (stops after 30 minutes), never changes his photo model, and exports its run the same way. Picture copies
+  (`diag-*.jpg`) live in Application Support/Hope/Images with the same protection, at most 30, cleared with Clear.
   Studio > Captioned photos can take a zip (From a zip). Every image in it is kept inside Hope; nothing is written to
   Photos. Select on that gallery opens the caption editor for the
   photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
