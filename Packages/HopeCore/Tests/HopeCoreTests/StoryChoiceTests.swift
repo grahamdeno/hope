@@ -63,6 +63,8 @@ final class StoryChoiceTests: XCTestCase {
         XCTAssertEqual(ReadingPace.slower.speed(0.5), 0.5)
         XCTAssertEqual(ReadingPace.normal.paragraphPause, 0)
         XCTAssertGreaterThan(ReadingPace.slower.paragraphPause, 0)
+        XCTAssertEqual(ReadingPace.normal.playbackRate, 1)
+        XCTAssertEqual(ReadingPace.slower.playbackRate, 0.85, accuracy: 0.001)
     }
 
     func testOlderSavedCategoriesStillOpen() throws {
