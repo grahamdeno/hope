@@ -97,7 +97,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   temporary file inside the app and replaces the original under the same name only after he confirms. Captions
   (videos and GIFs, the captions button in the Found viewer, `App/FoundCaptionEditor.swift`, his request) open a
   full-screen story-style editor on one paused still (tap to type on it, drag to move, pinch to size, `FreeCaption`
-  in HopeCore; Style, Sound and his caption list as small pop-ups), then save a NEW captioned copy in Found (no
+  in HopeCore; words shrink so a block never takes more than 40% of the height; optional Split top and bottom; Style, Sound and his caption list as small pop-ups), then save a NEW captioned copy in Found (no
   link on it); the original is never changed. A video's sound can be kept, taken out, or replaced by her voice
   reading the words once (Kokoro, through `VoiceGate` like any speech). No photo or chat model is loaded and
   nothing is screened (his rule for what he brings in). Videos are re-encoded only while Hope is open. A captioned copy (`FoundItem.loops`)

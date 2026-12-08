@@ -23,11 +23,16 @@ struct FoundCaptionSheet: View {
     /// What the new video sounds like (his request): its own sound, none, or her voice reading the words.
     @AppStorage("foundCaptionSound") private var soundRaw = VideoCaptionBurn.Sound.keep.rawValue
     @State private var caption = ""
-    @State private var spot = FreeCaption.start
+    /// Split top and bottom (his request, in Style): the words in two halves, each moved and sized on its own.
+    @AppStorage("foundCaptionSplit") private var split = false
+    /// One spot, or two (top half, bottom half) when split.
+    @State private var spots: [FreeCaption] = [FreeCaption.start]
     @State private var frame: UIImage?
     @State private var loadFailed = false
-    /// The words drawn at the still's size, laid over it (made again after each change).
-    @State private var overlay: UIImage?
+    /// Each part's words drawn at the still's size, laid over it (made again after each change).
+    @State private var overlays: [UIImage?] = []
+    /// The part a drag or pinch is moving (top or bottom half when split).
+    @State private var activePart = 0
     @State private var editing = false
     @FocusState private var typing: Bool
     /// Live drag and pinch, applied to the overlay until the gesture ends.
@@ -41,6 +46,15 @@ struct FoundCaptionSheet: View {
     @State private var job: Task<Void, Never>?
 
     private var words: String { CaptionOverlay.verbatim(caption) }
+
+    /// The words and where each block goes: all of them, or the two halves when split.
+    private var parts: [CaptionRenderer.FreePart] {
+        guard split else { return [.init(text: words, spot: spots.first ?? .start)] }
+        let halves = FreeCaption.split(words)
+        let top = spots.first ?? .splitTop
+        let bottom = spots.count > 1 ? spots[1] : .splitBottom
+        return [.init(text: halves.top, spot: top), .init(text: halves.bottom, spot: bottom)]
+    }
     private var style: CaptionOverlay.Style { CaptionOverlay.Style(rawValue: styleRaw) ?? .outline }
     private var voiceReady: Bool { VoiceModelStore.isInstalled }
     private var sound: VideoCaptionBurn.Sound {
@@ -66,6 +80,13 @@ struct FoundCaptionSheet: View {
             }
         }
         .onChange(of: styleRaw) { render() }
+        .onChange(of: split) {
+            spots = split ? [.splitTop, .splitBottom] : [.start]
+            render()
+        }
+        .onAppear {
+            if split { spots = [.splitTop, .splitBottom] }
+        }
         .onChange(of: scenePhase) {
             // The video encoder needs the GPU, which iOS doesn't give apps in the background.
             if scenePhase == .background, item.kind == .video { job?.cancel() }
@@ -86,10 +107,15 @@ struct FoundCaptionSheet: View {
                 let fit = Self.fit(frame.size, in: geo.size)
                 ZStack {
                     Image(uiImage: frame).resizable()
-                    if let overlay, !editing {
-                        Image(uiImage: overlay).resizable()
-                            .scaleEffect(pinch, anchor: UnitPoint(x: spot.centerX, y: spot.centerY))
-                            .offset(dragOffset)
+                    if !editing {
+                        ForEach(overlays.indices, id: \.self) { i in
+                            if let overlay = overlays[i], spots.indices.contains(i) {
+                                Image(uiImage: overlay).resizable()
+                                    .scaleEffect(i == activePart ? pinch : 1,
+                                                 anchor: UnitPoint(x: spots[i].centerX, y: spots[i].centerY))
+                                    .offset(i == activePart ? dragOffset : .zero)
+                            }
+                        }
                     }
                 }
                 .frame(width: fit.width, height: fit.height)
@@ -100,12 +126,13 @@ struct FoundCaptionSheet: View {
                     DragGesture(minimumDistance: 4)
                         .onChanged { value in
                             guard progress == nil else { return }
+                            if dragOffset == .zero { activePart = part(at: value.startLocation.y / max(1, fit.height)) }
                             dragOffset = value.translation
                         }
                         .onEnded { value in
-                            guard progress == nil else { return }
-                            spot = spot.moved(dx: value.translation.width, dy: value.translation.height,
-                                              width: fit.width, height: fit.height)
+                            guard progress == nil, spots.indices.contains(activePart) else { return }
+                            spots[activePart] = spots[activePart].moved(dx: value.translation.width, dy: value.translation.height,
+                                                                        width: fit.width, height: fit.height)
                             dragOffset = .zero
                             render()
                         })
@@ -113,11 +140,12 @@ struct FoundCaptionSheet: View {
                     MagnifyGesture()
                         .onChanged { value in
                             guard progress == nil else { return }
+                            if pinch == 1 { activePart = part(at: value.startLocation.y / max(1, fit.height)) }
                             pinch = value.magnification
                         }
                         .onEnded { value in
-                            guard progress == nil else { return }
-                            spot = spot.scaled(by: value.magnification)
+                            guard progress == nil, spots.indices.contains(activePart) else { return }
+                            spots[activePart] = spots[activePart].scaled(by: value.magnification)
                             pinch = 1
                             render()
                         })
@@ -137,9 +165,18 @@ struct FoundCaptionSheet: View {
         return CGSize(width: image.width * scale, height: image.height * scale)
     }
 
+    /// Which block a touch at `fraction` of the height grabs: the nearer half when split.
+    private func part(at fraction: CGFloat) -> Int {
+        guard split, spots.count > 1 else { return 0 }
+        let f = Double(fraction)
+        return abs(f - spots[0].centerY) <= abs(f - spots[1].centerY) ? 0 : 1
+    }
+
     private func render() {
-        guard let frame else { overlay = nil; return }
-        overlay = words.isEmpty ? nil : CaptionRenderer.free(size: frame.size, text: words, style: style, spot: spot)
+        guard let frame else { overlays = []; return }
+        overlays = parts.map { part in
+            part.text.isEmpty ? nil : CaptionRenderer.free(size: frame.size, parts: [part], style: style, split: split)
+        }
     }
 
     // MARK: Top and bottom bars
@@ -194,6 +231,7 @@ struct FoundCaptionSheet: View {
                 Picker("Style", selection: $styleRaw) {
                     ForEach(CaptionOverlay.Style.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                 }
+                Toggle("Split top and bottom", systemImage: "rectangle.split.1x2", isOn: $split)
             } label: {
                 StoryIcon(system: "textformat", title: "Style")
             }
@@ -253,6 +291,12 @@ struct FoundCaptionSheet: View {
                 .padding(.horizontal)
                 .padding(.top, 8)
                 Spacer()
+                if split {
+                    Text("Split top and bottom: a new line chooses where it splits.")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.bottom, 8)
+                }
                 TextField("", text: $caption, prompt: Text("Type your words").foregroundStyle(.white.opacity(0.5)), axis: .vertical)
                     .font(.system(size: 30, weight: .heavy))
                     .multilineTextAlignment(.center)
@@ -294,7 +338,7 @@ struct FoundCaptionSheet: View {
         let words = words
         guard !words.isEmpty else { return }
         let source = item, kind = item.kind, url = item.url
-        let style = style, spot = spot
+        let style = style, split = split, blocks = parts.filter { !$0.text.isEmpty }
         let chosen = kind == .video ? sound : .keep
         status = nil
         progress = 0
@@ -315,12 +359,12 @@ struct FoundCaptionSheet: View {
                         status = nil
                     }
                     defer { if let voiceFile { try? FileManager.default.removeItem(at: voiceFile) } }
-                    name = try await VideoCaptionBurn.burnVideo(url, text: words, style: style, spot: spot,
+                    name = try await VideoCaptionBurn.burnVideo(url, parts: blocks, style: style, split: split,
                                                                 sound: chosen, voice: voiceFile) { fraction in
                         Task { @MainActor in if progress != nil { progress = fraction } }
                     }
                 } else {
-                    name = try await VideoCaptionBurn.burnGIF(url, text: words, style: style, spot: spot)
+                    name = try await VideoCaptionBurn.burnGIF(url, parts: blocks, style: style, split: split)
                 }
                 // A new row; no link on it, so Remove duplicates never takes it for a copy of the original.
                 let copy = FoundItem(kind: kind, fileName: name, sourceURL: nil,
@@ -415,12 +459,12 @@ enum VideoCaptionBurn {
         }.value
     }
 
-    static func burnGIF(_ url: URL, text: String, style: CaptionOverlay.Style, spot: FreeCaption) async throws -> String {
+    static func burnGIF(_ url: URL, parts: [CaptionRenderer.FreePart], style: CaptionOverlay.Style, split: Bool) async throws -> String {
         let made = await Task.detached(priority: .userInitiated) { () -> Data? in
             guard let data = try? Data(contentsOf: url), var frames = GIFTools.frames(data),
                   let first = frames.images.first else { return nil }
             let size = CGSize(width: first.width, height: first.height)
-            let words = CaptionRenderer.free(size: size, text: text, style: style, spot: spot)
+            let words = CaptionRenderer.free(size: size, parts: parts, style: style, split: split)
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             frames.images = frames.images.map { image in
@@ -438,7 +482,7 @@ enum VideoCaptionBurn {
         return name
     }
 
-    static func burnVideo(_ url: URL, text: String, style: CaptionOverlay.Style, spot: FreeCaption,
+    static func burnVideo(_ url: URL, parts: [CaptionRenderer.FreePart], style: CaptionOverlay.Style, split: Bool,
                           sound: Sound = .keep, voice: URL? = nil,
                           progress: @escaping @Sendable (Double) -> Void) async throws -> String {
         let source = AVURLAsset(url: url)
@@ -475,7 +519,7 @@ enum VideoCaptionBurn {
         let size = CGSize(width: abs(turned.width).rounded(), height: abs(turned.height).rounded())
         guard size.width > 0, size.height > 0 else { throw Failure.unreadable }
 
-        let overlayImage = CaptionRenderer.free(size: size, text: text, style: style, spot: spot)
+        let overlayImage = CaptionRenderer.free(size: size, parts: parts, style: style, split: split)
         guard let overlayCG = overlayImage.cgImage else { throw Failure.exportFailed }
         let overlay = CIImage(cgImage: overlayCG)
         // H.264 wants even sizes.

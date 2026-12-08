@@ -13,6 +13,39 @@ public struct FreeCaption: Equatable, Codable, Sendable {
     public static let scaleRange: ClosedRange<Double> = 0.4...3.0
     /// Where new words start: centered, in the lower part of the frame.
     public static let start = FreeCaption(centerX: 0.5, centerY: 0.78, scale: 1)
+    /// Split top and bottom (his request): where the two halves start.
+    public static let splitTop = FreeCaption(centerX: 0.5, centerY: 0.12, scale: 1)
+    public static let splitBottom = FreeCaption(centerX: 0.5, centerY: 0.88, scale: 1)
+
+    /// The most of the frame's height one block of words may take: the words shrink to fit, so a
+    /// long caption pinched large is never cut off. Each half of a split gets less.
+    public static func maxHeightShare(split: Bool) -> Double { split ? 0.25 : 0.4 }
+
+    /// Long words split for the top and the bottom, like a meme. A line break he typed decides;
+    /// otherwise the break nearest the middle, preferring one after a comma, full stop, colon,
+    /// question or exclamation mark, or dash. One word stays whole on top.
+    public static func split(_ text: String) -> (top: String, bottom: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let newline = t.firstIndex(where: \.isNewline) {
+            let top = t[..<newline].trimmingCharacters(in: .whitespacesAndNewlines)
+            let bottom = t[newline...].split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+            if !top.isEmpty, !bottom.isEmpty { return (top, bottom) }
+        }
+        let words = t.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard words.count > 1 else { return (t, "") }
+        let total = Double(words.joined(separator: " ").count)
+        var best = 1
+        var bestScore = Double.infinity
+        var before = 0
+        for i in 1..<words.count {
+            before += words[i - 1].count + (i > 1 ? 1 : 0)
+            var score = abs(Double(before) - total / 2)
+            if let last = words[i - 1].last, ",.;:!?—–-…".contains(last) { score -= total * 0.2 }
+            if score < bestScore { bestScore = score; best = i }
+        }
+        return (words[..<best].joined(separator: " "), words[best...].joined(separator: " "))
+    }
 
     public init(centerX: Double, centerY: Double, scale: Double) {
         self.centerX = centerX

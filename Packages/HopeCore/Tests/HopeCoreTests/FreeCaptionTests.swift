@@ -31,4 +31,28 @@ final class FreeCaptionTests: XCTestCase {
         XCTAssertEqual(FreeCaption.start.scaled(by: 2).fontSize(width: 1000, text: "one two"), base * 2, accuracy: 0.001)
         XCTAssertEqual(FreeCaption.start.fontSize(width: 500, text: "one two"), base / 2, accuracy: 0.001)
     }
+
+    func testSplitUsesTypedLineBreak() {
+        let parts = FreeCaption.split("WORD_A WORD_B\nWORD_C WORD_D WORD_E")
+        XCTAssertEqual(parts.top, "WORD_A WORD_B")
+        XCTAssertEqual(parts.bottom, "WORD_C WORD_D WORD_E")
+    }
+
+    func testSplitPrefersPunctuationNearTheMiddle() {
+        let parts = FreeCaption.split("one two three four, five six seven")
+        XCTAssertEqual(parts.top, "one two three four,")
+        XCTAssertEqual(parts.bottom, "five six seven")
+    }
+
+    func testSplitWithoutPunctuationBreaksNearTheMiddle() {
+        let parts = FreeCaption.split("aaaa bbbb cccc dddd")
+        XCTAssertEqual(parts.top, "aaaa bbbb")
+        XCTAssertEqual(parts.bottom, "cccc dddd")
+    }
+
+    func testOneWordStaysOnTop() {
+        let parts = FreeCaption.split("  single ")
+        XCTAssertEqual(parts.top, "single")
+        XCTAssertEqual(parts.bottom, "")
+    }
 }
