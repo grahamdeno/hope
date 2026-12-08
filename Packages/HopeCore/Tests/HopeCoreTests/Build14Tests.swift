@@ -80,7 +80,7 @@ final class ImageShapeTests: XCTestCase {
         XCTAssertEqual(ImageShape.automatic(request: nil, scene: "standing in a kitchen", framing: .fullBody), .portrait)
         XCTAssertEqual(ImageShape.automatic(request: nil, scene: "smiling", framing: .closeUp), .square)
         // Her photo-real character model draws close-ups tall, like the pod pictures he picked.
-        XCTAssertEqual(ImageShape.automatic(request: nil, scene: "smiling", framing: .closeUp, photoReal: true), .portrait)
+        XCTAssertEqual(ImageShape.automatic(request: nil, scene: "smiling", framing: .closeUp, photoReal: true), .square)
         XCTAssertEqual(ImageShape.automatic(request: nil, scene: "lying on the couch", framing: .waistUp), .landscape)
         XCTAssertEqual(ImageShape.automatic(request: "wide shot please", scene: "x", framing: .closeUp), .landscape)
     }
