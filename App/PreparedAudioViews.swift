@@ -54,8 +54,44 @@ struct PreparedAudioSettingsSection: View {
     @State private var confirmDelete = false
     @State private var sayLike: [ReadingScript.SayLike] = PreparedAudio.sayLike
 
+    @AppStorage(ChatterboxVoice.engineKey) private var useChatterbox = false
+    @AppStorage(ChatterboxVoice.emphasisKey) private var emphasis: Double = Double(ChatterboxVoice.defaultEmphasis)
+
     var body: some View {
         let prep = AudioPrep.shared
+        let store = ChatterboxStore.shared
+        let sample = ChatterboxSample.shared
+        Section {
+            Picker("Reading engine", selection: $useChatterbox) {
+                Text("Kokoro").tag(false)
+                Text("Chatterbox (trial)").tag(true)
+            }
+            .disabled(!ChatterboxStore.isInstalled && !useChatterbox)
+            LabeledContent("Chatterbox", value: store.statusText)
+            switch store.state {
+            case .missing, .failed:
+                Button("Download Chatterbox (about 1.3 GB)") { store.download() }
+            case .working:
+                Button("Cancel download", role: .destructive) { store.cancel() }
+            case .ready:
+                VStack(alignment: .leading) {
+                    Text("Emphasis \(String(format: "%.2f", emphasis))")
+                    Slider(value: $emphasis, in: Double(ChatterboxVoice.emphasisRange.lowerBound)...Double(ChatterboxVoice.emphasisRange.upperBound), step: 0.05)
+                }
+                Button("Play a sample: Chatterbox") { sample.play(chatterbox: true) }.disabled(sample.busy)
+                Button("Play a sample: Kokoro") { sample.play(chatterbox: false) }.disabled(sample.busy || !VoiceModelStore.isInstalled)
+                if let status = sample.status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+                if let summary = ChatterboxStats.summary { Text(summary).font(.footnote).foregroundStyle(.secondary) }
+                Button("Remove Chatterbox", role: .destructive) { store.remove() }
+            }
+        } header: {
+            Text("Reading engine")
+        } footer: {
+            Text("Chatterbox is a more natural voice for prepared audio, on trial. It runs on the Neural Engine, never the GPU, and only makes prepared audio; live reading stays Kokoro. Emphasis sets how expressive it is (default 0.50); exclamations and quoted speech get a little more. Switching engine or emphasis makes her library's audio again.")
+        }
+        .onChange(of: useChatterbox) { prep.planLibrary() }
+        .onChange(of: emphasis) { prep.planLibrary() }
+
         Section {
             Toggle("Prepare her whole library", isOn: Binding(get: { prep.wholeLibrary }, set: { prep.wholeLibrary = $0 }))
             Picker("Storage limit", selection: Binding(get: { prep.capBytes }, set: { prep.capBytes = $0 })) {

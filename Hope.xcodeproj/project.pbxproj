@@ -13,6 +13,7 @@
 		BB000000000000000000001B /* StableDiffusion in Frameworks */ = {isa = PBXBuildFile; productRef = BB000000000000000000001A /* StableDiffusion */; };
 		BB0000000000000000000042 /* KokoroTTS in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000041 /* KokoroTTS */; };
 		BB0000000000000000000045 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000044 /* MLX */; };
+		BB0000000000000000000048 /* ChatterboxCoreML in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000047 /* ChatterboxCoreML */; };
 		BB0000000000000000000039 /* HopeShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000030 /* HopeShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -94,6 +95,7 @@
 				BB000000000000000000001B /* StableDiffusion in Frameworks */,
 				BB0000000000000000000042 /* KokoroTTS in Frameworks */,
 				BB0000000000000000000045 /* MLX in Frameworks */,
+				BB0000000000000000000048 /* ChatterboxCoreML in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -153,6 +155,7 @@
 				BB000000000000000000001A /* StableDiffusion */,
 				BB0000000000000000000041 /* KokoroTTS */,
 				BB0000000000000000000044 /* MLX */,
+				BB0000000000000000000047 /* ChatterboxCoreML */,
 			);
 			productName = Hope;
 			productReference = BB0000000000000000000006 /* Hope.app */;
@@ -215,6 +218,7 @@
 				BB0000000000000000000019 /* XCRemoteSwiftPackageReference "ml-stable-diffusion" */,
 				BB0000000000000000000040 /* XCRemoteSwiftPackageReference "kokoro-coreml" */,
 				BB0000000000000000000043 /* XCRemoteSwiftPackageReference "mlx-swift" */,
+				BB0000000000000000000046 /* XCRemoteSwiftPackageReference "chatterbox-coreml" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = BB0000000000000000000003 /* Products */;
@@ -489,6 +493,14 @@
 				revision = dc43e62d7055353c7f99fa071a4e71d29dfddc44;
 			};
 		};
+		BB0000000000000000000046 /* XCRemoteSwiftPackageReference "chatterbox-coreml" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/iliasaz/chatterbox-coreml";
+			requirement = {
+				kind = revision;
+				revision = b8288834e783f3a6210757fbaf62f9014220bff9;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -520,6 +532,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = BB0000000000000000000043 /* XCRemoteSwiftPackageReference "mlx-swift" */;
 			productName = MLX;
+		};
+		BB0000000000000000000047 /* ChatterboxCoreML */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BB0000000000000000000046 /* XCRemoteSwiftPackageReference "chatterbox-coreml" */;
+			productName = ChatterboxCoreML;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

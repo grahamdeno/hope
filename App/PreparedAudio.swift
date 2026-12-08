@@ -148,6 +148,25 @@ enum PreparedAudio {
         return list
     }
 
+    /// Which engine makes prepared audio: Kokoro, or the Chatterbox trial once it's downloaded and picked
+    /// (Settings > Her voice > Reading engine). Live reading stays on Kokoro either way.
+    static var useChatterbox: Bool {
+        UserDefaults.standard.bool(forKey: ChatterboxVoice.engineKey) && ChatterboxStore.isInstalled
+    }
+
+    @MainActor static var renderer: any SpeechRenderer {
+        useChatterbox ? ChatterboxRenderer() : KokoroRenderer()
+    }
+
+    /// The voice saved with prepared audio. For Chatterbox it names the engine and its emphasis, so a
+    /// change of engine or emphasis makes the audio again (and Kokoro's files never pass for it).
+    @MainActor static var prepVoice: String {
+        useChatterbox ? ChatterboxVoice.voiceTag : ReadAloudCenter.shared.readerVoice
+    }
+
+    /// Ready to make audio with the engine in use.
+    static var engineInstalled: Bool { useChatterbox || VoiceModelStore.isInstalled }
+
     static func fingerprint(title: String, body: String, voice: String, speed: Float) -> String {
         ReadingScript.fingerprint(title: title, body: body, sayLike: sayLike, voice: voice, speed: speed)
     }
@@ -234,7 +253,7 @@ final class AudioPrep {
     private(set) var revision = 0
 
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private let renderer: any SpeechRenderer = KokoroRenderer()
+    private var renderer: any SpeechRenderer { PreparedAudio.renderer }
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var planning: Task<Void, Never>?
 
@@ -272,7 +291,7 @@ final class AudioPrep {
         let ids = Set(stories.map(\.id))
         for id in PreparedAudio.allIDs() where !ids.contains(id) { PreparedAudio.remove(id) }
         queue = queue.filter { ids.contains($0) }
-        guard wholeLibrary, VoiceModelStore.isInstalled else { revision += 1; return }
+        guard wholeLibrary, PreparedAudio.engineInstalled else { revision += 1; return }
         let ordered = AudioPrepPlan.order(stories.map {
             AudioPrepPlan.Item(id: $0.id, createdAt: $0.createdAt, readParagraph: $0.readParagraph, lastOpenedAt: $0.lastOpenedAt)
         })
@@ -281,7 +300,7 @@ final class AudioPrep {
             guard let story = byID[id] else { return nil }
             return AudioPrepPlan.Snapshot(id: id, title: story.title, body: story.body, readParagraph: story.readParagraph)
         }
-        let voice = ReadAloudCenter.shared.readerVoice
+        let voice = PreparedAudio.prepVoice
         let speed = VoiceCenter.shared.speed
         let sayLike = PreparedAudio.sayLike
         let cap = capBytes
@@ -366,7 +385,7 @@ final class AudioPrep {
 
     func state(_ story: LiteratureStory) -> State {
         _ = revision
-        let voice = ReadAloudCenter.shared.readerVoice
+        let voice = PreparedAudio.prepVoice
         let speed = VoiceCenter.shared.speed
         let manifest = PreparedAudio.load(story.id)
         let current = manifest.map { $0.fingerprint == PreparedAudio.fingerprint(title: story.title, body: story.body, voice: voice, speed: speed) } ?? false
@@ -405,7 +424,7 @@ final class AudioPrep {
 
     /// Writes the manifest for `story` (keeps parts already made when nothing changed).
     private func plan(_ story: LiteratureStory) {
-        let voice = ReadAloudCenter.shared.readerVoice
+        let voice = PreparedAudio.prepVoice
         let speed = VoiceCenter.shared.speed
         let print = PreparedAudio.fingerprint(title: story.title, body: story.body, voice: voice, speed: speed)
         if let existing = PreparedAudio.load(story.id), existing.fingerprint == print, existing.renderer == renderer.id { return }
@@ -435,11 +454,11 @@ final class AudioPrep {
         start(reason: "Night mode")
     }
 
-    var hasWork: Bool { !queue.isEmpty && VoiceModelStore.isInstalled }
+    var hasWork: Bool { !queue.isEmpty && PreparedAudio.engineInstalled }
 
     private func start(reason: String, keepGoing: Bool = false, onEnd: (@MainActor (Bool) -> Void)? = nil) {
         guard task == nil else { return }
-        guard VoiceModelStore.isInstalled else { note = "Download her voice first (Settings > Her voice)."; return }
+        guard PreparedAudio.engineInstalled else { note = "Download her voice first (Settings > Her voice)."; return }
         EngineLog.add("preparing read-aloud audio (\(reason))")
         // Prepare now: keeps going when he switches apps (his request), like a photo does.
         if keepGoing { holdBackgroundTime() }
@@ -497,6 +516,11 @@ final class AudioPrep {
         var frames: [Int] = []
         for line in manifest.sections[index].lines {
             if Task.isCancelled { return false }
+            if PreparedAudio.useChatterbox, ReadAloudCenter.shared.isActive {
+                // One voice model at a time: Chatterbox waits while she reads live with Kokoro.
+                note = "Paused while she reads aloud. It goes on later."
+                return false
+            }
             if ModelStore.currentHeat >= .serious {
                 note = "Stopped making audio: the phone got warm. It goes on when it cools."
                 EngineLog.add("read-aloud prep paused: phone warm")
