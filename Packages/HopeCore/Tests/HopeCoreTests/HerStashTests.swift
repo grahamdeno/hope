@@ -35,6 +35,21 @@ final class HerStashTests: XCTestCase {
         XCTAssertEqual(HerStash.pick(from: files, counts: counts, random: 9)!.file, "A.mp4")
     }
 
+    func testUnsentGoOldestFirstAndOnlySentAreRevealed() {
+        let files = ["her-300-c.png", "her-100-a.png", "her-200-b.mp4"]
+        var counts = ["her-200-b.mp4": 0]
+        var order: [String] = []
+        for r in 0..<3 {
+            let pick = HerStash.pick(from: files, counts: counts, random: r * 13)!
+            order.append(pick.file)
+            counts = pick.counts
+        }
+        XCTAssertEqual(order, ["her-100-a.png", "her-200-b.mp4", "her-300-c.png"])
+        XCTAssertFalse(HerStash.isRevealed("her-400-d.png", counts: counts))
+        XCTAssertTrue(HerStash.isRevealed("her-100-a.png", counts: counts))
+        XCTAssertEqual(HerStash.waitingCount(files + ["her-400-d.png", "notes.txt"], counts: counts), 1)
+    }
+
     func testRemovedFilesDropOutAndOthersAreSkipped() {
         let pick = HerStash.pick(from: ["A.mp4", "notes.txt"], counts: ["GONE.png": 4], random: 5)!
         XCTAssertEqual(pick.file, "A.mp4")

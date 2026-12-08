@@ -8,8 +8,9 @@ import SwiftUI
 import UIKit
 import HopeCore
 
-/// Pictures of her that he brings in himself (from his Photos, picked by hand), for the video call's
-/// "Her" source. Kept only in Application Support/Hope/Images/HerAlbum with complete file protection,
+/// Pictures of her that he brings in himself (from his Photos, picked by hand, or Import a zip): her
+/// secret stash. Each stays hidden until she sends it in a message she writes first; only then does it
+/// show in the video call's "Her" source. Kept only in Application Support/Hope/Images/HerAlbum with complete file protection,
 /// added only after he confirms everyone in them is an adult, never written to Photos or shared out.
 enum HerAlbum {
     static var folder: URL {
@@ -63,6 +64,20 @@ enum HerAlbum {
         }
     }
 
+    /// How many times she has sent each file (`HerStash.sentKey`). Counted only once it is in the chat.
+    static var sentCounts: [String: Int] {
+        UserDefaults.standard.dictionary(forKey: HerStash.sentKey) as? [String: Int] ?? [:]
+    }
+
+    /// Her secret stash (his request): only what she has already sent him shows in Her pictures.
+    static var revealedFiles: [URL] {
+        let counts = sentCounts
+        return files.filter { HerStash.isRevealed($0.lastPathComponent, counts: counts) }
+    }
+
+    /// Pictures and clips still hidden in her stash, waiting to be sent.
+    static var waitingCount: Int { HerStash.waitingCount(files.map(\.lastPathComponent), counts: sentCounts) }
+
     static func remove(_ url: URL) {
         guard url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL else { return }
         try? FileManager.default.removeItem(at: url)
@@ -83,7 +98,7 @@ extension CallSlides.Source {
         let images = Storage.imagesDirectory
         switch self {
         case .her:
-            return HerAlbum.files.map { CallSlide(url: $0, isVideo: HerAlbum.isVideoExtension($0.pathExtension)) }
+            return HerAlbum.revealedFiles.map { CallSlide(url: $0, isVideo: HerAlbum.isVideoExtension($0.pathExtension)) }
         case .moments, .nsfw:
             let photos = ChatController.chatMessages(in: context).filter {
                 $0.role == .assistant && $0.imageFileName != nil && !$0.imageIsAnimated && $0.foundKindRaw == nil
@@ -124,6 +139,8 @@ struct CallSlideshow: View {
     @State private var pickingZips = false
     @State private var importNote: String?
     @State private var heat = ModelStore.currentHeat
+    /// Pictures still hidden in her stash (shown as a count only).
+    @State private var waiting = HerAlbum.waitingCount
 
     private var source: CallSlides.Source { CallSlides.Source(rawValue: sourceRaw) ?? .moments }
     private var holding: Bool { fingerDown || locked || CallSlides.heatMode(heat) == .still }
@@ -159,8 +176,9 @@ struct CallSlideshow: View {
             importNote = "Importing…"
             Task { @MainActor in
                 let result = await HerAlbumZipImport.run(urls) { done, total in importNote = "Importing \(done) of \(total)…" }
-                importNote = "Added \(result.added) to Her" + (result.failed > 0 ? " (\(result.failed) couldn't be read)." : ".")
-                if source == .her { reload() }
+                importNote = "Added \(result.added) to her secret stash" + (result.failed > 0 ? " (\(result.failed) couldn't be read)." : ".")
+                    + " She'll send them to you."
+                waiting = HerAlbum.waitingCount
                 try? await Task.sleep(for: .seconds(4))
                 importNote = nil
             }
@@ -221,8 +239,12 @@ struct CallSlideshow: View {
 
     private var emptyNote: some View {
         VStack(spacing: 12) {
-            Text(source == .her ? "No pictures in Her yet." : "Nothing here yet.")
+            Text(source == .her ? (waiting > 0 ? "Nothing she's sent yet." : "No pictures in Her yet.") : "Nothing here yet.")
                 .font(.headline)
+            if source == .her, waiting > 0 {
+                Text("\(waiting) waiting in her secret stash. Each one shows here after she sends it to you.")
+                    .font(.footnote).multilineTextAlignment(.center)
+            }
             if source == .her {
                 Button("Add pictures from Photos") { showPicker = true }
                     .buttonStyle(.borderedProminent)
@@ -298,6 +320,7 @@ struct CallSlideshow: View {
     private func reload() {
         stopVideo()
         slides = source.slides(in: context).shuffled()
+        waiting = HerAlbum.waitingCount
         image = nil
         show(0)
     }
@@ -373,7 +396,12 @@ struct CallSlideshow: View {
             for item in items {
                 if let data = try? await item.loadTransferable(type: Data.self), HerAlbum.add(data) { added += 1 }
             }
-            if added > 0, source == .her { reload() }
+            if added > 0 {
+                waiting = HerAlbum.waitingCount
+                importNote = "Added \(added) to her secret stash. She'll send them to you."
+                try? await Task.sleep(for: .seconds(4))
+                importNote = nil
+            }
         }
     }
 

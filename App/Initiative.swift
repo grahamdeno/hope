@@ -65,7 +65,7 @@ struct InitiativeSettingsView: View {
                 Text("At random times between those hours; quiet outside them. She writes them while Hope is open, so keep it open now and then. The notification says only \"Hope\", never the message.")
             }
             Section {
-                Toggle("Send from her album first", isOn: $stashFirst)
+                Toggle("Send from her secret stash first", isOn: $stashFirst)
                 Toggle("Use my style words", isOn: $surpriseExplicit)
                 TextField("Style words for photos she sends first", text: $surpriseStyleWords, axis: .vertical)
                     .disabled(!surpriseExplicit)
@@ -73,7 +73,7 @@ struct InitiativeSettingsView: View {
                 Text("Photos she sends first")
             } footer: {
                 Text(stashFirst
-                     ? "She sends the photos and clips in her album (the Her pictures in a video call, or Import a zip there) at random: all of them once, then again round after round, with anything you import later sent first. She draws a new one only when the album is empty: mostly variations of photos you hearted. The camera button always draws what you ask for. Adults only, always."
+                     ? "The pictures and clips you load into Her (Add pictures or Import a zip, in a video call) are her secret stash: they stay hidden until she sends them. Her next message she writes first brings the oldest one she hasn't sent, and only then does it show in Her. After everything has been sent, she goes round again at random. She draws a new one only when Her is empty: mostly variations of photos you hearted. The camera button always draws what you ask for. Adults only, always."
                      : "Mostly variations of photos you hearted, otherwise of your recent requests. These words stay on this phone. Adults only, always.")
             }
             if permission == .denied {
