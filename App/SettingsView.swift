@@ -98,19 +98,6 @@ struct TemperatureSection: View {
     }
 }
 
-/// Models > Advanced: her reread of each reply against her core and pinned memories (on by default).
-struct ConsistencySection: View {
-    @AppStorage("consistencyCheck") private var consistencyCheck = true
-
-    var body: some View {
-        Section {
-            Toggle("Double-check her replies", isOn: $consistencyCheck)
-        } footer: {
-            Text("She rereads each reply against who she is and her pinned memories. Adds a moment.")
-        }
-    }
-}
-
 /// Her camera: only what he'd change in normal use (photo model, shape, his look, intimate reference).
 /// Quality passes, the photo check and the shape packs sit behind Advanced; their defaults are unchanged.
 struct PhotoSettingsView: View {
@@ -836,7 +823,6 @@ struct AdvancedModelSettingsView: View {
             }
             ChatModelChoiceSection(part: .more)
             TemperatureSection()
-            ConsistencySection()
             Section {
                 LabeledContent("She runs on", value: modelStore.runningChatModelName ?? "Not downloaded yet")
                 if let installed = modelStore.installed {
@@ -1026,44 +1012,5 @@ struct NightlyComicSettingsView: View {
         c.hour = h
         let date = Calendar.current.date(from: c) ?? Date()
         return date.formatted(date: .omitted, time: .shortened)
-    }
-}
-
-/// Her character model (t139): downloaded on demand from the private release, with byte progress,
-/// Stop, and carry-on after a stop or when he leaves the app.
-struct CharacterModelRow: View {
-    @Environment(ModelStore.self) private var modelStore
-
-    var body: some View {
-        switch modelStore.characterInstall {
-        case .working(let what, let fraction):
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Her character model: \(what)").font(.footnote)
-                ProgressView(value: fraction)
-                Text(fraction.formatted(.percent.precision(.fractionLength(0)))).font(.caption2).foregroundStyle(.secondary)
-            }
-            Button("Stop the download", role: .destructive) { modelStore.cancelCharacterInstall() }
-        case .failed(let why):
-            Text("Her character model: \(why)").font(.footnote).foregroundStyle(.red)
-            Button("Download her character model") { modelStore.installCharacterModel() }
-        case .installed:
-            Text("Her character model is installed. Photos now use it.").font(.footnote)
-        case nil:
-            if modelStore.characterModelNeedsUpdate {
-                Text("An older character model is on this phone. Hope downloads the new one and replaces it. Photos stay on the model you picked.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Button("Download the new character model (\(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))") {
-                    modelStore.updateCharacterModel()
-                }
-            } else if modelStore.imageKind == .character {
-                Text("Photos use her character model.").font(.footnote).foregroundStyle(.secondary)
-            } else if !ModelStore.imageFilesPresent(ImageModelCatalog.character) {
-                Button("Download her character model (\(ByteCountFormatter.string(fromByteCount: CharacterModel.downloadBytes, countStyle: .file)))") {
-                    modelStore.installCharacterModel()
-                }
-            } else {
-                Text("Her character model is on this phone. Photos stay on the model you picked.").font(.footnote).foregroundStyle(.secondary)
-            }
-        }
     }
 }

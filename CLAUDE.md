@@ -335,7 +335,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 ## Model updates
 
 - Settings > Models has one card per model (chat, photo, vision); the one Updates choice (`ModelUpdates.Mode`) is in
-  Models > Advanced, with the other chat models, Faster replies, Temperature and the reply double-check.
+  Models > Advanced, with the other chat models, Faster replies and Temperature.
 - Settings pages keep only everyday choices on their main screen; everything else sits on one Advanced page per
   area (Her camera, Her mind, Her voice, She writes first, What she makes, What she notices, Between us). Moving a
   switch never changes its saved value or default.
