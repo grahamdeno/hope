@@ -810,16 +810,10 @@ final class ModelStore {
             guard let self else { return }
             defer { self.checkingForUpdates = false }
             do {
-                let (tag, assets, hasHer) = try await installer.latestAssets()
+                let (tag, _, hasHer) = try await installer.latestAssets()
+                self.privateLatestTag = tag
+                self.privateLatestHasHer = hasHer
                 self.privateCheckedAt = .now
-                // GitHub's "latest" release in his models repository is often not a photo model (a dataset
-                // or chat release). Only a release with a photo model manifest counts as an update.
-                if PrivateModelRelease.isPhotoModel(tag: tag, assetNames: assets.map(\.name)) {
-                    self.privateLatestTag = tag
-                    self.privateLatestHasHer = hasHer
-                } else {
-                    self.privateLatestTag = UserDefaults.standard.string(forKey: "privateModelTag") ?? self.privateLatestTag
-                }
                 if self.photoUpdateReady || self.characterModelNeedsUpdate {
                     self.updateCheckNote = "A newer model is ready to download."
                 } else {
@@ -971,16 +965,6 @@ final class ModelStore {
 
     private func runPrivateInstall(_ installer: PrivateModelInstaller) async throws {
         let (tag, assets, hasHer) = try await installer.latestAssets()
-        // Not a photo model release (a dataset or chat release is "latest"): with his model already on the
-        // phone there is nothing newer to install, so it stays as it is instead of failing on a missing manifest.
-        if !PrivateModelRelease.isPhotoModel(tag: tag, assetNames: assets.map(\.name)), Self.imageFilesPresent(ImageModelCatalog.privateModel) {
-            privateCheckedAt = .now
-            privateLatestTag = UserDefaults.standard.string(forKey: "privateModelTag") ?? privateLatestTag
-            if imageKind != .privateModel { useImageModel(.privateModel) }
-            privateInstall = nil
-            updateCheckNote = "You already have the newest photo model."
-            return
-        }
         privateLatestHasHer = hasHer
         guard !PrivateModelRelease.broken.contains(tag) else {
             throw PrivateModelInstaller.InstallError.badManifest("release \(tag) is the old one that made textured photos; a fixed release is needed")

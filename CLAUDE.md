@@ -347,9 +347,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   waiting, red a problem) and one button only when something is needed (Update, Download, Try again). Tapping the
   name opens its details in place (status, size, Check for updates, Switch back, GitHub token). The model guide sheet
   shows one status line, one bar, one plain message and one button; its steps open behind "All steps".
-- His models repository's GitHub "latest" release is often a dataset or chat release. Only a release that
-  `PrivateModelRelease.isPhotoModel` accepts (a photo manifest, not `wren-photo*` or `hopechar*`) is offered as his
-  photo model update; otherwise his model stays as it is. The Updates choice (`ModelUpdates.Mode`), the other chat models, Faster replies and
+- The Updates choice (`ModelUpdates.Mode`), the other chat models, Faster replies and
   Temperature are in Models > Advanced.
 - Settings pages keep only everyday choices on their main screen; everything else sits on one Advanced page per
   area (Her camera, Her mind, Her voice, She writes first, What she makes, What she notices, Between us). Moving a
