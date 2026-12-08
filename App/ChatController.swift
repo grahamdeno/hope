@@ -1566,8 +1566,9 @@ final class ChatController {
                     }
                     image = kept.0
                     useSeed = kept.1
-                } else if AdultGate.needsCheck([scene, message.imageRequest, self.lastRecipe?.prompt]) {
-                    // Hard rule: an intimate photo is checked as an adult even with "Check each photo" off.
+                } else {
+                    // Hard rule: every chat photo is checked as an adult even with "Check each photo" off. Not only
+                    // the ones his words make intimate: her photo-real model can undress her when he asked for clothes.
                     try await self.waitInFrontForCheck(id: id, generation: generation)
                     var verdict = await self.adultGate(image, scene: scene, request: message.imageRequest, modelStore: modelStore)
                     // One redraw (new seed) when the picture read too young; never more, never a loop.
@@ -3900,8 +3901,9 @@ extension ChatController {
                 ) else { return }
                 image = kept.0
                 seed = kept.1
-            } else if AdultGate.needsCheck([choice.scene, choice.request, lastRecipe?.prompt]) {
-                // Hard rule: an intimate photo is checked as an adult first. The vision model can't run
+            } else {
+                // Hard rule: every photo she prepares is checked as an adult first (her model can undress her
+                // whatever the words said). The vision model can't run
                 // in the background, so there this one is skipped.
                 guard !Self.inBackground, UIApplication.shared.applicationState != .background,
                       case .pass = await adultGate(image, scene: choice.scene, request: choice.request, modelStore: modelStore) else {
