@@ -362,36 +362,54 @@ struct ModelGuideSheet: View {
         let guide = center.guide(subject, store: modelStore)
         let complete = ModelGuide.isComplete(guide.steps)
         let progress = ModelGuide.progress(guide.steps)
+        let required = guide.steps.filter { !$0.optional }
+        let doneCount = required.filter { $0.mark == .done }.count
+        // The one step that matters now: a problem first, then what's running or waiting, then the next to do.
+        let current = guide.steps.first { $0.mark == .failed }
+            ?? guide.steps.first { $0.mark == .now || $0.mark == .waiting }
+            ?? required.first { $0.mark != .done }
         NavigationStack {
             List {
+                // One status line, one bar, one plain message and one button (his ask); the steps are behind a tap.
                 Section {
-                    if complete {
-                        Label("All done. Every step is checked.", systemImage: "checkmark.seal.fill")
+                    if complete || current == nil {
+                        Label("All set", systemImage: "checkmark.seal.fill")
                             .foregroundStyle(.green)
                             .font(.headline)
-                    } else {
-                        Text("Step \(progress.current) of \(progress.total)")
-                            .font(.headline)
+                    } else if let current {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(ModelSettingsView.shortName(current.title)).font(.headline)
+                            ProgressView(value: Double(doneCount), total: Double(max(required.count, 1)))
+                                .tint(current.mark == .failed ? .red : .accentColor)
+                            Text(Self.plain(current))
+                                .font(.footnote)
+                                .foregroundStyle(current.mark == .failed ? Color.red : Color.secondary)
+                            if let action = current.action {
+                                Button(ModelGuideStepRow.label(action, step: current),
+                                       role: action == .stop ? ButtonRole.destructive : nil) {
+                                    center.perform(action, for: subject, store: modelStore)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(action == .stop ? Color.red : Color.accentColor)
+                            }
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
                 Section {
-                    ForEach(Array(guide.steps.enumerated()), id: \.element.id) { index, step in
-                        ModelGuideStepRow(number: index + 1, step: step) { action in
-                            center.perform(action, for: subject, store: modelStore)
+                    DisclosureGroup("All steps (\(doneCount) of \(required.count) done)") {
+                        ForEach(Array(guide.steps.enumerated()), id: \.element.id) { index, step in
+                            ModelGuideStepRow(number: index + 1, step: step) { action in
+                                center.perform(action, for: subject, store: modelStore)
+                            }
                         }
-                    }
-                } footer: {
-                    Text("Each check mark comes from the phone itself: the download, its checksum, the prepare step, the model in use, and a reply or photo that really finished. This guide never loads a model or draws a test picture by itself, so it adds no warm-up.")
-                }
-                if !complete {
-                    Section {
-                        Button("Stop guiding me for this model", role: .destructive) { center.hide(subject) }
-                    } footer: {
-                        Text("Closing with Done keeps your place. Reopen it from her Info page > Her mind.")
+                        if !complete {
+                            Button("Stop guiding me for this model", role: .destructive) { center.hide(subject) }
+                        }
                     }
                 }
             }
-            .navigationTitle(guide.title)
+            .navigationTitle(ModelSettingsView.shortName(guide.title))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -404,6 +422,22 @@ struct ModelGuideSheet: View {
             center.showVoicePicker = false
             center.closed(subject)
         }
+    }
+}
+
+extension ModelGuideSheet {
+    /// The current step's message in plain words: a known technical failure becomes what it means for him.
+    static func plain(_ step: ModelGuide.Step) -> String {
+        let text = step.detail
+        if step.mark == .failed {
+            if text.contains("manifest.json") { return "The newest release isn't a photo model. Your current model keeps working." }
+            if text.localizedCaseInsensitiveContains("token") { return "Your GitHub token is missing or expired. Add it under Her mind > Advanced." }
+            if text.localizedCaseInsensitiveContains("SHA-256") || text.localizedCaseInsensitiveContains("checksum") {
+                return "A file came down damaged. Try again fetches only that file."
+            }
+            if let cut = text.range(of: ". ") { return String(text[..<cut.upperBound]).trimmingCharacters(in: .whitespaces) }
+        }
+        return ModelSettingsView.shortName(text)
     }
 }
 
@@ -444,7 +478,7 @@ private struct ModelGuideStepRow: View {
         }
     }
 
-    private static func label(_ action: ModelGuide.Action, step: ModelGuide.Step) -> String {
+    static func label(_ action: ModelGuide.Action, step: ModelGuide.Step) -> String {
         switch action {
         case .download: "Download"
         case .stop: "Stop"
@@ -476,7 +510,7 @@ struct ModelGuideBanner: View {
                         Image(systemName: complete ? "checkmark.seal.fill" : "list.number")
                             .foregroundStyle(complete ? Color.green : Color.accentColor)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(guide.title).foregroundStyle(.primary)
+                            Text(ModelSettingsView.shortName(guide.title)).foregroundStyle(.primary)
                             Text(complete ? "All done" : "Step \(progress.current) of \(progress.total) · tap to see what's next")
                                 .font(.caption).foregroundStyle(.secondary)
                         }

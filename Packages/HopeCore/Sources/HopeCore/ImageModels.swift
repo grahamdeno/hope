@@ -245,6 +245,14 @@ public enum PrivateModelRelease {
     /// every picture came out as the same colored texture with no subject.
     public static let broken: Set<String> = ["illustrated-v1"]
 
+    /// True when a release of his models repository is one of his own photo models: it carries a photo model
+    /// manifest and isn't her retired photo-real character model or a training release. GitHub's "latest" there
+    /// is often a dataset or chat release, which is never offered as a photo model update.
+    public static func isPhotoModel(tag: String, assetNames: [String]) -> Bool {
+        guard assetNames.contains("manifest.json") else { return false }
+        return !tag.hasPrefix("wren-photo") && !tag.hasPrefix("hopechar")
+    }
+
     /// True when an installed private model has to be downloaded again. Installs made before the
     /// release tag was kept (build 12 and earlier) were all illustrated-v1.
     public static func needsReplacing(installedTag: String?) -> Bool {

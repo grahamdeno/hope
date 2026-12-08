@@ -51,10 +51,19 @@ struct ChatModelChoiceSection: View {
         let inUse = hosted.choice.hosted
         Section {
             if part == .main {
-                // What she actually loads now: the hosted pick only once it's on the phone.
-                Text(hosted.chosenURL != nil ? Self.plainName(hosted.choice) : "Lexi")
-                if !inUseReady {
-                    LabeledContent("Status", value: status(inUse))
+                // What she actually loads now (the hosted pick only once it's on the phone), with a status
+                // dot; tap it for the details.
+                DisclosureGroup {
+                    LabeledContent("Status", value: inUseReady ? "Ready" : status(inUse))
+                    if inUseReady {
+                        LabeledContent("On this phone", value: size(inUse?.size ?? modelStore.installed?.sizeBytes ?? 0))
+                    }
+                    if let running = modelStore.runningChatModelName {
+                        Text(running).font(.caption).foregroundStyle(.secondary)
+                    }
+                } label: {
+                    StatusDotLabel(title: hosted.chosenURL != nil ? Self.plainName(hosted.choice) : "Lexi",
+                                   color: inUseReady ? .green : (status(inUse) == "Download failed" ? .red : .orange))
                 }
                 if let inUse, !inUseReady {
                     // Still coming down, or stopped: its download controls.
@@ -64,10 +73,6 @@ struct ChatModelChoiceSection: View {
                     LabeledContent("Switching to the smaller file", value: progress.formatted(.percent.precision(.fractionLength(0))))
                 }
             } else {
-                if inUseReady {
-                    LabeledContent("She runs on", value: hosted.chosenURL != nil ? Self.plainName(hosted.choice) : "Lexi")
-                    LabeledContent("On this phone", value: size(inUse?.size ?? modelStore.installed?.sizeBytes ?? 0))
-                }
                 if inUseReady, loadedContext > 0 {
                     LabeledContent("Context", value: "\(loadedContext) tokens")
                 }
@@ -110,7 +115,7 @@ struct ChatModelChoiceSection: View {
                 }
             }
         } header: {
-            Text(part == .main ? "Chat model" : "Chat model details")
+            Text(part == .main ? "Chat model" : "Other chat models")
         }
         .confirmationDialog("Remove Lexi to free space?", isPresented: $confirmRemoveSetup, titleVisibility: .visible) {
             Button("Remove Lexi", role: .destructive) { modelStore.removeSetupModel() }
