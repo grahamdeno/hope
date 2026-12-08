@@ -1966,8 +1966,8 @@ final class ChatController {
         var setScene = scene
         if let room {
             setScene = Rooms.setting(room.name) + ", " + scene
-            // Not on her character model: drawn over a room photo (only 62% redrawn) she came out small, a different
-            // woman with lighter hair and a younger face (his tests, 2026-12-08). The room still comes through as words.
+            // Not on her character model: a starting photo that isn't her pulls her toward its face and hair (only
+            // 62% is redrawn). The room still comes through as words.
             if modelStore.canUseReference, spec.kind != .character,
                let index = Rooms.photoIndex(count: room.photos.count, seed: useSeed) {
                 reference = Self.roomStartImage(room.photos[index], width: pixels.width, height: pixels.height)
@@ -1986,7 +1986,9 @@ final class ChatController {
         }
         // The intimate reference set guides likeness only when the request calls for it (a matching
         // body part, a close-up of her face, an explicit full-body ask) and no room photo is in use.
-        if reference == nil, !comic, modelStore.canUseReference,
+        // Not on her character model: her look is trained into it, and a reference photo of anyone else under
+        // the picture pulled her toward that photo's face and hair.
+        if reference == nil, !comic, modelStore.canUseReference, spec.kind != .character,
            let ref = PrivateRef.pick(relationship.privateRefs, request: request, framing: shot, extraParts: extraParts, seed: useSeed),
            let start = Self.roomStartImage(ref.fileName, width: pixels.width, height: pixels.height) {
             reference = start
