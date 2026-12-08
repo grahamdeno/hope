@@ -169,7 +169,9 @@ struct FoundCaptionSheet: View {
     private func part(at fraction: CGFloat) -> Int {
         guard split, spots.count > 1 else { return 0 }
         let f = Double(fraction)
-        return abs(f - spots[0].centerY) <= abs(f - spots[1].centerY) ? 0 : 1
+        let toTop: Double = Swift.abs(f - spots[0].centerY)
+        let toBottom: Double = Swift.abs(f - spots[1].centerY)
+        return toTop <= toBottom ? 0 : 1
     }
 
     private func render() {
