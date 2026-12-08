@@ -309,6 +309,9 @@ public struct PrivateModelManifest: Codable, Sendable, Equatable {
 public enum CharacterModel {
     public static let tag = "wren-photo-v1"
     public static let trigger = "hopechar"
+    /// What `tag` has merged into its UNet, for the photo diagnostics: her LoRA and the strength it was
+    /// baked at (the pick Graham confirmed on 2026-12-05). There is no runtime LoRA on the phone.
+    public static let mergedLoRA = "hopechar-v3-cr-yg-r64-000012 at 0.8, merged into CyberRealistic XL"
     /// Model files of `tag` (20 of the 21 release assets; the manifest is the other one).
     public static let downloadBytes: Int64 = 3_120_919_989
     /// UserDefaults key written when a character install finishes. The app builds the same string
