@@ -23,8 +23,10 @@ enum ChatterboxVoice {
         return min(emphasisRange.upperBound, max(emphasisRange.lowerBound, saved))
     }
 
-    /// Saved with prepared audio (see `PreparedAudio.prepVoice`).
-    static var voiceTag: String { "chatterbox-mtl-default-e\(Int((emphasis * 100).rounded()))" }
+    /// Saved with prepared audio (see `PreparedAudio.prepVoice`): engine, voice and emphasis.
+    @MainActor static var voiceTag: String {
+        "chatterbox-mtl-\(ChatterboxVoices.current?.tag ?? "none")-e\(Int((emphasis * 100).rounded()))"
+    }
 
     /// A little more lift on exclamations and quoted speech, never past the top of his range.
     static func emphasis(for text: String) -> Float {
@@ -44,8 +46,20 @@ enum ChatterboxVoice {
         for folder in ["T3LM.mlpackage/", "S3Encoder.mlpackage/", "S3CFM.mlpackage/", "S3Vocoder.mlpackage/"] where path.hasPrefix(folder) {
             return true
         }
+        if isCloning(path) { return true }
         if path.hasSuffix(".npy"), !path.contains("/") { return true }
         return ["default-conds.safetensors", "tokenizer.json", "tokenizer_config.json"].contains(path)
+    }
+
+    /// The five small voice encoders (about 170 MB) that learn a voice from a short clip (`VoiceCloner`).
+    static let cloningModels = ["MatchaMel", "VEMel", "VELSTM", "S3Tokenizer", "CAMPPlus"]
+    static func isCloning(_ path: String) -> Bool {
+        cloningModels.contains { path.hasPrefix("\($0).mlpackage/") || path.hasPrefix("\($0).mlmodelc/") }
+    }
+    static func cloningInstalled(in folder: URL) -> Bool {
+        cloningModels.allSatisfy { name in
+            ["mlpackage", "mlmodelc"].contains { FileManager.default.fileExists(atPath: folder.appending(path: "\(name).\($0)").path) }
+        }
     }
 
     /// Upstream marks every utterance with its inaudible watermark; Hope keeps it.
@@ -88,8 +102,14 @@ final class ChatterboxStore {
         }
     }
 
+    /// True when the model is here but the voice files from the next build are not (the voice encoders and
+    /// the two built-in female voices): Download fetches only those.
+    var needsVoiceFiles: Bool {
+        Self.isInstalled && (!ChatterboxVoice.cloningInstalled(in: Self.folder) || ChatterboxVoices.presets.contains { !$0.isPresent })
+    }
+
     func download() {
-        guard task == nil, !Self.isInstalled else { return }
+        guard task == nil, !Self.isInstalled || needsVoiceFiles else { return }
         state = .working("Starting…", 0)
         task = Task { [weak self] in
             await self?.install()
@@ -133,8 +153,11 @@ final class ChatterboxStore {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    private static func listing(_ repo: String) async throws -> (sha: String, files: [Listed]) {
-        let sha = try await getJSON(Revision.self, URL(string: "https://huggingface.co/api/models/\(repo)/revision/main")!).sha
+    private static func listing(_ repo: String, sha pinned: String? = nil) async throws -> (sha: String, files: [Listed]) {
+        let sha: String
+        if let pinned { sha = pinned } else {
+            sha = try await getJSON(Revision.self, URL(string: "https://huggingface.co/api/models/\(repo)/revision/main")!).sha
+        }
         let files = try await getJSON([Listed].self, URL(string: "https://huggingface.co/api/models/\(repo)/tree/\(sha)?recursive=true")!)
         return (sha, files.filter { $0.type == "file" })
     }
@@ -149,8 +172,11 @@ final class ChatterboxStore {
         defer { UIApplication.shared.endBackgroundTask(background) }
         do {
             state = .working("Reading the file list…", 0)
-            let model = try await Self.listing(ChatterboxVoice.modelRepo)
-            let mark = try await Self.listing(ChatterboxVoice.watermarkRepo)
+            // Topping up an installed model: same commits as the files already here.
+            let topUp = Self.isInstalled
+            let pinned = topUp ? Self.installedRevisions() : [:]
+            let model = try await Self.listing(ChatterboxVoice.modelRepo, sha: pinned[ChatterboxVoice.modelRepo])
+            let mark = try await Self.listing(ChatterboxVoice.watermarkRepo, sha: pinned[ChatterboxVoice.watermarkRepo])
             let wanted = model.files.filter { ChatterboxVoice.keep($0.path) }.map { (ChatterboxVoice.modelRepo, model.sha, $0) }
                 + mark.files.filter { ChatterboxVoice.keepWatermark($0.path) }.map { (ChatterboxVoice.watermarkRepo, mark.sha, $0) }
             guard wanted.contains(where: { $0.2.path == "default-conds.safetensors" }),
@@ -164,7 +190,7 @@ final class ChatterboxStore {
             let root = Self.folder.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             Storage.protectModel(root)
-            let building = root.appending(path: "building-chatterbox", directoryHint: .isDirectory)
+            let building = topUp ? Self.folder : root.appending(path: "building-chatterbox", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: building, withIntermediateDirectories: true)
             let total = Double(max(1, totalBytes))
             var done: Int64 = 0
@@ -210,19 +236,185 @@ final class ChatterboxStore {
                 try? FileManager.default.removeItem(at: target)
                 try FileManager.default.moveItem(at: partial, to: target)
             }
-            try Data("\(ChatterboxVoice.modelRepo) \(model.sha)\n\(ChatterboxVoice.watermarkRepo) \(mark.sha)\n".utf8)
-                .write(to: building.appending(path: "revision.txt"))
-            try Data().write(to: building.appending(path: PrivateModelInstall.readyMarker))
-            try? FileManager.default.removeItem(at: Self.folder)
-            try FileManager.default.moveItem(at: building, to: Self.folder)
+            try await fetchPresets(into: building)
+            if !topUp {
+                try Data("\(ChatterboxVoice.modelRepo) \(model.sha)\n\(ChatterboxVoice.watermarkRepo) \(mark.sha)\n".utf8)
+                    .write(to: building.appending(path: "revision.txt"))
+                try Data().write(to: building.appending(path: PrivateModelInstall.readyMarker))
+                try? FileManager.default.removeItem(at: Self.folder)
+                try FileManager.default.moveItem(at: building, to: Self.folder)
+            }
             Storage.protectModel(Self.folder)
             VoiceModelStore.readableWhileLocked(Self.folder)
             EngineLog.add("Chatterbox installed (\(wanted.count) files, \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)), commit \(model.sha.prefix(7)))")
             state = .ready
         } catch is CancellationError {
-            state = .missing
+            state = Self.isInstalled ? .ready : .missing
         } catch {
             state = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    /// The commits the installed files came from (revision.txt: "repo sha" per line).
+    private static func installedRevisions() -> [String: String] {
+        guard let text = try? String(contentsOf: folder.appending(path: "revision.txt"), encoding: .utf8) else { return [:] }
+        var out: [String: String] = [:]
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: " ")
+            if parts.count == 2 { out[String(parts[0])] = String(parts[1]) }
+        }
+        return out
+    }
+
+    /// The two built-in female voices: tiny voice files from the pinned package commit on GitHub,
+    /// each checked against its size and SHA-256.
+    private func fetchPresets(into folder: URL) async throws {
+        let voices = folder.appending(path: "voices", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: voices, withIntermediateDirectories: true)
+        for preset in ChatterboxVoices.presets {
+            let target = voices.appending(path: preset.file)
+            if FileManager.default.fileExists(atPath: target.path), (try? PrivateModelInstaller.sha256(of: target)) == preset.sha256 { continue }
+            guard let url = URL(string: "https://raw.githubusercontent.com/iliasaz/chatterbox-coreml/\(ChatterboxVoices.presetCommit)/ChatterboxApp/ChatterboxApp/Voices/\(preset.file)") else { continue }
+            let partial = target.appendingPathExtension("partial")
+            try? FileManager.default.removeItem(at: partial)
+            try await RangedFetch.run(url: url, into: partial, size: preset.size) { _ in }
+            guard try PrivateModelInstaller.sha256(of: partial) == preset.sha256 else {
+                try? FileManager.default.removeItem(at: partial)
+                throw Failure(text: "\(preset.file) didn't match its checksum.")
+            }
+            try? FileManager.default.removeItem(at: target)
+            try FileManager.default.moveItem(at: partial, to: target)
+        }
+    }
+}
+
+/// Which voice Chatterbox reads in (Graham, 2026-12-08: its stock voice sounds male). "Her voice" is
+/// learned on the phone from a 20-second clip of her Kokoro reader voice; the two presets are
+/// Chatterbox's own anonymous female demo voices (Resemble AI's published demo prompts, built into
+/// conds files by the package, MIT).
+@MainActor
+enum ChatterboxVoices {
+    static let choiceKey = "chatterboxVoice"
+    static let presetCommit = "b8288834e783f3a6210757fbaf62f9014220bff9"
+
+    struct Preset {
+        let id: String
+        let name: String
+        let file: String
+        let size: Int64
+        let sha256: String
+        var url: URL { ChatterboxStore.folder.appending(path: "voices/\(file)") }
+        var isPresent: Bool { FileManager.default.fileExists(atPath: url.path) }
+    }
+
+    nonisolated static let presets: [Preset] = [
+        Preset(id: "en_f1", name: "Female, clear", file: "en_f1-conds.safetensors", size: 51_194,
+               sha256: "49193c14445504f0305b05e609992d823c8d166cc780dac4bc12d8e93efe9b54"),
+        Preset(id: "podcast_f", name: "Female, warm", file: "female_random_podcast-conds.safetensors", size: 164_767,
+               sha256: "65d3b41d4a1557ab7d05b47584dab4476289c783127e4948e2ebd57c67b6a54a"),
+    ]
+
+    enum Choice: Equatable {
+        case her(String)      // her Kokoro reader voice id it was learned from
+        case preset(String)
+
+        var tag: String {
+            switch self {
+            case .her(let kokoro): "her-\(kokoro)"
+            case .preset(let id): id
+            }
+        }
+    }
+
+    /// Her learned voice for the current Kokoro reader voice, if made.
+    static func herURL(_ kokoro: String) -> URL {
+        ChatterboxStore.folder.appending(path: "voices/her-\(kokoro)-conds.safetensors")
+    }
+    /// Any voice file of his choosing on the phone (read without the main actor for the engine switch).
+    nonisolated static var hasFemaleVoice: Bool {
+        let voices = ChatterboxStore.folder.appending(path: "voices", directoryHint: .isDirectory)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: voices.path)) ?? []
+        return names.contains { $0.hasSuffix("-conds.safetensors") }
+    }
+    static var herIsMade: Bool { FileManager.default.fileExists(atPath: herURL(ReadAloudCenter.shared.readerVoice).path) }
+
+    /// Saved choice: "her" (default) or a preset id. Falls back when its file isn't here. The model's
+    /// stock voice is never used (his call: it sounds male); nil = no female voice on the phone yet.
+    static var current: Choice? {
+        let saved = UserDefaults.standard.string(forKey: choiceKey) ?? "her"
+        let kokoro = ReadAloudCenter.shared.readerVoice
+        if saved == "her", herIsMade { return .her(kokoro) }
+        if let preset = presets.first(where: { $0.id == saved }), preset.isPresent { return .preset(preset.id) }
+        if herIsMade { return .her(kokoro) }
+        if let first = presets.first(where: \.isPresent) { return .preset(first.id) }
+        return nil
+    }
+
+    /// The voice file to read with, if one is here.
+    static var currentURL: URL? {
+        switch current {
+        case .her(let kokoro): herURL(kokoro)
+        case .preset(let id): presets.first { $0.id == id }?.url
+        case nil: nil
+        }
+    }
+}
+
+/// Makes "Her voice": Kokoro reads a neutral passage in her reader voice (about 20 seconds), then the
+/// voice encoders learn it (CPU only, a few seconds). All on the phone; the clip is deleted after.
+@MainActor
+@Observable
+final class HerChatterboxVoice {
+    static let shared = HerChatterboxVoice()
+    static let passage = "The morning was quiet, and the light came slowly through the curtains. I made a cup of tea and sat by the window, watching the street wake up. A man walked his dog past the bakery, and the first bus of the day rolled by, almost empty. There is something calm about the start of a day, before anyone needs anything. I like to take my time with it, read a few pages, and let my thoughts settle before the world gets loud."
+
+    private(set) var status: String?
+    private(set) var busy = false
+
+    func make() {
+        guard !busy, ChatterboxStore.isInstalled, VoiceModelStore.isInstalled else { return }
+        guard ChatterboxVoice.cloningInstalled(in: ChatterboxStore.folder) else {
+            status = "Tap Download voice files first."
+            return
+        }
+        busy = true
+        status = "Kokoro is reading the sample in her voice…"
+        Task {
+            defer { busy = false }
+            let began = Date()
+            while ImageEngine.shared.activity.isBusy || !VoiceGate.shared.tryBeginVoice(stop: {}) {
+                if Date().timeIntervalSince(began) > 30 { status = "Busy with a photo or her reply. Try again in a moment."; return }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            let kokoro = ReadAloudCenter.shared.readerVoice
+            let clip = FileManager.default.temporaryDirectory.appending(path: "her-voice-clip.caf")
+            let out = ChatterboxVoices.herURL(kokoro)
+            do {
+                ChatterboxEngine.shared.release(reason: "making her voice")
+                let samples = try await KokoroRenderer().render(Self.passage, voice: kokoro, speed: 1.0)
+                try ChatterboxSample.writeCAF(samples, sampleRate: 24_000, to: clip)
+                VoiceCenter.shared.dropKokoroForChatterbox()
+                status = "Learning her voice…"
+                let folder = ChatterboxStore.folder
+                try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try await Task.detached(priority: .userInitiated) {
+                    setenv("CHATTERBOX_VC_CU", "cpu", 1)
+                    let cloner = try await VoiceCloner(modelDirectory: folder)
+                    try cloner.cloneVoice(from: clip, to: out)
+                }.value
+                VoiceGate.shared.endVoice()
+                try? FileManager.default.removeItem(at: clip)
+                Storage.protectModel(out)
+                UserDefaults.standard.set("her", forKey: ChatterboxVoices.choiceKey)
+                EngineLog.add("Chatterbox learned her voice (\(kokoro), \(String(format: "%.1f", Double(samples.count) / 24_000))s clip)")
+                status = "Done. Chatterbox now reads in her voice. Play a sample to hear it."
+                AudioPrep.shared.planLibrary()
+            } catch {
+                VoiceGate.shared.endVoice()
+                try? FileManager.default.removeItem(at: clip)
+                status = "It didn't work: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                EngineLog.add("making her Chatterbox voice failed: \(error)")
+            }
         }
     }
 }
@@ -275,11 +467,14 @@ struct ChatterboxRenderer: SpeechRenderer {
     let sampleRate: Double = 24_000
 
     @MainActor func render(_ text: String, voice: String, speed: Float) async throws -> [Float] {
+        guard let voiceFile = ChatterboxVoices.currentURL else {
+            throw ChatterboxStore.Failure(text: "Download Chatterbox's voice files first (Settings > Her voice).")
+        }
         let model = try await ChatterboxEngine.shared.loaded()
         let options = GenerationOptions.multilingual(language: "en", exaggeration: ChatterboxVoice.emphasis(for: text))
         let began = Date()
         var samples: [Float] = []
-        for try await chunk in model.generateStream(text, options: options) {
+        for try await chunk in model.generateStream(text, voice: voiceFile, options: options) {
             samples.append(contentsOf: chunk.samples)
         }
         ChatterboxStats.add(audio: Double(samples.count) / sampleRate, took: Date().timeIntervalSince(began))
@@ -328,6 +523,18 @@ final class ChatterboxSample {
     private(set) var busy = false
     @ObservationIgnored private var player: AVAudioPlayer?
 
+    nonisolated static func writeCAF(_ samples: [Float], sampleRate: Double, to url: URL) throws {
+        try? FileManager.default.removeItem(at: url)
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(max(1, samples.count))) else {
+            throw ChatterboxStore.Failure(text: "Couldn't hold the audio.")
+        }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: buffer)
+    }
+
     func play(chatterbox: Bool) {
         guard !busy else { return }
         busy = true
@@ -346,15 +553,7 @@ final class ChatterboxSample {
                 VoiceGate.shared.endVoice()
                 let took = Date().timeIntervalSince(start)
                 let url = FileManager.default.temporaryDirectory.appending(path: "voice-sample.caf")
-                try? FileManager.default.removeItem(at: url)
-                guard let format = AVAudioFormat(standardFormatWithSampleRate: renderer.sampleRate, channels: 1),
-                      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return }
-                buffer.frameLength = AVAudioFrameCount(samples.count)
-                samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
-                do {
-                    let file = try AVAudioFile(forWriting: url, settings: format.settings)
-                    try file.write(from: buffer)
-                }
+                try Self.writeCAF(samples, sampleRate: renderer.sampleRate, to: url)
                 try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
                 try? AVAudioSession.sharedInstance().setActive(true)
                 player = try AVAudioPlayer(contentsOf: url)
