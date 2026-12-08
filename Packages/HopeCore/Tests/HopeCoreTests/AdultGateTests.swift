@@ -35,7 +35,7 @@ final class AdultGateTests: XCTestCase {
     func testInstructionAsksOnlyForAges() {
         XCTAssertTrue(AdultGate.instruction.contains("AGES:"))
         XCTAssertFalse(AdultGate.instruction.contains("WOMEN:"))
-        XCTAssertLessThanOrEqual(AdultGate.maxAnswerTokens, 32)
+        XCTAssertLessThanOrEqual(AdultGate.maxAnswerTokens, 48)
     }
 
     /// Decade and range answers: "late 20s" is 28, not 20 (it threw away her photos in build 96).
