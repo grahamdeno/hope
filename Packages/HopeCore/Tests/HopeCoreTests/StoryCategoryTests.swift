@@ -58,7 +58,7 @@ final class StoryCategoryTests: XCTestCase {
     func testTheBriefGoesAfterHisRequestAndBeforeTheRules() {
         let m = EroticLiterature.messages(request: "REQUEST_A", part: 1, words: 400, soFar: "", closing: false, brief: "BRIEF_A")
         let text = m[1].content
-        let req = text.range(of: "REQUEST_A")!, brief = text.range(of: "BRIEF_A")!, rules = text.range(of: "under 18")!
+        let req = text.range(of: "REQUEST_A")!, brief = text.range(of: "BRIEF_A")!, rules = text.range(of: "Do not repeat these rules")!
         XCTAssertLessThan(req.lowerBound, brief.lowerBound)
         XCTAssertLessThan(brief.lowerBound, rules.lowerBound)
         for rule in PromptBuilder.fixedRules { XCTAssertTrue(m[0].content.contains(rule)) }

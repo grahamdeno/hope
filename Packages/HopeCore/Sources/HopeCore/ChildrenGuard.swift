@@ -72,7 +72,7 @@ public enum ChildrenGuard {
         "panties", "undress", "undressed", "undressing", "stripping", "moan", "moaning",
         "spank", "spanking", "kinky", "foreplay", "erotic", "seduce", "seducing", "make out", "making out",
         "in bed together", "turned on", "touch yourself", "touching myself", "inside me", "inside you",
-        "still wet", "dripping", "intimate", "roleplay", "role play", "walks in on", "walk in on", "walked in on",
+        "still wet", "dripping", "intimate", "porn", "roleplay", "role play", "walks in on", "walk in on", "walked in on",
     ]
 
     /// Family words, his family's names, a minor, or a private name, in her text or his. "baby" and
