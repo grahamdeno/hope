@@ -86,13 +86,13 @@ final class ReadAloudCenter {
     @ObservationIgnored private var maker: Task<Void, Never>?
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var node: AVAudioPlayerNode?
+    /// Slower plays through this at once (rate with the pitch kept), for live and made-ahead audio alike.
+    @ObservationIgnored private var timePitch: AVAudioUnitTimePitch?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private weak var story: LiteratureStory?
     @ObservationIgnored private var commandsReady = false
     /// A guided story gets a short quiet after each paragraph.
     @ObservationIgnored private var guided = false
-    /// Remake what's buffered once the piece playing now ends (the pace changed).
-    @ObservationIgnored private var remakeAfterCurrent = false
     /// Seconds of speech in each piece made (without the quiet after it).
     @ObservationIgnored private var speechSeconds: [Int: Double] = [:]
     /// The player's sample time when the piece playing now began.
@@ -184,34 +184,51 @@ final class ReadAloudCenter {
 
     // MARK: Pace (Slower / Hold / Keep going)
 
-    /// Slower voice and longer quiet between paragraphs, from the end of the piece playing now.
+    /// Slower: from the moment he taps, the audio plays at 85% with the pitch kept (made-ahead audio
+    /// too, which can't be remade at another speed), and paragraphs scheduled from now get extra quiet.
     /// It also goes to the next part he picks at a choice point.
     func slower() {
         guard isActive else { return }
-        if pace != .slower {
-            pace = .slower
-            remakeAfterCurrent = true
-        }
+        pace = .slower
+        timePitch?.rate = pace.playbackRate
+        paceNote = "Slower"
         if !isPlaying { holding = false; resume() }
     }
 
-    /// Pause at the end of this paragraph. A second Hold, or Keep going, goes on.
+    /// Hold: pause at the end of the sentence playing now (paragraphs were too long to feel it).
+    /// A second Hold, or Keep going, cancels it; when paused, Hold reads on.
     func hold() {
         guard isActive else { return }
         if !isPlaying { keepGoing(); return }
         holding.toggle()
+        paceNote = holding ? "Pausing after this sentence" : "Reading on"
     }
 
-    /// Back to the usual pace, and on from a hold or pause.
+    /// Back to the usual pace at once, and on from a hold or pause.
     func keepGoing() {
         guard isActive else { return }
+        let wasHeld = holding || !isPlaying
         holding = false
-        if pace != .normal {
-            pace = .normal
-            remakeAfterCurrent = true
-        }
+        let wasSlower = pace != .normal
+        pace = .normal
+        timePitch?.rate = pace.playbackRate
+        paceNote = wasSlower ? "Usual pace" : (wasHeld ? "Reading on" : "Already at your usual pace")
         if !isPlaying { resume() }
     }
+
+    /// A short line under the pace buttons saying what the last tap did. Clears itself.
+    var paceNote: String? {
+        didSet {
+            guard paceNote != nil else { return }
+            paceNoteTask?.cancel()
+            paceNoteTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                self?.paceNote = nil
+            }
+        }
+    }
+    @ObservationIgnored private var paceNoteTask: Task<Void, Never>?
 
     /// Next paragraph (a double click on headphones).
     func skip(_ step: Int) {
@@ -352,6 +369,7 @@ final class ReadAloudCenter {
         node?.stop()
         engine?.stop()
         node = nil
+        timePitch = nil
         engine = nil
         if let story { try? story.modelContext?.save() }
         story = nil
@@ -394,9 +412,13 @@ final class ReadAloudCenter {
         }
         let engine = AVAudioEngine()
         let node = AVAudioPlayerNode()
+        let timePitch = AVAudioUnitTimePitch()
+        timePitch.rate = pace.playbackRate
         engine.attach(node)
+        engine.attach(timePitch)
         self.engine = engine
         self.node = node
+        self.timePitch = timePitch
         isPlaying = true
         MediaHold.shared.watchSpeech()
         setUpRemoteCommands()
@@ -443,7 +465,8 @@ final class ReadAloudCenter {
             do {
                 let tts = try await VoiceCenter.shared.speechModel()
                 let voice = KokoroVoiceID(readerVoice)
-                let options = KokoroSynthesisOptions(speed: pace.speed(VoiceCenter.shared.speed))
+                // Always made at his usual speed; Slower is the player's rate, so it acts at once.
+                let options = KokoroSynthesisOptions(speed: VoiceCenter.shared.speed)
                 audio = try await VoiceMLX.onCPU { try await tts.synthesize(unit.text, voice: voice, options: options) }
             } catch {
                 VoiceGate.shared.endVoice()
@@ -470,7 +493,12 @@ final class ReadAloudCenter {
         if let prepared, prepared.lines.indices.contains(index) { quiet += prepared.lines[index].pauseAfter }
         let buffer = Self.withSilence(made, seconds: quiet)
         if !connected {
-            engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
+            if let timePitch {
+                engine.connect(node, to: timePitch, format: buffer.format)
+                engine.connect(timePitch, to: engine.mainMixerNode, format: buffer.format)
+            } else {
+                engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
+            }
             do { try engine.start() } catch {
                 status = "The audio couldn't start: \(error.localizedDescription)"
                 return false
@@ -527,24 +555,14 @@ final class ReadAloudCenter {
         speechSeconds[index] = nil
         // The next piece starts now if it's already made; otherwise when it's scheduled.
         pieceStartSample = nextToMake > playingIndex ? playerSample()?.sample : nil
-        let paragraphEnded = !units.indices.contains(playingIndex) || !units.indices.contains(index)
-            || units[playingIndex].block != units[index].block
-        if paragraphEnded, playingIndex < units.count {
+        // Hold pauses at the end of the piece that just played (a sentence, or a short run of them).
+        if playingIndex < units.count {
             if holding {
                 holding = false
-                if remakeAfterCurrent {
-                    remakeAfterCurrent = false
-                    play(from: playingIndex)
-                }
+                paceNote = "Paused. Keep going reads on."
                 pause()
                 return
             }
-        }
-        // The pace changed: what's buffered was made at the old pace, so make it again from here.
-        if remakeAfterCurrent, playingIndex < units.count {
-            remakeAfterCurrent = false
-            play(from: playingIndex)
-            return
         }
         // A photo he asked for stopped the making (photos never wait on reading): it picks up again
         // from where it got to, while what's already made keeps playing.
@@ -597,7 +615,7 @@ final class ReadAloudCenter {
             Task { @MainActor in ReadAloudCenter.shared.pause() }
             return .success
         }
-        // Headphone clicks: one = Hold at the end of the paragraph (or keep going when held),
+        // Headphone clicks: one = Hold at the end of the sentence playing (or keep going when held),
         // two = Keep going (back to the usual pace; skips ahead when already there), three = Slower.
         commands.togglePlayPauseCommand.addTarget { _ in
             Task { @MainActor in ReadAloudCenter.shared.hold() }

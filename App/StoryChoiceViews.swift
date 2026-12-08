@@ -129,22 +129,41 @@ struct StoryChoicePanel: View {
     }
 }
 
-/// Live pacing while she reads: big Slower, Hold and Keep going buttons. Headphone clicks do the
-/// same: one click holds at the end of the paragraph (or keeps going when held), two keep going,
-/// three slow down. No voice answers.
+/// Live pacing while she reads: big Slower, Hold and Keep going buttons, each acting the moment it's
+/// tapped (Slower changes the playback rate at once; Hold pauses at the end of the sentence playing),
+/// with a short line saying what the tap did. Headphone clicks do the same: one click holds (or keeps
+/// going when held), two keep going, three slow down. No voice answers. `onCall` is the call screen's
+/// white-on-dark look.
 struct ReadingPaceBar: View {
+    var onCall = false
+
     var body: some View {
         let reading = ReadAloudCenter.shared
-        HStack(spacing: 10) {
-            paceButton("Slower", symbol: "tortoise.fill", on: reading.pace == .slower) { reading.slower() }
-            paceButton(reading.holding ? "Holding…" : "Hold", symbol: "pause.fill", on: reading.holding || !reading.isPlaying) {
-                reading.hold()
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
+                paceButton("Slower", symbol: "tortoise.fill", on: reading.pace == .slower) { reading.slower() }
+                paceButton(reading.holding ? "Holding…" : (reading.isPlaying ? "Hold" : "Paused"), symbol: "pause.fill",
+                           on: reading.holding || !reading.isPlaying) {
+                    reading.hold()
+                }
+                paceButton("Keep going", symbol: "play.fill", on: false) { reading.keepGoing() }
             }
-            paceButton("Keep going", symbol: "play.fill", on: false) { reading.keepGoing() }
+            Text(reading.paceNote ?? stateLine(reading))
+                .font(.caption)
+                .foregroundStyle(onCall ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                .contentTransition(.opacity)
+                .accessibilityAddTraits(.updatesFrequently)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.horizontal, onCall ? 0 : 16)
+        .padding(.vertical, onCall ? 0 : 8)
+        .background(onCall ? AnyShapeStyle(.clear) : AnyShapeStyle(.bar))
+        .sensoryFeedback(.selection, trigger: reading.paceNote)
+    }
+
+    private func stateLine(_ reading: ReadAloudCenter) -> String {
+        if reading.holding { return "Pausing after this sentence" }
+        if !reading.isPlaying { return "Paused. Keep going reads on." }
+        return reading.pace == .slower ? "Slower pace" : "Usual pace"
     }
 
     private func paceButton(_ title: String, symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -154,7 +173,9 @@ struct ReadingPaceBar: View {
                 Text(title).font(.footnote.weight(.semibold))
             }
             .frame(maxWidth: .infinity, minHeight: 64)
-            .background(on ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.12),
+            .foregroundStyle(onCall ? Color.white : Color.primary)
+            .background(on ? Color.accentColor.opacity(onCall ? 0.55 : 0.25)
+                           : (onCall ? Color.white.opacity(0.18) : Color.secondary.opacity(0.12)),
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)

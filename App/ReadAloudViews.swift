@@ -194,6 +194,8 @@ struct ReadingCallControls: View {
             ReadAlongCard()
             Spacer(minLength: 14)
             VStack(spacing: 22) {
+                // Slower / Hold / Keep going here too: the call screen covers the story page while she reads.
+                if reading.storyID != nil { ReadingPaceBar(onCall: true) }
                 HStack(spacing: 34) {
                     control("gobackward.15", "Back 15") { reading.skip(seconds: -ReadAlong.backSeconds) }
                     control(reading.isPlaying ? "pause.fill" : "play.fill", reading.isPlaying ? "Pause" : "Play", big: true) {

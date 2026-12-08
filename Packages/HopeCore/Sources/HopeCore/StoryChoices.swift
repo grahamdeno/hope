@@ -132,6 +132,9 @@ public enum ReadingPace: String, Codable, Sendable {
 
     /// Her voice speed for this pace, from his usual speed.
     public func speed(_ usual: Float) -> Float { self == .slower ? max(0.5, usual * 0.85) : usual }
+    /// Playback rate for the audio already made (live or made ahead on the charger), applied the
+    /// moment he taps, with the pitch kept.
+    public var playbackRate: Float { self == .slower ? 0.85 : 1 }
     /// Extra quiet after each paragraph.
     public var paragraphPause: Double { self == .slower ? 1.5 : 0 }
 }
