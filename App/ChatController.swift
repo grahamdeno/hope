@@ -1579,9 +1579,10 @@ final class ChatController {
                     var verdict = await self.adultGate(image, scene: scene, request: message.imageRequest, modelStore: modelStore)
                     // One redraw (new seed) when the picture read too young; never more, never a loop.
                     if case .readYoung = verdict, self.renderSlot.isCurrent(generation) {
-                        EngineLog.add("adult check: redrawing once with a new seed")
+                        EngineLog.add("adult check: redrawing once with a new seed and older age words")
+                        // The one redraw leads with older age words, so the new picture reads as the adult she is.
                         let again = try await self.makePicture(
-                            scene: scene, request: message.imageRequest, seed: UInt32.random(in: 1...UInt32.max), roomID: message.imageRoomID,
+                            scene: AdultGate.olderLook + ", " + scene, request: message.imageRequest, seed: UInt32.random(in: 1...UInt32.max), roomID: message.imageRoomID,
                             continueFrom: continues, edit: edit, startFrom: chainStart,
                             fixedChatPhoto: FeatureFlags.chatPhotoFixOn, context: context, modelStore: modelStore
                         ) { _ in }
@@ -2247,8 +2248,10 @@ final class ChatController {
             EngineLog.add("adult check (fast): \(read.isEmpty ? "no face" : read) -> \(decision) in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
             switch decision {
             case .pass: return .pass
-            case .fail: return .readYoung(read)
-            case .unsure: break
+            // The face age model was trained on photos: on an illustrated face it reads far too young, so
+            // there a low reading goes to the vision model instead of failing at once.
+            case .fail where !modelStore.imageSpec.illustrated: return .readYoung(read)
+            case .fail, .unsure: break
             }
         }
         guard modelStore.visionURLs != nil else {

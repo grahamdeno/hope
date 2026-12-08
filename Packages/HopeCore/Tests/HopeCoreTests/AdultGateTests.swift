@@ -50,4 +50,10 @@ final class AdultGateTests: XCTestCase {
         XCTAssertFalse(AdultGate.passes("AGES: early 20s", faceInFrame: true))
         XCTAssertFalse(AdultGate.passes("AGES: 16-18", faceInFrame: true))
     }
+
+    func testRedrawLeadsWithOlderAgeWordsThatPassTheMinorCheck() {
+        XCTAssertFalse(ImagePrompt.mentionsMinor(AdultGate.olderLook))
+        XCTAssertTrue(AdultGate.olderLook.contains("30s"))
+        XCTAssertEqual(AdultGate.intimateFloor, 23)
+    }
 }
