@@ -58,6 +58,7 @@ struct HerVoiceAdvancedView: View {
     var body: some View {
         let store = VoiceModelStore.shared
         Form {
+            SayItLikeSection()
             PreparedAudioAdvancedSections()
             Section {
                 Button("Remove her voice", role: .destructive) { confirmRemove = true }

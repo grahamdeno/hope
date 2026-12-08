@@ -128,7 +128,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   shutter (a frame from the video feed), when Hope's Face ID or passcode lock fails (failed match, Cancel, Enter
   Passcode or lockout; never the system closing the sheet) or after 25 seconds of use on the decoy journal without
   the pattern (counted from the first touch, stopped when Hope leaves the screen). Each has its own switch in
-  Settings > Privacy > Intruder photos, both on by default. Only while Hope is in front, at most one every
+  Between us > Advanced > Intruder photos, both on by default. Only while Hope is in front, at most one every
   10 seconds, and only with camera access already allowed (asked only on the unlocked real app, never from the lock
   or the decoy). Kept in Application Support/Hope/Intruders with complete file protection; never in the chat,
   never given to any model, never written to Photos or sent anywhere. A banner on the unlocked app shows the time
@@ -334,7 +334,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 
 ## Model updates
 
-- Settings > Models has one card per model (chat, photo, vision) and one Updates switch (`ModelUpdates.Mode`).
+- Settings > Models has one card per model (chat, photo, vision); the one Updates choice (`ModelUpdates.Mode`) is in
+  Models > Advanced, with the other chat models, Faster replies, Temperature and the reply double-check.
+- Settings pages keep only everyday choices on their main screen; everything else sits on one Advanced page per
+  area (Her camera, Her mind, Her voice, She writes first, What she makes, What she notices, Between us). Moving a
+  switch never changes its saved value or default.
 - While a working photo model is on the phone, an update downloads beside it, then prepares (compiles) only while
   charging and cool, or after Prepare now, and never on a hot phone (`ModelUpdates.prepareGate`). Nothing is loaded
   just to prepare it. The swap waits for any picture still drawing. The previous model stays for Switch back until

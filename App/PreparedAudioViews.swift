@@ -51,8 +51,6 @@ struct PreparedAudioLine: View {
 /// Settings > Her voice > Prepared audio: Chatterbox's download (until it's here), Prepare her whole
 /// library, Prepare now, and his "Say it like" list.
 struct PreparedAudioSettingsSection: View {
-    @State private var sayLike: [ReadingScript.SayLike] = PreparedAudio.sayLike
-
     var body: some View {
         let prep = AudioPrep.shared
         let store = ChatterboxStore.shared
@@ -78,7 +76,6 @@ struct PreparedAudioSettingsSection: View {
                     }
                 }
             }
-            Toggle("Prepare her whole library", isOn: Binding(get: { prep.wholeLibrary }, set: { prep.wholeLibrary = $0 }))
             if prep.isRunning {
                 Button("Stop preparing", role: .destructive) { prep.stop() }
             } else if prep.hasWork {
@@ -92,7 +89,14 @@ struct PreparedAudioSettingsSection: View {
         } footer: {
             Text("Made on the charger so later it plays without heating the phone.")
         }
+    }
+}
 
+/// Her voice > Advanced: his "Say it like" list for words she says wrong.
+struct SayItLikeSection: View {
+    @State private var sayLike: [ReadingScript.SayLike] = PreparedAudio.sayLike
+
+    var body: some View {
         Section {
             ForEach($sayLike) { $entry in
                 HStack {
@@ -129,6 +133,11 @@ struct PreparedAudioAdvancedSections: View {
     var body: some View {
         let prep = AudioPrep.shared
         let store = ChatterboxStore.shared
+        Section {
+            Toggle("Prepare her whole library", isOn: Binding(get: { prep.wholeLibrary }, set: { prep.wholeLibrary = $0 }))
+        } footer: {
+            Text("On by default: her books are read ahead on the charger.")
+        }
         Section {
             VStack(alignment: .leading) {
                 Text("Emphasis \(String(format: "%.2f", emphasis))")
