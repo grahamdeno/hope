@@ -348,7 +348,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   name opens its details in place (status, size, Check for updates, Switch back, GitHub token). The model guide sheet
   shows one status line, one bar, one plain message and one button; its steps open behind "All steps".
 - The Updates choice (`ModelUpdates.Mode`), the other chat models, Faster replies and
-  Temperature are in Models > Advanced.
+  Creativity (the chat temperature, Steady to Surprising) are in Models > Advanced.
 - Settings pages keep only everyday choices on their main screen; everything else sits on one Advanced page per
   area (Her camera, Her mind, Her voice, She writes first, What she makes, What she notices, Between us). Moving a
   switch never changes its saved value or default.

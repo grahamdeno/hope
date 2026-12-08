@@ -77,23 +77,25 @@ private struct ModelsRowLabel: View {
     }
 }
 
-/// Temperature, in Settings > Models > Advanced (it used to be Settings > Chat).
+/// Creativity (the chat model's temperature), in Her mind > Advanced.
 struct TemperatureSection: View {
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
         @Bindable var settings = settings
         Section {
-            VStack(alignment: .leading) {
-                Slider(value: $settings.temperature, in: 0.1...1.5, step: 0.05)
-                Text(String(format: "%.2f (starts at 0.80)", settings.temperature))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            // Same saved value as before (the model's temperature); only the words changed (his ask).
+            Slider(value: $settings.temperature, in: 0.1...1.5, step: 0.05) {
+                Text("Creativity")
+            } minimumValueLabel: {
+                Text("Steady").font(.caption)
+            } maximumValueLabel: {
+                Text("Surprising").font(.caption)
             }
         } header: {
-            Text("Temperature")
+            Text("Creativity")
         } footer: {
-            Text("Higher is looser; lower is steadier.")
+            Text("How predictable or surprising her replies are.")
         }
     }
 }
