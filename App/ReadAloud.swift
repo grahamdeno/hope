@@ -54,9 +54,7 @@ final class ReadAloudCenter {
 
     /// The voice reading now.
     var readerVoice: String {
-        let installed = VoiceModelStore.installedVoices
-        if let readerVoiceID, installed.contains(readerVoiceID) { return readerVoiceID }
-        return VoiceCenter.shared.voiceID
+        VoiceCenter.shared.voiceID
     }
 
     /// Switches the reader; a reading in progress goes on from the piece playing now, in the new voice.

@@ -26,16 +26,9 @@ struct HerVoiceSettingsView: View {
 
             if store.state == .ready {
                 Section {
-                    ForEach(HerVoice.available(in: VoiceModelStore.installedVoices)) { option in
-                        VoiceOptionRow(option: option, chosen: voice.voiceChosen && voice.voiceID == option.id) {
-                            voice.voiceID = option.id
-                            voice.voiceChosen = true
-                        }
-                    }
+                    LabeledContent("Voice", value: HerVoice.option(voice.voiceID).name)
                 } header: {
                     Text("Her voice")
-                } footer: {
-                    Text("Tap the play button to hear a voice, then tap its name to pick it.")
                 }
 
                 Section {

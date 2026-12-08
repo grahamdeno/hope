@@ -287,11 +287,14 @@ final class VoiceCenter {
     /// The last thing that stopped speech, for Settings > Her voice.
     private(set) var note: String?
 
-    var voiceID: String = UserDefaults.standard.string(forKey: "herVoiceID") ?? HerVoice.defaultVoiceID {
-        didSet { UserDefaults.standard.set(voiceID, forKey: "herVoiceID") }
+    /// Her one voice, Kokoro's Nicole (Graham, 2026-12-08: "I don't need to ever change it"). Every
+    /// speaker, call, reading and prepared audio uses it; there is no voice picker any more.
+    nonisolated static let fixedVoiceID = "af_nicole"
+    var voiceID: String {
+        VoiceModelStore.installedVoices.contains(Self.fixedVoiceID) ? Self.fixedVoiceID : HerVoice.defaultVoiceID
     }
-    /// He picked a voice (the guide's Pick step).
-    var voiceChosen: Bool = UserDefaults.standard.bool(forKey: "herVoiceChosen") {
+    /// He picked a voice (the guide's Pick step). Always true now that her voice is fixed.
+    var voiceChosen: Bool = true {
         didSet {
             UserDefaults.standard.set(voiceChosen, forKey: "herVoiceChosen")
             ModelGuideCenter.shared.proofChanged()
