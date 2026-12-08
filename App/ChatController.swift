@@ -188,9 +188,15 @@ final class ChatController {
     /// True until a picture of it has finished, and again after an app or iOS update or when a
     /// prepared copy is gone, for any of its installed shapes (each TestFlight install drops them,
     /// and the old flag alone stayed set, so a 5 to 7 minute reload was called stuck at 5 minutes).
-    func isFirstLoad(_ kind: ImageModelSpec.Kind, modelStore: ModelStore) -> Bool {
+    /// With `shape`, only the shape about to be drawn counts: a shape pack he never draws in (landscape,
+    /// say) is never prepared, and it made every load say "the first time".
+    func isFirstLoad(_ kind: ImageModelSpec.Kind, shape: ImageShape? = nil, modelStore: ModelStore) -> Bool {
         if !UserDefaults.standard.bool(forKey: "imageLoaded.\(kind.rawValue)") { return true }
         let base = ModelStore.imageFolder(kind)
+        if let shape {
+            guard let folder = modelStore.shapes.folder(kind, shape, baseFolder: base) else { return false }
+            return !SpecializationRecord.isPrepared(folder: folder)
+        }
         return modelStore.shapes.usable(kind, baseFolder: base)
             .compactMap { modelStore.shapes.folder(kind, $0, baseFolder: base) }
             .contains { !SpecializationRecord.isPrepared(folder: $0) }
@@ -2060,7 +2066,7 @@ final class ChatController {
         await engine.unload()
         try await waitForCoolerPhone()
         let steps = spec.stepCount
-        pictureFirstLoad = isFirstLoad(spec.kind, modelStore: modelStore)
+        pictureFirstLoad = isFirstLoad(spec.kind, shape: shape, modelStore: modelStore)
         notePicture(.loading)
         let inBackground = Self.inBackground
         let faceDetail = !comic && (UserDefaults.standard.object(forKey: "faceDetail") as? Bool ?? true)
