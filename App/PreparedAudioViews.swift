@@ -54,7 +54,7 @@ struct PreparedAudioSettingsSection: View {
     @State private var confirmDelete = false
     @State private var sayLike: [ReadingScript.SayLike] = PreparedAudio.sayLike
 
-    @AppStorage(ChatterboxVoice.engineKey) private var useChatterbox = false
+    @AppStorage(ChatterboxVoice.engineKey) private var useChatterbox = true
     @AppStorage(ChatterboxVoice.emphasisKey) private var emphasis: Double = Double(ChatterboxVoice.defaultEmphasis)
 
     var body: some View {

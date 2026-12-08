@@ -392,6 +392,8 @@ final class HerChatterboxVoice {
                 EngineLog.add("Chatterbox learned \(kokoro) (\(String(format: "%.1f", Double(samples.count) / 24_000))s clip)")
                 if select {
                     UserDefaults.standard.set("her", forKey: ChatterboxVoices.choiceKey)
+                    // His pick (2026-12-08): prepared audio is Chatterbox reading as Nicole.
+                    UserDefaults.standard.set(true, forKey: ChatterboxVoice.engineKey)
                     status = "Done. Chatterbox now reads in her voice. Play a sample to hear it."
                     AudioPrep.shared.planLibrary()
                 }
