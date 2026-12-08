@@ -251,6 +251,21 @@ public enum PrivateModelRelease {
         guard let tag = installedTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty else { return true }
         return broken.contains(tag)
     }
+
+    /// The release the update check falls back to when "latest" isn't a photo model (Graham's
+    /// illustrated model, the one he had before her character model).
+    public static let fallbackTag = "illustrated-v2"
+
+    /// True only for a complete private photo model release: a manifest.json plus the Core ML parts
+    /// (a UNet), not a broken release and not her retired character model. Training sets, LoRA files,
+    /// chat models and shape packs also live in that repository, and one of them can be marked
+    /// "latest"; it must never show as a photo model update (2026-12-08: a training-set release did,
+    /// and Update failed with "The release has no manifest.json").
+    public static func isPhotoModel(tag: String, assetNames: [String]) -> Bool {
+        let tag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tag.isEmpty, !broken.contains(tag), tag != CharacterModel.tag else { return false }
+        return assetNames.contains("manifest.json") && assetNames.contains { $0.localizedCaseInsensitiveContains("unet") }
+    }
 }
 
 public struct PrivateModelManifest: Codable, Sendable, Equatable {
