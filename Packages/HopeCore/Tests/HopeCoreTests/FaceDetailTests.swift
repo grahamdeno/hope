@@ -75,4 +75,11 @@ final class FaceDetailTests: XCTestCase {
         XCTAssertEqual(PhotoQuality.steps(base: 30, xl: false, enabled: true), 30)
         XCTAssertEqual(PhotoQuality.steps(base: 32, xl: true, enabled: true), 32)
     }
+
+    func testHerCharacterModelRedrawsTheFaceHarder() {
+        XCTAssertEqual(FaceDetail.strength(face: true, character: true), FaceDetail.characterFaceStrength)
+        XCTAssertEqual(FaceDetail.strength(face: true, character: false), FaceDetail.strength)
+        XCTAssertEqual(FaceDetail.strength(face: false, character: true), FaceDetail.strength)
+        XCTAssertLessThanOrEqual(FaceDetail.characterFaceStrength, 0.6)
+    }
 }
