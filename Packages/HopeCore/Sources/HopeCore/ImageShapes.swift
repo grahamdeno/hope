@@ -56,8 +56,8 @@ public enum ImageShape: String, Codable, Sendable, CaseIterable, Identifiable {
 
     /// What a chat photo is drawn as when he doesn't say: full body is tall, a scene lying down or a
     /// wide view is wide, a close-up stays square, anything else is a phone-shaped portrait.
-    /// `photoReal`: her photo-real character model draws close-ups in the tall frame, like the test
-    /// pictures he picked (832 x 1216); a head-and-shoulders crop fills a portrait frame naturally.
+    /// `photoReal` is kept for callers but no longer changes anything: the tall frame made her photo-real
+    /// model draw a face close-up as a chest-up shot (his test, 2026-12-08), so close-ups are square again.
     public static func automatic(request: String?, scene: String, framing: ImagePrompt.Framing, photoReal: Bool = false) -> ImageShape {
         if let asked = asked(in: request) { return asked }
         let lower = " " + [request ?? "", scene].joined(separator: " ").lowercased() + " "
@@ -67,7 +67,7 @@ public enum ImageShape: String, Codable, Sendable, CaseIterable, Identifiable {
         switch framing {
         // Only a full-body shot gets the tall frame: a closer crop in a tall frame came out full body anyway
         // (the model fills the height with the rest of her).
-        case .closeUp: return photoReal ? .portrait : .square
+        case .closeUp: return .square
         case .detail, .waistUp: return .square
         case .fullBody: return .portrait
         }

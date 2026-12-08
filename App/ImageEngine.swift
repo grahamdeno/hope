@@ -318,7 +318,7 @@ actor ImageEngine {
                 if handDetail { passes.append(.hand) }
                 for target in passes {
                     let refined = refine(target, in: image, pipeline: pipeline, base: config, stop: stop, lettingGo: lettingGo,
-                                         detailProgress: detailProgress)
+                                         character: spec.kind == .character, detailProgress: detailProgress)
                     if refined.cancelled {
                         return DrawOutcome(image: nil, pipeline: pipeline, cancelled: true, error: nil)
                     }
@@ -344,6 +344,7 @@ actor ImageEngine {
         base: PipelineConfiguration,
         stop: StopBox,
         lettingGo: @escaping @Sendable () -> Bool,
+        character: Bool = false,
         detailProgress: (@Sendable (Int, Int) -> Void)?
     ) -> (image: CGImage, cancelled: Bool) {
         if stop.isStopped || lettingGo() { return (image, true) }
@@ -359,7 +360,7 @@ actor ImageEngine {
         EngineLog.add("\(name) detail: refining a \(Int(region.crop.width)) x \(Int(region.crop.height)) crop (\(region.found))")
         var config = base
         config.startingImage = start
-        config.strength = FaceDetail.strength
+        config.strength = FaceDetail.strength(face: target == .face, character: character)
         let began = Date()
         do {
             let images = try pipeline.generateImages(configuration: config) { step in

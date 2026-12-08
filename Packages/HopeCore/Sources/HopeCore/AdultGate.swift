@@ -16,7 +16,11 @@ public enum AdultGate {
     AGES: the apparent age in years of each person, separated by commas, or none
     """
     /// The answer is one short line, so the vision model stops after this many tokens.
-    public static let maxAnswerTokens = 24
+    public static let maxAnswerTokens = 40
+
+    /// Leads the one redraw after a photo read too young: older age words, so the new picture reads as
+    /// the adult she is (the floor itself never moves).
+    public static let olderLook = "mature woman in her 30s"
 
     /// Shown on an intimate photo that can't be checked because the vision model isn't on the phone.
     public static let needsVisionNote = "Intimate photos are checked as adults first. Download the vision model in Models to get them."

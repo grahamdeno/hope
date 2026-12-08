@@ -299,6 +299,16 @@ public enum ImagePrompt {
         }.joined(separator: ", ")
     }
 
+    /// Hair and eye colors. On her character model they come only from his words (`withoutLookColors`).
+    static let lookColorPattern = "\\b(blonde?|brunette|redhead|ginger|platinum|auburn|(black|brown|red|dark|light|silver|grey|gray|white|pink|blue|green|purple|golden|honey|strawberry|dirty) (hair|haired|locks)|(blue|green|grey|gray|hazel|brown|amber|dark|light) eyes?)\\b"
+
+    /// Her photo line without the pieces that give a hair or eye color.
+    public static func withoutLookColors(_ scene: String) -> String {
+        scene.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && $0.range(of: lookColorPattern, options: [.regularExpression, .caseInsensitive]) == nil }
+            .joined(separator: ", ")
+    }
+
     /// Extra words (beyond the chat's short intimate list) that read as a body or act word in a photo line.
     static let intimatePhotoTerms: [String] = ["ecstasy", "climax", "legs spread", "spread legs"]
 
@@ -551,6 +561,12 @@ public enum ImagePrompt {
         var favored = favored
         if !hisTerms.isEmpty, !readsIntimate(request) {
             favored = favored.filter { !readsIntimate($0) }
+        }
+        // Her character model already knows her hair and eye color (trained into it): a color in her own
+        // photo line or a hearted word drew a different woman. Only his words can change them.
+        if trigger != nil {
+            setScene = withoutLookColors(setScene)
+            favored = favored.filter { $0.range(of: lookColorPattern, options: [.regularExpression, .caseInsensitive]) == nil }
         }
 
         // Order: adult descriptors, then the framing he asked for (first, so it carries the most weight),

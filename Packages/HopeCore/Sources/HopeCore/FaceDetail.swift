@@ -8,6 +8,15 @@ public enum FaceDetail {
     /// Image-to-image strength of the redraw: low enough to keep the face, pose and colours, high
     /// enough to redraw eyes and features at full resolution.
     public static let strength: Float = 0.35
+    /// Her character model's face redraw: strong enough to bring back her trained face where she was drawn
+    /// small (full-body and wide shots drifted to a different, generic face; his tests, 2026-12-08). The
+    /// enlarged crop gives the model a big face to draw, where its training of her holds.
+    public static let characterFaceStrength: Float = 0.5
+
+    /// The strength for one detail pass.
+    public static func strength(face: Bool, character: Bool) -> Float {
+        face && character ? characterFaceStrength : strength
+    }
     /// The crop is this many face sizes tall (or wide), so hair, ears and chin come along.
     public static let context: Double = 2.4
     /// The crop's centre sits this many face sizes above the face's centre (keeps the hair).

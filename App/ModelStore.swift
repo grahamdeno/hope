@@ -129,6 +129,36 @@ final class ModelStore {
             // A background download may still be running from a previous launch; reattach.
             startDownload()
         }
+        retireCharacterModelOnce()
+    }
+
+    /// Graham, 2026-12-08: her photo-real character model (`CharacterModel.tag`) comes off the phone and
+    /// he goes back to what he had: his own GitHub photo model. Once: the photo model switches to his
+    /// private model (downloaded with his token if it isn't on the phone), her character folder and its
+    /// shape packs are deleted, and nothing downloads her character model again on its own. His private
+    /// model, its download, update and token path are untouched.
+    static let characterRetiredKey = "characterModelRetired"
+
+    static var characterRetired: Bool { UserDefaults.standard.bool(forKey: characterRetiredKey) }
+
+    private func retireCharacterModelOnce() {
+        if !Self.characterRetired {
+            UserDefaults.standard.set(true, forKey: Self.characterRetiredKey)
+            UserDefaults.standard.set(false, forKey: "characterInstallPending")
+            UserDefaults.standard.set(false, forKey: "characterAlongsidePending")
+            characterInstall = nil
+            if imageKind == .character { useImageModel(.privateModel) }
+        }
+        if fallbackKind == .character { fallbackKind = nil }
+        // Her character folder goes once his own model is the photo model (checked at every launch, so
+        // it also goes after his model finishes downloading).
+        if imageKind != .character, FileManager.default.fileExists(atPath: Self.imageFolder(.character).path) {
+            try? FileManager.default.removeItem(at: Self.imageFolder(.character))
+            shapes.remove(.character)
+            UserDefaults.standard.removeObject(forKey: Self.releaseTagKey(.character))
+            UserDefaults.standard.removeObject(forKey: CharacterModel.installedTagKey)
+            EngineLog.add("her photo-real character model removed; photo model: \(imageKind.rawValue)")
+        }
     }
 
     /// The chat model file to load: his pick in Settings when it's downloaded, else the setup one.
@@ -1044,6 +1074,8 @@ final class ModelStore {
     /// true, makes it the photo model. Automatic prep passes false so photos stay on the model he
     /// is already using.
     func installCharacterModel(activate: Bool = true) {
+        // Removed at his request (`retireCharacterModelOnce`): never downloaded again.
+        if Self.characterRetired { characterInstall = nil; return }
         guard canUseSDXL else {
             characterInstall = .failed("This phone doesn't have the memory for SDXL-family models.")
             return
