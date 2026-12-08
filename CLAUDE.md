@@ -192,7 +192,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `SpeechRenderer`: Kokoro, or the Chatterbox trial (`App/ChatterboxVoice.swift`, Settings > Her voice > Reading
   engine; Chatterbox Multilingual, English, never its stock voice (his call: it sounds male). Voices: "Her voice", learned
   on the phone (`VoiceCloner`, CPU only) from a 20-second clip of her Kokoro reader voice reading a neutral passage,
-  the clip deleted after; or one of the package's two anonymous female demo voices (tiny conds files from its pinned
+  the clip deleted after (also each of her other Kokoro voices, "Learn all her Kokoro voices"); or one of the
+  package's twelve anonymous female demo voices (no male voices) (tiny conds files from its pinned
   commit on raw.githubusercontent.com, checked by SHA-256). His Emphasis setting with a little more on
   exclamations and quoted speech; every stage on the CPU and Neural Engine, never the GPU; the upstream watermark
   kept). Only one voice model is in memory: Kokoro is let go before Chatterbox loads and the other way round,
@@ -220,7 +221,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   (`VoiceMLX` in `App/HerVoiceEngine.swift`): on the GPU it heated the phone and crashed in the background. The only
   network use is the one-time model downloads (chat model, then photo model, and the optional vision model) from Hugging Face in
   `App/ModelStore.swift`, the Chatterbox trial's files (Chatterbox Multilingual Core ML and its watermark encoder,
-  about 1.3 GB, plus its voice encoders, about 170 MB, and the two female voice files above) in `App/ChatterboxVoice.swift` only when he taps Download (at the commit `main`
+  about 1.3 GB, plus its voice encoders, about 170 MB, and the female voice files above) in `App/ChatterboxVoice.swift` only when he taps Download (at the commit `main`
   names then, each large file checked against its SHA-256), and the optional downloads from his private `grahamdeno/hope-models` releases (his
   private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, the adult check's face age model `age-v1`, her voice `voice-v1` (only when he taps Download), the hosted chat
   models from `chat-v1`, Wren 2 from `wren2-chat-2026-12-05` and Wren 2.2 from `wren22c-chat-2026-12-06` (only when he taps Download), and the draft model) through

@@ -307,15 +307,37 @@ enum ChatterboxVoices {
         var isPresent: Bool { FileManager.default.fileExists(atPath: url.path) }
     }
 
+    /// Every female voice the package ships (Resemble AI's anonymous demo speakers). The non-English ones
+    /// read English with their accent. No male voices (his call).
     nonisolated static let presets: [Preset] = [
-        Preset(id: "en_f1", name: "Female, clear", file: "en_f1-conds.safetensors", size: 51_194,
+        Preset(id: "en_f1", name: "American English, clear", file: "en_f1-conds.safetensors", size: 51_194,
                sha256: "49193c14445504f0305b05e609992d823c8d166cc780dac4bc12d8e93efe9b54"),
-        Preset(id: "podcast_f", name: "Female, warm", file: "female_random_podcast-conds.safetensors", size: 164_767,
+        Preset(id: "podcast_f", name: "American English, warm (podcast)", file: "female_random_podcast-conds.safetensors", size: 164_767,
                sha256: "65d3b41d4a1557ab7d05b47584dab4476289c783127e4948e2ebd57c67b6a54a"),
+        Preset(id: "fr_f1", name: "French accent", file: "fr_f1-conds.safetensors", size: 109_211,
+               sha256: "1cbc663a08a31c9673ee3214bb7d2dddabb387de914d7c6a883ec7f0d1f1dde9"),
+        Preset(id: "es_f1", name: "Spanish accent", file: "es_f1-conds.safetensors", size: 164_485,
+               sha256: "690f390aa5555aa0390bf5362d59c3b78832a7a57a31bbfbaa6e18645b5e2202"),
+        Preset(id: "de_f1", name: "German accent", file: "de_f1-conds.safetensors", size: 133_825,
+               sha256: "bd676f5160d688d99671eecdf55546b8ba7b84fa50b89a2074b20b20548dad65"),
+        Preset(id: "sv_f", name: "Swedish accent", file: "sv_f-conds.safetensors", size: 88_778,
+               sha256: "94c469382abfb9a80258ccddee70b6af3a8a981e48024ccb47875e5d139ffe4f"),
+        Preset(id: "no_f1", name: "Norwegian accent", file: "no_f1-conds.safetensors", size: 81_328,
+               sha256: "906abccc64855e7f327b5c9b42a487716edceb3c6f694286f6b0ad26a3ac59b2"),
+        Preset(id: "hi_f1", name: "Hindi accent", file: "hi_f1-conds.safetensors", size: 87_162,
+               sha256: "cbb9e00c01fdc2b8bda84233f841315fdbf713e2c038dd1ed068143ccbc6eb5c"),
+        Preset(id: "ko_f", name: "Korean accent", file: "ko_f-conds.safetensors", size: 84_886,
+               sha256: "204eb74669cea17ff45f0557911c2647dc46da5e3303873c28797a50cd415254"),
+        Preset(id: "ms_f", name: "Malay accent", file: "ms_f-conds.safetensors", size: 164_371,
+               sha256: "17f4aa510305eacbca2519c7b74df71a125e9baddfdce386b44c20e7f3441678"),
+        Preset(id: "zh_f2", name: "Chinese accent", file: "zh_f2-conds.safetensors", size: 51_518,
+               sha256: "0c2023506861a554aad2782c867b7145b07f32c77734ffb51b99e9c4bc9cd4f0"),
+        Preset(id: "ar_f", name: "Arabic accent", file: "ar_f-conds.safetensors", size: 44_386,
+               sha256: "ec66b94eefb6075a96297ce7c4b3868285b52fe5d26d5a0d7e7a3555a97732bd"),
     ]
 
     enum Choice: Equatable {
-        case her(String)      // her Kokoro reader voice id it was learned from
+        case her(String)      // the Kokoro voice id it was learned from
         case preset(String)
 
         var tag: String {
@@ -344,6 +366,10 @@ enum ChatterboxVoices {
         let saved = UserDefaults.standard.string(forKey: choiceKey) ?? "her"
         let kokoro = ReadAloudCenter.shared.readerVoice
         if saved == "her", herIsMade { return .her(kokoro) }
+        if saved.hasPrefix("k:") {
+            let id = String(saved.dropFirst(2))
+            if FileManager.default.fileExists(atPath: herURL(id).path) { return .her(id) }
+        }
         if let preset = presets.first(where: { $0.id == saved }), preset.isPresent { return .preset(preset.id) }
         if herIsMade { return .her(kokoro) }
         if let first = presets.first(where: \.isPresent) { return .preset(first.id) }
@@ -371,22 +397,42 @@ final class HerChatterboxVoice {
     private(set) var status: String?
     private(set) var busy = false
 
+    /// Learns every installed Kokoro voice, one after another (each about half a minute).
+    func makeAll() {
+        guard !busy else { return }
+        let ids = VoiceModelStore.installedVoices.filter { !FileManager.default.fileExists(atPath: ChatterboxVoices.herURL($0).path) }
+        guard !ids.isEmpty else { status = "All her Kokoro voices are already learned."; return }
+        Task {
+            for (index, id) in ids.enumerated() {
+                status = "Voice \(index + 1) of \(ids.count)…"
+                guard await run(kokoro: id, select: false) else { return }
+            }
+            status = "Done: \(ids.count) voices learned. Pick one under Voice."
+        }
+    }
+
     func make() {
-        guard !busy, ChatterboxStore.isInstalled, VoiceModelStore.isInstalled else { return }
+        guard !busy else { return }
+        Task { _ = await run(kokoro: ReadAloudCenter.shared.readerVoice, select: true) }
+    }
+
+    @discardableResult
+    private func run(kokoro: String, select: Bool) async -> Bool {
+        guard !busy, ChatterboxStore.isInstalled, VoiceModelStore.isInstalled else { return false }
         guard ChatterboxVoice.cloningInstalled(in: ChatterboxStore.folder) else {
             status = "Tap Download voice files first."
-            return
+            return false
         }
         busy = true
-        status = "Kokoro is reading the sample in her voice…"
-        Task {
-            defer { busy = false }
+        defer { busy = false }
+        let name = HerVoice.option(kokoro).name
+        if select { status = "Kokoro is reading the sample as \(name)…" }
+        do {
             let began = Date()
             while ImageEngine.shared.activity.isBusy || !VoiceGate.shared.tryBeginVoice(stop: {}) {
-                if Date().timeIntervalSince(began) > 30 { status = "Busy with a photo or her reply. Try again in a moment."; return }
+                if Date().timeIntervalSince(began) > 30 { status = "Busy with a photo or her reply. Try again in a moment."; return false }
                 try? await Task.sleep(for: .milliseconds(500))
             }
-            let kokoro = ReadAloudCenter.shared.readerVoice
             let clip = FileManager.default.temporaryDirectory.appending(path: "her-voice-clip.caf")
             let out = ChatterboxVoices.herURL(kokoro)
             do {
@@ -394,7 +440,7 @@ final class HerChatterboxVoice {
                 let samples = try await KokoroRenderer().render(Self.passage, voice: kokoro, speed: 1.0)
                 try ChatterboxSample.writeCAF(samples, sampleRate: 24_000, to: clip)
                 VoiceCenter.shared.dropKokoroForChatterbox()
-                status = "Learning her voice…"
+                if select { status = "Learning \(name)…" }
                 let folder = ChatterboxStore.folder
                 try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try await Task.detached(priority: .userInitiated) {
@@ -405,15 +451,19 @@ final class HerChatterboxVoice {
                 VoiceGate.shared.endVoice()
                 try? FileManager.default.removeItem(at: clip)
                 Storage.protectModel(out)
-                UserDefaults.standard.set("her", forKey: ChatterboxVoices.choiceKey)
-                EngineLog.add("Chatterbox learned her voice (\(kokoro), \(String(format: "%.1f", Double(samples.count) / 24_000))s clip)")
-                status = "Done. Chatterbox now reads in her voice. Play a sample to hear it."
-                AudioPrep.shared.planLibrary()
+                EngineLog.add("Chatterbox learned \(kokoro) (\(String(format: "%.1f", Double(samples.count) / 24_000))s clip)")
+                if select {
+                    UserDefaults.standard.set("her", forKey: ChatterboxVoices.choiceKey)
+                    status = "Done. Chatterbox now reads in her voice. Play a sample to hear it."
+                    AudioPrep.shared.planLibrary()
+                }
+                return true
             } catch {
                 VoiceGate.shared.endVoice()
                 try? FileManager.default.removeItem(at: clip)
                 status = "It didn't work: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
-                EngineLog.add("making her Chatterbox voice failed: \(error)")
+                EngineLog.add("making a Chatterbox voice from \(kokoro) failed: \(error)")
+                return false
             }
         }
     }
