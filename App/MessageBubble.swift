@@ -173,11 +173,9 @@ struct PhotoBubble: View {
     var onRetry: (() -> Void)? = nil
     @Environment(\.openImage) private var openImage
 
-    /// The saved photo wins once it has a file. Until then, the check copy is what he sees.
-    private var shownURL: URL? {
-        if message.imageFileName == nil, let review { return review.url }
-        return ChatController.imageURL(message)
-    }
+    /// Only the saved photo is ever shown (his call, 2026-12-08): nothing appears while it's checked,
+    /// so a picture that fails the check is never on screen.
+    private var shownURL: URL? { ChatController.imageURL(message) }
 
     /// A finished photo's frame: 240 wide at its own shape, between 160 and 320 tall.
     private func bareSize(_ image: UIImage) -> CGSize {
@@ -188,9 +186,7 @@ struct PhotoBubble: View {
     var body: some View {
         let image = message.imageIsAnimated ? nil : shownURL.flatMap { UIImage(contentsOfFile: $0.path) }
         // His order (2026-12-08): her words first, then a status bubble that updates while the photo is
-        // made, then the photo at full size, frosted while it's checked. The status bubble goes once
-        // the photo shows.
-        let checking = review != nil && image != nil
+        // made and checked, then one reveal: the photo, clear and full size, after the check passes.
         let finished = image != nil && review == nil && progress == nil
         let redrawingOld = image != nil && review == nil && progress != nil
         HStack {
@@ -217,38 +213,29 @@ struct PhotoBubble: View {
                         .accessibilityLabel("GIF")
                         .accessibilityAddTraits(progress == nil ? AccessibilityTraits.isButton : [])
                         .accessibilityHint("Opens the GIF full screen")
-                } else if let image, checking || finished || redrawingOld {
+                } else if let image, finished || redrawingOld {
                     let size = bareSize(image)
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(width: size.width, height: size.height)
-                        // Frosted until the check passes: a photo that fails is never shown clear.
-                        .blur(radius: checking ? 16 : 0, opaque: true)
                         .clipShape(.rect(cornerRadius: 18))
-                        .overlay {
-                            if checking { CheckingChip() }
-                        }
                         .discreet()
                         .opacity(redrawingOld ? 0.35 : 1)
-                        .animation(.easeOut(duration: 0.35), value: checking)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         .contentShape(.rect(cornerRadius: 18))
                         .onTapGesture { if finished { openFullScreen() } }
-                        .accessibilityLabel(checking ? "Photo, frosted while it's checked" : "Photo")
+                        .accessibilityLabel("Photo")
                         .accessibilityAddTraits(finished ? AccessibilityTraits.isButton : [])
                         .accessibilityHint(finished ? "Opens the photo full screen" : "")
                 }
-                if let review, review.judging {
-                    PhotoReviewBar(check: review, onChoice: { onReviewChoice?($0) })
-                }
-                if !checking, let progress {
+                if let progress {
                     PhotoStatusBubble(progress: progress, info: info)
-                } else if !checking, image == nil, message.imageFileName == nil {
+                } else if image == nil, message.imageFileName == nil {
                     PhotoNoteBubble(note: message.imageNote ?? "Photo", onRetry: onRetry)
                 }
             }
-            .animation(.easeOut(duration: 0.3), value: checking)
-            .animation(.easeOut(duration: 0.3), value: progress == nil)
+            .animation(.easeOut(duration: 0.35), value: progress == nil)
             Spacer(minLength: 48)
         }
     }
@@ -257,22 +244,6 @@ struct PhotoBubble: View {
         guard review == nil, progress == nil, let url = ChatController.imageURL(message),
               FileManager.default.fileExists(atPath: url.path) else { return }
         openImage(ViewedImage(url: url, messageID: message.id))
-    }
-}
-
-/// On the frosted photo while it's checked: a small glass chip with a spinner.
-private struct CheckingChip: View {
-    var body: some View {
-        HStack(spacing: 6) {
-            ProgressView().controlSize(.mini).tint(.white)
-            Text("Checking").font(.caption.weight(.semibold))
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: .capsule)
-        .environment(\.colorScheme, .dark)
-        .accessibilityHidden(true)
     }
 }
 
@@ -360,37 +331,6 @@ private struct PhotoNoteBubble: View {
         .padding(.vertical, 10)
         .background(ChatColors.incoming(colorScheme).opacity(0.6), in: ChatBubbleShape(outgoing: false, tail: true))
         .frame(maxWidth: 260, alignment: .leading)
-    }
-}
-
-/// Keep and Let it go, under the photo, while the judge is looking. Keep is absent once the answer
-/// may show anyone under 18.
-private struct PhotoReviewBar: View {
-    let check: ChatController.PhotoCheck
-    let onChoice: (PhotoReviewChoice) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                if check.offerKeep {
-                    choiceButton("Keep", choice: .keep,
-                                 hint: "Keeps this picture even if the check would drop it for another woman or a broken body")
-                }
-                choiceButton("Let it go", choice: .letGo, hint: "Leaves this picture to the check")
-            }
-        }
-        .frame(maxWidth: 240, alignment: .leading)
-    }
-
-    private func choiceButton(_ title: String, choice: PhotoReviewChoice, hint: String) -> some View {
-        let chosen = check.choice == choice
-        return Button(title) { onChoice(choice) }
-            .font(.footnote.bold())
-            .buttonStyle(.bordered)
-            .tint(chosen ? Color.pink : Color.secondary)
-            .controlSize(.small)
-            .accessibilityHint(hint)
-            .accessibilityAddTraits(chosen ? AccessibilityTraits.isSelected : [])
     }
 }
 
