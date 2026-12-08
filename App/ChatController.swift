@@ -1966,7 +1966,10 @@ final class ChatController {
         var setScene = scene
         if let room {
             setScene = Rooms.setting(room.name) + ", " + scene
-            if modelStore.canUseReference, let index = Rooms.photoIndex(count: room.photos.count, seed: useSeed) {
+            // Not on her character model: drawn over a room photo (only 62% redrawn) she came out small, a different
+            // woman with lighter hair and a younger face (his tests, 2026-12-08). The room still comes through as words.
+            if modelStore.canUseReference, spec.kind != .character,
+               let index = Rooms.photoIndex(count: room.photos.count, seed: useSeed) {
                 reference = Self.roomStartImage(room.photos[index], width: pixels.width, height: pixels.height)
                 strength = Rooms.defaultStrength
             }
