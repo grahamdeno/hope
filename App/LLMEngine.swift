@@ -162,26 +162,6 @@ actor LLMEngine {
         unload()
     }
 
-    /// The exact token count of the templated prompt.
-    func countTokens(_ messages: [PromptMessage]) throws -> Int {
-        guard let runner else { throw EngineError.noModel }
-        return runner.tokens(for: messages).count
-    }
-
-    /// The chance (0...1) that his message asks her for a photo, from the chat model's own next-token
-    /// logits for "yes" and "no" (see `PhotoRequestClassifier`). Read in a small side context, so the
-    /// chat's cached prompt is untouched. Nil when there's no model or it can't answer.
-    func photoRequestProbability(message: String, herPrevious: String?) -> Double? {
-        guard let runner else { return nil }
-        return runner.yesProbability(PhotoRequestClassifier.prompt(message: message, herPrevious: herPrevious))
-    }
-
-    /// The chance her reply describes her own pose right now (`PoseIntent`), the same way.
-    func poseProbability(reply: String) -> Double? {
-        guard let runner else { return nil }
-        return runner.yesProbability(PoseIntent.prompt(reply: reply))
-    }
-
     /// Streams her reply, at most `maxTokens` long. The prompt is trimmed with the real tokenizer so
     /// prompt + reply fit the context; if it still can't be read, it's retried once trimmed tighter.
     /// Cancelling the consuming task stops generation.
@@ -392,8 +372,6 @@ final class ChatRunner: @unchecked Sendable {
     var draft: DraftRunner?
     private(set) var draftedCount = 0
     private(set) var acceptedCount = 0
-    /// A small side context on the same weights for yes/no questions, made the first time it's needed.
-    private var sideContext: OpaquePointer?
     private var verifyBatch: llama_batch?
 
     /// True when the layers run on the GPU (Metal); false for the CPU-only copy used in the background.
@@ -458,7 +436,6 @@ final class ChatRunner: @unchecked Sendable {
     deinit {
         draft = nil
         if let batch = verifyBatch { llama_batch_free(batch) }
-        if let sideContext { llama_free(sideContext) }
         llama_sampler_free(sampler)
         llama_free(context)
         llama_model_free(model)
@@ -667,52 +644,6 @@ final class ChatRunner: @unchecked Sendable {
         let out = tokens.map(piece)
         if out.isEmpty { return nil }
         return out
-    }
-
-    // MARK: Yes / no
-
-    /// P(yes) for a yes/no question, from the logits of the first answer token. Uses a 1024-token side
-    /// context on the same weights, so the chat's KV cache is left alone.
-    func yesProbability(_ messages: [PromptMessage]) -> Double? {
-        if sideContext == nil {
-            // A second context costs its own cache and compute buffers next to the 8B model. Only made
-            // when there's clear room; otherwise the keywords decide (build 14 could run the phone out
-            // of memory here, and then she never answered).
-            let available = LLMEngine.availableMemory
-            guard available == 0 || available > 900 << 20 else { return nil }
-            var params = llama_context_default_params()
-            params.n_ctx = 640
-            params.n_batch = 128
-            params.n_ubatch = 128
-            params.n_threads = Self.threads
-            params.n_threads_batch = Self.threads
-            params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED
-            params.type_k = GGML_TYPE_Q8_0
-            params.type_v = GGML_TYPE_Q8_0
-            sideContext = llama_init_from_model(model, params)
-        }
-        guard let side = sideContext else { return nil }
-        let tokens = tokens(for: messages)
-        guard !tokens.isEmpty, tokens.count < 600 else { return nil }
-        llama_memory_clear(llama_get_memory(side), true)
-        var start = 0
-        while start < tokens.count {
-            let end = min(tokens.count, start + 128)
-            var chunk = Array(tokens[start..<end])
-            let ok = chunk.withUnsafeMutableBufferPointer { llama_decode(side, llama_batch_get_one($0.baseAddress, Int32($0.count))) } == 0
-            guard ok else { return nil }
-            start = end
-        }
-        guard let logits = llama_get_logits_ith(side, -1) else { return nil }
-        func ids(_ words: [String]) -> [llama_token] {
-            Array(Set(words.compactMap { word -> llama_token? in
-                let t = tokenize(word, special: false)
-                return t.count == 1 ? t[0] : nil
-            }))
-        }
-        let yes = ids(PhotoRequestClassifier.yesWords).map { logits[Int($0)] }
-        let no = ids(PhotoRequestClassifier.noWords).map { logits[Int($0)] }
-        return PhotoRequestClassifier.probability(yesLogits: yes, noLogits: no)
     }
 
     func tokenize(_ text: String, special: Bool) -> [llama_token] {

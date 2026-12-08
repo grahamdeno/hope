@@ -290,29 +290,3 @@ public enum TurnNote {
         return lines.joined(separator: "\n") + "\n[His message]\n"
     }
 }
-
-/// The last look at her reply before it's shown: does it contradict who she is or what's pinned?
-public enum ConsistencyCheck {
-    public static func instruction(reply: String) -> String {
-        """
-        Check your last reply against who you are (the identity sheet at the top) and the memories marked \
-        always true. If it contradicts any of them, rewrite it so it doesn't, keeping the same voice and \
-        length. If it's fine, reply exactly OK. Otherwise reply REVISED: followed by the new reply only.
-
-        Your last reply:
-        \(reply)
-        """
-    }
-
-    public enum Verdict: Equatable { case ok, revised(String) }
-
-    public static func parse(_ answer: String, original: String) -> Verdict {
-        let clean = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let range = clean.range(of: "REVISED:", options: [.caseInsensitive]) else { return .ok }
-        let text = clean[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”"))
-        // A rewrite that's empty, the same, or wildly longer is ignored.
-        guard !text.isEmpty, text != original, text.count <= max(80, original.count * 2) else { return .ok }
-        return .revised(text)
-    }
-}

@@ -6,7 +6,6 @@ import HopeCore
 enum StoryProblem: LocalizedError {
     case refused
     case unfinished
-    case unavailable
 
     var errorDescription: String? {
         switch self {
@@ -14,8 +13,6 @@ enum StoryProblem: LocalizedError {
             "She can't write that. Everyone in a story is a fictional adult, and never a real person."
         case .unfinished:
             "She couldn't finish a story. Try again."
-        case .unavailable:
-            "After Dark is off. Turn it on in her Info page > What she makes."
         }
     }
 }
@@ -414,10 +411,6 @@ struct LiteratureComposeView: View {
 
     /// Writes the story. A category and recipe passed in win over the screen's (one-tap starts).
     private func start(category picked: StoryCategory? = nil, recipe given: StoryRecipe? = nil) {
-        guard FeatureFlags.eroticLiteratureOn else {
-            error = StoryProblem.unavailable.localizedDescription
-            return
-        }
         guard case .ready = modelStore.state else {
             error = "Her chat model isn't on this phone yet."
             return
@@ -450,7 +443,7 @@ struct LiteratureComposeView: View {
             do {
                 let written = try await chat.writeStory(request: ask, brief: brief, minutes: length, choices: offerChoices,
                                                         modelStore: modelStore, settings: settings)
-                guard !Task.isCancelled, FeatureFlags.eroticLiteratureOn else { return }
+                guard !Task.isCancelled else { return }
                 let story = LiteratureStory(
                     title: written.title,
                     request: ask.trimmingCharacters(in: .whitespacesAndNewlines),

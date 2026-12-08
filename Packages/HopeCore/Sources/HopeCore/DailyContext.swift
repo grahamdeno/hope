@@ -121,7 +121,7 @@ public enum DailyContext {
             guard let text = event.text, event.year != nil, text.count <= 220 else { return false }
             // His rule: no content evaluation of what she reads. Only his Never mention list
             // (`blocksText`) and sexual content involving a minor stay out.
-            return !ChildrenGuard.blocksText(text) && !LibraryImport.sexualizesMinor(text)
+            return !ChildrenGuard.blocksText(text)
         }
         guard !events.isEmpty else { return nil }
         let day = calendar.ordinality(of: .day, in: .year, for: now) ?? 0

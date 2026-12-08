@@ -83,7 +83,6 @@ final class TonightStories {
                        modelStore: ModelStore, settings: AppSettings) async {
         let id = job.id
         do {
-            guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
             let written = try await JobCenter.$current.withValue(id) {
                 try await chat.writeStory(request: job.request, brief: job.brief, minutes: job.minutes,
                                           choices: job.choices, modelStore: modelStore, settings: settings)

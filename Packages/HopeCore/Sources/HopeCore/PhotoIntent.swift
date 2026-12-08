@@ -7,9 +7,6 @@ public enum PhotoIntent {
     static let photoNouns = "pic|pics|picture|pictures|photo|photos|photograph|selfie|selfies|snapshot|snap"
     static let requestCues = "send|show|see|take|snap|share|give|get|want|wanna|need|post|drop|another|more|pls|please|plz"
 
-    /// Added to his turn when he asks, so her reply ends with the photo line.
-    public static let turnHint = "[He is asking you for a photo of yourself. Send one now: end your message with the [photo: ...] line.]"
-
     /// "don't send a pic", "no more photos", "stop sending selfies": he is saying no to a photo.
     public static func isNegated(_ text: String) -> Bool {
         let lower = " " + text.lowercased().replacingOccurrences(of: "’", with: "'") + " "

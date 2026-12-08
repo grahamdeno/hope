@@ -204,6 +204,9 @@ final class VisionPromptTests: XCTestCase {
         XCTAssertEqual(VisionPrompt.checkSent("AGES: teen\nA naked person.", intimate: false), .refused)
         XCTAssertEqual(VisionPrompt.checkSent("AGES: 30\nA naked person.", intimate: true), .ok("A naked person."))
         XCTAssertEqual(VisionPrompt.checkSent("  ", intimate: false), .refused)
+        // "Baby blue" and "young woman, 25" are not minors.
+        XCTAssertEqual(VisionPrompt.checkSent("AGES: young woman, 25\nA woman in a baby blue top.", intimate: true),
+                       .ok("A woman in a baby blue top."))
     }
 
     func testAdultAgesPassAndAgesLineIsRemoved() {

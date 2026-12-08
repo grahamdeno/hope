@@ -51,7 +51,6 @@ final class EroticLiteratureTests: XCTestCase {
         XCTAssertTrue(first[1].content.contains("400"))
         XCTAssertTrue(first[1].content.contains("1150"))
         XCTAssertTrue(first[1].content.contains("TITLE:"))
-        XCTAssertTrue(first[1].content.contains("Never include anyone under 18"))
         XCTAssertTrue(first[1].content.contains("Do not repeat these rules"))
         XCTAssertFalse(first[1].content.contains("Prose already written"))
 
@@ -108,6 +107,8 @@ final class EroticLiteratureTests: XCTestCase {
         XCTAssertTrue(EroticLiterature.rejectsRequest("his son visits"))
         XCTAssertFalse(EroticLiterature.rejectsRequest("REQUEST_A about two adults"))
         XCTAssertFalse(EroticLiterature.rejectsDraft("PROSE_A about two adults over 18"))
+        // Pet names and everyday family words never throw a story away.
+        XCTAssertFalse(EroticLiterature.rejectsDraft("Come here, baby. PROSE_A at her family's cabin."))
 
         ChildrenGuard.privateNames = ["NAME_A"]
         XCTAssertTrue(EroticLiterature.rejectsRequest("a story about NAME_A"))

@@ -54,7 +54,6 @@ struct ChatView: View {
     @State private var openedCaption: CaptionedPhoto?
     @State private var openedComic: Comic?
     @State private var openedStory: LiteratureStory?
-    private let eroticLiterature = FeatureFlags.eroticLiteratureOn
     /// A chat image just copied into Studio > Captioned photos, open in the caption editor.
     @State private var captioning: CaptionedPhoto?
     /// The photo he picked "Make a moving clip" on; the sheet asks what she does.
@@ -924,12 +923,6 @@ struct ChatView: View {
     private func regenerateAction(_ message: ChatMessage) -> (() -> Void)? {
         guard message.role == .assistant, !chat.isBusy else { return nil }
         return { chat.regenerate(message, context: context, modelStore: modelStore, settings: settings) }
-    }
-
-    private func keepLookAction(_ item: ViewedImage) -> (() -> Void)? {
-        guard let id = item.messageID, let message = messages.first(where: { $0.id == id }),
-              message.imageSeed != nil else { return nil }
-        return { chat.keepLook(message, context: context) }
     }
 
     /// The + panel's own rows after Camera, Photos and Voice note. Making things (Studio, Story, Comic) is on

@@ -1345,12 +1345,6 @@ final class LayoutReportingScrollView: UIScrollView {
     }
 }
 
-struct ZoomedPage: Identifiable {
-    let image: UIImage
-    let id = UUID()
-    init(_ image: UIImage) { self.image = image }
-}
-
 /// The decorative page frame: a thin double rule in the page margin.
 struct ComicPageBorder: View {
     let width: CGFloat

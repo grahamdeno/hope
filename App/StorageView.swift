@@ -76,16 +76,6 @@ struct StorageView: View {
         .task { await measure() }
     }
 
-    private func pruneThenMeasure() async {
-        let caches = URL.cachesDirectory
-        let temporary = FileManager.default.temporaryDirectory
-        await Task.detached(priority: .utility) {
-            guard DuplicateCacheCleanup.enabled, !ImageEngine.shared.activity.isBusy else { return }
-            _ = CacheHygiene.prune(caches: caches, temporary: temporary, protected: SpecializationRecord.protectedRoots())
-        }.value
-        await measure()
-    }
-
     private var clearableBytes: Int64 {
         guard let report else { return 0 }
         func bytes(_ id: String) -> Int64 { report.lines.first { $0.id == id }?.bytes ?? 0 }

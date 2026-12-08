@@ -13,7 +13,6 @@ struct ChatGalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
-    private let galleryCaptionPick = FeatureFlags.galleryCaptionPickOn
     @Query private var photos: [ChatMessage]
     @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var studio: [CaptionedPhoto]
     /// Closes the gallery and scrolls the chat to that message.
@@ -133,7 +132,7 @@ struct ChatGalleryView: View {
                 GallerySelectionBar(
                     count: selected.count,
                     total: shown.count,
-                    actionTitle: galleryCaptionPick && pickedChat.contains(where: canCaption) ? "Send to Captions" : nil,
+                    actionTitle: pickedChat.contains(where: canCaption) ? "Send to Captions" : nil,
                     actionHint: "Copies the still photos you picked into Captioned photos and opens the caption editor",
                     onToggleAll: {
                         if selected.count == shown.count { selected = [] } else { selected = Set(shown.map(\.id)) }
@@ -279,7 +278,7 @@ struct ChatGalleryView: View {
                 if canCaption(message) {
                     Button("Make it move", systemImage: "wand.and.sparkles") { makeItMove(message) }
                 }
-                if galleryCaptionPick, canCaption(message) {
+                if canCaption(message) {
                     Button("Send to Captions", systemImage: "text.below.photo") { sendToCaptions([message]) }
                 }
                 Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = message }

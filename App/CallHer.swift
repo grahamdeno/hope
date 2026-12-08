@@ -275,8 +275,6 @@ final class CallCenter {
         presented = false
     }
 
-    var isReadingScreen: Bool { mode == .reading }
-
     /// Her latest photo in the chat, else her first reference photo.
     static func herPhoto(context: ModelContext) -> UIImage? {
         var descriptor = FetchDescriptor<ChatMessage>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])

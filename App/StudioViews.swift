@@ -12,8 +12,6 @@ struct CaptionedPhotosView: View {
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
     @Environment(ModelStore.self) private var modelStore
-    private let zipPhotoImport = FeatureFlags.zipPhotoImportOn
-    private let galleryCaptionPick = FeatureFlags.galleryCaptionPickOn
     @State private var makingGIF = false
     @State private var linkingGIF = false
     @Query(sort: \CaptionedPhoto.createdAt, order: .reverse) private var photos: [CaptionedPhoto]
@@ -123,10 +121,8 @@ struct CaptionedPhotosView: View {
                             Menu("Bring in your own", systemImage: "square.and.arrow.down") {
                                 Button("From Photos", systemImage: "photo.on.rectangle") { picking = true }
                                 Button("From Files", systemImage: "folder") { importingFiles = true }
-                                if zipPhotoImport {
-                                    Button("From a zip", systemImage: "archivebox") { importingZip = true }
-                                        .disabled(addingZip)
-                                }
+                                Button("From a zip", systemImage: "archivebox") { importingZip = true }
+                                    .disabled(addingZip)
                                 Button("Paste", systemImage: "doc.on.clipboard") { paste() }
                                     .disabled(!UIPasteboard.general.hasImages && !UIPasteboard.general.contains(pasteboardTypes: [UTType.gif.identifier]))
                             }
@@ -149,7 +145,7 @@ struct CaptionedPhotosView: View {
                 GallerySelectionBar(
                     count: selected.count,
                     total: shown.count,
-                    actionTitle: galleryCaptionPick ? "Make captions" : nil,
+                    actionTitle: "Make captions",
                     actionHint: "Opens the caption editor for the photos you picked",
                     onToggleAll: {
                         if selected.count == shown.count { selected = [] } else { selected = Set(shown.map(\.id)) }
@@ -279,7 +275,7 @@ extension CaptionedPhotosView {
 
     /// Reads the zip off the main thread, then keeps its photos.
     private func readZip(_ url: URL) {
-        guard zipPhotoImport, !addingZip else { return }
+        guard !addingZip else { return }
         let scoped = url.startAccessingSecurityScopedResource()
         Task {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -288,7 +284,6 @@ extension CaptionedPhotosView {
                 if size > ZipPhotoImport.maxArchiveBytes { return (tooBig: true, data: nil) }
                 return (tooBig: false, data: try? Data(contentsOf: url))
             }.value
-            guard zipPhotoImport else { return }
             if loaded.tooBig {
                 status = "That zip is too big to bring in at once."
             } else if let data = loaded.data {
@@ -300,7 +295,7 @@ extension CaptionedPhotosView {
     }
 
     private func askZip(_ data: Data) {
-        guard zipPhotoImport, !addingZip else { return }
+        guard !addingZip else { return }
         do {
             let listing = try ZipPhotoImport.list(data)
             guard !listing.photos.isEmpty else {
@@ -358,11 +353,6 @@ extension CaptionedPhotosView {
 
     /// Every image in the zip, one at a time.
     private func saveZip() {
-        guard zipPhotoImport else {
-            clearPending()
-            status = "Zip import is off. Turn it on in her Info page > What she makes."
-            return
-        }
         guard let data = pendingZip else { return }
         let items = pendingZipItems
         let truncated = pendingZipTruncated
@@ -403,9 +393,7 @@ extension CaptionedPhotosView {
                 status = nil
                 editing = added[0]
             } else {
-                status = galleryCaptionPick
-                    ? "Added \(added.count) photos. Select the ones to caption."
-                    : "Added \(added.count) photos."
+                status = "Added \(added.count) photos. Select the ones to caption."
             }
         }
     }

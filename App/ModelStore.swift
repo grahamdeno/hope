@@ -1218,33 +1218,6 @@ final class ModelStore {
         installPrivateModel()
     }
 
-    /// Fetches the portrait and landscape packs for the photo model in use (and the comic model) once,
-    /// in the background. A pack that isn't published yet just leaves photos square.
-    func fetchShapePacksIfNeeded() {
-        guard imageState == .ready else { return }
-        // The photo upscaler (about 9 MB), once, beside the shapes.
-        UpscalerModel.shared.downloadOnceIfNeeded()
-        // The adult check's face age model (about 1 MB), once, so it's ready before the first photo.
-        AgeModel.shared.downloadOnceIfNeeded()
-        guard !shapes.isWorking else { return }
-        for kind in [imageKind, Comics.Look.modelKind] where Self.imageFilesPresent(ImageModelCatalog.spec(kind)) {
-            let missing = [ImageShape.portrait, .landscape].contains { !ShapePackStore.isInstalled(kind, $0) }
-            if missing, !UserDefaults.standard.bool(forKey: "shapePacksTried.\(kind.rawValue)") {
-                UserDefaults.standard.set(true, forKey: "shapePacksTried.\(kind.rawValue)")
-                shapes.install(kind)
-                return
-            }
-            // Installed packs that a newer release replaces (her character model's, 2026-12-04):
-            // fetched once on their own; the old ones keep drawing until the new ones are ready.
-            let update = "shapePacksUpdate.\(kind.rawValue).\(PrivateReleases.shapesTag(for: kind))"
-            if ShapePackStore.needsUpdate(kind), !UserDefaults.standard.bool(forKey: update) {
-                UserDefaults.standard.set(true, forKey: update)
-                shapes.install(kind)
-                return
-            }
-        }
-    }
-
     /// True when the private model on the phone is a broken release that has to be downloaded again.
     /// Pictures are not made with it in the meantime.
     var privateModelNeedsUpdate: Bool {

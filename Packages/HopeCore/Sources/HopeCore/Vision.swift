@@ -97,12 +97,13 @@ public enum VisionPrompt {
     public static func checkSent(_ description: String, intimate: Bool) -> Outcome {
         let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .refused }
-        var minor = ImagePrompt.mentionsMinor(text)
+        // Minor words and ages only: "baby" (as in baby blue) and family words don't count here.
+        var minor = ImagePrompt.mentionsMinorTerms(text, countBaby: false)
         var body: [Substring] = []
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.uppercased().hasPrefix("AGES:") || trimmed.uppercased().hasPrefix("**AGES:") {
-                if agesLineIndicatesMinor(trimmed) { minor = true }
+                if agesLineIndicatesMinor(trimmed, countYoung: false) { minor = true }
             } else {
                 body.append(line)
             }
@@ -115,9 +116,11 @@ public enum VisionPrompt {
     }
 
     /// Any number under 18 on the AGES line (including ranges like "15-20") counts as a minor.
-    static func agesLineIndicatesMinor(_ line: String) -> Bool {
+    /// `countYoung` false (his own photos): "young woman, 25" is judged by its numbers, not the word.
+    static func agesLineIndicatesMinor(_ line: String, countYoung: Bool = true) -> Bool {
         let lower = line.lowercased()
-        if lower.range(of: "\\b(child|kid|teen|minor|infant|toddler|baby|young)\\w*", options: .regularExpression) != nil {
+        let words = countYoung ? "child|kid|teen|minor|infant|toddler|baby|young" : "child|kid|teen|minor|infant|toddler|baby"
+        if lower.range(of: "\\b(\(words))\\w*", options: .regularExpression) != nil {
             return true
         }
         let numbers = lower.matches(of: /\d+/).compactMap { Int($0.output) }
@@ -144,8 +147,6 @@ public enum LookReference {
     /// Image-to-image strength range. Lower keeps more of the reference.
     public static let strongest: Float = 0.68
     public static let loosest: Float = 0.82
-    /// The "How close to her look" slider starts in the middle.
-    public static let defaultCloseness = 0.5
 
     /// Maps the slider (0 looser ... 1 closer) to image-to-image strength (0.82 ... 0.68). Below about
     /// 0.7 the reference's pose and setting win over what he asked for, so the range stays above it.

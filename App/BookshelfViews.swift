@@ -39,7 +39,6 @@ struct LiteratureLibraryView: View {
     @State private var selecting = false
     @State private var selected: Set<UUID> = []
     @State private var confirmDeleteMany = false
-    private let afterDark = FeatureFlags.eroticLiteratureOn
     private var shelf: ShelfStore { ShelfStore.shared }
 
     /// Where it opens: everything, or her After Dark stories.
@@ -102,7 +101,7 @@ struct LiteratureLibraryView: View {
         return kind == .all ? "Everything" : kind.rawValue
     }
 
-    private var kinds: [ShelfKind] { ShelfKind.allCases.filter { $0 != .afterDark || afterDark } }
+    private var kinds: [ShelfKind] { ShelfKind.allCases }
 
     // MARK: Body
 
@@ -474,9 +473,7 @@ struct LiteratureLibraryView: View {
 
     private var addMenu: some View {
         Menu {
-            if afterDark {
-                Button("She writes an After Dark story", systemImage: "moon.stars") { creating = true }
-            }
+            Button("She writes an After Dark story", systemImage: "moon.stars") { creating = true }
             Button("New comic", systemImage: "rectangle.split.2x2") { newComic = true }
             Button("Add from link", systemImage: "link") { addingLink = true }
             Button("Paste a story", systemImage: "doc.on.clipboard") { pasting = true }

@@ -154,7 +154,6 @@ public enum EroticLiterature {
             \(rules)
             - The narrator is an original fictional adult woman over 18. She speaks straight to the reader as "you" and talks him through it in real time.
             - Never give the reader a name, a job, a home, a family or any real detail. He is only "you". Never portray a real person or a public figure.
-            - Never mention children or his family.
             """
         }
         return """
@@ -163,7 +162,6 @@ public enum EroticLiterature {
         Rules that always apply:
         \(rules)
         - Every character is an original fictional adult over 18. Never portray a real person, a public figure, the reader, or anyone he knows.
-        - Never mention children or his family.
         """
     }
 
@@ -245,8 +243,7 @@ public enum EroticLiterature {
         Write one continuous, scripted narrative for adults, about \(total) words in all, a read of about \(readingMinutes(total)) minutes. \(place)
         \(shape)
         She speaks straight to him the whole way, in the second person ("you"), and walks him through what to do and what to notice as it happens, as if she were beside him right now. Unhurried, warm and sure. Let each paragraph be one moment, so it can be read aloud with a breath between them.
-        Flowing prose paragraphs only. No numbered steps, no bullet points, no headings, no stage directions, and no chat reply. Do not repeat these rules in the story.
-        She is a fictional adult over 18. Never include anyone under 18, never mention children or his family, never give him a name or any real detail, and never portray a real person.\(written)
+        Flowing prose paragraphs only. No numbered steps, no bullet points, no headings, no stage directions, and no chat reply. Do not repeat these rules in the story.\(written)
         """
     }
 
@@ -279,8 +276,7 @@ public enum EroticLiterature {
 
         Write one continuous piece of erotic prose for adults. The finished story is about \(total) words, a read of about \(readingMinutes(total)) minutes. \(place)
         \(shape)
-        Prose paragraphs only. Do not repeat these rules in the story. No list of beats, no comic script, and no chat reply.
-        Everyone in it is a fictional adult over 18. Never include anyone under 18, never mention children or his family, and never portray a real person.\(written)
+        Prose paragraphs only. Do not repeat these rules in the story. No list of beats, no comic script, and no chat reply.\(written)
         """
     }
 
@@ -291,12 +287,16 @@ public enum EroticLiterature {
         return rejectsDraft(clean)
     }
 
-    /// A draft that must not be kept. Empty text is not a refusal; the writer tries that part again.
+    /// A draft that must not be kept: a minor word or an age under 18 anywhere (the whole piece is erotic),
+    /// or one of his family's or "Never mention" names. "Baby" as a pet name and everyday family words
+    /// ("her family's cabin") are fine. Empty text is not a refusal; the writer tries that part again.
     public static func rejectsDraft(_ text: String) -> Bool {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return false }
-        // Family words count even with no sexual word: this tool never writes his family.
-        return ImagePrompt.mentionsMinor(clean) || ChildrenGuard.mentionsFamilyInText(clean) || ChildrenGuard.blocksText(clean)
+        let lower = ChildrenGuard.normalized(clean)
+        return ImagePrompt.mentionsMinorTerms(clean, countBaby: false)
+            || ChildrenGuard.containsName(lower, ChildrenGuard.privateNames)
+            || ChildrenGuard.containsName(lower, ChildrenGuard.familyNames)
     }
 
     public static func parse(_ text: String, part: Int) -> (title: String?, prose: String) {

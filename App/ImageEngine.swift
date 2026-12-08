@@ -439,7 +439,6 @@ final class EngineActivity: @unchecked Sendable {
     }
     func endUnload() { lock.withLock { unloading = nil } }
     var holder: PictureEngineHolder? { lock.withLock { current } }
-    var busySince: Date? { lock.withLock { current?.since ?? unloading } }
     var isLettingGo: Bool { lock.withLock { current?.abandoned == true } }
     var isBusy: Bool { lock.withLock { current != nil } }
     var isUnloading: Bool { lock.withLock { unloading != nil } }

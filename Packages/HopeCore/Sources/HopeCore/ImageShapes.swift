@@ -158,7 +158,6 @@ public enum PrivateReleases {
     }
     public static let shapesManifest = "shapes.json"
     public static let chatTag = "chat-v1"
-    public static let chatManifest = "chat.json"
 }
 
 extension Comics {
