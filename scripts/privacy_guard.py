@@ -62,7 +62,8 @@ URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},
     # The Chatterbox reading-voice trial: its files from Hugging Face, once, when he taps Download.
-    "App/ChatterboxVoice.swift": {"huggingface.co"},
+    # Plus its two small built-in female voice files from the package's pinned commit on GitHub.
+    "App/ChatterboxVoice.swift": {"huggingface.co", "raw.githubusercontent.com"},
     # Capitals games (opt-in): the NHL's public schedule API, and nhl.com for the highlights link he taps.
     "App/HockeyFeed.swift": {"api-web.nhle.com", "www.nhl.com"},
     # Opt-in public feeds: holidays, on this day, air quality (rounded location), book search and covers.

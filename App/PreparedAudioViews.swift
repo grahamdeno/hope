@@ -56,11 +56,13 @@ struct PreparedAudioSettingsSection: View {
 
     @AppStorage(ChatterboxVoice.engineKey) private var useChatterbox = false
     @AppStorage(ChatterboxVoice.emphasisKey) private var emphasis: Double = Double(ChatterboxVoice.defaultEmphasis)
+    @AppStorage(ChatterboxVoices.choiceKey) private var chatterboxVoice = "her"
 
     var body: some View {
         let prep = AudioPrep.shared
         let store = ChatterboxStore.shared
         let sample = ChatterboxSample.shared
+        let herVoice = HerChatterboxVoice.shared
         Section {
             Picker("Reading engine", selection: $useChatterbox) {
                 Text("Kokoro").tag(false)
@@ -74,6 +76,23 @@ struct PreparedAudioSettingsSection: View {
             case .working:
                 Button("Cancel download", role: .destructive) { store.cancel() }
             case .ready:
+                if store.needsVoiceFiles {
+                    Button("Download voice files (about 172 MB)") { store.download() }
+                }
+                Picker("Voice", selection: $chatterboxVoice) {
+                    Text(ChatterboxVoices.herIsMade ? "Her voice (her reader voice)" : "Her voice (make it below)").tag("her")
+                    ForEach(VoiceModelStore.installedVoices.filter { FileManager.default.fileExists(atPath: ChatterboxVoices.herURL($0).path) }, id: \.self) { id in
+                        Text("From Kokoro: \(HerVoice.option(id).name)").tag("k:\(id)")
+                    }
+                    ForEach(ChatterboxVoices.presets.filter(\.isPresent), id: \.id) { preset in
+                        Text("Chatterbox: \(preset.name)").tag(preset.id)
+                    }
+                }
+                Button(ChatterboxVoices.herIsMade ? "Make her voice again from Kokoro" : "Make her voice from Kokoro") { herVoice.make() }
+                    .disabled(herVoice.busy || store.needsVoiceFiles || !VoiceModelStore.isInstalled)
+                Button("Learn all her Kokoro voices") { herVoice.makeAll() }
+                    .disabled(herVoice.busy || store.needsVoiceFiles || !VoiceModelStore.isInstalled)
+                if let status = herVoice.status { Text(status).font(.footnote).foregroundStyle(.secondary) }
                 VStack(alignment: .leading) {
                     Text("Emphasis \(String(format: "%.2f", emphasis))")
                     Slider(value: $emphasis, in: Double(ChatterboxVoice.emphasisRange.lowerBound)...Double(ChatterboxVoice.emphasisRange.upperBound), step: 0.05)
@@ -87,10 +106,11 @@ struct PreparedAudioSettingsSection: View {
         } header: {
             Text("Reading engine")
         } footer: {
-            Text("Chatterbox is a more natural voice for prepared audio, on trial. It runs on the Neural Engine, never the GPU, and only makes prepared audio; live reading stays Kokoro. Emphasis sets how expressive it is (default 0.50); exclamations and quoted speech get a little more. Switching engine or emphasis makes her library's audio again.")
+            Text("Chatterbox is a more natural voice for prepared audio, on trial. Her voice is learned on the phone from a short clip of her Kokoro reader voice. It runs on the Neural Engine, never the GPU, and only makes prepared audio; live reading stays Kokoro. Emphasis sets how expressive it is (default 0.50); exclamations and quoted speech get a little more. Switching engine or emphasis makes her library's audio again.")
         }
         .onChange(of: useChatterbox) { prep.planLibrary() }
         .onChange(of: emphasis) { prep.planLibrary() }
+        .onChange(of: chatterboxVoice) { prep.planLibrary() }
 
         Section {
             Toggle("Prepare her whole library", isOn: Binding(get: { prep.wholeLibrary }, set: { prep.wholeLibrary = $0 }))

@@ -151,7 +151,7 @@ enum PreparedAudio {
     /// Which engine makes prepared audio: Kokoro, or the Chatterbox trial once it's downloaded and picked
     /// (Settings > Her voice > Reading engine). Live reading stays on Kokoro either way.
     static var useChatterbox: Bool {
-        UserDefaults.standard.bool(forKey: ChatterboxVoice.engineKey) && ChatterboxStore.isInstalled
+        UserDefaults.standard.bool(forKey: ChatterboxVoice.engineKey) && ChatterboxStore.isInstalled && ChatterboxVoices.hasFemaleVoice
     }
 
     @MainActor static var renderer: any SpeechRenderer {
