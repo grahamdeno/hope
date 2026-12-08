@@ -45,12 +45,19 @@ struct FoundCaptionSheet: View {
 
     var body: some View {
         NavigationStack {
+            // The picture stays pinned above the options (his request): scrolling the options never
+            // touches it, and only a drag on the picture itself moves the words.
+            VStack(spacing: 0) {
+            VStack(spacing: 6) {
+                preview
+                    .frame(maxWidth: .infinity, maxHeight: 300)
+                    .clipShape(.rect(cornerRadius: 10))
+                Text("Drag up or down on the picture to move the words.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
             Form {
-                Section {
-                    preview
-                } footer: {
-                    Text("Drag up or down on the picture to move the words.")
-                }
                 Section("Caption") {
                     TextField("Words to put on it", text: $caption, axis: .vertical)
                         .lineLimit(1...3)
@@ -98,6 +105,8 @@ struct FoundCaptionSheet: View {
                          : "Makes a new GIF in Found with the words on every frame; the original stays.")
                 }
             }
+            }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle(item.kind == .video ? "Caption video" : "Caption GIF")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -113,7 +122,8 @@ struct FoundCaptionSheet: View {
                     CaptionListPicker { picked in caption = picked }
                 }
             }
-            .interactiveDismissDisabled(progress != nil)
+            // Close button only: a downward drag on the picture moves the words, never closes the sheet.
+            .interactiveDismissDisabled(true)
             .onChange(of: placement) { lastPlacement = placement.rawValue }
             .onChange(of: band) { lastBand = band.rawValue }
             .onChange(of: scenePhase) {
@@ -170,7 +180,7 @@ struct FoundCaptionSheet: View {
                 GeometryReader { geo in
                     Image(uiImage: image).resizable().scaledToFit()
                         .frame(width: geo.size.width, height: geo.size.height)
-                        .gesture(DragGesture(minimumDistance: 10)
+                        .highPriorityGesture(DragGesture(minimumDistance: 10)
                             .onChanged { value in
                                 guard progress == nil else { return }
                                 dragSpot = CaptionSpot.forDrag(fraction: value.location.y / max(1, geo.size.height))
@@ -200,7 +210,6 @@ struct FoundCaptionSheet: View {
             }
         }
         .aspectRatio(aspect(image), contentMode: .fit)
-        .listRowInsets(EdgeInsets())
     }
 
     private func aspect(_ image: UIImage?) -> CGFloat {
