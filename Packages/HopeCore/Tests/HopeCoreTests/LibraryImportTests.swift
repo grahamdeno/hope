@@ -79,10 +79,10 @@ final class LibraryImportTests: XCTestCase {
     }
 
     func testSexualizesMinorOnlyWhenTheMinorIsInTheSexualSentence() {
-        XCTAssertFalse(LibraryImport.sexualizesMinor("They undressed and had sex in the dark. Her kids were asleep upstairs."))
-        XCTAssertFalse(LibraryImport.sexualizesMinor("Her son was 12 when they met.\nYears later they were naked together."))
-        XCTAssertTrue(LibraryImport.sexualizesMinor("The kids were asleep. A teen and naked."))
-        XCTAssertTrue(LibraryImport.sexualizesMinor("He was naked with a 15-year-old."))
+        XCTAssertFalse(ChildrenGuard.blocksText("They undressed and had sex in the dark. Her kids were asleep upstairs."))
+        XCTAssertFalse(ChildrenGuard.blocksText("Her son was 12 when they met.\nYears later they were naked together."))
+        XCTAssertTrue(ChildrenGuard.blocksText("The kids were asleep. A teen and naked."))
+        XCTAssertTrue(ChildrenGuard.blocksText("He was naked with a 15-year-old."))
     }
 
     func testAdultOnlyStillGuardsWhatHerAISees() throws {

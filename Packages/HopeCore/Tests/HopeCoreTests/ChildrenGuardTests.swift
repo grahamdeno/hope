@@ -5,15 +5,15 @@ final class ChildrenGuardTests: XCTestCase {
     override func tearDown() { ChildrenGuard.privateNames = []; ChildrenGuard.familyNames = [] }
 
     func testFamilyWordsAndPrivateNamesAreRefused() {
-        XCTAssertTrue(ChildrenGuard.mentions("a picture of her with my daughters at the park"))
-        XCTAssertTrue(ChildrenGuard.mentions("Papa reads a story"))
-        XCTAssertTrue(ChildrenGuard.mentions("two plush dragons on the bed"))
-        XCTAssertFalse(ChildrenGuard.mentions("NAME_A at the beach at sunset"))
+        XCTAssertTrue(ImagePrompt.mentionsMinor("a picture of her with my daughters at the park"))
+        XCTAssertTrue(ImagePrompt.mentionsMinor("Papa reads a story"))
+        XCTAssertTrue(ImagePrompt.mentionsMinor("two plush dragons on the bed"))
+        XCTAssertFalse(ImagePrompt.mentionsMinor("NAME_A at the beach at sunset"))
         ChildrenGuard.privateNames = ChildrenGuard.names(from: "NAME_A, NAME_B\nNAME_C")
         XCTAssertEqual(ChildrenGuard.privateNames, ["NAME_A", "NAME_B", "NAME_C"])
-        XCTAssertTrue(ChildrenGuard.mentions("a comic where name_b waves"))
+        XCTAssertTrue(ImagePrompt.mentionsMinor("a comic where name_b waves"))
         XCTAssertTrue(ImagePrompt.mentionsMinor("NAME_C on the couch"))
-        XCTAssertFalse(ChildrenGuard.mentions("NAME_D on the couch"))
+        XCTAssertFalse(ImagePrompt.mentionsMinor("NAME_D on the couch"))
     }
 
     func testImagesAndComicsRefuseThem() {
@@ -27,8 +27,11 @@ final class ChildrenGuardTests: XCTestCase {
         // Wholesome family facts reach her now (relaxed text rule, Dec 2, 2026).
         XCTAssertEqual(MemoryRules.parseFacts("- FACT_A\n- his kids like the beach\n- has two sons", known: []),
                        ["FACT_A", "his kids like the beach", "has two sons"])
-        // Family or a child next to a sexual, illegal or immoral word is never stored.
-        XCTAssertEqual(MemoryRules.parseFacts("- FACT_A\n- his kids and sex\n- his son tried cocaine", known: []), ["FACT_A"])
+        // Family or a child next to a sexual word, in one sentence, is never stored. Other words are not judged.
+        XCTAssertEqual(MemoryRules.parseFacts("- FACT_A\n- his kids and sex\n- his son got drunk at a party", known: []),
+                       ["FACT_A", "his son got drunk at a party"])
+        XCTAssertFalse(ChildrenGuard.blocksText("The kids are at their mom's. Come to bed, I want you naked."))
+        XCTAssertTrue(ChildrenGuard.blocksText("the kids watch while we have sex"))
         XCTAssertTrue(ChildrenGuard.blocksText("she is 16 years old and naked"))
         XCTAssertFalse(ChildrenGuard.blocksText("his son plays high school hockey"))
         XCTAssertFalse(ChildrenGuard.blocksText("NAME_A turns one on 01/25"))
@@ -65,6 +68,6 @@ final class ChildrenGuardTests: XCTestCase {
         XCTAssertTrue(ChildrenGuard.mentionsFamily("my little one needs gas"), "little one stays an image term")
         XCTAssertFalse(ChildrenGuard.mentionsFamilyInText("my little one needs gas"))
         // Images still refuse family names and children.
-        XCTAssertTrue(ChildrenGuard.mentions("a photo with NAME_B"))
+        XCTAssertTrue(ImagePrompt.mentionsMinor("a photo with NAME_B"))
     }
 }

@@ -110,8 +110,6 @@ public enum DateMention {
 public enum DatedMemories {
     /// A raised item isn't raised again for this long.
     public static let quietHours = 20.0
-    /// Items in this many days are "coming up".
-    public static let horizonDays = 7
 
     /// The next day it falls on, today included (nil for a one-off in the past).
     public static func occurrence(_ item: DatedItem, from now: Date, calendar: Calendar = .current) -> Date? {

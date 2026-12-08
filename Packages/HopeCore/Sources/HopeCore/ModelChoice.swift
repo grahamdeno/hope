@@ -11,9 +11,6 @@ public struct ModelSpec: Sendable, Equatable, Identifiable {
     /// SHA-256 of the file, as published by Hugging Face (LFS oid).
     public let sha256: String
 
-    public var downloadURL: URL {
-        URL(string: "https://huggingface.co/\(repo)/resolve/main/\(fileName)")!
-    }
 }
 
 public enum ModelCatalog {

@@ -125,19 +125,6 @@ public enum ChatPhotoRecipe {
 
     // MARK: One framing
 
-    /// Framing before the tighter/wider step. "From the waist down" is her lower body, not a waist-up
-    /// shot. The request wins over her scene. Two framings in one line: the later one wins.
-    static func unzoomed(request: String, scene: String, extraParts: [String]) -> (ImagePrompt.Framing, String?) {
-        if let hit = phrase(request) {
-            if hit.framing == .closeUp { return (.closeUp, nil) }
-            return hit
-        }
-        if let part = ImagePrompt.detailPart(request, extra: extraParts) { return (.detail, part) }
-        if ImagePrompt.explicitFraming(stripWaistDown(request)) == .closeUp { return (.closeUp, nil) }
-        if let hit = phrase(scene), hit.framing != .closeUp { return hit }
-        return (.fullBody, nil)
-    }
-
     /// The last framing phrase in the text, if it has one. Waist-down is checked as its own phrase
     /// so "from the waist" inside it is not read as waist-up.
     static func phrase(_ text: String) -> (framing: ImagePrompt.Framing, part: String?)? {
@@ -289,15 +276,6 @@ public enum ChatPhotoRecipe {
             t = t.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
         }
         return t.replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
-    }
-
-    static func framingCue(_ framing: ImagePrompt.Framing, part: String?) -> String {
-        switch framing {
-        case .fullBody: "full body"
-        case .waistUp: "waist up"
-        case .closeUp: "close-up"
-        case .detail: part ?? "detail"
-        }
     }
 
     static func stripWaistDown(_ text: String) -> String {

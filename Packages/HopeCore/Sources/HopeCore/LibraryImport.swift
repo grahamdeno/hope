@@ -4,7 +4,7 @@ import Foundation
 /// pulls out with PDFKit), and public-domain classics from Project Gutenberg (Gutendex search). Everything
 /// is read on the phone and kept in the on-device store. Importing and reading a file works like any
 /// ordinary reader app: no content screening, for files and pasted stories alike. The adult-only rule
-/// applies only where book text is fed to her AI (`passage`, `LinkPage.excerpt`).
+/// applies only where book text is fed to her AI (`passage`, `LinkPage.excerpt`), through `ChildrenGuard.blocksText`.
 public enum LibraryImport {
     /// Largest file read (PDF, EPUB or TXT).
     public static let maxFileBytes = 60 * 1024 * 1024
@@ -26,27 +26,6 @@ public enum LibraryImport {
             self.author = author
             self.text = text
         }
-    }
-
-    // MARK: The adult-only rule (only for text that goes to her AI)
-
-    /// Sexual content involving a minor: one sentence that names a minor (or an age under 18) together with a
-    /// sexual word. Checked sentence by sentence, so an adult scene that also mentions the couple's kids, family
-    /// or an age in another sentence is not flagged (his request: books are about adults who have children).
-    public static func sexualizesMinor(_ text: String) -> Bool {
-        guard ImagePrompt.mentionsMinorTerms(text, countBaby: false) else { return false }
-        return sentences(text).contains { sentence in
-            ImagePrompt.mentionsMinorTerms(sentence, countBaby: false)
-                && ChildrenGuard.containsAny(ChildrenGuard.normalized(sentence), ChildrenGuard.sexualTerms)
-        }
-    }
-
-    /// Splits on sentence ends (. ! ? ; … and line breaks). Rough on purpose: a missed split only keeps
-    /// two sentences together, which errs toward flagging.
-    static func sentences(_ text: String) -> [String] {
-        text.components(separatedBy: CharacterSet(charactersIn: ".!?;\u{2026}\n"))
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
     }
 
     /// The title, author and text cleaned up (layout only, no content checks); what the app saves.
@@ -252,7 +231,7 @@ public enum LibraryImport {
         var i = end
         while i >= 0, count < words {
             let p = paragraphs[i]
-            if !sexualizesMinor(p) && !ChildrenGuard.blocksText(p) {
+            if !ChildrenGuard.blocksText(p) {
                 picked.insert(p, at: 0)
                 count += p.split(whereSeparator: \.isWhitespace).count
             }

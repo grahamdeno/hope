@@ -27,17 +27,6 @@ public enum MemoryRules {
         """
     }
 
-    public static func factsInstruction(known: [String], userName: String) -> String {
-        """
-        From the conversation above, list new lasting facts worth remembering about \(userName), \
-        you, or your life together (names, dates, preferences, plans, events). Skip anything already \
-        known. One fact per line, each starting with "- ". If there is nothing new, reply NONE.
-
-        Already known:
-        \(known.isEmpty ? "(nothing yet)" : known.map { "- \($0)" }.joined(separator: "\n"))
-        """
-    }
-
     /// Reads a fact list reply. Drops duplicates (case-insensitive) and anything already known.
     public static func parseFacts(_ reply: String, known: [String]) -> [String] {
         var seen = Set(known.map { $0.lowercased().trimmed })

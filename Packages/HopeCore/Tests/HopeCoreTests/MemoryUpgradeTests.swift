@@ -127,18 +127,6 @@ final class TurnNoteTests: XCTestCase {
     }
 }
 
-final class ConsistencyCheckTests: XCTestCase {
-    func testVerdicts() {
-        XCTAssertEqual(ConsistencyCheck.parse("OK", original: "hi"), .ok)
-        if case .revised(let text) = ConsistencyCheck.parse("REVISED: new reply", original: "hi") {
-            XCTAssertEqual(text, "new reply")
-        } else {
-            XCTFail("expected revised")
-        }
-        XCTAssertTrue(ConsistencyCheck.instruction(reply: "the reply").contains("the reply"))
-    }
-}
-
 final class InitiativePlannerTests: XCTestCase {
     var calendar: Calendar = {
         var c = Calendar(identifier: .gregorian)

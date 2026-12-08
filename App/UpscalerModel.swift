@@ -52,14 +52,6 @@ final class UpscalerModel {
         }
     }
 
-    /// Once, on its own, after the photo model is ready (a failure tries again next launch).
-    func downloadOnceIfNeeded() {
-        let key = "upscalerTried.\(Upscale.tag)"
-        guard !Self.isInstalled, task == nil, !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
-        download()
-    }
-
     func download() {
         guard task == nil, !Self.isInstalled else { return }
         ModelsTokenSeed.seedKeychainIfNeeded()

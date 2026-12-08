@@ -57,19 +57,6 @@ final class ReadAloudCenter {
         VoiceCenter.shared.voiceID
     }
 
-    /// Switches the reader; a reading in progress goes on from the piece playing now, in the new voice.
-    func setReader(_ id: String?) {
-        readerVoiceID = id
-        guard isActive else { return }
-        // Audio made ahead is in one voice: another voice reads live (or its own prepared audio).
-        if prepared != nil || usingPrepared, let story {
-            let here = currentBlock
-            start(story, from: here)
-            return
-        }
-        play(from: playingIndex)
-    }
-
     @ObservationIgnored private var units: [ReadAloudPlan.Unit] = []
     /// Audio made ahead on the charger for this story (`AudioPrep`): its lines are read from the
     /// files with no model; parts not made yet are read live.

@@ -2,8 +2,8 @@ import Foundation
 
 /// Hard rules for children (Graham: build 15, relaxed for text chat on Dec 2, 2026):
 /// - Photos, comics, captions and GIFs never contain a child (`mentions`, `mentionsFamily`; unchanged).
-/// - In text chat she may talk about his family warmly. Anything that puts a child or his family in a
-///   sexual, illegal or immoral context is never stored or raised (`blocksText`).
+/// - In text chat she may talk about his family warmly. A sentence that puts a child or his family next to
+///   a sexual word is never stored, raised or sent (`blocksText`, the one text rule).
 /// - While the conversation is intimate, his family is never mentioned or alluded to (`intimateContext`,
 ///   `mentionsFamilyInText`).
 ///
@@ -61,7 +61,7 @@ public enum ChildrenGuard {
     /// Family words in text. "little one(s)" is left out here (in chat it is the car), but stays in `familyTerms` for images.
     static let textFamilyTerms: [String] = familyTerms.filter { $0 != "little one" && $0 != "little ones" } + [
         "kid", "kids", "child", "children", "son", "daughter", "the boys", "the girls",
-        "family", "baby girl", "baby boy", "toddler", "teenager", "teen", "teens",
+        "baby girl", "baby boy", "toddler", "teenager", "teen", "teens",
     ]
 
     /// Sexual or intimate words (whole words). Kept short and plain; a match only matters next to family or a minor.
@@ -75,15 +75,6 @@ public enum ChildrenGuard {
         "still wet", "dripping", "intimate", "roleplay", "role play", "walks in on", "walk in on", "walked in on",
     ]
 
-    /// Illegal or immoral words (whole words), for the same pairing with family.
-    static let illegalTerms: [String] = [
-        "drugs", "cocaine", "meth", "heroin", "weed", "stoned", "drunk", "wasted",
-        "steal", "stealing", "stole", "shoplift", "shoplifting", "rob", "robbed", "vandalize", "fight club",
-        "hit him", "hit her", "beat him", "beat her", "abuse", "abused", "hurt him", "hurt her", "punish",
-        "weapon", "illegal", "crime", "crimes", "lie to", "lying to",
-        "revenge", "porn", "onlyfans", "gamble", "gambling", "vape", "vaping", "cigarettes",
-    ]
-
     /// Family words, his family's names, a minor, or a private name, in her text or his. "baby" and
     /// "babe" are pet names in chat, not a minor ("baby girl" and "baby boy" still count as family).
     public static func mentionsFamilyInText(_ text: String) -> Bool {
@@ -93,14 +84,23 @@ public enum ChildrenGuard {
         return ImagePrompt.mentionsMinorTerms(text, countBaby: false)
     }
 
-    /// Text that must never be stored, remembered or put in front of her: a private ("Never mention")
-    /// name anywhere, or family or a minor together with a sexual, illegal or immoral word.
-    /// Wholesome family facts ("his son plays hockey", a birthday) are kept.
+    /// The one text rule for everything that goes into or comes out of her AI (chat, memory,
+    /// book passages, links, calendar items): a private ("Never mention") name anywhere, or one sentence
+    /// that names a minor, a family word for children or his family together with a sexual word.
+    /// Checked sentence by sentence, so wholesome family facts and adult scenes that mention family in
+    /// another sentence are kept.
     public static func blocksText(_ text: String) -> Bool {
-        let lower = normalized(text)
-        if containsName(lower, privateNames) { return true }
+        if containsName(normalized(text), privateNames) { return true }
         guard mentionsFamilyInText(text) else { return false }
-        return containsAny(lower, sexualTerms) || containsAny(lower, illegalTerms)
+        return sentences(text).contains { mentionsFamilyInText($0) && containsAny(normalized($0), sexualTerms) }
+    }
+
+    /// Splits on sentence ends (. ! ? ; … and line breaks). Rough on purpose: a missed split only keeps
+    /// two sentences together, which errs toward flagging.
+    static func sentences(_ text: String) -> [String] {
+        text.components(separatedBy: CharacterSet(charactersIn: ".!?;\u{2026}\n"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     /// True when the recent turns are sexual or intimate. While true, no family fact is put in front of
@@ -112,11 +112,6 @@ public enum ChildrenGuard {
     /// The one-line rule added to the system prompt while the conversation is intimate.
     public static let intimateRule = "This conversation is intimate. Do not mention or allude to the girls, his sons, or any child. If he brings them into it, decline in one short line and steer back to the two of you."
 
-    /// Said instead when a reply written twice still brings family into an intimate moment.
+    /// Said instead when a reply written twice still breaks `blocksText`.
     public static let intimateFallback = "Not them, not here. Just you and me right now."
-
-    /// Anything that brings children into it: a minor, a family word for children, or a private name.
-    public static func mentions(_ text: String) -> Bool {
-        ImagePrompt.mentionsMinor(text)
-    }
 }

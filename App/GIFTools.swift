@@ -145,17 +145,3 @@ extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
-/// Plays an animated UIImage (SwiftUI's Image shows only the first frame).
-struct AnimatedImageView: UIViewRepresentable {
-    let image: UIImage
-    func makeUIView(context: Context) -> UIImageView {
-        let view = UIImageView()
-        view.contentMode = .scaleAspectFit
-        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        return view
-    }
-    func updateUIView(_ view: UIImageView, context: Context) {
-        if view.image !== image { view.image = image }
-    }
-}

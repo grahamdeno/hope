@@ -1137,15 +1137,13 @@ final class ChatController {
         let (text, action) = PhoneAction.extract(markerless, now: Date())
         answer.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         answer.phoneAction = WorldContextCenter.shared.actionsReady ? action : nil
-        // Intimate guard: while the chat is intimate, a reply that brings in his family or a child is
-        // written once more (the prompt already carries the intimate rule), then replaced by a short line.
-        if !failed, !answer.text.isEmpty, !Task.isCancelled,
-           ChildrenGuard.intimateContext(recentTurns: history.filter { !$0.isSetup }.map(\.text)),
-           ChildrenGuard.mentionsFamilyInText(answer.text) {
+        // The one text rule (`blocksText`): a reply with a sentence that puts a child or his family next to
+        // a sexual word, or a "Never mention" name, is written once more, then replaced by a short line.
+        if !failed, !answer.text.isEmpty, !Task.isCancelled, ChildrenGuard.blocksText(answer.text) {
             let again = (try? await self.engine.complete(prompt, maxTokens: 512)).map {
                 ImagePrompt.extractMarker($0).text.trimmingCharacters(in: .whitespacesAndNewlines)
             } ?? ""
-            answer.text = (!again.isEmpty && !ChildrenGuard.mentionsFamilyInText(again)) ? again : ChildrenGuard.intimateFallback
+            answer.text = (!again.isEmpty && !ChildrenGuard.blocksText(again)) ? again : ChildrenGuard.intimateFallback
             live.text = answer.text
         }
         // She answered with only a photo line, and he didn't ask for a photo: she answers in words instead.
@@ -1165,10 +1163,8 @@ final class ChatController {
         }
         if countsAsTurn { relationship.completedTurns += 1 }
         try? context.save()
-        // The typing dots stay up through the checks below, so the reply he sees is the final one,
+        // The typing dots stay up through the check below, so the reply he sees is the final one,
         // shown whole (his request: no word-by-word, no visible rewrite).
-        // One last look before it stands: does it contradict who she is or what's pinned?
-        if !answer.text.isEmpty, !Task.isCancelled { await self.checkConsistency(answer, context: context, tokens: tokens) }
         Self.embed(answer)
         try? context.save()
         // No photo without the camera button: a photo line she writes anyway was already dropped above.
@@ -1200,7 +1196,7 @@ final class ChatController {
         let request = basePrompt(context: context, tokens: tokens, instruction: PhotoAsk.wordsOnlyInstruction)
         guard let again = try? await engine.complete(request, maxTokens: 512) else { return nil }
         let clean = ImagePrompt.extractMarker(again).text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, !PhotoIntent.describesPhoto(clean), !ChildrenGuard.mentionsFamilyInText(clean) else { return nil }
+        guard !clean.isEmpty, !PhotoIntent.describesPhoto(clean), !ChildrenGuard.blocksText(clean) else { return nil }
         return clean
     }
 
@@ -1261,14 +1257,6 @@ final class ChatController {
         // Memory upkeep waits for the next reply, so the photo isn't held up by it.
         scheduleUpkeep(context: context, tokens: tokens, deferred: true)
         sendPhoto(scene: scene, caption: caption, request: request, context: context, modelStore: modelStore)
-    }
-
-    /// The model's photo description, without any marker, quotes or label.
-    static func cleanScene(_ written: String) -> String {
-        let (text, photo) = ImagePrompt.extractMarker(written)
-        let raw = photo ?? text
-        return raw.split(separator: "\n").first.map(String.init)?
-            .trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”*")) ?? ""
     }
 
     /// The prompt turns for the chat model. His photos come in as hidden context with his message.
@@ -1392,45 +1380,6 @@ final class ChatController {
     }
 
     // MARK: Photos
-
-    /// Graham asks for a photo: she writes what it shows, then it is rendered.
-    func requestPhoto(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
-        guard !isBusy, modelStore.imageState == .ready else { return }
-        reservePhotoTime(UUID())
-        isGenerating = true
-        errorText = nil
-        generationTask = Task { [weak self] in
-            guard let self else { return }
-            await self.upkeepTask?.value
-            guard let tokens = await self.ensureLoaded(modelStore: modelStore, settings: settings) else {
-                self.isGenerating = false
-                return
-            }
-            self.isPickingPhoto = true
-            let watchdog = self.startPickWatchdog()
-            defer {
-                watchdog.cancel()
-                self.isPickingPhoto = false
-            }
-            self.promptCompact = !(await self.engine.isWarm)
-            let prompt = self.basePrompt(context: context, tokens: tokens, instruction: ImagePrompt.requestInstruction)
-            let parsed = ImagePrompt.parsePhotoReply((try? await self.engine.complete(prompt, maxTokens: 160)) ?? "")
-            if self.pickTimedOut || parsed.scene.isEmpty {
-                self.errorText = self.pickTimedOut ? "She took too long to pick a photo. Try again." : "She couldn't pick a photo. Try again."
-                self.isGenerating = false
-                self.generationTask = nil
-                return
-            }
-            let clean = parsed.scene
-            var caption = parsed.caption
-            if !clean.isEmpty, caption == nil { caption = await self.writeCaption(scene: clean, context: context, tokens: tokens) }
-            self.isGenerating = false
-            self.generationTask = nil
-            guard !clean.isEmpty, !Task.isCancelled else { return }
-            self.continuation = nil
-            self.sendPhoto(scene: clean, caption: caption, context: context, modelStore: modelStore)
-        }
-    }
 
     /// A short in-character line to go with a photo, written by the chat model separately from the
     /// hidden image prompt. Nil if it doesn't come out clean (the photo is then shown on its own).
@@ -2364,7 +2313,7 @@ final class ChatController {
     /// Puts the finished picture on screen for the check. Off, or with no chat message, does nothing:
     /// the judge still runs and he sees the picture only if it is kept.
     private func beginPhotoReview(fileName: String, messageID: UUID?, generation: Int?) {
-        guard FeatureFlags.seeCheckedPhotoOn, !Self.inBackground, let messageID, reviewIsCurrent(generation) else { return }
+        guard !Self.inBackground, let messageID, reviewIsCurrent(generation) else { return }
         photoCheck = PhotoCheck(messageID: messageID, fileName: fileName, choice: nil, offerKeep: true)
     }
 
@@ -2773,7 +2722,6 @@ final class ChatController {
     func writeStory(request: String, brief: String = "", minutes: Int? = nil, choices: Bool = false,
                     modelStore: ModelStore, settings: AppSettings) async throws
         -> (title: String, body: String, words: Int, run: StoryRun?) {
-        guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
         let ask = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !EroticLiterature.rejectsRequest(ask) else { throw StoryProblem.refused }
         // His category setup is checked the same way as his request.
@@ -2793,7 +2741,6 @@ final class ChatController {
     /// marks his choice) and the run, still waiting at the next choice point, or nil once it's finished.
     func continueStory(_ waiting: StoryRun, picked: String, slower: Bool, body: String, modelStore: ModelStore,
                        settings: AppSettings) async throws -> (added: String, run: StoryRun?) {
-        guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
         guard var run = waiting.choosing(picked, slower: slower) else { throw StoryProblem.unfinished }
         let mark = EroticLiterature.choiceMarkLine(picked)
         let before = EroticLiterature.join([body, mark])
@@ -2855,7 +2802,6 @@ final class ChatController {
             }
         }
         run.pending = []
-        guard FeatureFlags.eroticLiteratureOn else { throw StoryProblem.unavailable }
         let whole = EroticLiterature.join([before] + parts)
         guard EroticLiterature.keep(words: words), !EroticLiterature.rejectsDraft(whole) else {
             throw EroticLiterature.rejectsDraft(whole) ? StoryProblem.refused : StoryProblem.unfinished
@@ -3037,17 +2983,6 @@ final class ChatController {
         let relationship = Relationship.current(in: context)
         try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: fileName))
         relationship.lookRefs.removeAll { $0.fileName == fileName }
-        try? context.save()
-    }
-
-    /// A hand tag always wins over the vision model's.
-    func tagLookReference(_ fileName: String, framing: ImagePrompt.Framing?, context: ModelContext) {
-        let relationship = Relationship.current(in: context)
-        var refs = relationship.lookRefs
-        guard let i = refs.firstIndex(where: { $0.fileName == fileName }) else { return }
-        refs[i].framing = framing
-        refs[i].taggedByVision = false
-        relationship.lookRefs = refs
         try? context.save()
     }
 
@@ -3632,21 +3567,6 @@ extension ChatController {
         // His mood emoji: a message that is only one emoji from his set tells her the mood he means.
         let emojiLine = MoodEmoji.noteLine(for: message.text, in: MoodEmojiStore.entries).map { "\n" + $0 } ?? ""
         return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine + emojiLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
-    }
-
-    /// Her reply against her core sheet and pinned memories; rewritten in place if it contradicts them.
-    fileprivate func checkConsistency(_ answer: ChatMessage, context: ModelContext, tokens: Int) async {
-        guard UserDefaults.standard.object(forKey: "consistencyCheck") as? Bool ?? true else { return }
-        let relationship = Relationship.current(in: context)
-        let hasPins = Self.facts(in: context).contains { $0.pinned }
-        guard !relationship.coreSheet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPins,
-              !answer.text.isEmpty else { return }
-        let prompt = basePrompt(context: context, tokens: tokens, instruction: ConsistencyCheck.instruction(reply: answer.text))
-        guard let verdict = try? await engine.complete(prompt, maxTokens: 300), !Task.isCancelled else { return }
-        if case .revised(let text) = ConsistencyCheck.parse(verdict, original: answer.text) {
-            answer.text = text
-            try? context.save()
-        }
     }
 
     // MARK: Embeddings (on device)
@@ -4602,18 +4522,6 @@ extension ChatController {
 // MARK: Build 14: photo requests, mood and dated memories
 
 extension ChatController {
-    /// Keywords first; anything they don't settle goes to the chat model as a yes/no question.
-    func isPhotoRequest(_ text: String, herPrevious: String?) async -> Bool {
-        let fast = PhotoRequestClassifier.fastPath(text)
-        var probability: Double?
-        if fast == .ask, !ImagePrompt.isZoomFollowUp(text) {
-            probability = await engine.photoRequestProbability(message: text, herPrevious: herPrevious)
-        }
-        let decided = PhotoRequestClassifier.decide(fast, probability: probability)
-        lastPhotoDecision = "\(fast) \(probability.map { String(format: "p=%.2f", $0) } ?? "") -> \(decided ? "photo" : "no photo")"
-        return decided
-    }
-
     /// Her most recent finished still photo in the chat.
     static func lastPhoto(in history: [ChatMessage]) -> ChatMessage? {
         history.last { $0.role == .assistant && $0.imageFileName != nil && $0.imageScene != nil && !$0.imageIsAnimated }

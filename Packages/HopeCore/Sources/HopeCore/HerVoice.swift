@@ -15,8 +15,6 @@ public enum HerVoice {
     public static let defaultVoiceID = "af_heart"
     /// Longest stretch read aloud from one message, in characters (about a minute of speech).
     public static let maxSpokenCharacters = 1_200
-    /// A neutral line for the voice list's sample buttons.
-    public static let sampleLine = "Hello. This is how this voice sounds on your phone."
 
     public struct Option: Sendable, Equatable, Identifiable {
         public let id: String

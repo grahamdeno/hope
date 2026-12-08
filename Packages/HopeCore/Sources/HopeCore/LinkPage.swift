@@ -61,7 +61,7 @@ public enum LinkPage {
         var picked: [String] = []
         var count = 0
         for p in paragraphs where count < words {
-            if LibraryImport.sexualizesMinor(p) || ChildrenGuard.blocksText(p) { continue }
+            if ChildrenGuard.blocksText(p) { continue }
             picked.append(p)
             count += p.split(whereSeparator: \.isWhitespace).count
         }

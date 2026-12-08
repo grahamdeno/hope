@@ -221,7 +221,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - **No guardrails outside AI generation (his rule).** Imports, saved media, Found, Her album, Studio photo and GIF
   imports, the Share extension and the Library keep what he brings in, with no content screening or 18+ prompts. What
   he gives her AI is not evaluated either, except the one line that stays: sexual content involving a minor
-  (`LibraryImport.sexualizesMinor`, `VisionPrompt.checkSent`) and his own Never mention list. Everything she generates
+  (`ChildrenGuard.blocksText`: one sentence that puts a minor or his family next to a sexual word; `VisionPrompt.checkSent`)
+  and his own Never mention list. That one text check is the only content check on text going into or out of her chat
+  model; no other word lists, judge passes or rewrites. Stories are thrown away only for a minor word or age, or one of
+  his family's or Never-mention names (`EroticLiterature.rejectsDraft`). Everything she generates
   keeps the adult-only and age rules above, as do her look and intimate reference photos.
   His caption list (`App/CaptionListViews.swift`, rules in HopeCore `CaptionList`; his request): a plain text file,
   one caption per line, imported from Files in the caption editor's "Pick from my list". Kept as he wrote it in
@@ -307,7 +310,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   a PDF, EPUB or TXT into her Literature shelf ("her library") the same way as Literature's import. Send later keeps
   his scheduled message on the phone and sends it when it's due while Hope is open (no notifications). Importing a book or pasting a story works like a plain
   reader: the text is kept as it is, with no content screening at import or display (his request). The adult-only
-  rule (`LibraryImport.sexualizesMinor`, `ChildrenGuard.blocksText`) applies where that text goes to her AI. "Talk about it with her" puts
+  rule (`ChildrenGuard.blocksText`) applies where that text goes to her AI. "Talk about it with her" puts
   the title and about 120 words of where he is into her turn note for two hours. Her bookshelf (`App/BookshelfViews.swift`,
   `App/BookshelfStore.swift`) keeps nightly reading minutes and the shelves he names in UserDefaults (ids and
   numbers only, no book text). Her one line on its "Pick up where you left off" card is written only when her

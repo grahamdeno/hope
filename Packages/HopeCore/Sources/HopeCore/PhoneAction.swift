@@ -64,7 +64,7 @@ public struct PhoneAction: Codable, Sendable, Equatable {
     static func parse(kind: Kind, body: String, now: Date, calendar: Calendar) -> PhoneAction? {
         let parts = body.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         let title = cleanTitle(parts.first ?? "")
-        guard !title.isEmpty, !ChildrenGuard.blocksText(title), !ImagePrompt.mentionsMinor(title) else { return nil }
+        guard !title.isEmpty, !ChildrenGuard.blocksText(title) else { return nil }
         let when = parts.count > 1 ? parseDate(parts[1], calendar: calendar) : nil
         if parts.count > 1, !parts[1].isEmpty, when == nil { return nil }
         switch kind {

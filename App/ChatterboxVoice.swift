@@ -274,29 +274,12 @@ final class ChatterboxStore {
 @MainActor
 enum ChatterboxVoices {
     static let choiceKey = "chatterboxVoice"
-    static let presetCommit = "b8288834e783f3a6210757fbaf62f9014220bff9"
-
-    struct Preset {
-        let id: String
-        let name: String
-        let file: String
-        let size: Int64
-        let sha256: String
-        var url: URL { ChatterboxStore.folder.appending(path: "voices/\(file)") }
-        var isPresent: Bool { FileManager.default.fileExists(atPath: url.path) }
-    }
-
-    /// No preset voices any more: she reads only in Nicole's voice (his call, 2026-12-08).
-    nonisolated static let presets: [Preset] = []
-
     enum Choice: Equatable {
         case her(String)      // the Kokoro voice id it was learned from
-        case preset(String)
 
         var tag: String {
             switch self {
             case .her(let kokoro): "her-\(kokoro)"
-            case .preset(let id): id
             }
         }
     }
@@ -317,7 +300,7 @@ enum ChatterboxVoices {
         herIsMade ? .her(ReadAloudCenter.shared.readerVoice) : nil
     }
 
-    /// Lets go of every Chatterbox voice file except hers (the earlier presets and other clones).
+    /// Lets go of every Chatterbox voice file except hers (older voice files).
     nonisolated static func dropOtherVoices() {
         let voices = ChatterboxStore.folder.appending(path: "voices", directoryHint: .isDirectory)
         let keep = "her-\(VoiceCenter.fixedVoiceID)-conds.safetensors"
@@ -330,7 +313,6 @@ enum ChatterboxVoices {
     static var currentURL: URL? {
         switch current {
         case .her(let kokoro): herURL(kokoro)
-        case .preset(let id): presets.first { $0.id == id }?.url
         case nil: nil
         }
     }
@@ -413,8 +395,6 @@ final class ChatterboxEngine {
     static let shared = ChatterboxEngine()
     private var model: ChatterboxCoreMLModel?
     private init() {}
-
-    var isLoaded: Bool { model != nil }
 
     func release(reason: String) {
         guard model != nil else { return }

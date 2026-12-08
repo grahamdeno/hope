@@ -111,9 +111,7 @@ struct HerInfoCards: View {
             HStack(spacing: 10) {
                 cover("Bookshelf", detail: count(books.count, "book"), colors: [Color(red: 0.48, green: 0.42, blue: 0.35), Color(red: 0.25, green: 0.21, blue: 0.19)], symbol: "books.vertical.fill", .bookshelf)
                 cover("Comics", detail: count(comics.count, "comic"), colors: [Color(red: 0.31, green: 0.42, blue: 0.53), Color(red: 0.15, green: 0.18, blue: 0.25)], symbol: "rectangle.split.2x2.fill", .comics)
-                if FeatureFlags.eroticLiteratureOn {
-                    cover("After Dark", detail: "Her stories", colors: [Color(red: 0.35, green: 0.23, blue: 0.37), Color(red: 0.14, green: 0.10, blue: 0.17)], symbol: "moon.stars.fill", .afterDark)
-                }
+                cover("After Dark", detail: "Her stories", colors: [Color(red: 0.35, green: 0.23, blue: 0.37), Color(red: 0.14, green: 0.10, blue: 0.17)], symbol: "moon.stars.fill", .afterDark)
             }
             .padding(.vertical, 4)
         } header: {

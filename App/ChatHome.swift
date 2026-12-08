@@ -111,20 +111,6 @@ struct PickedRoom {
     }
 }
 
-/// The chat's title: her picture and name, centered. Tapping opens her details page.
-struct ChatTitle: View {
-    @Environment(AppNavigation.self) private var navigation
-    @Query private var relationships: [Relationship]
-
-    var body: some View {
-        Button { navigation.path.append(.details) } label: {
-            HerAvatar(size: 40)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(HerName.of(relationships) + ". Opens her details.")
-    }
-}
-
 /// Under her picture, Messages-style: her name with a chevron in a rounded glass pill, and the room
 /// he picked on a second line. Tapping it opens her details page. The chat scrolls under it.
 /// A round glass button face, the size of the system's iOS 26 bar buttons.
@@ -497,7 +483,6 @@ struct HerDetailsView: View {
     @State private var editing = false
     @State private var moodRoom: Room?
     @State private var openPlace: HerInfoCards.Place?
-    private let eroticLiterature = FeatureFlags.eroticLiteratureOn
 
     private var herName: String { HerName.of(relationships) }
     private var currentRoom: Room? { PickedRoom.of(rooms, id: chat.selectedRoomID) }
@@ -569,9 +554,7 @@ struct HerDetailsView: View {
                 if let room = currentRoom {
                     action("Mood", symbol: "theatermasks.fill") { moodRoom = room }
                 }
-                if eroticLiterature {
-                    action("After Dark", symbol: "moon.stars.fill") { close(then: .story) }
-                }
+                action("After Dark", symbol: "moon.stars.fill") { close(then: .story) }
             }
             .padding(.top, 8)
         }

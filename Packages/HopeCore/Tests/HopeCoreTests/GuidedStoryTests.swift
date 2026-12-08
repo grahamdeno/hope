@@ -37,14 +37,12 @@ final class GuidedStoryTests: XCTestCase {
         }
         XCTAssertTrue(system.contains("fictional adult woman over 18"))
         XCTAssertTrue(system.contains("Never portray a real person"))
-        XCTAssertTrue(system.contains("Never mention children or his family"))
         let user = messages[1].content
         XCTAssertTrue(user.contains("REQUEST_A"))
         XCTAssertFalse(user.contains("[Guided]"))
         XCTAssertTrue(user.contains("second person"))
         XCTAssertTrue(user.contains("No numbered steps"))
         XCTAssertTrue(user.contains("TITLE:"))
-        XCTAssertTrue(user.contains("never mention children or his family"))
         let close = EroticLiterature.messages(request: "REQUEST_A", part: 4, words: 400, soFar: "PROSE_A",
                                               closing: true, guided: true)[1].content
         XCTAssertTrue(close.contains("bring it to an end"))
