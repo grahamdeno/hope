@@ -77,24 +77,40 @@ private struct ModelsRowLabel: View {
     }
 }
 
-/// Temperature, in Settings > Models > Advanced (it used to be Settings > Chat).
+/// Creativity (the chat model's temperature), in Her mind > Advanced.
 struct TemperatureSection: View {
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
         @Bindable var settings = settings
         Section {
-            VStack(alignment: .leading) {
-                Slider(value: $settings.temperature, in: 0.1...1.5, step: 0.05)
-                Text(String(format: "%.2f (starts at 0.80)", settings.temperature))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            // Same saved value as before (the model's temperature); only the words changed (his ask).
+            Slider(value: $settings.temperature, in: 0.1...1.5, step: 0.05) {
+                Text("Creativity")
+            } minimumValueLabel: {
+                Text("Steady").font(.caption)
+            } maximumValueLabel: {
+                Text("Surprising").font(.caption)
             }
         } header: {
-            Text("Temperature")
+            Text("Creativity")
         } footer: {
-            Text("Higher is looser; lower is steadier.")
+            Text("How predictable or surprising her replies are.")
         }
+    }
+}
+
+/// A model's name with a small status dot (green ready, orange working or update waiting, red a problem).
+struct StatusDotLabel: View {
+    let title: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(color).frame(width: 10, height: 10)
+            Text(title)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -114,7 +130,7 @@ struct PhotoSettingsView: View {
         Form {
             Section {
                 NavigationLink { ModelSettingsView() } label: {
-                    LabeledContent("Photo model", value: photoName)
+                    LabeledContent("Photo model", value: ModelSettingsView.shortName(photoName))
                 }
                 Picker("Photo shape", selection: Binding(get: { shapes.preference }, set: { shapes.preference = $0 })) {
                     ForEach(ShapePackStore.Preference.allCases) { Text($0.label).tag($0) }
@@ -489,14 +505,14 @@ struct ModelSettingsView: View {
             visionSection
             Section {
                 NavigationLink("Advanced") { AdvancedModelSettingsView() }
-            } footer: {
-                Text("Updates, other chat models, temperature and repair tools.")
             }
         }
-        .navigationTitle("Models")
+        .navigationTitle("Her mind")
         .onAppear {
             measure()
             ModelGuideCenter.shared.announceIfNeeded()
+            // Updates are checked on their own (at most every few hours), so there's no button to tap.
+            modelStore.checkForUpdatesIfStale()
         }
         .onChange(of: modelStore.imageKind) { _, _ in measure() }
         .confirmationDialog("Remove the previous photo model?", isPresented: $confirmRemovePrevious, titleVisibility: .visible) {
@@ -547,13 +563,11 @@ struct ModelSettingsView: View {
     private var photoSection: some View {
         let status = photoStatus
         return Section {
-            LabeledContent("Model", value: photoName)
-            LabeledContent("Status") {
-                Text(ModelUpdates.photoHeadline(status, checked: photoChecked))
-                    .foregroundStyle(status == .ready ? Color.green : (ModelUpdates.primaryAction(status) == .update ? Color.pink : Color.secondary))
-            }
-            if photoBytes > 0 {
-                LabeledContent("On this phone", value: ByteCountFormatter.string(fromByteCount: photoBytes, countStyle: .file))
+            // Name with a status dot; tap it for the details (his idea: an accordion, not a list of rows).
+            DisclosureGroup {
+                photoDetails(status)
+            } label: {
+                StatusDotLabel(title: Self.shortName(photoName), color: Self.dotColor(status))
             }
             if case .working(let what, let fraction) = activeInstall {
                 VStack(alignment: .leading, spacing: 4) {
@@ -565,6 +579,21 @@ struct ModelSettingsView: View {
             primaryButton(for: status)
             if status != .ready, ModelUpdates.primaryAction(status) == .prepareNow {
                 Button("Stop", role: .destructive) { stopPhotoWork() }
+            }
+            if let note = modelStore.imageFallbackNote {
+                Text(note).font(.footnote).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Photo model")
+        }
+    }
+
+    @ViewBuilder
+    private func photoDetails(_ status: ModelUpdates.CardStatus) -> some View {
+            LabeledContent("Status", value: ModelUpdates.photoHeadline(status, checked: photoChecked))
+            LabeledContent("Full name", value: photoName)
+            if photoBytes > 0 {
+                LabeledContent("On this phone", value: ByteCountFormatter.string(fromByteCount: photoBytes, countStyle: .file))
             }
             // His GitHub model may be a plain base with no training of her: say so on its card.
             if modelStore.imageKind == .privateModel, let warning = PrivateModelLikeness.cardWarning(hasHer: modelStore.privateLatestHasHer) {
@@ -599,9 +628,6 @@ struct ModelSettingsView: View {
                 }
                 .disabled(isWorking)
             }
-            if let note = modelStore.imageFallbackNote {
-                Text(note).font(.footnote).foregroundStyle(.secondary)
-            }
             if modelStore.canUseSDXL {
                 NavigationLink {
                     PrivateModelTokenView()
@@ -610,11 +636,21 @@ struct ModelSettingsView: View {
                         .font(.subheadline)
                 }
             }
-        } header: {
-            Text("Photo model")
-        } footer: {
-            Text("Update shows only when a newer model is out.")
+    }
+
+    /// Green ready, amber working or an update waiting, red a problem.
+    static func dotColor(_ status: ModelUpdates.CardStatus) -> Color {
+        switch status {
+        case .ready: .green
+        case .failed, .notInstalled: .red
+        default: .orange
         }
+    }
+
+    /// "Private illustrated model v2 (SDXL, 1024 x 1024)" -> "Private illustrated model v2".
+    /// Any spec in brackets is dropped, wherever it sits in the text.
+    static func shortName(_ name: String) -> String {
+        name.replacingOccurrences(of: #" \([^)]*\)"#, with: "", options: .regularExpression)
     }
 
     /// False only for his private release before any update check, so the card never claims
@@ -762,23 +798,35 @@ struct ModelSettingsView: View {
 
     private var visionSection: some View {
         Section {
-            LabeledContent("Model", value: modelStore.visionSpec.displayName)
-            LabeledContent("Status", value: text(for: modelStore.visionState))
-            LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.visionSpec.sizeBytes, countStyle: .file))
+            DisclosureGroup {
+                LabeledContent("Status", value: text(for: modelStore.visionState))
+                LabeledContent("Full name", value: modelStore.visionSpec.displayName)
+                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: modelStore.visionSpec.sizeBytes, countStyle: .file))
+                if modelStore.visionState == .ready {
+                    Button("Remove", role: .destructive) { modelStore.removeVision() }
+                }
+            } label: {
+                StatusDotLabel(title: Self.shortName(modelStore.visionSpec.displayName), color: visionDot)
+            }
             switch modelStore.visionState {
             case .missing:
                 Button("Download") { modelStore.startVisionDownload() }
             case .failed:
                 Button("Try again") { modelStore.retryVision() }
-            case .ready:
-                Button("Remove", role: .destructive) { modelStore.removeVision() }
-            case .downloading, .checking:
+            case .ready, .downloading, .checking:
                 EmptyView()
             }
         } header: {
             Text("Seeing your photos")
-        } footer: {
-            Text("Optional. Lets her see photos you send her.")
+        }
+    }
+
+    private var visionDot: Color {
+        switch modelStore.visionState {
+        case .ready: .green
+        case .failed: .red
+        case .missing: .gray
+        case .downloading, .checking: .orange
         }
     }
 

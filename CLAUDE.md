@@ -247,8 +247,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   names then, each large file checked against its SHA-256), and the optional downloads from his private `grahamdeno/hope-models` releases (his
   private photo model, portrait and landscape shape packs, the photo upscaler `upscaler-v1`, the adult check's face age model `age-v1`, her voice `voice-v1` (only when he taps Download), the hosted chat
   models from `chat-v1`, Wren 2 from `wren2-chat-2026-12-05` and Wren 2.2 from `wren22c-chat-2026-12-06` (only when he taps Download), and the draft model) through
-  `App/PrivateModel.swift` (plus Settings > Models > Check for updates, which reads only the latest release's name,
-  only when he taps it) (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he
+  `App/PrivateModel.swift` (plus the update check for his own photo model, which reads only the latest release's name:
+  on its own when Her mind opens, at most every six hours (or whenever an Update is showing) and only with his token
+  saved, or from Check for updates in the photo model's details) (also the optional AI video model for GIFs, `video-v3`, `App/VideoMotionModel.swift`, only when he
   taps Download); and, only when he taps Download on a link he pasted, that one GIF or image, or that Reddit
   post's public JSON and its media (`App/LinkImageDownload.swift`, ephemeral session, size-capped; a video is made into a
   GIF on the phone in `App/VideoGIF.swift`); and, only when he shares a link to Hope (Share > Hope, or a link he
@@ -342,8 +343,12 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   `ModelStore.retireCharacterModelOnce` switches the photo model to his own private model once, deletes the
   character folder and its shape packs, and `installCharacterModel` never downloads it again. His private model,
   its download, update and token path are unchanged.
-- Settings > Models has one card per model (chat, photo, vision); the one Updates choice (`ModelUpdates.Mode`) is in
-  Models > Advanced, with the other chat models, Faster replies and Temperature.
+- Her mind (Settings > Models) shows each model by name with a status dot (green ready, orange working or an update
+  waiting, red a problem) and one button only when something is needed (Update, Download, Try again). Tapping the
+  name opens its details in place (status, size, Check for updates, Switch back, GitHub token). The model guide sheet
+  shows one status line, one bar, one plain message and one button; its steps open behind "All steps".
+- The Updates choice (`ModelUpdates.Mode`), the other chat models, Faster replies and
+  Creativity (the chat temperature, Steady to Surprising) are in Models > Advanced.
 - Settings pages keep only everyday choices on their main screen; everything else sits on one Advanced page per
   area (Her camera, Her mind, Her voice, She writes first, What she makes, What she notices, Between us). Moving a
   switch never changes its saved value or default.

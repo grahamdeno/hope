@@ -836,6 +836,15 @@ final class ModelStore {
         }
     }
 
+    /// The automatic update check for his own photo model: when Her mind opens, at most every six hours,
+    /// only with his token saved. Same single request as before (the latest release's name); downloads nothing.
+    func checkForUpdatesIfStale(now: Date = .now) {
+        guard imageKind == .privateModel, privateInstall == nil, PrivateModelToken.isSaved else { return }
+        // A shown Update is always re-checked, so a stale offer from an older check doesn't linger.
+        if let checked = privateCheckedAt, now.timeIntervalSince(checked) < 6 * 3600, !photoUpdateReady { return }
+        checkForUpdates()
+    }
+
     /// Prepare now: a downloaded update is prepared without waiting for the charger (never on a hot phone).
     func prepareNow() { prepareNowRequested = true }
 
