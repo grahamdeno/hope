@@ -6,11 +6,14 @@ import HopeCore
 enum CaptionRenderer {
     static func bake(_ image: UIImage, text: String, position: CaptionOverlay.Position,
                      style: CaptionOverlay.Style = .outline, placement: CaptionLayout.Placement = .onPhoto,
-                     band: CaptionLayout.Band = .auto, fixedColor: UIColor? = nil) -> UIImage {
+                     band: CaptionLayout.Band = .auto, fixedColor: UIColor? = nil,
+                     transparent: Bool = false) -> UIImage {
         let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        format.opaque = true
+        // Transparent: only the words (and a band, with a clear hole where the picture goes), for
+        // laying over video frames (`VideoCaptionBurn`).
+        format.opaque = !transparent
         let caption = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let margin = size.width * CaptionLayout.margin
         let maxWidth = CaptionLayout.textWidth(imageWidth: size.width)
@@ -49,13 +52,17 @@ enum CaptionRenderer {
             return UIGraphicsImageRenderer(size: frame.canvas, format: format).image { _ in
                 color.setFill()
                 UIRectFill(CGRect(origin: .zero, size: frame.canvas))
-                image.draw(in: frame.image)
+                if transparent {
+                    UIGraphicsGetCurrentContext()?.clear(frame.image)
+                } else {
+                    image.draw(in: frame.image)
+                }
                 string(caption, fontSize: fontSize, outline: false, weight: .heavy, color: textColor)
                     .draw(with: frame.caption, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
             }
         }
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+            if !transparent { image.draw(in: CGRect(origin: .zero, size: size)) }
             let y: CGFloat = switch position {
             case .top: margin
             case .middle: (size.height - box.height) / 2
@@ -79,6 +86,19 @@ enum CaptionRenderer {
                     .draw(with: rect, options: .usesLineFragmentOrigin, context: nil)
             }
         }
+    }
+
+    /// The words alone on a clear canvas the size of a video frame (plus a band when the words sit
+    /// above or below, with a clear hole where the frame goes). `bandColor` comes from one frame so
+    /// the band never flickers.
+    static func overlay(size: CGSize, text: String, position: CaptionOverlay.Position, style: CaptionOverlay.Style,
+                        placement: CaptionLayout.Placement, band: CaptionLayout.Band, bandColor: UIColor?) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let clear = UIGraphicsImageRenderer(size: size, format: format).image { _ in }
+        return bake(clear, text: text, position: position, style: style, placement: placement, band: band,
+                    fixedColor: bandColor, transparent: true)
     }
 
     /// Black, white, or a deep version of the photo's average color (so the band suits the picture).

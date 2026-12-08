@@ -191,6 +191,8 @@ struct FoundMediaViewer: View {
     /// The page the vertical pager rests on (kept in step with `index`).
     @State private var position: Int?
     @State private var trimming: FoundItem?
+    /// The video or GIF he's putting captions on (a new captioned copy is saved; the original stays).
+    @State private var captioning: FoundItem?
     @Environment(\.modelContext) private var modelContext
     /// Bumped after a trim so the page loads the trimmed file.
     @State private var trimCount = 0
@@ -239,7 +241,7 @@ struct FoundMediaViewer: View {
 
     /// Playing through: the next item, or close after the last. Not while he has zoomed in.
     private func next(after finished: Int, count: Int) {
-        guard playback != .browse, finished == index, !zoomed, trimming == nil else { return }
+        guard playback != .browse, finished == index, !zoomed, trimming == nil, captioning == nil else { return }
         if index + 1 < count {
             withAnimation { index += 1 }
         } else {
@@ -256,7 +258,7 @@ struct FoundMediaViewer: View {
                 ForEach(pages.indices, id: \.self) { offset in
                     let item = pages[offset]
                     FoundStripPage(item: item, loaded: MediaStrip.resident(index, count: pages.count).contains(offset),
-                                   playing: offset == index && trimming == nil, resetZoom: offset != index, onClose: onClose,
+                                   playing: offset == index && trimming == nil && captioning == nil, resetZoom: offset != index, onClose: onClose,
                                    onZoomed: { if offset == index { zoomed = $0 } },
                                    onDismissDrag: { if offset == index { dismissDrag = $0 } },
                                    autoAdvance: playback != .browse,
@@ -307,6 +309,19 @@ struct FoundMediaViewer: View {
                             .background(.white.opacity(0.15), in: .circle)
                     }
                     .accessibilityLabel(item.muted ? "Turn sound on" : "Mute")
+                }
+                if let item = pages[safe: index], item.kind != .image {
+                    // Captions on this video or GIF (his request): opens the caption controls with it.
+                    Button {
+                        captioning = item
+                    } label: {
+                        Image(systemName: "captions.bubble")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.white.opacity(0.15), in: .circle)
+                    }
+                    .accessibilityLabel("Add captions")
                 }
                 if canDelete, let item = pages[safe: index] {
                     // One tap deletes what's on screen (his request); Undo below brings it back for a few seconds.
@@ -385,6 +400,20 @@ struct FoundMediaViewer: View {
             FoundTrimSheet(item: item) {
                 trimming = nil
                 trimCount += 1
+            }
+        }
+        .sheet(item: $captioning) { item in
+            FoundCaptionSheet(item: item) { saved in
+                captioning = nil
+                // Show the new captioned copy (newest first, so it's at the top of the gallery order).
+                guard let saved, order.isEmpty else { return }
+                DispatchQueue.main.async {
+                    if let at = pages.firstIndex(where: { $0.id == saved }) {
+                        zoomed = false
+                        index = at
+                        position = at
+                    }
+                }
             }
         }
     }
