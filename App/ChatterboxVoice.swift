@@ -97,7 +97,7 @@ final class ChatterboxStore {
 
     var statusText: String {
         switch state {
-        case .missing: "Not downloaded (about 1.3 GB, Wi-Fi recommended)."
+        case .missing: "Not downloaded (about 1.3 GB)."
         case .working(let what, let fraction): "\(what) \(Int(fraction * 100))%"
         case .ready: "Ready."
         case .failed(let reason): "The download didn't finish: \(reason)"

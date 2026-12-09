@@ -491,15 +491,17 @@ enum Storage {
         return url
     }
 
-    /// Application Support/Hope, protected with complete file protection and kept out of backups.
+    /// Application Support/Hope, kept out of backups. The folder itself has the after-first-unlock class
+    /// (2026-12-09) so the store's journal files can be made while the phone is locked (night jobs);
+    /// Images, Intruders and Her album keep complete protection.
     static var directory: URL {
         let base = URL.applicationSupportDirectory.appending(path: "Hope", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(
             at: base,
             withIntermediateDirectories: true,
-            attributes: [.protectionKey: FileProtectionType.complete]
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
         )
-        protect(base)
+        protectStore(base)
         return base
     }
 
@@ -592,6 +594,8 @@ enum Storage {
                              PendingMessage.self, RejectedPhoto.self, DatedMemory.self, FoundItem.self, LiteratureStory.self])
         let storeURL = directory.appending(path: "Hope.store")
         let config = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none)
+        // Protection first, so the journal files SQLite makes now start with the right class.
+        protectStoreFiles()
         do {
             let container = try ModelContainer(for: schema, configurations: [config])
             protectStoreFiles()
@@ -601,12 +605,26 @@ enum Storage {
         }
     }
 
-    /// The store and its -wal/-shm companions get complete protection too.
+    /// The store and its -wal/-shm companions: readable after the first unlock (iOS's own default
+    /// class), so a night job that starts Hope with the phone locked can open them. With complete
+    /// protection that start couldn't open the store and Hope stopped (the overnight crash, 2026-12-09).
+    /// Still encrypted while the phone is off or restarted and not yet unlocked.
     static func protectStoreFiles() {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
         for item in items where item.lastPathComponent.hasPrefix("Hope.store") {
-            protect(item)
+            protectStore(item)
         }
+    }
+
+    /// After-first-unlock class, kept out of backups (the store, its folder, the launch probe).
+    static func protectStore(_ url: URL) {
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path
+        )
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var target = url
+        try? target.setResourceValues(values)
     }
 }
