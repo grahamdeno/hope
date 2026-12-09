@@ -114,7 +114,7 @@ final class PhotoFramingTests: XCTestCase {
 
     func testHisLookGoesToTheManWithTheCoupleTag() {
         let plan = ChatPhotoRecipe.plan(scene: "on the couch", request: "you and me", hisLook: "HIS_A, HIS_B")
-        XCTAssertEqual(plan.row.people.last?.look, "HIS_A, HIS_B")
+        XCTAssertEqual(plan.row.people.last?.look, "white man, HIS_A, HIS_B")
         guard case .ok(let prompt, _) = ChatPhotoRecipe.outcome(
             appearance: "LOOK_A", scene: "on the couch", request: "you and me", enabled: true,
             illustrated: true, trigger: "NAME_A", hisLook: "HIS_A, HIS_B"

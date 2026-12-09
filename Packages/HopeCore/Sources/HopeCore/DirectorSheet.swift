@@ -97,13 +97,22 @@ public struct DirectorRow: Codable, Equatable, Sendable {
         public var look: String
         public var side: Side
         public var depth: Depth
+        /// True for the man who is him (his look from Settings). Optional so older saved rows still decode.
+        public var isHim: Bool?
 
-        public init(gender: Gender, isHer: Bool = false, look: String = "", side: Side = .center, depth: Depth = .same) {
+        public init(gender: Gender, isHer: Bool = false, look: String = "", side: Side = .center, depth: Depth = .same,
+                    isHim: Bool? = nil) {
             self.gender = gender
             self.isHer = isHer
             self.look = look
             self.side = side
             self.depth = depth
+            self.isHim = isHim
+        }
+
+        /// Him: an adult man with his look from Settings, which always carries his skin tone (`HisLook.effective`).
+        public static func him(look typed: String, side: Side = .center) -> Person {
+            Person(gender: .man, look: HisLook.effective(typed), side: side, isHim: true)
         }
 
         public static func her(look: String = "", side: Side = .center) -> Person {
@@ -182,6 +191,8 @@ public struct DirectorRow: Codable, Equatable, Sendable {
     public var women: Int { people.filter { $0.gender == .woman }.count }
     public var men: Int { people.filter { $0.gender == .man }.count }
     public var hasHer: Bool { people.contains(where: \.isHer) }
+    /// Him, when he is in the frame.
+    public var him: Person? { people.first { $0.isHim == true } }
 
     /// Every piece of text in the row, for the minor check.
     public var texts: [String] {
@@ -202,13 +213,16 @@ public enum DirectorSheet {
         guard women + men > 0 else {
             return castTags(DirectorRow(people: [.her()]), illustrated: illustrated, trigger: trigger)
         }
+        // His skin tone goes in the opening whenever he is in the frame, so CLIP's cut never drops it
+        // (with it missing, the model picked the man's skin tone itself).
+        let hisTone = row.him.flatMap { HisLook.toneTag($0.look) }.map { [$0] } ?? []
         if !illustrated {
             // Photo models read plain words better than count tags.
             switch (women, men) {
             case (1, 0): return triggerTag + ImagePrompt.adultPrefix.components(separatedBy: ", ")
-            case (0, 1): return triggerTag + ["adult man", "grown adult"]
-            case (1, 1): return triggerTag + ["adult woman and adult man", "two adults"]
-            default: return triggerTag + ["\(women + men) adults", "\(women) women", "\(men) men"].filter { !$0.hasPrefix("0 ") }
+            case (0, 1): return triggerTag + ["adult man", "grown adult"] + hisTone
+            case (1, 1): return triggerTag + ["adult woman and adult man", "two adults"] + hisTone
+            default: return triggerTag + ["\(women + men) adults", "\(women) women", "\(men) men"].filter { !$0.hasPrefix("0 ") } + hisTone
             }
         }
         func count(_ n: Int, _ one: String, _ many: String) -> String? {
@@ -231,6 +245,7 @@ public enum DirectorSheet {
         // trained age tag instead of "mature female" (never in her captions; it pulls the build heavier).
         if women > 0 { tags.append(triggerTag.isEmpty ? ImagePrompt.illustratedAdultTags : CharacterModel.ageTag) }
         if men > 0 { tags.append("mature male") }
+        tags += hisTone
         // Her and a man: "couple" always, so the second person is drawn as a man and not a second her.
         if women == 1 && men == 1 { tags.append("couple") }
         if row.emphasis.contains(.people) || row.emphasis.contains(.gender) {
@@ -380,6 +395,8 @@ public enum DirectorSheet {
         // which only matter with more than one person in the frame.
         var terms: [String] = []
         if row.emphasis.contains(.text) { terms += ["text", "speech bubble"] }
+        // He is the only man in the frame: nothing against his own skin tone gets through (they lead the count slot).
+        if let him = row.him, row.men == 1 { terms += HisLook.negativeTerms(him.look) }
         switch (row.women, row.men) {
         case (1, 0): terms += ["2girls", "multiple girls", "1boy"]
         case (0, 1): terms += ["1girl", "female", "2boys", "multiple boys"]
@@ -416,12 +433,12 @@ public enum DirectorSheet {
     /// The row for a chat photo or a caption picture: her alone (unless the words put an original
     /// adult man in it), the framing from the request, an angle if he named one, and the tone if the
     /// words carry one. Her look comes from the image prompt as before.
-    public static func photoRow(scene: String, request: String?, framing: ImagePrompt.Framing) -> DirectorRow {
+    public static func photoRow(scene: String, request: String?, framing: ImagePrompt.Framing, hisLook: String = "") -> DirectorRow {
         let text = (request ?? "") + " " + scene
         let lower = text.lowercased()
         var people: [DirectorRow.Person] = [.her()]
         if lower.range(of: manPattern, options: .regularExpression) != nil {
-            people = [.her(side: .left), DirectorRow.Person(gender: .man, side: .right)]
+            people = [.her(side: .left), .him(look: hisLook, side: .right)]
         }
         var angle = DirectorRow.Angle.eyeLevel
         if lower.range(of: "\\b(from below|low angle|low camera)\\b", options: .regularExpression) != nil { angle = .low }
@@ -452,7 +469,7 @@ public enum DirectorSheet {
         let hisName = ImagePrompt.hisName
         let namesHim = [panel.scene, panel.speaker, d.people, d.action].contains { $0.range(of: "\\b\(hisName)\\b", options: [.regularExpression, .caseInsensitive]) != nil }
         if namesHim, people.count < 3, !cast.contains(where: { $0.name.caseInsensitiveCompare(hisName) == .orderedSame }) {
-            people.append(DirectorRow.Person(gender: .man, look: hisLook))
+            people.append(.him(look: hisLook))
         }
         placePeople(&people, placement: d.placement, others: cast, herName: herName)
 

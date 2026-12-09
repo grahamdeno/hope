@@ -44,6 +44,7 @@ public enum ImagePrompt {
         let lower = term.lowercased()
         return ["extra person", "solo", "female", "male", "multiple girls", "multiple boys",
                 "size difference", "giantess", "miniature person"].contains(lower)
+            || HisLook.negativeDarkTerms.contains(lower)
             || lower.range(of: "^\\d+\\+?\\s?(girls?|boys?)$", options: .regularExpression) != nil
     }
 
@@ -615,7 +616,7 @@ public enum ImagePrompt {
             // The man's own look (his, from Settings) before hers, so her likeness doesn't land on him.
             let others = director.people.filter { !$0.isHer }
                 .flatMap { $0.look.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }
-                .filter { !$0.isEmpty && !mentionsMinor($0) }
+                .filter { !$0.isEmpty && !mentionsMinor($0) && !(opening ?? []).joined(separator: ", ").lowercased().contains($0.lowercased()) }
             let his = fit(others, budget: min(12, clipBudget - used() - 1))
             if !his.isEmpty { parts.append(his) }
         }

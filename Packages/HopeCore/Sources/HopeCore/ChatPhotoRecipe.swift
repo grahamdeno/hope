@@ -89,7 +89,7 @@ public enum ChatPhotoRecipe {
                                hisLook: String = "") -> ImagePrompt.Outcome {
         if !enabled {
             let shot = ImagePrompt.framing(request: request, scene: scene, extraParts: extraParts)
-            let row = DirectorSheet.photoRow(scene: scene, request: request, framing: shot)
+            let row = DirectorSheet.photoRow(scene: scene, request: request, framing: shot, hisLook: hisLook)
             return ImagePrompt.build(
                 appearance: appearance, scene: scene, request: request, hasReference: hasReference,
                 illustrated: illustrated, extraParts: extraParts, favored: favored, avoid: avoid,
@@ -340,7 +340,7 @@ public enum ChatPhotoRecipe {
     static func makeRow(withHim: Bool, framing: ImagePrompt.Framing, scene: String, text: String, hisLook: String = "") -> DirectorRow {
         let look = hisLook.trimmingCharacters(in: .whitespacesAndNewlines)
         let people: [DirectorRow.Person] = withHim
-            ? [.her(side: .left), DirectorRow.Person(gender: .man, look: look, side: .right)]
+            ? [.her(side: .left), .him(look: look, side: .right)]
             : [.her()]
         var angle = DirectorRow.Angle.eyeLevel
         let lower = text.lowercased()
