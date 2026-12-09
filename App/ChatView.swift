@@ -265,7 +265,7 @@ struct ChatView: View {
                                                             clipSource = message
                                                         }
                                                     }
-                                                    if message.imageFileName != nil {
+                                                    if message.imageFileName != nil, !stash {
                                                         Button("More like this", systemImage: "square.on.square") {
                                                             chat.moreLikeThis(message, context: context, modelStore: modelStore)
                                                         }
@@ -281,10 +281,12 @@ struct ChatView: View {
                                                             ChatController.forgetLook(context: context)
                                                         }
                                                     }
-                                                    Button("Redraw", systemImage: "arrow.clockwise") {
-                                                        chat.newLook(message, context: context, modelStore: modelStore)
+                                                    if !stash {
+                                                        Button("Redraw", systemImage: "arrow.clockwise") {
+                                                            chat.newLook(message, context: context, modelStore: modelStore)
+                                                        }
+                                                        .disabled(chat.isBusy)
                                                     }
-                                                    .disabled(chat.isBusy)
                                                 }
                                                 Button("Delete", systemImage: "trash", role: .destructive) {
                                                     chat.delete(message, context: context)
