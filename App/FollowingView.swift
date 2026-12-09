@@ -11,7 +11,6 @@ struct FollowingView: View {
     @Environment(\.modelContext) private var context
     @State private var sources: [RedGifsFollow.Source] = FollowingStore.sources
     @State private var auto = FollowingStore.auto
-    @State private var wifiOnly = FollowingStore.wifiOnly
     @State private var chargerOnly = FollowingStore.chargerOnly
     @State private var entry = ""
     @State private var plainKind: RedGifsFollow.Kind = .creator
@@ -148,8 +147,6 @@ struct FollowingView: View {
         Section {
             Toggle("Check on their own", isOn: $auto)
                 .onChange(of: auto) { FollowingStore.auto = auto; sync.schedule() }
-            Toggle("Wi-Fi only", isOn: $wifiOnly)
-                .onChange(of: wifiOnly) { FollowingStore.wifiOnly = wifiOnly }
             Toggle("In the background only while charging", isOn: $chargerOnly)
                 .onChange(of: chargerOnly) { FollowingStore.chargerOnly = chargerOnly; sync.schedule() }
                 .disabled(!auto)

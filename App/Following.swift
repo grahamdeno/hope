@@ -32,11 +32,9 @@ enum FollowingStore {
         set { UserDefaults.standard.set(newValue, forKey: autoKey) }
     }
 
-    /// Download clips only on Wi-Fi (on by default).
-    static var wifiOnly: Bool {
-        get { UserDefaults.standard.object(forKey: wifiOnlyKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: wifiOnlyKey) }
-    }
+    /// Never Wi-Fi only (Graham, 2026-12-09: no download in Hope waits for Wi-Fi; cellular and Low Data
+    /// Mode are allowed). The old saved switch is ignored.
+    static var wifiOnly: Bool { false }
 
     /// Background pulls only while charging (on by default).
     static var chargerOnly: Bool {

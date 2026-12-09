@@ -206,7 +206,7 @@ struct Composer: View {
             .ignoresSafeArea()
         }
         .confirmationDialog("Let her see your photos?", isPresented: $askVision, titleVisibility: .visible) {
-            Button("Download (\(attach?.visionSizeText ?? ""), Wi-Fi)") { attach?.onNeedVision() }
+            Button("Download (\(attach?.visionSizeText ?? ""))") { attach?.onNeedVision() }
         } message: {
             Text("This downloads a vision model once. After that, photos are looked at on this phone only and stay inside Hope.")
         }

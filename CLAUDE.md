@@ -167,6 +167,15 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   and the Neural Engine's prepared copies in Library/Caches get the model protection class
   (`Storage.relaxPreparedModelCaches`) so they stay readable while locked. Model files come down resumably (`RangedFetch` in
   `App/PrivateModel.swift`: a kept `.partial` file, Range requests, a stall watchdog, real byte progress).
+- **Locked starts (2026-12-09).** iOS starts Hope with the phone locked for its night jobs. The store
+  (`Hope.store` and its journal files), the Hope folder and the settings file use the after-first-unlock
+  class so those jobs can read them; Images, Intruders and Her album keep complete protection. Before the
+  first unlock after a restart nothing can be read: `LaunchGuard` then opens nothing, reads no settings, ends
+  every night job at once and quits as soon as the phone is unlocked. Never run "first launch" logic on
+  settings that may have been read while locked. If his chosen hosted chat model is missing and the setup
+  model is gone, a downloaded and checked hosted chat model is used instead of the first-run download.
+- **Downloads never wait for Wi-Fi** (his rule): no session refuses cellular, expensive or Low Data Mode
+  networks, and no screen asks for Wi-Fi.
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
   before another loads. The small draft model for faster replies loads only beside the chat model it speeds up.
   Her voice (Kokoro, about 82M parameters, `App/HerVoiceEngine.swift`) never makes speech while her chat model is
@@ -261,8 +270,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   request), their newest clips through the same public API and guest token (`FoundMediaFetch.RedGifsFollowSession`):
   when Hope opens (at most every 3 hours), on Check now, and in the background when iOS allows
   (`BGAppRefreshTask` `com.grahamdeno.hope.following-refresh`, `BGProcessingTask` `com.grahamdeno.hope.following`,
-  charger only by default). Only the name or tag and the clip ids are sent; Wi-Fi only by default (the session
-  refuses cellular and Low Data Mode); never on a warm phone, in Low Power Mode (unless he taps Check now) or while
+  charger only by default). Only the name or tag and the clip ids are sent; cellular and Low Data Mode are allowed (no
+  download in Hope ever waits for Wi-Fi, his rule); never on a warm phone, in Low Power Mode (unless he taps Check now) or while
   the phone is locked; each source has an on/off switch and a daily maximum (default 3); clips older than 14 days
   are never pulled; the smaller file comes first; clips are saved muted to Found with a `followLabel`, deduplicated
   by clip id. The list, the pulled ids and the counts are in UserDefaults; no notification and nothing in the chat. And, only when he turns on Weather in Settings > Her > What she notices (off by default), the weather from Apple

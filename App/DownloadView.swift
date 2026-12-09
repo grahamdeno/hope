@@ -80,5 +80,5 @@ struct DownloadView: View {
 }
 
 enum Copy {
-    static let downloadButton = "Download her (about 5 GB, Wi-Fi)"
+    static let downloadButton = "Download her (about 5 GB)"
 }

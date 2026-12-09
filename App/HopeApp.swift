@@ -7,11 +7,22 @@ import UIKit
 @main
 struct HopeApp: App {
     @UIApplicationDelegateAdaptor(HopeAppDelegate.self) private var appDelegate
-    let container: ModelContainer
-    @State private var modelStore = ModelStore()
-    @State private var settings = AppSettings()
+    /// Nil only on a locked start (`LaunchGuard`): nothing is opened or read then.
+    let container: ModelContainer?
+    @State private var modelStore: ModelStore?
+    @State private var settings: AppSettings?
 
     init() {
+        if LaunchGuard.isLockedLaunch {
+            LaunchGuard.waitForUnlock()
+            container = nil
+            _modelStore = State(initialValue: nil)
+            _settings = State(initialValue: nil)
+            return
+        }
+        LaunchGuard.markNormalLaunch()
+        _modelStore = State(initialValue: ModelStore())
+        _settings = State(initialValue: AppSettings())
         NeverMentionSection.apply()
         NightlyComicScheduler.register()
         QueuedJobsBackgroundTask.register()
@@ -25,29 +36,35 @@ struct HopeApp: App {
         }
         #endif
         HopeBackup.applyPendingRestore()
-        container = Storage.makeContainer()
-        FollowingSync.shared.attach(container: container)
-        AudioPrep.shared.attach(container: container)
+        let store = Storage.makeContainer()
+        container = store
+        FollowingSync.shared.attach(container: store)
+        AudioPrep.shared.attach(container: store)
     }
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                #if DEBUG
-                if let screen = UITestHarness.screen {
-                    UITestHarness.HarnessView(screen: screen)
-                } else {
+            if let container, let modelStore, let settings {
+                Group {
+                    #if DEBUG
+                    if let screen = UITestHarness.screen {
+                        UITestHarness.HarnessView(screen: screen)
+                    } else {
+                        RootView()
+                    }
+                    #else
                     RootView()
+                    #endif
                 }
-                #else
-                RootView()
-                #endif
+                .environment(modelStore)
+                .environment(settings)
+                .preferredColorScheme(.dark)
+                .modelContainer(container)
+            } else {
+                // A locked start (night job); Hope quits at unlock, so this is never seen in use.
+                Color.black.ignoresSafeArea()
             }
-            .environment(modelStore)
-            .environment(settings)
-            .preferredColorScheme(.dark)
         }
-        .modelContainer(container)
     }
 }
 

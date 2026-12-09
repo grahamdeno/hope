@@ -125,12 +125,39 @@ final class ModelStore {
             // The setup model was removed (Settings > Models > Advanced) and her hosted model is
             // downloaded and checked: she runs on it alone, with no setup download.
             state = .ready
+        } else if let fallback = Self.readyHostedChoice() {
+            // 2026-12-09: a locked night start read the settings as blank, his chat model choice went
+            // back to the default (not on the phone), and with the setup model removed the first-run
+            // download came back. A hosted chat model that is downloaded and checked is used instead,
+            // and any setup download that started because of it is stopped.
+            EngineLog.add("chat model choice \(hosted.choice.rawValue) isn't on the phone; using \(fallback.rawValue)")
+            hosted.choice = fallback
+            state = .ready
+            if UserDefaults.standard.bool(forKey: "downloadStarted") {
+                UserDefaults.standard.set(false, forKey: "downloadStarted")
+                Self.cancelSetupDownload()
+            }
         } else if UserDefaults.standard.bool(forKey: "downloadStarted") {
             // A background download may still be running from a previous launch; reattach.
             startDownload()
         }
         retireCharacterModelOnce()
         clearFalseUpdateOnce()
+    }
+
+    /// The newest hosted chat model that is downloaded and checked, if any.
+    private static func readyHostedChoice() -> ChatModelChoice? {
+        let order: [ChatModelChoice] = [.wren22, .wren2, .wren, .lunaris, .stheno]
+        return order.first { choice in choice.hosted.map(HostedModelStore.isReady) ?? false }
+    }
+
+    /// Stops a setup chat model download still running in the system's background session.
+    private static func cancelSetupDownload() {
+        let session = URLSession(configuration: .background(withIdentifier: "com.grahamdeno.hope.model"))
+        session.getAllTasks { tasks in
+            tasks.forEach { $0.cancel() }
+            session.invalidateAndCancel()
+        }
     }
 
     /// 2026-12-08: a training-set release marked "latest" in his repository showed as "Update
