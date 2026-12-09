@@ -80,7 +80,7 @@ struct ChatView: View {
         let stamped = ChatTimeline.stamped(messages.map(\.createdAt))
         let rows = messages.map { message in
             ChatTimeline.Row(fromHim: message.role == .user,
-                             isText: message.foundKindRaw == nil && message.imageScene == nil
+                             isText: message.foundKindRaw == nil && message.imageScene == nil && !Self.isStashPicture(message)
                                  && (!message.text.isEmpty || chat.streamingID == message.id))
         }
         let tailed = ChatTimeline.tailed(rows, stamped: stamped)
@@ -220,13 +220,15 @@ struct ChatView: View {
                                                 }
                                             }
                                         }
-                                    } else if message.imageScene != nil {
-                                        SwipeRow(onRegenerate: regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
+                                    } else if message.imageScene != nil || Self.isStashPicture(message) {
+                                        // A picture from her secret stash has no scene: nothing to redraw or retry.
+                                        let stash = message.imageScene == nil
+                                        SwipeRow(onRegenerate: stash ? nil : regenerateAction(message), onDelete: { chat.delete(message, context: context) }) {
                                         PhotoBubble(message: message, progress: chat.renderProgress[message.id],
                                                     info: chat.renderInfo?.messageID == message.id ? chat.renderInfo : nil,
                                                     review: chat.photoCheck?.messageID == message.id ? chat.photoCheck : nil,
                                                     onReviewChoice: { chat.sayOnCheckedPhoto($0) },
-                                                    onRetry: retryAction(message))
+                                                    onRetry: stash ? nil : retryAction(message))
                                             .contextMenu(enabled: !discreet.isOn) {
                                                 if message.imageFileName != nil {
                                                     Button("Copy photo", systemImage: "doc.on.doc") {
@@ -920,6 +922,12 @@ struct ChatView: View {
     }
 
     /// Regenerate is offered on her messages only, and not while she's busy.
+    /// A picture or GIF she sent from her secret stash (its file name starts with "stash-"; it has no
+    /// scene because nothing was drawn). It shows as her photo, not as a plain text row.
+    static func isStashPicture(_ message: ChatMessage) -> Bool {
+        message.role == .assistant && message.foundKindRaw == nil && message.imageFileName?.hasPrefix("stash-") == true
+    }
+
     private func regenerateAction(_ message: ChatMessage) -> (() -> Void)? {
         guard message.role == .assistant, !chat.isBusy else { return nil }
         return { chat.regenerate(message, context: context, modelStore: modelStore, settings: settings) }
