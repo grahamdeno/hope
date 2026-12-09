@@ -200,10 +200,21 @@ struct FoundMediaViewer: View {
     /// Swipe-down-to-close progress (points pulled down); the close button fades with it.
     @State private var dismissDrag: CGFloat = 0
 
+    /// The chat post's own file as a page (never inserted or saved). Used only when that file isn't a
+    /// Found item, such as a clip from her secret stash: the viewer then shows that one file alone
+    /// instead of opening Found at its newest item.
+    @State private var chatPost: FoundItem?
+
     init(message: ChatMessage, onClose: @escaping () -> Void) {
         self.startID = nil
         self.startURL = ChatController.foundURL(message)
         self.onClose = onClose
+        if let name = message.foundFileName, let kind = message.foundKind {
+            let item = FoundItem(kind: kind, fileName: name, sourceURL: nil, hasAudio: kind == .video, savedAt: message.createdAt)
+            // Her stash clips start muted, as the videos she shows him do (the speaker button unmutes).
+            item.muted = kind == .video
+            _chatPost = State(initialValue: item)
+        }
     }
 
     /// `ids` is the gallery's order (newest first); playback other than browse plays them through.
@@ -217,10 +228,19 @@ struct FoundMediaViewer: View {
     }
 
     private var pages: [FoundItem] {
+        if let loose {
+            return FileManager.default.fileExists(atPath: loose.url.path) ? [loose] : []
+        }
         let present = items.filter { FileManager.default.fileExists(atPath: $0.url.path) }
         guard !order.isEmpty else { return present }
         let byID = Dictionary(present.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return order.compactMap { byID[$0] }
+    }
+
+    /// The chat post's file when it isn't in Found (her stash clips), else nil.
+    private var loose: FoundItem? {
+        guard let chatPost, !items.contains(where: { $0.fileName == chatPost.fileName }) else { return nil }
+        return chatPost
     }
 
     private var library: FoundLibrary { FoundLibrary.shared }
@@ -310,7 +330,7 @@ struct FoundMediaViewer: View {
                     }
                     .accessibilityLabel(item.muted ? "Turn sound on" : "Mute")
                 }
-                if let item = pages[safe: index], item.kind != .image {
+                if loose == nil, let item = pages[safe: index], item.kind != .image {
                     // Captions on this video or GIF (his request): opens the caption controls with it.
                     Button {
                         captioning = item
@@ -336,7 +356,7 @@ struct FoundMediaViewer: View {
                     }
                     .accessibilityLabel("Delete")
                 }
-                if let item = pages[safe: index], FoundTrim.canTrim(item) {
+                if loose == nil, let item = pages[safe: index], FoundTrim.canTrim(item) {
                     Menu {
                         Button("Trim", systemImage: "scissors") { trimming = item }
                     } label: {
@@ -379,7 +399,8 @@ struct FoundMediaViewer: View {
                 index = 0
             } else if let startID, let found = pages.firstIndex(where: { $0.id == startID }) {
                 index = found
-            } else if let startURL, let found = pages.firstIndex(where: { $0.url == startURL }) {
+            } else if let startURL, let found = pages.firstIndex(where: { $0.fileName == startURL.lastPathComponent }) {
+                // Matched by file name: two URLs to the same file can differ (/var vs /private/var).
                 index = found
             }
             position = index
