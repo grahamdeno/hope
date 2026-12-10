@@ -3189,10 +3189,23 @@ final class ChatController {
         let known = stored.map(\.item)
         let prompt = basePrompt(context: context, tokens: tokens, instruction: MemoryRanking.instruction(known: known, userName: userName))
         guard let reply = try? await engine.complete(prompt) else { return }
+        applyNotes(MemoryRanking.parse(reply), stored: stored, spokenOn: Date(), reviewedAt: nil, context: context)
+    }
+
+    /// Keeps the model's notes: an update or a contradiction replaces the old memory (never a
+    /// duplicate), pinned memories are never replaced, a follow-up gets the time she may ask about it.
+    /// Returns how many notes were added or changed.
+    @discardableResult
+    private func applyNotes(_ notes: [MemoryRanking.Parsed], stored: [RememberedFact], spokenOn: Date, reviewedAt: Date?,
+                            context: ModelContext) -> Int {
+        let known = stored.map(\.item)
         var items = known
-        for parsed in MemoryRanking.parse(reply) {
+        var stored = stored
+        var changed = 0
+        for parsed in notes {
             let hinted = parsed.replaces.flatMap { known.indices.contains($0 - 1) ? known[$0 - 1].id : nil }
             let target = hinted.flatMap { id in items.first { $0.id == id && !$0.pinned }?.id }
+            let askAfter = parsed.item.kind == .followUp ? DayReview.askAfter(parsed.after, spokenOn: spokenOn) : nil
             switch MemoryRanking.update(for: parsed.item, replacing: target, in: items) {
             case .replace(let id):
                 guard let fact = stored.first(where: { $0.id == id }), !fact.pinned else { continue }
@@ -3200,16 +3213,120 @@ final class ChatController {
                 fact.kind = parsed.item.kind
                 fact.importance = parsed.item.importance
                 fact.updatedAt = Date()
+                if let askAfter { fact.askAfter = askAfter; fact.askedAt = nil }
+                if let reviewedAt { fact.reviewedAt = reviewedAt }
                 if let i = items.firstIndex(where: { $0.id == id }) { items[i] = fact.item }
+                changed += 1
             case .duplicate(let id):
                 stored.first { $0.id == id }?.updatedAt = Date()
             case .add:
                 let fact = RememberedFact(text: parsed.item.text, kind: parsed.item.kind, importance: parsed.item.importance)
+                fact.askAfter = askAfter
+                fact.reviewedAt = reviewedAt
                 context.insert(fact)
+                stored.append(fact)
                 items.append(fact.item)
+                changed += 1
             }
         }
         try? context.save()
+        return changed
+    }
+
+    // MARK: Overnight review (his request)
+
+    enum DayReviewOutcome: Equatable {
+        case nothingNew
+        case noted(Int)
+        case couldNotLoad
+        case stopped
+    }
+
+    /// True while her overnight review is running.
+    private(set) var isReviewingDay = false
+
+    /// Starts her look back at the day as her own background work (the same slot as her prepared
+    /// texts and call messages, so it never runs beside a reply, a photo or another job). False when
+    /// something else is running. `done` gets the outcome.
+    @discardableResult
+    func startDayReview(context: ModelContext, modelStore: ModelStore, settings: AppSettings,
+                        done: @escaping @MainActor (DayReviewOutcome) -> Void) -> Bool {
+        guard backgroundTask == nil, !isBusy, !StoryWriting.isOn, !isReviewingDay,
+              !ImageEngine.shared.activity.isBusy, !ComicJobs.shared.anyRunning,
+              !ReadAloudCenter.shared.isPlaying, !CallCenter.shared.isActive else { return false }
+        backgroundTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.backgroundTask = nil }
+            let outcome = await Self.$inBackground.withValue(true) {
+                await self.reviewDay(context: context, modelStore: modelStore, settings: settings)
+            }
+            done(outcome)
+        }
+        return true
+    }
+
+    /// Reads the day's messages again in parts and keeps what's worth remembering. Only her chat
+    /// model is loaded (the photo model is let go first, by `ensureLoaded`).
+    private func reviewDay(context: ModelContext, modelStore: ModelStore, settings: AppSettings) async -> DayReviewOutcome {
+        isReviewingDay = true
+        defer { isReviewingDay = false }
+        let started = Date()
+        tidyFollowUps(context: context, now: started)
+        // What goes to her AI keeps the one line that stays (`ChildrenGuard.blocksText`).
+        let lines = Self.chatMessages(in: context)
+            .filter { !$0.text.isEmpty && !ChildrenGuard.blocksText($0.text) }
+            .map { DayReview.Line(fromHim: $0.role == .user, text: ImagePrompt.extractMarker($0.text).text, date: $0.createdAt) }
+        let fresh = DayReview.toReview(lines, reviewedThrough: DayReviewStore.reviewedThrough, now: started)
+        guard DayReview.worthReviewing(fresh), let through = fresh.last?.date else {
+            EngineLog.add("overnight review: nothing new to look back on")
+            return .nothingNew
+        }
+        guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings), !Task.isCancelled else {
+            return Task.isCancelled ? .stopped : .couldNotLoad
+        }
+        let relationship = Relationship.current(in: context)
+        let parts = DayReview.parts(fresh, userName: userName)
+        EngineLog.add("overnight review: reading \(fresh.count) messages in \(parts.count) part(s)")
+        var noted = 0
+        for (index, part) in parts.enumerated() {
+            if Task.isCancelled { break }
+            // Follow-ups she has already asked about aren't shown (the numbers match `applyNotes`).
+            let stored = Self.facts(in: context).filter { $0.kind.inMemoryBlock || $0.askedAt == nil }
+            let known = stored.map(\.item)
+            var prompt = builder(tokens: tokens, photos: false, relationship: relationship)
+                .build(profile: relationship.profile, facts: memoryLines(context: context), summary: relationship.summary, turns: [])
+            let instruction = DayReview.instruction(part: part.text, index: index, of: parts.count, known: known, userName: userName)
+            prompt.append(PromptMessage(role: .user, content: "[Memory note, not part of the conversation] " + instruction))
+            guard let reply = try? await engine.complete(prompt, maxTokens: 360), !Task.isCancelled else { break }
+            noted += applyNotes(MemoryRanking.parse(reply), stored: stored, spokenOn: part.spokenOn, reviewedAt: started, context: context)
+            DayReviewStore.reviewedThrough = min(through, part.spokenOn)
+        }
+        if Task.isCancelled { return .stopped }
+        DayReviewStore.reviewedThrough = through
+        EngineLog.add("overnight review: \(noted) note(s) kept")
+        return noted == 0 ? .nothingNew : .noted(noted)
+    }
+
+    /// Follow-ups she asked about a while ago, or never got to in time, are let go.
+    private func tidyFollowUps(context: ModelContext, now: Date) {
+        let facts = Self.facts(in: context)
+        let gone = Set(DayReview.expired(facts.compactMap(\.followUp), now: now))
+        guard !gone.isEmpty else { return }
+        for fact in facts where gone.contains(fact.id) { context.delete(fact) }
+        try? context.save()
+    }
+
+    /// The one due follow-up for her note ("ask how it went"), marked as asked. No family follow-up
+    /// while the chat is intimate.
+    fileprivate func followUpLine(context: ModelContext, now: Date, intimate: Bool) -> String? {
+        let facts = Self.facts(in: context).filter {
+            !ChildrenGuard.blocksText($0.text) && !(intimate && ChildrenGuard.mentionsFamilyInText($0.text))
+        }
+        guard let due = DayReview.dueFollowUp(facts.compactMap(\.followUp), now: now),
+              let fact = facts.first(where: { $0.id == due.id }) else { return nil }
+        fact.askedAt = now
+        try? context.save()
+        return DayReview.followUpLine(due)
     }
 
     private func updateSummary(context: ModelContext, tokens: Int) async {
@@ -3564,7 +3681,7 @@ extension ChatController {
 
     /// Pinned memories always, then the most important and recent ones that fit.
     fileprivate func memoryLines(context: ModelContext) -> [String] {
-        MemoryRanking.lines(MemoryRanking.select(Self.facts(in: context).map(\.item), budgetTokens: Self.memoryBudget))
+        MemoryRanking.lines(MemoryRanking.select(Self.facts(in: context).filter(\.kind.inMemoryBlock).map(\.item), budgetTokens: Self.memoryBudget))
     }
 
     /// Adds the hidden note (time, plans, recalled moments, hearted replies) to his newest message.
@@ -3612,6 +3729,8 @@ extension ChatController {
         let dated = Self.datedMemories(in: context).filter { !(intimate && ChildrenGuard.mentionsFamilyInText($0.text)) }
         let (datedLines, raised) = DatedMemories.noteLines(dated.map(\.item), message: message.text, now: message.createdAt)
         Self.markRaised(raised, in: dated, at: message.createdAt, context: context)
+        // Something he mentioned that has happened now: she asks how it went (once).
+        let followUp = followUpLine(context: context, now: message.createdAt, intimate: intimate)
         let photoLine = Self.lastPhotoLine(history: history, message: message).map { "\n" + $0 } ?? ""
         // The room he picked at the top of the chat: she knows where they are, and its mood.
         let picked = selectedRoomID.flatMap { Self.room(id: $0, context: context) }
@@ -3622,7 +3741,7 @@ extension ChatController {
         if WorldContextCenter.shared.actionsReady { worldLine += "\n" + PhoneAction.todayLine(now: message.createdAt) }
         // His mood emoji: a message that is only one emoji from his set tells her the mood he means.
         let emojiLine = MoodEmoji.noteLine(for: message.text, in: MoodEmojiStore.entries).map { "\n" + $0 } ?? ""
-        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine + emojiLine, plans: datedLines + Array(plans), recalled: recalled, loved: loved)
+        return TurnNote.build(time: time + "\n" + moodLine + roomLine + photoLine + worldLine + emojiLine, plans: [followUp].compactMap { $0 } + datedLines + Array(plans), recalled: recalled, loved: loved)
     }
 
     // MARK: Embeddings (on device)
@@ -4648,6 +4767,7 @@ extension ChatController {
         Self.markRaised(raised, in: dated, at: date, context: context)
         var note = " " + Mood.noteLine(relationship.mood, now: date)
         if !lines.isEmpty { note += " Worth bringing up, if it fits: " + lines.joined(separator: "; ") + "." }
+        if let followUp = followUpLine(context: context, now: date, intimate: false) { note += " " + followUp + "." }
         return note
     }
 }

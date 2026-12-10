@@ -113,6 +113,8 @@ final class NightModeController {
         // The nightly comic: start at midnight, or pick up where it stopped.
         if reason == nil { NightlyComicScheduler.shared.nightModeTick() }
         let center = JobCenter.shared
+        // Her look back at the day, from 1 AM, once nothing else holds her chat model.
+        if reason == nil, center.running == nil { DayReviewScheduler.shared.nightTick() }
         // After an app or iOS update, the photo model is prepared again here, while he sleeps.
         let preparing = NightlyComicScheduler.shared.prepareTick(allowed: reason == nil && center.running == nil)
         // Read-aloud audio waiting to be made, once nothing else runs (Hope in front, screen dimmed).

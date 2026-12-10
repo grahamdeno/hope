@@ -346,8 +346,18 @@ struct MemoryView: View {
     @State private var confirmClear = false
     @State private var newFact = ""
 
+    /// Notes from her latest overnight review (within the last day).
+    private var lastNight: [RememberedFact] {
+        guard let night = facts.compactMap(\.reviewedAt).max(), Date().timeIntervalSince(night) < 86_400 else { return [] }
+        return facts.filter { $0.reviewedAt == night && $0.kind != .followUp }
+    }
+
+    private var followUps: [RememberedFact] {
+        facts.filter { $0.kind == .followUp }.sorted { ($0.askAfter ?? $0.createdAt) < ($1.askAfter ?? $1.createdAt) }
+    }
+
     private var sortedFacts: [RememberedFact] {
-        facts.sorted { a, b in
+        facts.filter { $0.kind != .followUp }.sorted { a, b in
             a.pinned != b.pinned ? a.pinned : MemoryRanking.score(a.item) > MemoryRanking.score(b.item)
         }
     }
@@ -356,6 +366,45 @@ struct MemoryView: View {
         Form {
             if let relationship = relationships.first {
                 CoreEditor(relationship: relationship)
+            }
+            if !lastNight.isEmpty {
+                Section {
+                    ForEach(lastNight) { fact in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(fact.text)
+                            Text(fact.kind.label).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .onDelete { offsets in
+                        let list = lastNight
+                        for index in offsets { context.delete(list[index]) }
+                        try? context.save()
+                    }
+                } header: {
+                    Text("New last night")
+                } footer: {
+                    Text("From her look back at your day. Swipe to delete any note.")
+                }
+            }
+            if !followUps.isEmpty {
+                Section {
+                    ForEach(followUps) { fact in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(fact.text)
+                            Text(fact.askedAt != nil ? "Asked" : (fact.askAfter ?? fact.createdAt).formatted(.relative(presentation: .named)))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .onDelete { offsets in
+                        let list = followUps
+                        for index in offsets { context.delete(list[index]) }
+                        try? context.save()
+                    }
+                } header: {
+                    Text("She'll ask how it went")
+                } footer: {
+                    Text("Raised once, after it happens.")
+                }
             }
             DatedMemorySection()
             NeverMentionSection()

@@ -174,6 +174,16 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   every night job at once and quits as soon as the phone is unlocked. Never run "first launch" logic on
   settings that may have been read while locked. If his chosen hosted chat model is missing and the setup
   model is gone, a downloaded and checked hosted chat model is used instead of the first-run download.
+- **Her overnight look back (2026-12-10, his request).** From 1 AM, only on the charger and a cool phone,
+  she reads the day's messages again in parts (`DayReview` in HopeCore, `App/DayReviewScheduler.swift`,
+  BGProcessingTask `com.grahamdeno.hope.day-review`, requires power, no network; also from Night mode or when Hope
+  is opened on the charger at night) and keeps short notes in `RememberedFact`, including ideas they explored
+  (IDEA) and follow-ups (ASK, with `askAfter`). It is her own background work in `ChatController` (only her chat
+  model, never beside a reply, photo, comic or reading aloud; anything he starts stops it and it resumes from the
+  last finished part). A due follow-up goes into her hidden turn note once ("ask how it went") and is never in
+  "Things you remember". What goes to her AI keeps `ChildrenGuard.blocksText`. Notes show and delete in Her memory >
+  What she remembers ("New last night", "She'll ask how it went"); the switch and Look back now are on Her memory
+  (on by default). Night jobs launched before the first unlock end at once (`LaunchGuard`).
 - **Downloads never wait for Wi-Fi** (his rule): no session refuses cellular, expensive or Low Data Mode
   networks, and no screen asks for Wi-Fi.
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded
