@@ -192,6 +192,20 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   "Things you remember". What goes to her AI keeps `ChildrenGuard.blocksText`. Notes show and delete in Her memory >
   What she remembers ("New last night", "She'll ask how it went"); the switch and Look back now are on Her memory
   (on by default). Night jobs launched before the first unlock end at once (`LaunchGuard`).
+- **Her good-morning message (2026-12-10, his request).** `App/MorningPrep.swift`, rules in HopeCore
+  `MorningMessage`, settings in She writes first (Good-morning message, I wake up at; Photo with it under Advanced;
+  on by default, wake 7:00). A `BGProcessingTask` (`com.grahamdeno.hope.morning`, requires power, no network
+  needed) from three hours before his wake time, after the overnight memory review: one text with her chat model
+  (on the CPU in the background), then the chat model is let go and one calm, clothed morning photo is drawn with
+  his current photo model (never switched or changed here), then the adult check (`AdultGate`) runs in the
+  background: the face age model, then the vision model on the CPU (`VisionEngine` uses the CPU whenever Hope is
+  in the background, longer time limit). Read too young: one redraw with a new seed; no check possible or no pass:
+  the text goes alone. While the phone is locked the check's short-lived `check-` copy uses the after-first-unlock
+  class and is deleted when the check ends; the kept photo is written with `Storage.writePicture`. One model at
+  a time through `ChatController.backgroundTask` (it waits for other night work), never on a seriously hot phone,
+  never off the charger. Text and photo name are kept in UserDefaults (`morningReady`) like her call message;
+  opening Hope from 90 minutes before his wake time until noon puts it in the chat at once, with no model load.
+  Not opened by noon: thrown away with its photo. No notification.
 - **Downloads never wait for Wi-Fi** (his rule): no session refuses cellular, expensive or Low Data Mode
   networks, and no screen asks for Wi-Fi.
 - **One model in memory at a time.** The chat, image and vision models are never loaded together; each is unloaded

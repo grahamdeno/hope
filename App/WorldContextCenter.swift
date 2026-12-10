@@ -441,6 +441,12 @@ final class WorldContextCenter: NSObject {
 
     private func currentLocation() async -> CLLocation? {
         guard locationAuthorized else { return nil }
+        // In the background (her overnight good-morning message) "while using" location can't be asked
+        // for: the phone's last known fix from the past day stands in. It's rounded like any other.
+        if UIApplication.shared.applicationState == .background {
+            guard let last = locationManager.location, Date().timeIntervalSince(last.timestamp) < 24 * 3600 else { return nil }
+            return last
+        }
         return await withCheckedContinuation { continuation in
             locationWaiters.append(continuation)
             if locationWaiters.count == 1 { locationManager.requestLocation() }

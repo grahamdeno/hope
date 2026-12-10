@@ -2455,6 +2455,13 @@ final class ChatController {
         guard let data = UIImage(cgImage: image).pngData() else { return nil }
         let name = "check-\(UUID().uuidString).png"
         let url = Storage.imagesDirectory.appending(path: name)
+        if !UIApplication.shared.isProtectedDataAvailable {
+            // Phone locked (her overnight good-morning photo): a complete-protection file can't be read
+            // back by the check, so this short-lived copy uses the after-first-unlock class. It's deleted
+            // as soon as the check ends (removeStash).
+            do { try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) } catch { return nil }
+            return name
+        }
         do { try Storage.writePicture(data, to: url) } catch { return nil }
         return name
     }
@@ -2493,9 +2500,12 @@ final class ChatController {
     /// The judge's look, with a time limit (build 30): past it the look is stopped (the vision engine
     /// checks for that between tokens) and nil is returned, so the picture is kept as drawn.
     static let judgeLimit: TimeInterval = 90
+    /// In the background the look runs on the CPU (no GPU there), which is several times slower.
+    static let backgroundJudgeLimit: TimeInterval = 420
     static func judgeWithLimit(_ job: VisionEngine.Job, urls: (model: URL, projector: URL)) async -> String? {
         let model = urls.model, projector = urls.projector
-        return await TimeLimit.value(limit: judgeLimit, grace: 15) { () async -> String? in
+        let limit = LLMEngine.inBackground() ? backgroundJudgeLimit : judgeLimit
+        return await TimeLimit.value(limit: limit, grace: 15) { () async -> String? in
             guard let answers = try? await VisionEngine.shared.run([job], model: model, projector: projector) else { return nil }
             return try? answers.first?.get()
         }
@@ -4190,6 +4200,130 @@ extension ChatController {
             context.delete(item)
             try? context.save()
         }
+    }
+
+    // MARK: Her good-morning message (MorningPrep)
+
+    /// One step of her good-morning message, run as her background work (the same single lock as her
+    /// other background jobs, so two models are never loaded at once). False when something else holds it.
+    func runMorningStep(_ step: MorningMessage.Step, context: ModelContext, modelStore: ModelStore,
+                        settings: AppSettings) async -> Bool {
+        guard backgroundTask == nil, !isBusy, !StoryWriting.isOn else { return false }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer { self.backgroundTask = nil }
+            await Self.$inBackground.withValue(true) {
+                switch step {
+                case .writeText: await self.writeMorningText(context: context, modelStore: modelStore, settings: settings)
+                case .drawPhoto: await self.drawMorningPhoto(context: context, modelStore: modelStore)
+                }
+            }
+        }
+        backgroundTask = task
+        await task.value
+        return true
+    }
+
+    /// His newest message, so a text written before he chatted again can be rewritten.
+    func lastFromHim(context: ModelContext) -> Date? {
+        Self.chatMessages(in: context).last { $0.role == .user && !$0.isSetup }?.createdAt
+    }
+
+    /// Her text for when he wakes: her chat prompt as she last read it, the neutral instruction, what
+    /// she notices about his morning (weather, calendar, each behind its own switch) and her mood and
+    /// dated memories. Kept on the phone only (`MorningPrep.ready`).
+    private func writeMorningText(context: ModelContext, modelStore: ModelStore, settings: AppSettings) async {
+        let morning = MorningPrep.settings
+        let wake = MorningMessage.nextWake(now: Date(), settings: morning)
+        let day = MorningMessage.dayKey(wake)
+        await WorldContextCenter.shared.refreshIfStale()
+        guard let tokens = await ensureLoaded(modelStore: modelStore, settings: settings), !Task.isCancelled else { return }
+        promptCompact = !(await engine.isWarm)
+        let history = Self.chatMessages(in: context).filter { !$0.isSetup }
+        let intimate = ChildrenGuard.intimateContext(recentTurns: history.map(\.text))
+        let world = WorldContextCenter.shared.noteLines(now: Date(), intimate: intimate)
+        let worldNote = world.isEmpty ? "" : " About his morning: " + world.joined(separator: " ")
+        let instruction = MorningMessage.instruction(wakeAt: wake.formatted(date: .omitted, time: .shortened), userName: userName)
+            + worldNote + moodAndDatesNote(context: context, at: wake)
+        guard let written = try? await engine.complete(basePrompt(context: context, tokens: tokens, instruction: instruction), maxTokens: 160),
+              !Task.isCancelled else { return }
+        let text = ImagePrompt.extractMarker(written).text.trimmingCharacters(in: CharacterSet(charactersIn: " \n\"“”"))
+        // The one text check that stays on what her chat model writes.
+        guard !text.isEmpty, !ChildrenGuard.blocksText(text) else {
+            EngineLog.add("good-morning text came out empty or was dropped; trying again later")
+            return
+        }
+        var ready = MorningPrep.ready.flatMap { $0.day == day ? $0 : nil }
+            ?? MorningMessage.Ready(day: day, text: "", photoDone: !morning.withPhoto, lastFromHim: nil, writtenAt: Date())
+        ready.text = text
+        ready.lastFromHim = lastFromHim(context: context)
+        ready.writtenAt = Date()
+        MorningPrep.ready = ready
+        EngineLog.add("good-morning text written for \(day) (\(text.count) characters)")
+    }
+
+    /// The photo that goes with it, drawn with his current photo model (never changed here), then the
+    /// adult check (`AdultGate`) like every photo of her. Read too young: redrawn once with a new seed,
+    /// never more. No check possible or no pass: the text goes alone.
+    private func drawMorningPhoto(context: ModelContext, modelStore: ModelStore) async {
+        guard var ready = MorningPrep.ready, !ready.photoDone, modelStore.imageState == .ready else { return }
+        let scene = MorningMessage.scene(random: Int.random(in: 0..<1_000))
+        var seed = UInt32.random(in: 1...UInt32.max)
+        for attempt in 0..<2 {
+            let image: CGImage
+            let used: UInt32
+            do {
+                (image, used) = try await makePicture(scene: scene, request: nil, seed: seed,
+                                                     fixedChatPhoto: FeatureFlags.chatPhotoFixOn,
+                                                     context: context, modelStore: modelStore) { _ in }
+            } catch {
+                // Stopped (he's back, or iOS took the time): tried again in the next window or never.
+                guard !Self.isCancellation(error), !Task.isCancelled else { return }
+                EngineLog.add("good-morning photo failed to draw: \(error.localizedDescription)")
+                break
+            }
+            guard !Task.isCancelled else { return }
+            switch await adultGate(image, scene: scene, request: nil, modelStore: modelStore) {
+            case .pass:
+                guard let data = UIImage(cgImage: image).pngData() else { break }
+                let name = "\(UUID().uuidString).png"
+                do { try Storage.writePicture(data, to: Storage.imagesDirectory.appending(path: name)) } catch { break }
+                ready.imageFileName = name
+                ready.imageScene = scene
+                ready.imageSeed = Int(used)
+                ready.recipeData = lastRecipe.flatMap { try? JSONEncoder().encode($0) }
+                ready.photoDone = true
+                MorningPrep.ready = ready
+                EngineLog.add("good-morning photo drawn and passed the adult check")
+                return
+            case .readYoung:
+                if attempt == 0 { EngineLog.add("good-morning photo read too young; drawing one more with a new seed") }
+                seed = UInt32.random(in: 1...UInt32.max)
+                continue
+            case .noVisionModel, .noAnswer:
+                guard !Task.isCancelled else { return }
+                EngineLog.add("good-morning photo couldn't be checked, so it isn't sent")
+            }
+            break
+        }
+        ready.photoDone = true
+        MorningPrep.ready = ready
+    }
+
+    /// Puts her prepared good-morning message into the chat (he's opened Hope in his morning).
+    func deliverMorning(_ ready: MorningMessage.Ready, context: ModelContext) {
+        let message = ChatMessage(role: .assistant, text: ready.text, createdAt: Date())
+        message.initiative = true
+        if let name = ready.imageFileName {
+            message.imageFileName = name
+            message.imageScene = ready.imageScene
+            message.imageRequest = ready.imageRequest
+            message.imageSeed = ready.imageSeed
+            message.recipeData = ready.recipeData
+        }
+        Self.embed(message)
+        context.insert(message)
+        try? context.save()
     }
 
     /// Whether she sends from her stash (Settings > She writes first; on by default).

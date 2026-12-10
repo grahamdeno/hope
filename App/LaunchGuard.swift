@@ -67,7 +67,8 @@ enum LaunchGuard {
     /// soon as the phone is unlocked while it's in the background.
     static func waitForUnlock() {
         let ids = [AudioPrep.taskIdentifier, NightlyComic.identifier, NightMode.queuedJobsIdentifier,
-                   FollowingSync.refreshID, FollowingSync.processingID, DayReviewScheduler.identifier]
+                   FollowingSync.refreshID, FollowingSync.processingID, DayReviewScheduler.identifier,
+                   MorningMessage.identifier]
         for id in ids {
             BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
                 task.setTaskCompleted(success: false)

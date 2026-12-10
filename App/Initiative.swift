@@ -105,6 +105,7 @@ struct InitiativeSettingsView: View {
                      ? "At random times, \(InitiativeHours.label(settings.startHour)) to \(InitiativeHours.label(settings.endHour)), while Hope is open."
                      : "She only replies to you.")
             }
+            MorningSettingsSection()
             if permission == .denied, settings.enabled {
                 Section {
                     Text("Notifications are off for Hope, so her messages wait in the chat.").font(.footnote)
@@ -135,6 +136,7 @@ struct InitiativeAdvancedView: View {
     @AppStorage("surpriseExplicit") private var surpriseExplicit = true
     @AppStorage("surpriseStyleWords") private var surpriseStyleWords = ""
     @AppStorage(HerStash.onKey) private var stashFirst = true
+    @State private var morningPhoto = MorningPrep.settings.withPhoto
 
     var body: some View {
         Form {
@@ -147,6 +149,17 @@ struct InitiativeAdvancedView: View {
                 Stepper("Until \(InitiativeHours.label(settings.endHour))", value: $settings.endHour, in: 1...24)
             } footer: {
                 Text("Quiet outside these hours.")
+            }
+            Section {
+                Toggle("Photo with her good-morning message", isOn: $morningPhoto)
+                    .onChange(of: morningPhoto) {
+                        var m = MorningPrep.settings
+                        m.withPhoto = morningPhoto
+                        MorningPrep.settings = m
+                        MorningPrep.shared.schedule()
+                    }
+            } footer: {
+                Text("Drawn overnight on the charger with your photo model, and checked as an adult like every photo of her.")
             }
             Section {
                 Toggle("Send from her secret stash first", isOn: $stashFirst)
@@ -174,5 +187,40 @@ enum InitiativeHours {
         c.hour = h % 24
         let date = Calendar.current.date(from: c) ?? Date()
         return h == 24 ? "midnight" : date.formatted(date: .omitted, time: .shortened)
+    }
+}
+
+/// Her good-morning message (She writes first): on the charger overnight she writes it (and draws a
+/// photo), so it's waiting when he opens Hope in the morning with no warm-up.
+struct MorningSettingsSection: View {
+    @State private var morning = MorningPrep.settings
+
+    private var wakeTime: Binding<Date> {
+        Binding(
+            get: { MorningMessage.wake(on: Date(), settings: morning) },
+            set: { date in
+                let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+                morning.wakeHour = c.hour ?? 7
+                morning.wakeMinute = c.minute ?? 0
+            })
+    }
+
+    var body: some View {
+        Section {
+            Toggle("Good-morning message", isOn: $morning.enabled)
+            if morning.enabled {
+                DatePicker("I wake up at", selection: wakeTime, displayedComponents: .hourAndMinute)
+            }
+        } footer: {
+            Text(morning.enabled
+                 ? "Written overnight while your phone charges, so it's waiting when you open Hope in the morning. Between 3 and 11 AM."
+                 : "No message waiting in the morning.")
+        }
+        .onAppear { morning = MorningPrep.settings }
+        .onChange(of: morning) {
+            MorningPrep.settings = morning
+            morning = MorningPrep.settings
+            MorningPrep.shared.schedule()
+        }
     }
 }
