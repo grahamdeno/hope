@@ -285,7 +285,7 @@ struct HerInfoCards: View {
     }
 }
 
-/// Edit his mood emoji: one emoji and what it means per row.
+/// Edit his mood emoji ("My mood" on the + panel): one emoji and what it means per row.
 struct MoodEmojiEditor: View {
     @Binding var entries: [MoodEmoji.Entry]
 

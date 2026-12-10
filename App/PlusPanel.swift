@@ -73,7 +73,7 @@ extension PlusPanel {
     fileprivate func moodRow(_ send: @escaping (String) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Mood").font(.headline)
+                Text("My mood").font(.headline)
                 Text("Tap one to send it on its own").font(.footnote).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Button(moods.isEmpty ? "Add" : "Edit") {
