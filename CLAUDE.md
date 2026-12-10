@@ -383,6 +383,13 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   no signal, an error, a refusal, his newest message holding such a word, a photo request or a photo he sent:
   Wren answers on the phone as usual. What comes back goes through `ChildrenGuard.blocksText` like any reply.
   The privacy guard requires the client to build its request only through `ThinkingCloud`.
+  The hard switch (his request, 2026-12-10): + panel > Thoughtful talk, or End on the bar above the message box,
+  holds her on thoughtful (Talk mode's Thoughtful choice) until he ends it. While it's on and his key is saved,
+  only the turns said since he turned it on go to Claude (`ThinkingCloud.sessionTurns`, cut by
+  `TalkModeCenter.thoughtfulSince`), as written, with no app-side screening except `ChildrenGuard.blocksText`
+  (his choice; he uses it for philosophy and life questions). Those turns and Claude's replies stay in the chat
+  like any others, so she keeps learning from them: recall embeddings, hearts, her day notes, and the memory
+  upkeep they're due, owed to her next on-phone reply (`scheduleUpkeep(deferred: true)`).
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.

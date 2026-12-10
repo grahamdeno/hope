@@ -530,6 +530,7 @@ struct ChatView: View {
                     }
                 }
                 photoDownloadNote
+                ThoughtfulBar()
                 Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
                     if pendingPhoto == nil, FoundMedia.loneMediaLink(draft) != nil {
                         // Only a link to a post or a media file: straight to Found, no question.

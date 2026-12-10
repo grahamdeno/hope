@@ -86,6 +86,14 @@ final class PlusMenuModel {
             ComposerAction(title: "Send later", systemImage: "clock.fill", subtitle: "Write it now, it goes at the time you pick", tint: .cyan) { [weak self] in
                 self?.schedulingLater = true
             },
+            // The hard switch (his request): one tap holds her on thoughtful (Claude when his key is saved).
+            ComposerAction(title: TalkModeCenter.shared.hardThoughtful ? "End thoughtful talk" : "Thoughtful talk",
+                           systemImage: "lightbulb.max.fill",
+                           subtitle: TalkModeCenter.shared.hardThoughtful ? "Back to Auto" : (ThinkingCloudCenter.shared.ready ? "Every message from now goes to Claude until you end it" : "She stays thoughtful until you end it"),
+                           tint: .teal) { [weak self] in
+                TalkModeCenter.shared.toggleHardThoughtful()
+                self?.show(TalkModeCenter.shared.hardThoughtful ? "Thoughtful talk is on" : "Thoughtful talk ended")
+            },
             // Talk mode: passionate or thoughtful, chosen on its own (Auto) or held by him.
             ComposerAction(title: "Talk mode", systemImage: "brain.head.profile", subtitle: TalkModeCenter.shared.subtitle, tint: .indigo) { [weak self] in
                 self?.choosingTalk = true
@@ -384,6 +392,32 @@ struct PlusNoteLine: View {
                 .padding(.vertical, 4)
                 .background(Color(white: 0.12), in: .capsule)
                 .padding(.top, 2)
+        }
+    }
+}
+
+/// Above the message box while his hard switch holds her on thoughtful: says it's on, and where her replies
+/// come from, with one tap to end it.
+struct ThoughtfulBar: View {
+    @State private var talk = TalkModeCenter.shared
+    @State private var cloud = ThinkingCloudCenter.shared
+
+    var body: some View {
+        if talk.hardThoughtful {
+            HStack(spacing: 10) {
+                Image(systemName: "lightbulb.max.fill").foregroundStyle(.teal)
+                Text(cloud.ready ? "Thoughtful talk · Claude" : "Thoughtful talk")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 8)
+                Button("End") { talk.toggleHardThoughtful() }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("End thoughtful talk")
+            }
+            .padding(.horizontal, 14)
+            .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 4)
         }
     }
 }

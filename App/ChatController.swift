@@ -1220,10 +1220,13 @@ final class ChatController {
         let unanswered = history.reversed().prefix { $0.role == .user }
         guard !unanswered.contains(where: { photoAskIDs.contains($0.id) }) else { return false }
         let relationship = Relationship.current(in: context)
+        // His hard switch: only what was said since he turned it on goes, unscreened (`sessionTurns`).
+        let since = talk.hardThoughtful ? talk.thoughtfulSince : nil
+        let sent = since.map { start in history.filter { $0.createdAt >= start } } ?? history
         setStage(.thinkingDeeper)
         let written = await cloud.reply(profile: relationship.profile, coreSheet: relationship.coreSheet,
                                         voiceExamples: relationship.voiceExamples, userName: userName,
-                                        history: Self.promptTurns(history))
+                                        history: Self.promptTurns(sent), held: since != nil)
         // The one text rule applies to what comes back too.
         let text = written.map { ImagePrompt.extractMarker($0).text.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
         guard !Task.isCancelled, !text.isEmpty, !ChildrenGuard.blocksText(text) else {
@@ -1240,6 +1243,10 @@ final class ChatController {
         isGenerating = false
         generationTask = nil
         VoiceCenter.shared.replyFinished(answer, inBackground: Self.inBackground)
+        // She keeps learning from these turns like any others: they're in the chat (recall, hearts, her
+        // day notes), and the memory upkeep they're due is owed to her next reply on the phone, since her
+        // model isn't loaded now.
+        scheduleUpkeep(context: context, tokens: 0, deferred: true)
         return true
     }
 
