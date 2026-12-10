@@ -136,8 +136,11 @@ actor VisionEngine {
         // Back to LocalLLMClient's quiet default when done.
         defer { setLlamaVerbose(false) }
 
+        // iPhones give no GPU in the background (iOS refuses Metal work there): a look that runs while
+        // Hope is in the background (her overnight good-morning photo's adult check) runs on the CPU.
+        let gpu = !LLMEngine.inBackground()
         var modelParams = llama_model_default_params()
-        modelParams.n_gpu_layers = 999
+        modelParams.n_gpu_layers = gpu ? 999 : 0
         guard let model = llama_model_load_from_file(modelURL.path(percentEncoded: false), modelParams) else {
             throw fail("load the model")
         }
@@ -157,7 +160,7 @@ actor VisionEngine {
         defer { llama_free(context) }
 
         var mtmdParams = mtmd_context_params_default()
-        mtmdParams.use_gpu = true
+        mtmdParams.use_gpu = gpu
         mtmdParams.print_timings = false
         mtmdParams.n_threads = threads
         mtmdParams.warmup = false

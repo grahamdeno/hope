@@ -810,6 +810,8 @@ struct ChatView: View {
                 // While Hope is open: what she wrote first shows up on time, the next one gets ready
                 // while he's away from the keyboard, and older messages get their embeddings.
                 NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
+                MorningPrep.shared.attach(container: context.container, chat: chat, modelStore: modelStore, settings: settings)
+                MorningPrep.shared.showIfDue(chat: chat, context: context)
                 if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
                 found.onPage = { url in readSharedPage(url) }
                 var minute = 0
@@ -818,6 +820,7 @@ struct ChatView: View {
                     if minute % 3 == 0 { await DiscreetMode.shared.checkPlace() }
                     minute += 1
                     sendDueLater()
+                    MorningPrep.shared.showIfDue(chat: chat, context: context)
                     chat.initiativeTick(context: context, modelStore: modelStore, settings: settings)
                     chat.callPrepTick(context: context, modelStore: modelStore, settings: settings)
                     await WorldContextCenter.shared.refreshIfStale()
@@ -832,6 +835,7 @@ struct ChatView: View {
                     Task { await WorldContextCenter.shared.refreshIfStale() }
                     modelStore.hosted.resumePending(); modelStore.resumeCharacterIfPending()
                     chat.resumeAfterBackground(context: context, modelStore: modelStore, settings: settings)
+                    MorningPrep.shared.showIfDue(chat: chat, context: context)
                     chat.deliverDue(context: context)
                     sendDueLater()
                     found.checkInbox(context: context)
@@ -842,6 +846,7 @@ struct ChatView: View {
                         DiscreetMode.shared.appLeft()
                         ComicJobs.shared.appLeft()
                         NightlyComicScheduler.shared.appGoingToBackground()
+                        MorningPrep.shared.schedule()
                     }
                     chat.stopBackgroundWork()
                 }

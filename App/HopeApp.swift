@@ -27,6 +27,7 @@ struct HopeApp: App {
         NightlyComicScheduler.register()
         QueuedJobsBackgroundTask.register()
         AudioPrep.register()
+        MorningPrep.register()
         FollowingSync.register()
         BackgroundRender.watchAppState()
         #if DEBUG

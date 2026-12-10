@@ -82,6 +82,7 @@ struct RootView: View {
                 DuplicateCacheCleanup.runIfEnabled()
                 modelStore.kickModelPrep(isBusy: chat.isBusy, becameActive: true)
                 FollowingSync.shared.checkIfDue(context: context)
+                MorningPrep.shared.showIfDue(chat: chat, context: context)
             }
         }
         // The step-by-step model guide: allowed only on the unlocked app, and opened once on its
@@ -106,6 +107,10 @@ struct RootView: View {
         }
         .onAppear {
             modelStore.chatIsActive = { [chat] in chat.isBusy || chat.isLoadingModel }
+            // Her good-morning message: its overnight window may have started Hope straight into the
+            // background, before any chat is on screen.
+            MorningPrep.shared.attach(container: context.container, chat: chat, modelStore: modelStore, settings: settings)
+            MorningPrep.shared.showIfDue(chat: chat, context: context)
             if !handleResetRequest(), settings.faceIDLock { authenticate() }
             DuplicateCacheCleanup.runIfEnabled()
             modelStore.kickModelPrep(isBusy: chat.isBusy)

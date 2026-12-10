@@ -105,6 +105,12 @@ final class BackgroundRender {
         // Her chat model moves to the CPU in the background instead of stopping (no background GPU).
         LLMEngine.inBackground = { CIRender.inBackground }
         LLMEngine.note = { EngineLog.add($0) }
+        // A night job can start Hope straight into the background, with no "entered background" event:
+        // start from the real state so her chat and vision models use the CPU there from the first token.
+        // (Read on the next main-queue turn: at App init UIApplication may not be set up yet.)
+        DispatchQueue.main.async {
+            if UIApplication.shared.applicationState == .background { CIRender.inBackground = true }
+        }
         let center = NotificationCenter.default
         watching.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             CIRender.inBackground = true

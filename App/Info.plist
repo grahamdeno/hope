@@ -10,6 +10,7 @@
 		<string>com.grahamdeno.hope.following</string>
 		<string>com.grahamdeno.hope.following-refresh</string>
 		<string>com.grahamdeno.hope.prepare-audio</string>
+		<string>com.grahamdeno.hope.morning</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
