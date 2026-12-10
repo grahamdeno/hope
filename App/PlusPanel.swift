@@ -396,28 +396,3 @@ struct PlusNoteLine: View {
     }
 }
 
-/// Above the message box while his hard switch holds her on thoughtful: says it's on, and where her replies
-/// come from, with one tap to end it.
-struct ThoughtfulBar: View {
-    @State private var talk = TalkModeCenter.shared
-    @State private var cloud = ThinkingCloudCenter.shared
-
-    var body: some View {
-        if talk.hardThoughtful {
-            HStack(spacing: 10) {
-                Image(systemName: "lightbulb.max.fill").foregroundStyle(.teal)
-                Text(cloud.ready ? "Thoughtful talk · Claude" : "Thoughtful talk")
-                    .font(.subheadline.weight(.semibold))
-                Spacer(minLength: 8)
-                Button("End") { talk.toggleHardThoughtful() }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("End thoughtful talk")
-            }
-            .padding(.horizontal, 14)
-            .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
-            .padding(.horizontal, 12)
-            .padding(.bottom, 4)
-        }
-    }
-}

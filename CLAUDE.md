@@ -383,8 +383,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   no signal, an error, a refusal, his newest message holding such a word, a photo request or a photo he sent:
   Wren answers on the phone as usual. What comes back goes through `ChildrenGuard.blocksText` like any reply.
   The privacy guard requires the client to build its request only through `ThinkingCloud`.
-  The hard switch (his request, 2026-12-10): + panel > Thoughtful talk, or End on the bar above the message box,
-  holds her on thoughtful (Talk mode's Thoughtful choice) until he ends it. While it's on and his key is saved,
+  The hard switch (his request, 2026-12-10): + panel > Thoughtful talk, or Thoughtful at the top of her name pill's
+  touch-and-hold mood menu (the pill's second line then reads Thoughtful in teal; picking any mood ends it), holds her on thoughtful (Talk mode's Thoughtful choice) until he ends it. While it's on and his key is saved,
   only the turns said since he turned it on go to Claude (`ThinkingCloud.sessionTurns`, cut by
   `TalkModeCenter.thoughtfulSince`), as written, with no app-side screening except `ChildrenGuard.blocksText`
   (his choice; he uses it for philosophy and life questions). Those turns and Claude's replies stay in the chat
