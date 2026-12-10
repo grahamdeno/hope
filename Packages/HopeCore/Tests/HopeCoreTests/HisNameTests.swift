@@ -26,7 +26,7 @@ final class HisNameTests: XCTestCase {
         let panel = Comics.Panel(scene: "NAME_A and \(his) at PLACE_A", framing: .waistUp)
         let row = DirectorSheet.panelRow(panel, others: [], herName: "NAME_A", hisLook: "HIS_A")
         XCTAssertEqual(row.people.map(\.gender), [.woman, .man])
-        XCTAssertEqual(row.people.last?.look, "HIS_A")
+        XCTAssertEqual(row.people.last?.look, "white man, HIS_A")
         let prompt = DirectorSheet.prompt(ImagePrompt.withoutHisName(row), illustrated: true, trigger: "NAME_T", style: "STYLE_A")
         XCTAssertFalse(prompt.lowercased().contains(his.lowercased()), prompt)
         guard case .ok(let built, _) = ImagePrompt.build(appearance: "LOOK_A", scene: panel.scene, illustrated: true,

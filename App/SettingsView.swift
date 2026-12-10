@@ -119,6 +119,7 @@ struct StatusDotLabel: View {
 struct PhotoSettingsView: View {
     @Environment(ModelStore.self) private var modelStore
     @AppStorage("hisLook") private var hisLook = ""
+    @AppStorage("hisLookPrefilled") private var hisLookPrefilled = false
 
     private var photoName: String {
         if modelStore.imageKind == .privateModel, let name = modelStore.privateModelName { return name }
@@ -139,11 +140,11 @@ struct PhotoSettingsView: View {
                 Text("Photos come only when you tap the camera beside the message box.")
             }
             Section {
-                TextField("Hair, build, facial hair", text: $hisLook, axis: .vertical)
+                TextField("Skin tone, hair, build, facial hair", text: $hisLook, axis: .vertical)
             } header: {
                 Text("Your look")
             } footer: {
-                Text("Used when a photo shows the two of you.")
+                Text("Used whenever a man is in a photo. If it names no skin tone, \"\(HisLook.defaultTone)\" is added.")
             }
             Section {
                 NavigationLink("Intimate reference") { PrivateReferenceView() }
@@ -151,6 +152,13 @@ struct PhotoSettingsView: View {
             }
         }
         .navigationTitle("Her camera")
+        .onAppear {
+            // Once: an empty look is filled with the default, so he sees what the photos use and can add to it.
+            if !hisLookPrefilled {
+                if hisLook.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { hisLook = HisLook.defaultLook }
+                hisLookPrefilled = true
+            }
+        }
     }
 }
 

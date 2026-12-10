@@ -54,8 +54,8 @@ final class ChatPhotoRecipeTests: XCTestCase {
         ) else { return XCTFail("refused") }
         XCTAssertTrue(prompt.hasPrefix("adult woman and adult man, two adults"), prompt)
         XCTAssertFalse(prompt.lowercased().contains("another woman"))
-        // The man is the row's adult-man tags, not a second woman and not a likeness.
-        XCTAssertEqual(couple.row.people.last?.look, "")
+        // The man is him: his default look (skin tone only) when Settings has none, never a likeness.
+        XCTAssertEqual(couple.row.people.last?.look, HisLook.defaultLook)
     }
 
     func testWaistDownIsNotWaistUp() {

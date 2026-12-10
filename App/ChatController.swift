@@ -2016,7 +2016,7 @@ final class ChatController {
         // Her look photos are not used as the starting image any more: image-to-image keeps the
         // reference's composition, so a face photo made every picture a headshot whatever he asked
         // for. Her look reaches the photo as words (the look tags read from her photos) instead.
-        let row = director ?? (comic ? nil : photoPlan?.row ?? DirectorSheet.photoRow(scene: setScene, request: request, framing: shot))
+        let row = director ?? (comic ? nil : photoPlan?.row ?? DirectorSheet.photoRow(scene: setScene, request: request, framing: shot, hisLook: Self.hisLook))
         let promptScene: String
         let promptRequest: String?
         let promptLead: [String]
