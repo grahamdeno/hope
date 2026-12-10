@@ -120,6 +120,14 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   upscaler, touch-up and adult check run after the photo model is let go), waits while the phone is seriously hot
   (stops after 30 minutes), never changes his photo model, and exports its run the same way. Picture copies
   (`diag-*.jpg`) live in Application Support/Hope/Images with the same protection, at most 30, cleared with Clear.
+  Replies you loved (`App/LovedRepliesView.swift`, rules in HopeCore `LovedExport`; his request, 2026-12-10): a heart
+  only, never a thumbs down (his call, so nothing he mostly likes is trained away). Double-tap or Heart in the
+  long-press menu hearts her reply or photo; the closest hearted reply goes into her hidden turn note as a voice to
+  match. Her sheet > Between you two > Replies you loved lists them, and Export for training writes each hearted
+  reply as one chat conversation (the messages before it in the same sitting, then her reply; the system prompt she
+  reads today first) as JSON lines for the next retrain of her chat model. It is built only when he taps it, handed
+  only to the share sheet, and the temporary file is deleted when the sheet closes. A conversation the one text rule
+  refuses (`ChildrenGuard.blocksText`) is left out.
   Studio > Captioned photos can take a zip (From a zip). Every image in it is kept inside Hope; nothing is written to
   Photos. Select on that gallery opens the caption editor for the
   photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
