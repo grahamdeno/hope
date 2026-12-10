@@ -32,4 +32,20 @@ final class MoodEmojiTests: XCTestCase {
         XCTAssertEqual(MoodEmoji.starters.count, 8)
         XCTAssertEqual(Set(MoodEmoji.starters.map(\.emoji)).count, 8)
     }
+
+    func testShortcutsKeepOnlyWorkingEntries() {
+        let entries = [
+            MoodEmoji.Entry(emoji: "🔥", meaning: "FACT_A"),
+            MoodEmoji.Entry(emoji: "", meaning: "FACT_B"),
+            MoodEmoji.Entry(emoji: "😩", meaning: " "),
+            MoodEmoji.Entry(emoji: "🔥🔥", meaning: "FACT_C"),
+            MoodEmoji.Entry(emoji: "🔥", meaning: "FACT_D"),
+            MoodEmoji.Entry(emoji: " 🎉 ", meaning: "FACT_E"),
+        ]
+        XCTAssertEqual(MoodEmoji.shortcuts(entries).map(\.meaning), ["FACT_A", "FACT_E"])
+        for entry in MoodEmoji.shortcuts(MoodEmoji.starters) {
+            XCTAssertNotNil(MoodEmoji.noteLine(for: entry.emoji, in: MoodEmoji.starters))
+        }
+        XCTAssertEqual(MoodEmoji.shortcuts(MoodEmoji.starters).count, MoodEmoji.starters.count)
+    }
 }

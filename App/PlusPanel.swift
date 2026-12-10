@@ -9,10 +9,19 @@ import HopeCore
 struct PlusPanel: View {
     let items: [ComposerAction]
     let onPick: (ComposerAction) -> Void
+    /// The main chat's mood emoji shortcuts (his request: he forgets which emoji means what). Set, a row of
+    /// his emoji with their meanings sits on top; one tap sends that emoji on its own. Nil hides the row.
+    var onMood: ((String) -> Void)? = nil
+    @State private var moods = MoodEmoji.shortcuts(MoodEmojiStore.entries)
+    @State private var editingMoods = false
+    @State private var editEntries = MoodEmojiStore.entries
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
+                if let onMood {
+                    moodRow(onMood)
+                }
                 ForEach(items) { item in
                     Button { onPick(item) } label: {
                         HStack(spacing: 18) {
@@ -40,10 +49,77 @@ struct PlusPanel: View {
             .padding(.vertical, 18)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .sheet(isPresented: $editingMoods, onDismiss: {
+            moods = MoodEmoji.shortcuts(MoodEmojiStore.entries)
+        }) {
+            NavigationStack {
+                MoodEmojiEditor(entries: $editEntries)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) { Button("Done") { editingMoods = false } }
+                    }
+            }
+        }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(.ultraThinMaterial)
         .presentationCornerRadius(32)
+    }
+}
+
+extension PlusPanel {
+    /// His mood emoji, each with what it means, in one swipeable row. A tap sends the emoji alone, which is
+    /// what tells her the mood (`MoodEmoji.noteLine`). Edit opens the same editor as her sheet's Mood emoji.
+    @ViewBuilder
+    fileprivate func moodRow(_ send: @escaping (String) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Mood").font(.headline)
+                Text("Tap one to send it on its own").font(.footnote).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button(moods.isEmpty ? "Add" : "Edit") {
+                    editEntries = MoodEmojiStore.entries
+                    editingMoods = true
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+            .padding(.horizontal, 22)
+            if moods.isEmpty {
+                Text("No mood emoji yet. Add some and they show here.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .padding(.horizontal, 22)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(moods) { entry in
+                            Button {
+                                send(entry.emoji.trimmingCharacters(in: .whitespacesAndNewlines))
+                            } label: {
+                                VStack(spacing: 6) {
+                                    Text(entry.emoji.trimmingCharacters(in: .whitespacesAndNewlines))
+                                        .font(.system(size: 34))
+                                    Text(entry.meaning.trimmingCharacters(in: .whitespacesAndNewlines))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                        .lineLimit(3)
+                                        .frame(maxWidth: .infinity, alignment: .top)
+                                }
+                                .frame(width: 104, height: 112, alignment: .top)
+                                .padding(.vertical, 10)
+                                .padding(.horizontal, 6)
+                                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Send \(entry.emoji): \(entry.meaning)")
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        .padding(.bottom, 10)
     }
 }
 

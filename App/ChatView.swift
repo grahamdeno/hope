@@ -546,7 +546,7 @@ struct ChatView: View {
                     draft = ""
                 }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true,
                          onPasteLink: pasteLinkTapped, photoArmed: Binding(get: { chat.photoArmed }, set: { chat.photoArmed = $0 }), canAskPhoto: modelStore.imageState == .ready,
-                         discreet: true)
+                         discreet: true, onMood: { sendText($0) })
             }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {

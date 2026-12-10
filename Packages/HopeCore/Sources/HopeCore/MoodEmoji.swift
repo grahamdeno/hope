@@ -45,6 +45,18 @@ public enum MoodEmoji {
         String(String.UnicodeScalarView(emoji.unicodeScalars.filter { $0.value != 0xFE0F && $0.value != 0xFE0E }))
     }
 
+    /// The entries that really work as a shortcut (one emoji and a meaning), in his order, for the quick
+    /// picker in the chat's + panel. Sending one of these on its own is exactly what `noteLine` matches.
+    public static func shortcuts(_ entries: [Entry]) -> [Entry] {
+        var seen = Set<String>()
+        return entries.filter { entry in
+            guard let emoji = loneEmoji(entry.emoji),
+                  !entry.meaning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  seen.insert(emoji).inserted else { return false }
+            return true
+        }
+    }
+
     /// The hidden line for her note, or nil when the message isn't a lone emoji from his set.
     public static func noteLine(for message: String, in entries: [Entry]) -> String? {
         guard let emoji = loneEmoji(message) else { return nil }

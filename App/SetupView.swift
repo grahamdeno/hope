@@ -77,6 +77,8 @@ struct Composer: View {
     var canAskPhoto = false
     /// The main chat's eye (discreet mode): hides every photo and video in the chat. False hides it.
     var discreet = false
+    /// The main chat's mood emoji shortcuts on top of the + panel: one tap sends that emoji alone. Nil hides them.
+    var onMood: ((String) -> Void)? = nil
     private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
     @State private var showCreate = false
@@ -143,6 +145,15 @@ struct Composer: View {
     }
     @State private var askVision = false
 
+    /// A mood emoji tapped on the + panel: the panel closes and the emoji goes as his whole message.
+    private var moodSender: ((String) -> Void)? {
+        guard let onMood else { return nil }
+        return { (emoji: String) in
+            showCreate = false
+            onMood(emoji)
+        }
+    }
+
     private var hasPhoto: Bool { attach?.pendingPhoto.wrappedValue != nil }
     private var isPhotoArmed: Bool { photoArmed?.wrappedValue == true }
     private var canSend: Bool {
@@ -184,11 +195,11 @@ struct Composer: View {
         }
         .onDisappear { dictation.stop() }
         .sheet(isPresented: $showCreate) {
-            PlusPanel(items: panelRows) { item in
+            PlusPanel(items: panelRows, onPick: { item in
                 showCreate = false
                 // After the panel has gone, so whatever it opens (another sheet or a picker) can show.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { item.action() }
-            }
+            }, onMood: moodSender)
         }
         .photosPicker(isPresented: $showPhotos, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) {
