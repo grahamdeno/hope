@@ -165,12 +165,14 @@ actor LLMEngine {
     /// Streams her reply, at most `maxTokens` long. The prompt is trimmed with the real tokenizer so
     /// prompt + reply fit the context; if it still can't be read, it's retried once trimmed tighter.
     /// Cancelling the consuming task stops generation.
-    func stream(_ messages: [PromptMessage], maxTokens: Int = PromptFit.replyTokens, onToken: @Sendable (String) async -> Void) async throws {
+    /// `temperature`: this reply only (talk mode); nil uses his Creativity setting the model was loaded with.
+    func stream(_ messages: [PromptMessage], maxTokens: Int = PromptFit.replyTokens, temperature: Float? = nil,
+                onToken: @Sendable (String) async -> Void) async throws {
         guard runner != nil else { throw EngineError.noModel }
         do {
-            _ = try await generate(messages, maxTokens: maxTokens, tighten: 0, paced: true, onToken: onToken)
+            _ = try await generate(messages, maxTokens: maxTokens, tighten: 0, paced: true, temperature: temperature, onToken: onToken)
         } catch EngineError.tooLong, EngineError.decodeFailed {
-            _ = try await generate(messages, maxTokens: maxTokens, tighten: 512, paced: true, onToken: onToken)
+            _ = try await generate(messages, maxTokens: maxTokens, tighten: 512, paced: true, temperature: temperature, onToken: onToken)
         }
     }
 
@@ -204,11 +206,15 @@ actor LLMEngine {
     }
 
     private func generate(_ messages: [PromptMessage], maxTokens: Int, tighten: Int,
-                          paced: Bool = false, story: Bool = false,
+                          paced: Bool = false, story: Bool = false, temperature: Float? = nil,
                           onToken: @Sendable (String) async -> Void) async throws -> String {
         // Implicitly unwrapped so the GPU copy can be let go before the CPU copy loads (moveToCPU).
         var runner: ChatRunner! = self.runner
         guard runner != nil else { throw EngineError.noModel }
+        // Talk mode sets this reply's temperature; everything else uses the loaded setting. Applied again
+        // to a CPU copy made mid-reply (it starts from the loaded settings).
+        let wantedTemperature = temperature ?? loadedSettings?.temperature ?? runner.temperature
+        runner.useTemperature(wantedTemperature)
         // Never beside her voice: wait while speech is being made (VoiceGate).
         if VoiceGate.shared.enterHeavy() { await VoiceGate.shared.waitForVoice("her reply") }
         defer { VoiceGate.shared.endHeavy() }
@@ -233,13 +239,13 @@ actor LLMEngine {
         let prompt = runner.tokens(for: fitted)
         var stats = ReplyStats()
         stats.promptTokens = prompt.count
-        if runner.onGPU, Self.inBackground() { runner = nil; runner = try moveToCPU(resume: []) }
+        if runner.onGPU, Self.inBackground() { runner = nil; runner = try moveToCPU(resume: []); runner.useTemperature(wantedTemperature) }
         do {
             stats.reusedTokens = try runner.ingest(prompt, progress: prefill)
         } catch EngineError.decodeFailed where runner.onGPU && Self.inBackground() {
             // He left while she was reading the conversation: read it again on the CPU.
             runner = nil
-            runner = try moveToCPU(resume: [])
+            runner = try moveToCPU(resume: []); runner.useTemperature(wantedTemperature)
             stats.reusedTokens = try runner.ingest(prompt, progress: prefill)
         }
         if paced {
@@ -256,7 +262,7 @@ actor LLMEngine {
             if runner.onGPU, Self.inBackground() {
                 let resume = runner.resumeTokens
                 runner = nil
-                runner = try moveToCPU(resume: resume)
+                runner = try moveToCPU(resume: resume); runner.useTemperature(wantedTemperature)
             }
             let next: [[CChar]]?
             do {
@@ -267,7 +273,7 @@ actor LLMEngine {
                 guard runner.onGPU, Self.inBackground() else { break }
                 let resume = runner.resumeTokens
                 runner = nil
-                runner = try moveToCPU(resume: resume)
+                runner = try moveToCPU(resume: resume); runner.useTemperature(wantedTemperature)
                 continue
             }
             guard let pieces = next else { break }
@@ -357,7 +363,11 @@ final class ChatRunner: @unchecked Sendable {
     private let model: OpaquePointer
     private let context: OpaquePointer
     let vocab: OpaquePointer?
-    private let sampler: UnsafeMutablePointer<llama_sampler>
+    private var sampler: UnsafeMutablePointer<llama_sampler>
+    /// The sampling the chain was built with; the temperature can change per reply (talk mode).
+    private let repeatPenalty: Float
+    private let topP: Float
+    private(set) var temperature: Float
     private let template: String?
     private let batchSize: Int
     /// Exactly the tokens the KV cache holds, in order.
@@ -415,14 +425,30 @@ final class ChatRunner: @unchecked Sendable {
         self.batchSize = Int(params.n_batch)
         self.template = llama_model_chat_template(model, nil).map { String(cString: $0) }
 
+        self.repeatPenalty = settings.repeatPenalty
+        self.topP = settings.topP
+        self.temperature = settings.temperature
+        self.sampler = Self.makeSampler(repeatPenalty: settings.repeatPenalty, topP: settings.topP, temperature: settings.temperature)
+    }
+
+    private static func makeSampler(repeatPenalty: Float, topP: Float, temperature: Float) -> UnsafeMutablePointer<llama_sampler> {
         let chain = llama_sampler_chain_init(llama_sampler_chain_default_params())!
-        llama_sampler_chain_add(chain, llama_sampler_init_penalties(64, settings.repeatPenalty, 0, 0))
+        llama_sampler_chain_add(chain, llama_sampler_init_penalties(64, repeatPenalty, 0, 0))
         llama_sampler_chain_add(chain, llama_sampler_init_top_k(40))
-        llama_sampler_chain_add(chain, llama_sampler_init_top_p(settings.topP, 1))
+        llama_sampler_chain_add(chain, llama_sampler_init_top_p(topP, 1))
         llama_sampler_chain_add(chain, llama_sampler_init_min_p(0.05, 1))
-        llama_sampler_chain_add(chain, llama_sampler_init_temp(settings.temperature))
+        llama_sampler_chain_add(chain, llama_sampler_init_temp(temperature))
         llama_sampler_chain_add(chain, llama_sampler_init_dist(UInt32.random(in: 0...UInt32.max)))
-        self.sampler = chain
+        return chain
+    }
+
+    /// Rebuilds only the sampler chain at another temperature (talk mode). The model, its context and
+    /// the KV cache are untouched, so this costs nothing like a reload.
+    func useTemperature(_ value: Float) {
+        guard abs(value - temperature) > 0.001 else { return }
+        llama_sampler_free(sampler)
+        sampler = Self.makeSampler(repeatPenalty: repeatPenalty, topP: topP, temperature: value)
+        temperature = value
     }
 
     /// The CI benchmark compares against the f16 cache; the app always asks for q8_0.
