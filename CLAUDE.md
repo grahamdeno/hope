@@ -333,6 +333,14 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone
   can't recognize on the device. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+- **Talk mode** (`App/TalkModeCenter.swift`, rules in HopeCore `TalkMode`; his request, 2026-12-10): her chat moves
+  between a passionate and a thoughtful register (serious ideas, philosophy). Each message he sends gets one
+  yes/no vote from word cues plus Apple's on-device sentence embedding (the vector already stored for recall), so
+  no model is loaded or downloaded for it and nothing leaves the phone. Two votes in a row change the register; an
+  intimate message brings her back at once. The register adds one line to the hidden turn note (never the system
+  prompt, so the cache is kept), cools the temperature (sampler only, never a reload) and lets thoughtful replies run
+  longer, blended over the first two replies after a change. + panel > Talk mode: Auto, or hold Passionate or
+  Thoughtful. UserDefaults only; the engine log records votes, never text.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.
