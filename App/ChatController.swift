@@ -1034,6 +1034,9 @@ final class ChatController {
             self.generationTask = nil
             return
         }
+        // Deeper thinking: a thoughtful reply goes to Claude first (his key), so her model isn't even
+        // loaded; any problem falls through to Wren on the phone below.
+        if await self.thoughtfulCloudReply(context: context, countsAsTurn: countsAsTurn) { return }
         // A critically hot phone: wait a little for it to cool before her model starts (ChatHeat).
         if !Self.inBackground, ChatHeat.plan(ModelStore.currentHeat).waitFirst {
             self.setStage(.coolingDown)
@@ -1203,6 +1206,41 @@ final class ChatController {
         // in the middle of it and two models are never in memory together.
         self.scheduleUpkeep(context: context, tokens: tokens, deferred: false)
         self.continuation = nil
+    }
+
+    /// Talk mode's deeper thinking: while she's thoughtful and his Anthropic key is saved, Claude writes
+    /// her reply (`ThinkingCloudCenter`; what goes out is decided only by HopeCore `ThinkingCloud`). Not for
+    /// a photo request or a photo he sent. Returns false, with nothing changed, whenever Wren should answer.
+    private func thoughtfulCloudReply(context: ModelContext, countsAsTurn: Bool) async -> Bool {
+        let talk = TalkModeCenter.shared
+        let cloud = ThinkingCloudCenter.shared
+        guard talk.mode == .thoughtful, cloud.ready else { return false }
+        let history = Self.chatMessages(in: context)
+        guard let last = history.last, last.role == .user, last.attachmentFileName == nil else { return false }
+        let unanswered = history.reversed().prefix { $0.role == .user }
+        guard !unanswered.contains(where: { photoAskIDs.contains($0.id) }) else { return false }
+        let relationship = Relationship.current(in: context)
+        setStage(.thinkingDeeper)
+        let written = await cloud.reply(profile: relationship.profile, coreSheet: relationship.coreSheet,
+                                        voiceExamples: relationship.voiceExamples, userName: userName,
+                                        history: Self.promptTurns(history))
+        // The one text rule applies to what comes back too.
+        let text = written.map { ImagePrompt.extractMarker($0).text.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        guard !Task.isCancelled, !text.isEmpty, !ChildrenGuard.blocksText(text) else {
+            setStage(.starting)
+            return false
+        }
+        setStage(nil)
+        let answer = ChatMessage(role: .assistant, text: text)
+        context.insert(answer)
+        if countsAsTurn { relationship.completedTurns += 1 }
+        talk.replied()
+        Self.embed(answer)
+        try? context.save()
+        isGenerating = false
+        generationTask = nil
+        VoiceCenter.shared.replyFinished(answer, inBackground: Self.inBackground)
+        return true
     }
 
     /// Her reply written again in words only, when she offered or described a photo he didn't ask for

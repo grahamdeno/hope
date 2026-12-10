@@ -504,6 +504,12 @@ struct ModelSettingsView: View {
             photoSection
             visionSection
             Section {
+                // Talk mode's deeper thinking: thoughtful replies from Claude with his own API key.
+                NavigationLink {
+                    ThinkingCloudSettingsView()
+                } label: {
+                    LabeledContent("Deeper thinking", value: ThinkingCloudCenter.shared.ready ? "Claude" : "Off")
+                }
                 NavigationLink("Advanced") { AdvancedModelSettingsView() }
             }
         }
