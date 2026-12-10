@@ -86,6 +86,14 @@ final class PlusMenuModel {
             ComposerAction(title: "Send later", systemImage: "clock.fill", subtitle: "Write it now, it goes at the time you pick", tint: .cyan) { [weak self] in
                 self?.schedulingLater = true
             },
+            // The hard switch (his request): one tap holds her on thoughtful (Claude when his key is saved).
+            ComposerAction(title: TalkModeCenter.shared.hardThoughtful ? "End thoughtful talk" : "Thoughtful talk",
+                           systemImage: "lightbulb.max.fill",
+                           subtitle: TalkModeCenter.shared.hardThoughtful ? "Back to Auto" : (ThinkingCloudCenter.shared.ready ? "Every message from now goes to Claude until you end it" : "She stays thoughtful until you end it"),
+                           tint: .teal) { [weak self] in
+                TalkModeCenter.shared.toggleHardThoughtful()
+                self?.show(TalkModeCenter.shared.hardThoughtful ? "Thoughtful talk is on" : "Thoughtful talk ended")
+            },
             // Talk mode: passionate or thoughtful, chosen on its own (Auto) or held by him.
             ComposerAction(title: "Talk mode", systemImage: "brain.head.profile", subtitle: TalkModeCenter.shared.subtitle, tint: .indigo) { [weak self] in
                 self?.choosingTalk = true
@@ -387,3 +395,4 @@ struct PlusNoteLine: View {
         }
     }
 }
+

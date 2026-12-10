@@ -171,6 +171,8 @@ struct ChatNamePill: View {
     @Environment(ChatController.self) private var chat
     @Environment(\.modelContext) private var context
     @State private var editingMood: Room?
+    @State private var talk = TalkModeCenter.shared
+    @State private var cloud = ThinkingCloudCenter.shared
     @Query private var relationships: [Relationship]
     @Query(sort: [SortDescriptor(\Room.order), SortDescriptor(\Room.createdAt)]) private var rooms: [Room]
 
@@ -187,12 +189,7 @@ struct ChatNamePill: View {
                 .zIndex(1)
             VStack(spacing: 0) {
                 nameRow
-                if let room {
-                    Text(room.name)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.6))
-                        .lineLimit(1)
-                }
+                secondLine(room)
             }
             .padding(.horizontal, 13)
             // Room on top for the bit of the photo that sits over the pill, so the name stays clear.
@@ -209,12 +206,19 @@ struct ChatNamePill: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // Long-press: set the current room's mood in one tap, or open the mood sheet.
+        // Long-press: Thoughtful first (his hard switch, as a mood), then the room's moods in one tap, or the
+        // mood sheet. Picking any mood ends Thoughtful (his approved mockup, 2026-12-10).
         .contextMenu {
+            Button(talk.hardThoughtful ? "End thoughtful talk" : "Thoughtful",
+                   systemImage: talk.hardThoughtful ? "xmark" : "lightbulb.max.fill") {
+                talk.toggleHardThoughtful()
+            }
             if let room {
                 Section("Mood in the \(room.name.lowercased())") {
                     ForEach(MoodChip.all) { chip in
-                        Button(chip.label, systemImage: Rooms.cleanMood(room.mood) == chip.text ? "checkmark" : "circle") {
+                        let current = !talk.hardThoughtful && Rooms.cleanMood(room.mood) == chip.text
+                        Button(chip.label, systemImage: current ? "checkmark" : "circle") {
+                            if talk.hardThoughtful { talk.toggleHardThoughtful() }
                             chat.setRoomMood(room, to: chip.text, context: context)
                         }
                     }
@@ -239,7 +243,7 @@ struct ChatNamePill: View {
                 .onAppear { ModelGuideCenter.shared.settingsVisible = true }
         }
         .accessibilityLabel(pillLabel(room))
-        .accessibilityHint("Touch and hold to set the room's mood.")
+        .accessibilityHint("Touch and hold to change her mood or start thoughtful talk.")
     }
 }
 
@@ -264,9 +268,39 @@ extension ChatNamePill {
         }
     }
 
+    /// The pill's second line: the room and her mood, or Thoughtful in teal while his hard switch is on.
+    @ViewBuilder
+    func secondLine(_ room: Room?) -> some View {
+        if talk.hardThoughtful {
+            HStack(spacing: 3) {
+                Image(systemName: "lightbulb.max.fill").font(.system(size: 10, weight: .semibold))
+                Text(thoughtfulText).lineLimit(1)
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(.teal)
+        } else if let room {
+            Text(roomLine(room))
+                .font(.system(size: 13))
+                .foregroundStyle(Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.6))
+                .lineLimit(1)
+        }
+    }
+
+    var thoughtfulText: String { cloud.ready ? "Thoughtful · Claude" : "Thoughtful" }
+
+    /// "Bedroom · Cozy": a mood chip's short label when the mood is one of his chips, else the room alone
+    /// (a long typed mood would crowd the pill).
+    func roomLine(_ room: Room) -> String {
+        let mood = Rooms.cleanMood(room.mood)
+        guard !mood.isEmpty else { return room.name }
+        if let chip = MoodChip.all.first(where: { $0.text == mood }) { return room.name + " · " + chip.label }
+        return mood.count <= 14 ? room.name + " · " + mood : room.name
+    }
+
     func pillLabel(_ room: Room?) -> String {
         let name = HerName.of(relationships)
-        let roomPart = room.map { ", " + $0.name } ?? ""
+        let roomPart = talk.hardThoughtful ? ", " + thoughtfulText.replacingOccurrences(of: " · ", with: ", ")
+            : (room.map { ", " + roomLine($0).replacingOccurrences(of: " · ", with: ", ") } ?? "")
         let hidden = DiscreetMode.shared.isOn ? ". Photos hidden" : ""
         return name + roomPart + hidden + ". Opens her details."
     }

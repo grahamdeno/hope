@@ -40,6 +40,24 @@ final class ThinkingCloudTests: XCTestCase {
         XCTAssertNil(ThinkingCloud.turns([PromptMessage(role: .assistant, content: "WORD_A")]))
     }
 
+    func testHardSwitchSessionSendsEverythingButTheOneLine() throws {
+        ChildrenGuard.familyNames = ["NAME_A"]
+        let session = [
+            PromptMessage(role: .assistant, content: "WORD_A"),
+            PromptMessage(role: .user, content: "FACT_A \(intimateWord)"),
+            PromptMessage(role: .assistant, content: "WORD_B\n[photo: WORD_C]"),
+            PromptMessage(role: .user, content: "NAME_A \(intimateWord)"),
+            PromptMessage(role: .user, content: "Question"),
+        ]
+        let turns = try XCTUnwrap(ThinkingCloud.sessionTurns(session))
+        XCTAssertEqual(turns.first?.content, "FACT_A \(intimateWord)", "intimate words are not screened while he holds it on")
+        XCTAssertEqual(turns.last?.content, "Question")
+        XCTAssertFalse(turns.contains { $0.content.contains("NAME_A") }, "family next to a sexual word never goes")
+        XCTAssertFalse(turns.contains { $0.content.contains("[photo") })
+        XCTAssertNil(ThinkingCloud.sessionTurns([PromptMessage(role: .user, content: "NAME_A \(intimateWord)")]))
+        XCTAssertNil(ThinkingCloud.sessionTurns([]))
+    }
+
     func testSystemPromptKeepsCleanCharacterLinesAndFixedRules() {
         var profile = PersonaProfile()
         profile.herName = "NAME_A"

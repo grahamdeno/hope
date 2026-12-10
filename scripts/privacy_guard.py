@@ -33,7 +33,8 @@
 - Deeper thinking (his request, 2026-12-10; the one cloud model, opt-in by saving his own Anthropic API key):
   App/ThinkingCloudClient.swift posts only thoughtful talk-mode turns to api.anthropic.com. What goes out is built
   only by HopeCore ThinkingCloud.systemPrompt and ThinkingCloud.turns (no intimate, family or Never-mention lines;
-  no memories, photos, calendar, health or location). Intimate chat never leaves the phone.
+  no memories, photos, calendar, health or location). When he holds Thoughtful talk on, only the turns said since
+  he turned it on go (ThinkingCloud.sessionTurns), unscreened except ChildrenGuard.blocksText.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift, and only for the optional "She writes first" setting (they say only "Hope";
   never message text, and never a ready-notice for a picture, GIF, comic or download).

@@ -105,10 +105,13 @@ final class ThinkingCloudCenter {
     /// Her reply from Claude, or nil when Wren should answer on the phone (no key, no signal, an error,
     /// a refusal, or nothing that may leave the phone). Logs only the outcome, never text or the key.
     /// Only `ThinkingCloud.systemPrompt` and `ThinkingCloud.turns` decide what leaves the phone.
+    /// `held`: his hard switch is on, and `history` holds only what was said since he turned it on; those
+    /// turns go out unscreened (`ThinkingCloud.sessionTurns`). Otherwise the screened recent turns
+    /// (`ThinkingCloud.turns`).
     func reply(profile: PersonaProfile, coreSheet: String, voiceExamples: [String], userName: String,
-               history: [PromptMessage]) async -> String? {
+               history: [PromptMessage], held: Bool = false) async -> String? {
         guard ready, let key = ClaudeKey.read(), let url = URL(string: ThinkingCloud.endpoint) else { return nil }
-        guard let turns = ThinkingCloud.turns(history) else {
+        guard let turns = held ? ThinkingCloud.sessionTurns(history) : ThinkingCloud.turns(history) else {
             EngineLog.add("deeper thinking: his message stays on the phone; Wren answered")
             return nil
         }
@@ -153,7 +156,7 @@ struct ThinkingCloudSettingsView: View {
                 Toggle("Use Claude when she's thoughtful", isOn: $center.isOn)
                     .disabled(!center.keySaved)
             } footer: {
-                Text("When talk mode turns thoughtful, Claude writes her reply for deeper answers on ideas and books. Intimate chat always stays on the phone. With no signal or any problem, she answers on the phone as usual.")
+                Text("When talk mode turns thoughtful, Claude writes her reply for deeper answers on ideas and books. With no signal or any problem, she answers on the phone as usual.")
             }
             Section {
                 if center.keySaved {
@@ -180,7 +183,7 @@ struct ThinkingCloudSettingsView: View {
             } header: {
                 Text("What goes to Claude")
             } footer: {
-                Text("Only thoughtful turns: her name, the parts of her character with no intimate or family words, and the recent messages with no intimate or family words. Never memories, photos, your calendar, health or location.")
+                Text("Her name and the parts of her character with no intimate or family words, plus messages. When the chat turns thoughtful on its own: recent messages with no intimate or family words. With Thoughtful switched on in the chat: every message said since you switched it on, as written (except anything that puts a child or your family next to something sexual). Never memories, photos, your calendar, health or location. Anthropic's own usage policies apply, so Claude may decline some messages; she then answers on the phone.")
             }
         }
         .navigationTitle("Deeper thinking")

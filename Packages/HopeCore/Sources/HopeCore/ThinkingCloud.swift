@@ -97,6 +97,35 @@ public enum ThinkingCloud {
         return kept
     }
 
+    /// The hard switch (his request, 2026-12-10): while he holds Thoughtful on, only the turns said since he
+    /// turned it on go out (`session`, already cut to that time by the caller), with no app-side screening
+    /// except the one line that stays everywhere (`ChildrenGuard.blocksText`: a minor or his family next to a
+    /// sexual word, or a Never-mention name). Image markers are stripped, same-role neighbours joined, and the
+    /// list starts and ends with one of his messages. Nil when there is nothing of his to answer.
+    public static let maxSessionTurns = 60
+    public static let maxSessionTurnCharacters = 6000
+
+    public static func sessionTurns(_ session: [PromptMessage]) -> [PromptMessage]? {
+        guard let last = session.last, last.role == .user, !ChildrenGuard.blocksText(last.content) else { return nil }
+        var kept: [PromptMessage] = []
+        for turn in session where turn.role != .system {
+            let text = ImagePrompt.extractMarker(turn.content).text
+                .replacingOccurrences(of: "\\[photo:[^\\]]*\\]", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, !ChildrenGuard.blocksText(text) else { continue }
+            let cut = String(text.prefix(maxSessionTurnCharacters))
+            if let previous = kept.last, previous.role == turn.role {
+                kept[kept.count - 1].content = previous.content + "\n\n" + cut
+            } else {
+                kept.append(PromptMessage(role: turn.role, content: cut))
+            }
+        }
+        kept = Array(kept.suffix(maxSessionTurns))
+        while let first = kept.first, first.role != .user { kept.removeFirst() }
+        guard kept.last?.role == .user else { return nil }
+        return kept
+    }
+
     // MARK: The request
 
     /// The JSON body of a Messages API request. The system prompt carries a cache breakpoint.

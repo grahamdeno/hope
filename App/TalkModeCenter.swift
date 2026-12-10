@@ -15,6 +15,7 @@ final class TalkModeCenter {
     private enum Key {
         static let choice = "talkMode.choice"
         static let state = "talkMode.state"
+        static let heldSince = "talkMode.thoughtfulSince"
     }
 
     private let defaults = UserDefaults.standard
@@ -23,7 +24,27 @@ final class TalkModeCenter {
         didSet {
             defaults.set(choice.rawValue, forKey: Key.choice)
             EngineLog.add("talk mode set to \(choice.title)")
+            // The hard switch (his request): a thoughtful session starts when he turns it on. Only what's
+            // said from then on goes to Claude.
+            if choice == .thoughtful, oldValue != .thoughtful {
+                thoughtfulSince = Date()
+            } else if choice != .thoughtful {
+                thoughtfulSince = nil
+            }
         }
+    }
+
+    /// When he turned the hard switch on; nil while it's off.
+    private(set) var thoughtfulSince: Date? = nil {
+        didSet { defaults.set(thoughtfulSince, forKey: Key.heldSince) }
+    }
+
+    /// The hard switch: thoughtful held by him.
+    var hardThoughtful: Bool { choice == .thoughtful }
+
+    /// One tap in the chat: on starts a thoughtful session, off goes back to Auto.
+    func toggleHardThoughtful() {
+        choice = hardThoughtful ? .auto : .thoughtful
     }
 
     private(set) var state: TalkMode.State {
@@ -39,8 +60,18 @@ final class TalkModeCenter {
     var blend: Double { choice == .auto ? TalkMode.blend(repliesSinceChange: state.repliesSinceChange) : 1 }
 
     private init() {
-        choice = defaults.string(forKey: Key.choice).flatMap(TalkMode.Choice.init(rawValue:)) ?? .auto
-        state = defaults.data(forKey: Key.state).flatMap { try? JSONDecoder().decode(TalkMode.State.self, from: $0) }
+        // Every stored property is set from locals first (Swift needs them all before reading any).
+        let store = UserDefaults.standard
+        let savedChoice = store.string(forKey: Key.choice).flatMap(TalkMode.Choice.init(rawValue:)) ?? .auto
+        var since = store.object(forKey: Key.heldSince) as? Date
+        // Held on thoughtful from an earlier build, before sessions had a start: the session starts now.
+        if savedChoice == .thoughtful, since == nil {
+            since = Date()
+            store.set(since, forKey: Key.heldSince)
+        }
+        choice = savedChoice
+        thoughtfulSince = since
+        state = store.data(forKey: Key.state).flatMap { try? JSONDecoder().decode(TalkMode.State.self, from: $0) }
             ?? TalkMode.State()
     }
 
