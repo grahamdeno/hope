@@ -3562,6 +3562,28 @@ extension ChatController {
         return builder
     }
 
+    /// Her hearted replies and photos as training conversations (`LovedExport`), one JSON line each,
+    /// with the system prompt she reads today (his sheet, rules and what she remembers). Built only
+    /// when he taps Export on Replies you loved.
+    func lovedTrainingFile(context: ModelContext) -> (text: String, count: Int) {
+        let history = Self.chatMessages(in: context)
+        // Each message in the same form the chat model saw it (her photo as its hidden [photo: …] line).
+        let turns: [LovedExport.Turn] = history.filter { $0.foundKindRaw == nil }.compactMap { message in
+            Self.promptTurns([message]).first.map {
+                LovedExport.Turn(id: message.id, role: $0.role, content: $0.content, createdAt: message.createdAt, hearted: message.hearted)
+            }
+        }
+        let pairs = LovedExport.pairs(from: turns)
+        let relationship = Relationship.current(in: context)
+        let facts = memoryLines(context: context)
+        let text = LovedExport.jsonl(pairs) { pair in
+            builder(tokens: 100_000, photos: pair.hasPhoto, relationship: relationship)
+                .build(profile: relationship.profile, facts: facts, summary: "", turns: pair.turns)
+                .first?.content ?? ""
+        }
+        return (text, pairs.count)
+    }
+
     /// Pinned memories always, then the most important and recent ones that fit.
     fileprivate func memoryLines(context: ModelContext) -> [String] {
         MemoryRanking.lines(MemoryRanking.select(Self.facts(in: context).map(\.item), budgetTokens: Self.memoryBudget))
@@ -3656,6 +3678,8 @@ extension ChatController {
 
     func toggleHeart(_ message: ChatMessage, context: ModelContext) {
         message.hearted.toggle()
+        // A light tap, like a Messages tapback, so a double-tap heart is felt.
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         if message.hearted, message.embeddingData == nil { Self.embed(message) }
         try? context.save()
     }
