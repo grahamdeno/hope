@@ -29,6 +29,7 @@ struct HopeApp: App {
         AudioPrep.register()
         MorningPrep.register()
         FollowingSync.register()
+        DayReviewScheduler.register()
         BackgroundRender.watchAppState()
         #if DEBUG
         if let screen = UITestHarness.screen {

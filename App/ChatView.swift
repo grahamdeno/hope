@@ -810,6 +810,7 @@ struct ChatView: View {
                 // While Hope is open: what she wrote first shows up on time, the next one gets ready
                 // while he's away from the keyboard, and older messages get their embeddings.
                 NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
+                DayReviewScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 MorningPrep.shared.attach(container: context.container, chat: chat, modelStore: modelStore, settings: settings)
                 MorningPrep.shared.showIfDue(chat: chat, context: context)
                 if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
@@ -841,11 +842,13 @@ struct ChatView: View {
                     found.checkInbox(context: context)
                     InitiativeNotifications.clearBadge()
                     NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
+                    DayReviewScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 } else {
                     if scenePhase == .background {
                         DiscreetMode.shared.appLeft()
                         ComicJobs.shared.appLeft()
                         NightlyComicScheduler.shared.appGoingToBackground()
+                        DayReviewScheduler.shared.appGoingToBackground()
                         MorningPrep.shared.schedule()
                     }
                     chat.stopBackgroundWork()

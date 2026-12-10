@@ -18,6 +18,8 @@ public enum ChatStage: Equatable, Sendable {
     case reading
     /// iOS reports the phone as critically hot: her reply waits a little for it to cool (`ChatHeat`).
     case coolingDown
+    /// A thoughtful reply is being written by Claude (talk mode's deeper thinking, `ThinkingCloud`).
+    case thinkingDeeper
 }
 
 public enum ChatWait {
@@ -49,6 +51,8 @@ public enum ChatWait {
             return "Loading her model… \(clock)"
         case .coolingDown:
             return "The phone is very hot. She'll answer as soon as it cools a little… \(clock)"
+        case .thinkingDeeper:
+            return "Thinking it through… \(clock)"
         case .reading:
             var text = "Reading the conversation… "
             if let done = readDone, let total = readTotal, total > 0 {
@@ -64,7 +68,7 @@ public enum ChatWait {
     /// its own progress check (loading a model file, the cold read).
     public static func limit(_ stage: ChatStage) -> TimeInterval? {
         switch stage {
-        case .starting, .loadingModel, .reading, .coolingDown: nil
+        case .starting, .loadingModel, .reading, .coolingDown, .thinkingDeeper: nil
         case .finishingOtherWork: 170
         case .preparing: 900
         case .waitingForPicture(let letGo): letGo ? 900 : 180
@@ -82,7 +86,7 @@ public enum ChatWait {
             return "The picture model is still busy. Close Hope (swipe it away), open it again and give it a moment before you write."
         case .reading:
             return "She stopped making progress reading the conversation. Tap Retry."
-        case .starting, .loadingModel, .coolingDown:
+        case .starting, .loadingModel, .coolingDown, .thinkingDeeper:
             return "She didn't start answering. Tap Retry."
         }
     }

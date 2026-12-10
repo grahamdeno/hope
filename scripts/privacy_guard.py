@@ -30,6 +30,10 @@
   size-capped, no web view; it holds no URL literals and sends nothing about him. When the link is a comic gallery,
   App/ComicLinkFetch.swift downloads only that gallery's page pictures the same way (the gallery page as Referer),
   kept only inside the app.
+- Deeper thinking (his request, 2026-12-10; the one cloud model, opt-in by saving his own Anthropic API key):
+  App/ThinkingCloudClient.swift posts only thoughtful talk-mode turns to api.anthropic.com. What goes out is built
+  only by HopeCore ThinkingCloud.systemPrompt and ThinkingCloud.turns (no intimate, family or Never-mention lines;
+  no memories, photos, calendar, health or location). Intimate chat never leaves the phone.
 - No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
   App/Initiative.swift, and only for the optional "She writes first" setting (they say only "Hope";
   never message text, and never a ready-notice for a picture, GIF, comic or download).
@@ -56,11 +60,13 @@ import re
 import sys
 import tempfile
 
-NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift", "App/StoryLinkFetch.swift", "App/ComicLinkFetch.swift", "App/ChatterboxVoice.swift"}
+NETWORK_ALLOWED = {"App/ModelStore.swift", "App/PrivateModel.swift", "App/LinkImageDownload.swift", "App/FoundMediaFetch.swift", "App/HockeyFeed.swift", "App/PublicFeeds.swift", "App/GutenbergFetch.swift", "App/LinkReader.swift", "App/StoryLinkFetch.swift", "App/ComicLinkFetch.swift", "App/ChatterboxVoice.swift", "App/ThinkingCloudClient.swift"}
 ALLOWED_PACKAGES = ["https://github.com/tattn/LocalLLMClient", "https://github.com/apple/ml-stable-diffusion", "https://github.com/mattmireles/kokoro-coreml", "https://github.com/ml-explore/mlx-swift", "https://github.com/iliasaz/chatterbox-coreml"]
 URL_ALLOWED = {
     "Packages/HopeCore/Sources/HopeCore/ModelChoice.swift": {"huggingface.co"},
     "App/PrivateModel.swift": {"api.github.com"},
+    # Deeper thinking (his request): thoughtful turns to the Anthropic Messages API with his own key.
+    "Packages/HopeCore/Sources/HopeCore/ThinkingCloud.swift": {"api.anthropic.com"},
     # Chatterbox, her prepared-audio reading voice: its files from Hugging Face, once, when he taps Download.
     "App/ChatterboxVoice.swift": {"huggingface.co"},
     # Capitals games (opt-in): the NHL's public schedule API, and nhl.com for the highlights link he taps.
@@ -76,6 +82,7 @@ URL_ALLOWED = {
     # CI-only chat benchmark: its one package, the app's pinned LocalLLMClient.
     "Tools/ChatBench/Package.swift": {"github.com"},
 }
+CLOUD_CLIENT = "App/ThinkingCloudClient.swift"
 SMOKE_PACKAGE = "Tools/ImageSmoke/Package.swift"
 MOTION_PACKAGE = "Tools/MotionBench/Package.swift"
 BENCH_PACKAGE = "Tools/ChatBench/Package.swift"
@@ -121,6 +128,8 @@ def check(root):
             problems.append(f"{rel}: Chatterbox is loaded only from its folder, never the package's own downloaders")
         if KOKORO_DOWNLOADER.search(text):
             problems.append(f"{rel}: her voice is loaded only from its folder, never kokoro-coreml's own downloader")
+        if rel == CLOUD_CLIENT and not all(call in text for call in ("ThinkingCloud.turns(", "ThinkingCloud.systemPrompt(")):
+            problems.append(f"{rel}: what goes to Claude must pass ThinkingCloud.turns and ThinkingCloud.systemPrompt")
         if NETWORK.search(text) and rel not in NETWORK_ALLOWED:
             problems.append(f"{rel}: network API outside the model download")
         for host in WEB_URL.findall(text):
