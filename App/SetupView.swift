@@ -64,10 +64,8 @@ struct Composer: View {
     var attach: AttachControls? = nil
     /// The main chat never locks the composer: what he sends while she's busy is queued.
     var allowsQueue = false
-    /// The main chat's + panel: Camera, Photos and Voice note, then these. Empty shows the paperclip.
+    /// The main chat's + panel: Camera and Photos, then these. Empty shows the paperclip.
     var create: [ComposerAction] = []
-    /// The mic inside the text box when it's empty: speech to text on this phone only.
-    var allowsDictation = false
     /// The main chat's link button beside the + (his request: one tap, no sheet). A system PasteButton,
     /// so iOS never asks "Allow Paste"; it hands over the copied text and the chat does the rest.
     var onPasteLink: ((String) -> Void)? = nil
@@ -79,7 +77,6 @@ struct Composer: View {
     var discreet = false
     /// The main chat's mood emoji shortcuts on top of the + panel: one tap sends that emoji alone. Nil hides them.
     var onMood: ((String) -> Void)? = nil
-    private var dictation: Dictation { Dictation.shared }
     @State private var showTray = false
     @State private var showCreate = false
     @Environment(\.colorScheme) private var scheme
@@ -89,11 +86,10 @@ struct Composer: View {
     @State private var photoItem: PhotosPickerItem?
     /// What was in the box when Send was tapped, for a moment after. The keyboard can commit its
     /// pending autocorrect or inline prediction just after the chat empties the box, which put the
-    /// sent words straight back; the dictation's last result could do the same.
+    /// sent words straight back.
     @State private var justSent: (text: String, until: Date)?
 
     private func sendTapped() {
-        dictation.stop()
         let sent = text.trimmingCharacters(in: .whitespacesAndNewlines)
         onSend()
         guard !sent.isEmpty else { return }
@@ -122,8 +118,7 @@ struct Composer: View {
         return (allowsQueue || !isGenerating) && attach.visionState != .checking && !isDownloading(attach.visionState)
     }
 
-    /// The + panel, Messages-style: Camera and Photos (a picture for her to see and react to), Voice note,
-    /// then what the chat adds (Song, Link, Send her a book, Send later).
+    /// The + panel, Messages-style: Camera and Photos (a picture for her to see and react to), then what the chat adds (Song, Link, Send her a book, Send later).
     private var panelRows: [ComposerAction] {
         var rows: [ComposerAction] = []
         if let attach, canAttach {
@@ -134,11 +129,6 @@ struct Composer: View {
             }
             rows.append(ComposerAction(title: "Photos", systemImage: "photo.on.rectangle", subtitle: "Send her a picture; she reacts", tint: .orange) {
                 if attach.visionState == .ready { showPhotos = true } else { askVision = true }
-            })
-        }
-        if allowsDictation {
-            rows.append(ComposerAction(title: "Voice note", systemImage: "waveform", subtitle: "Talk; it's typed on this phone", tint: .red) {
-                if !dictation.isListening { dictation.start(prefix: text) { heard in text = heard } }
             })
         }
         return rows + create
@@ -185,15 +175,11 @@ struct Composer: View {
                     AttachTray(pendingPhoto: attach.pendingPhoto) { showTray = false }
                 }
             }
-            if allowsDictation, let problem = dictation.problem {
-                Text(problem).font(.footnote).foregroundStyle(.orange).padding(.horizontal).padding(.top, 6)
-            }
             if isPhotoArmed, !hasPhoto {
                 armedNote
             }
             row
         }
-        .onDisappear { dictation.stop() }
         .sheet(isPresented: $showCreate) {
             PlusPanel(items: panelRows, onPick: { item in
                 showCreate = false
@@ -248,8 +234,8 @@ struct Composer: View {
             .contentShape(Rectangle())
     }
 
-    /// Right of the text box: Stop while she's busy (and nothing new to queue), Send once there's
-    /// text, otherwise the mic (on-device dictation).
+    /// Right of the text box: Stop while she's busy (and nothing new to queue), Send otherwise
+    /// (dimmed until there's something to send). Dictation is the keyboard's own mic (his call).
     @ViewBuilder
     private var trailingButton: some View {
         if isGenerating && !(allowsQueue && canSend) {
@@ -258,7 +244,7 @@ struct Composer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Stop")
-        } else if canSend || !allowsDictation {
+        } else {
             Button {
                 sendTapped()
             } label: {
@@ -268,21 +254,6 @@ struct Composer: View {
             .buttonStyle(.plain)
             .disabled(!canSend)
             .accessibilityLabel("Send")
-        } else {
-            Button {
-                if dictation.isListening {
-                    dictation.stop()
-                } else {
-                    dictation.start(prefix: text) { heard in text = heard }
-                }
-            } label: {
-                roundButton(dictation.isListening ? "waveform" : "mic",
-                            fill: dictation.isListening ? ChatColors.outgoing(scheme) : Color(.tertiarySystemFill),
-                            tint: dictation.isListening ? .white : .primary)
-                    .symbolEffect(.pulse, isActive: dictation.isListening)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
         }
     }
 
@@ -331,8 +302,8 @@ struct Composer: View {
     }
 
     /// The main chat's composer, like the Claude app's (his request): one glass box holding the text, which
-    /// grows a line at a time up to six, and under it + and the camera on the left, the mic and Send on the
-    /// right. A link pasted into the text still saves to Found at once, so there is no separate link button.
+    /// grows a line at a time up to six, and under it + and the camera on the left, Send on the right
+    /// (no mic: he dictates with the keyboard's own). A link pasted into the text still saves to Found at once, so there is no separate link button.
     private var glassBox: some View {
         VStack(alignment: .leading, spacing: 2) {
             TextField(isPhotoArmed && !hasPhoto ? "What photo would you like?" : "Message", text: $text, axis: .vertical)
@@ -352,22 +323,6 @@ struct Composer: View {
                 Spacer(minLength: 0)
                 if discreet {
                     DiscreetButton()
-                }
-                if allowsDictation {
-                    Button {
-                        if dictation.isListening {
-                            dictation.stop()
-                        } else {
-                            dictation.start(prefix: text) { heard in text = heard }
-                        }
-                    } label: {
-                        roundButton(dictation.isListening ? "waveform" : "mic",
-                                    fill: dictation.isListening ? ChatColors.outgoing(scheme) : .clear,
-                                    tint: dictation.isListening ? .white : .primary, size: 18, diameter: 36)
-                            .symbolEffect(.pulse, isActive: dictation.isListening)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
                 }
                 if isGenerating && !(allowsQueue && canSend) {
                     Button(action: onStop) {

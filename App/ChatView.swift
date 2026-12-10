@@ -544,7 +544,7 @@ struct ChatView: View {
                         chat.send(text, context: context, modelStore: modelStore, settings: settings)
                     }
                     draft = ""
-                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions, allowsDictation: true,
+                }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions,
                          onPasteLink: pasteLinkTapped, photoArmed: Binding(get: { chat.photoArmed }, set: { chat.photoArmed = $0 }), canAskPhoto: modelStore.imageState == .ready,
                          discreet: true, onMood: { sendText($0) })
             }

@@ -37,10 +37,6 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo to show her, and intruder photos if they are on. Photos stay inside Hope and are not saved to your photo library.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>The mic by the text box turns what you say into text on this phone. Nothing is recorded or kept.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Speech is turned into text on this phone only, never on a server.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Only if you turn it on in What she notices: she can see what's coming up in your calendar. It is read on this phone and never sent anywhere.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
