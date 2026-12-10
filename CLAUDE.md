@@ -241,7 +241,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Application Support/Hope/CaptionList.json (complete file protection), never sent anywhere. A caption stays in the
   list until a captioned photo is saved with exactly those words, then it is marked used. Making a picture keeps the
   caption's adult-only check (`ImagePrompt.mentionsMinor`).
-- **On the device.** No account, no server, no analytics, no cloud model and no third-party code besides
+- **On the device.** No account, no server, no analytics, no cloud model (except deeper thinking, his opt-in, under Talk mode below) and no third-party code besides
   `tattn/LocalLLMClient`, `apple/ml-stable-diffusion` and `mattmireles/kokoro-coreml` (her voice; its own Hugging
   Face downloader is never called) and `iliasaz/chatterbox-coreml` (Chatterbox, her prepared-audio reading voice; its
   `iliasaz/ruaccent-coreml` and `iliasaz/perth-coreml` come in through it on their `main` branch, as it declares, so
@@ -341,6 +341,16 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   prompt, so the cache is kept), cools the temperature (sampler only, never a reload) and lets thoughtful replies run
   longer, blended over the first two replies after a change. + panel > Talk mode: Auto, or hold Passionate or
   Thoughtful. UserDefaults only; the engine log records votes, never text.
+  Deeper thinking (his request, 2026-12-10; Her mind > Deeper thinking): with his own Anthropic API key saved
+  (Keychain only, this device, never logged) and the switch on, a thoughtful reply is written by Claude
+  (`claude-opus-5-5`, `App/ThinkingCloudClient.swift`: one HTTPS POST to api.anthropic.com per thoughtful reply,
+  ephemeral session, no cookies, cellular allowed) and her chat model isn't loaded for it. What goes out is decided
+  only by HopeCore `ThinkingCloud`: her name, the lines of her character with no intimate, family or Never-mention
+  words, the fixed adult rules, and the recent turns with none of those words; never memories, the summary, the
+  turn note (calendar, health, location), photos or anything else. Intimate chat never leaves the phone. No key,
+  no signal, an error, a refusal, his newest message holding such a word, a photo request or a photo he sent:
+  Wren answers on the phone as usual. What comes back goes through `ChildrenGuard.blocksText` like any reply.
+  The privacy guard requires the client to build its request only through `ThinkingCloud`.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.
