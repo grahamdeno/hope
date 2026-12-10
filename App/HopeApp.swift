@@ -28,6 +28,7 @@ struct HopeApp: App {
         QueuedJobsBackgroundTask.register()
         AudioPrep.register()
         FollowingSync.register()
+        DayReviewScheduler.register()
         BackgroundRender.watchAppState()
         #if DEBUG
         if let screen = UITestHarness.screen {

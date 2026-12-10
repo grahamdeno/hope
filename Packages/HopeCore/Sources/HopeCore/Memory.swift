@@ -2,7 +2,7 @@ import Foundation
 
 /// What kind of thing she remembers. Each kind fades at its own pace unless pinned.
 public enum MemoryKind: String, Codable, CaseIterable, Sendable {
-    case aboutHim, moment, joke, preference, state, plan
+    case aboutHim, moment, joke, preference, state, plan, idea, followUp
 
     public var label: String {
         switch self {
@@ -12,6 +12,8 @@ public enum MemoryKind: String, Codable, CaseIterable, Sendable {
         case .preference: "Preference"
         case .state: "Current mood or state"
         case .plan: "Plan"
+        case .idea: "Idea you explored"
+        case .followUp: "Ask him about"
         }
     }
 
@@ -24,6 +26,8 @@ public enum MemoryKind: String, Codable, CaseIterable, Sendable {
         case .preference: "LIKES"
         case .state: "NOW"
         case .plan: "PLAN"
+        case .idea: "IDEA"
+        case .followUp: "ASK"
         }
     }
 
@@ -37,8 +41,14 @@ public enum MemoryKind: String, Codable, CaseIterable, Sendable {
         case .preference: 240
         case .state: 1.5
         case .plan: 14
+        case .idea: 120
+        case .followUp: 10
         }
     }
+
+    /// Kinds that go into "Things you remember". A follow-up is raised only once it's due, in the
+    /// hidden turn note (`DayReview.dueFollowUp`), so she doesn't ask before it has happened.
+    public var inMemoryBlock: Bool { self != .followUp }
 
     public static func fromTag(_ tag: String) -> MemoryKind? {
         let clean = tag.uppercased().trimmingCharacters(in: .whitespaces)
@@ -150,20 +160,42 @@ public enum MemoryRanking {
         public let item: MemoryItem
         /// 1-based number of a known memory this one replaces, if the model said so.
         public let replaces: Int?
+        /// For a follow-up (ASK): when the thing happens, in his words ("tomorrow", "Friday", "Dec 12").
+        public let after: String?
+
+        public init(item: MemoryItem, replaces: Int?, after: String? = nil) {
+            self.item = item
+            self.replaces = replaces
+            self.after = after
+        }
+    }
+
+    /// The note format both the in-chat upkeep and the overnight review ask for.
+    public static func formatRules(userName: String) -> String {
+        let tags = MemoryKind.allCases.map { "\($0.tag) = \($0.label.lowercased())" }.joined(separator: ", ")
+        return """
+        Kinds: \(tags). Use IDEA for an idea or subject the two of you explored together, and ASK for \
+        something coming up in \(userName)'s life that you'll want to ask him about after it happens \
+        (add "| after WHEN": today, tomorrow, a weekday or a date). Importance 1 (minor) to 5 (core). \
+        If a note updates or contradicts a known one, say which number it replaces. One short note per \
+        line, exactly like:
+        - KIND | importance | the note | replaces N (or replaces -)
+        - ASK | importance | the note | replaces - | after WHEN
+        If there is nothing new, reply NONE.
+        """
+    }
+
+    public static func knownBlock(_ known: [MemoryItem]) -> String {
+        let numbered = known.enumerated().map { "\($0.offset + 1). [\($0.element.kind.tag)] \($0.element.text)" }
+        return "Known:\n" + (numbered.isEmpty ? "(nothing yet)" : numbered.joined(separator: "\n"))
     }
 
     public static func instruction(known: [MemoryItem], userName: String) -> String {
-        let numbered = known.enumerated().map { "\($0.offset + 1). [\($0.element.kind.tag)] \($0.element.text)" }
-        let tags = MemoryKind.allCases.map { "\($0.tag) = \($0.label.lowercased())" }.joined(separator: ", ")
-        return """
+        """
         From the conversation above, note anything new worth remembering about \(userName), the two of you, \
-        or how he is right now. Kinds: \(tags). Importance 1 (minor) to 5 (core). If a note updates or \
-        contradicts a known one, say which number it replaces. One note per line, exactly like:
-        - KIND | importance | the note | replaces N (or replaces -)
-        If there is nothing new, reply NONE.
+        or how he is right now. \(formatRules(userName: userName))
 
-        Known:
-        \(numbered.isEmpty ? "(nothing yet)" : numbered.joined(separator: "\n"))
+        \(knownBlock(known))
         """
     }
 
@@ -178,19 +210,24 @@ public enum MemoryRanking {
             line = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty, line.uppercased() != "NONE", !ChildrenGuard.blocksText(line) else { continue }
             let parts = line.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-            var kind = MemoryKind.aboutHim, importance = 3, replaces: Int?
+            var kind = MemoryKind.aboutHim, importance = 3, replaces: Int?, after: String?
             var text = line
             if parts.count >= 3, let k = MemoryKind.fromTag(parts[0]) {
                 kind = k
                 importance = Int(parts[1].filter(\.isNumber)) ?? 3
                 text = parts[2]
-                if parts.count >= 4 {
-                    let digits = parts[3].filter(\.isNumber)
-                    replaces = Int(digits)
+                for part in parts.dropFirst(3) {
+                    let lower = part.lowercased()
+                    if lower.hasPrefix("after") {
+                        let when = part.dropFirst(5).trimmingCharacters(in: CharacterSet(charactersIn: " :").union(.whitespaces))
+                        if !when.isEmpty { after = when }
+                    } else if lower.hasPrefix("replaces") || Int(part) != nil {
+                        replaces = Int(part.filter(\.isNumber))
+                    }
                 }
             }
             guard !text.isEmpty, text.count <= 300, seen.insert(text.lowercased()).inserted else { continue }
-            out.append(Parsed(item: MemoryItem(text: text, kind: kind, importance: importance, updatedAt: now), replaces: replaces))
+            out.append(Parsed(item: MemoryItem(text: text, kind: kind, importance: importance, updatedAt: now), replaces: replaces, after: after))
         }
         return out
     }

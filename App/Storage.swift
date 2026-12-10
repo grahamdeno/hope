@@ -299,6 +299,12 @@ final class RememberedFact {
     var pinned: Bool = false
     /// Last time it was learned or confirmed (recency decay counts from here).
     var updatedAt: Date = Date()
+    /// A follow-up (`MemoryKind.followUp`): she may ask about it from this time on (`DayReview.askAfter`).
+    var askAfter: Date?
+    /// When she was told to ask about it; it's raised once.
+    var askedAt: Date?
+    /// Set when her overnight review noted or updated it (the night's start), for "New last night".
+    var reviewedAt: Date?
 
     init(text: String, kind: MemoryKind = .aboutHim, importance: Int = 3, pinned: Bool = false) {
         self.text = text
@@ -314,6 +320,11 @@ final class RememberedFact {
 
     var item: MemoryItem {
         MemoryItem(id: id, text: text, kind: kind, importance: importance, pinned: pinned, updatedAt: updatedAt)
+    }
+
+    var followUp: DayReview.FollowUp? {
+        guard kind == .followUp else { return nil }
+        return DayReview.FollowUp(id: id, text: text, askAfter: askAfter ?? createdAt, askedAt: askedAt)
     }
 }
 

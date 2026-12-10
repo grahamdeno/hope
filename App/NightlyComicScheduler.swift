@@ -452,7 +452,7 @@ final class NightlyComicScheduler {
     }
 
     private func memoryNotes(in context: ModelContext) -> [String] {
-        let facts = (try? context.fetch(FetchDescriptor<RememberedFact>())) ?? []
+        let facts = ((try? context.fetch(FetchDescriptor<RememberedFact>())) ?? []).filter(\.kind.inMemoryBlock)
         let ranked = facts.sorted { MemoryRanking.score($0.item) > MemoryRanking.score($1.item) }
         var notes = ranked.prefix(8).map(\.text).filter { !Comics.mentionsMinor([$0]) }
         let dated = (try? context.fetch(FetchDescriptor<DatedMemory>(sortBy: [SortDescriptor(\.date, order: .reverse)]))) ?? []

@@ -328,6 +328,7 @@ struct HerMemoryPage: View {
                 NavigationLink("Storage") { StorageView() }
                 NavigationLink("Backup") { BackupView() }
             }
+            DayReviewSection()
         }
         .navigationTitle("Storage and backup")
     }
