@@ -120,6 +120,14 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   upscaler, touch-up and adult check run after the photo model is let go), waits while the phone is seriously hot
   (stops after 30 minutes), never changes his photo model, and exports its run the same way. Picture copies
   (`diag-*.jpg`) live in Application Support/Hope/Images with the same protection, at most 30, cleared with Clear.
+  Replies you loved (`App/LovedRepliesView.swift`, rules in HopeCore `LovedExport`; his request, 2026-12-10): a heart
+  only, never a thumbs down (his call, so nothing he mostly likes is trained away). Double-tap or Heart in the
+  long-press menu hearts her reply or photo; the closest hearted reply goes into her hidden turn note as a voice to
+  match. Her sheet > Between you two > Replies you loved lists them, and Export for training writes each hearted
+  reply as one chat conversation (the messages before it in the same sitting, then her reply; the system prompt she
+  reads today first) as JSON lines for the next retrain of her chat model. It is built only when he taps it, handed
+  only to the share sheet, and the temporary file is deleted when the sheet closes. A conversation the one text rule
+  refuses (`ChildrenGuard.blocksText`) is left out.
   Studio > Captioned photos can take a zip (From a zip). Every image in it is kept inside Hope; nothing is written to
   Photos. Select on that gallery opens the caption editor for the
   photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
@@ -343,6 +351,14 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
   the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone
   can't recognize on the device. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+- **Talk mode** (`App/TalkModeCenter.swift`, rules in HopeCore `TalkMode`; his request, 2026-12-10): her chat moves
+  between a passionate and a thoughtful register (serious ideas, philosophy). Each message he sends gets one
+  yes/no vote from word cues plus Apple's on-device sentence embedding (the vector already stored for recall), so
+  no model is loaded or downloaded for it and nothing leaves the phone. Two votes in a row change the register; an
+  intimate message brings her back at once. The register adds one line to the hidden turn note (never the system
+  prompt, so the cache is kept), cools the temperature (sampler only, never a reload) and lets thoughtful replies run
+  longer, blended over the first two replies after a change. + panel > Talk mode: Auto, or hold Passionate or
+  Thoughtful. UserDefaults only; the engine log records votes, never text.
 - **Model files are never committed.** The app downloads them once.
 - **Secrets** are never printed or committed.
 - **Work on a branch.** Open a PR; merge on Graham's merge go.

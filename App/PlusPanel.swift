@@ -56,6 +56,7 @@ final class PlusMenuModel {
     var linkText = ""
     var pickingBook = false
     var schedulingLater = false
+    var choosingTalk = false
     /// A short line under the chat for a moment ("She has the page", "Scheduled for 9:00 PM").
     var note: String?
     var failure: String?
@@ -84,6 +85,10 @@ final class PlusMenuModel {
             },
             ComposerAction(title: "Send later", systemImage: "clock.fill", subtitle: "Write it now, it goes at the time you pick", tint: .cyan) { [weak self] in
                 self?.schedulingLater = true
+            },
+            // Talk mode: passionate or thoughtful, chosen on its own (Auto) or held by him.
+            ComposerAction(title: "Talk mode", systemImage: "brain.head.profile", subtitle: TalkModeCenter.shared.subtitle, tint: .indigo) { [weak self] in
+                self?.choosingTalk = true
             },
         ]
     }
@@ -115,6 +120,17 @@ struct PlusMenuSheets: ViewModifier {
             .fileImporter(isPresented: $model.pickingBook, allowedContentTypes: BookImporter.types) { result in
                 guard case .success(let url) = result else { return }
                 Task { await sendBook(url) }
+            }
+            .confirmationDialog("Talk mode", isPresented: $model.choosingTalk, titleVisibility: .visible) {
+                ForEach(TalkMode.Choice.allCases, id: \.self) { choice in
+                    Button(choice == TalkModeCenter.shared.choice ? "\(choice.title) ✓" : choice.title) {
+                        TalkModeCenter.shared.choice = choice
+                        model.show(choice == .auto ? "Talk mode: Auto" : "Talk mode held on \(choice.title.lowercased())")
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Auto lets \(herName) move between passionate and thoughtful as the conversation turns. Pick one to hold it.")
             }
             .sheet(isPresented: $model.schedulingLater) {
                 SendLaterSheet(herName: herName) { at in

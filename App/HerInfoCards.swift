@@ -122,6 +122,9 @@ struct HerInfoCards: View {
             herRow("Memories", detail: "What she remembers about you", symbol: "brain", tint: .blue) {
                 MemoryView()
             }
+            herRow("Replies you loved", detail: "Your hearts, and export for her next retrain", symbol: "heart.fill", tint: .pink) {
+                LovedRepliesView()
+            }
             herRow("Rooms", detail: roomsLine, symbol: "house.fill", tint: .teal) {
                 RoomsView()
             }
