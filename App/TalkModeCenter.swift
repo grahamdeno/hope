@@ -60,14 +60,18 @@ final class TalkModeCenter {
     var blend: Double { choice == .auto ? TalkMode.blend(repliesSinceChange: state.repliesSinceChange) : 1 }
 
     private init() {
-        choice = defaults.string(forKey: Key.choice).flatMap(TalkMode.Choice.init(rawValue:)) ?? .auto
-        thoughtfulSince = defaults.object(forKey: Key.heldSince) as? Date
+        // Every stored property is set from locals first (Swift needs them all before reading any).
+        let store = UserDefaults.standard
+        let savedChoice = store.string(forKey: Key.choice).flatMap(TalkMode.Choice.init(rawValue:)) ?? .auto
+        var since = store.object(forKey: Key.heldSince) as? Date
         // Held on thoughtful from an earlier build, before sessions had a start: the session starts now.
-        if choice == .thoughtful, thoughtfulSince == nil {
-            thoughtfulSince = Date()
-            defaults.set(thoughtfulSince, forKey: Key.heldSince)
+        if savedChoice == .thoughtful, since == nil {
+            since = Date()
+            store.set(since, forKey: Key.heldSince)
         }
-        state = defaults.data(forKey: Key.state).flatMap { try? JSONDecoder().decode(TalkMode.State.self, from: $0) }
+        choice = savedChoice
+        thoughtfulSince = since
+        state = store.data(forKey: Key.state).flatMap { try? JSONDecoder().decode(TalkMode.State.self, from: $0) }
             ?? TalkMode.State()
     }
 
