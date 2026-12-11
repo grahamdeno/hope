@@ -362,9 +362,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   applies) and are kept in memory only. Covers are drawn from the title; the shelf never runs the photo model. The Share extension (`ShareExtension/`) makes no network calls; it only leaves the link or file in the
   App Group inbox, which the app empties into its own storage when it opens. From Safari, its `StoryPage.js` only
   reads the open page (address, title, HTML) for Add to her library; it makes no requests. After the files pass their checks the
-  app makes no network calls. No notifications. The composer's mic (`App/Dictation.swift`) is speech to text on
-  the phone only: `requiresOnDeviceRecognition = true` always, nothing recorded or kept, and off when the phone
-  can't recognize on the device. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+  app makes no network calls. No notifications. The chat has no mic of its own (his call, 2026-12-10: he dictates with the
+  keyboard's mic); any speech recognition added later must set `requiresOnDeviceRecognition = true`. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
 - **Talk mode** (`App/TalkModeCenter.swift`, rules in HopeCore `TalkMode`; his request, 2026-12-10): her chat moves
   between a passionate and a thoughtful register (serious ideas, philosophy). Each message he sends gets one
   yes/no vote from word cues plus Apple's on-device sentence embedding (the vector already stored for recall), so
