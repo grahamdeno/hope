@@ -18,7 +18,7 @@ struct FoundMediaBubble: View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.12))
+                    RoundedRectangle(cornerRadius: 18).fill(Theme.surfaceRaised)
                     if let url = ChatController.foundURL(message), FileManager.default.fileExists(atPath: url.path) {
                         switch message.foundKind {
                         case .gif:
@@ -84,7 +84,7 @@ private struct FoundStill: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                Color(white: 0.12)
+                Theme.surfaceRaised
             }
         }
         .frame(width: 240, height: 240)
@@ -121,7 +121,7 @@ struct ChatFrameStill: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                Color(white: 0.12)
+                Theme.surfaceRaised
             }
         }
         .task(id: url) {
@@ -385,7 +385,7 @@ struct FoundMediaViewer: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Color(white: 0.16), in: .capsule)
+                .background(Theme.surfaceToast, in: .capsule)
                 .padding(.horizontal)
                 .padding(.bottom, 96)
                 .transition(.opacity)

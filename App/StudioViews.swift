@@ -76,7 +76,7 @@ struct CaptionedPhotosView: View {
                                 if photo.isAnimated { TileBadge(text: "GIF").padding(4) }
                             }
                             .overlay(alignment: .bottomLeading) {
-                                if photo.hearted { TileBadge(symbol: "heart.fill", tint: .pink).padding(4) }
+                                if photo.hearted { TileBadge(symbol: "heart.fill", tint: Theme.heart).padding(4) }
                             }
                             .overlay(alignment: .topTrailing) {
                                 if selecting { TilePickMark(picked: selected.contains(photo.id)) }
@@ -486,7 +486,7 @@ struct StudioThumb: View {
     @State private var image: UIImage?
 
     var body: some View {
-        Color(white: 0.12)
+        Theme.surfaceRaised
             .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if let image {
@@ -675,7 +675,7 @@ struct CaptionPhotoPager: View {
                         chat.toggleHeart(photo, context: context, modelStore: modelStore)
                     } label: {
                         Image(systemName: photo.hearted ? "heart.fill" : "heart")
-                            .foregroundStyle(photo.hearted ? Color.pink : Color.white)
+                            .foregroundStyle(photo.hearted ? Theme.heart : Color.white)
                             .frame(width: 44, height: 44)
                     }
                     .accessibilityLabel(photo.hearted ? "Remove heart" : "Heart")

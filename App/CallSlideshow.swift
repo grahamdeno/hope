@@ -247,7 +247,7 @@ struct CallSlideshow: View {
             }
             if source == .her {
                 Button("Add pictures from Photos") { showPicker = true }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(Theme.accent)
             }
         }
         .foregroundStyle(.white)

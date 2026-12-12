@@ -106,7 +106,7 @@ private struct LovedRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             if let name = message.imageFileName {
-                Color(white: 0.12)
+                Theme.surfaceRaised
                     .frame(width: 56, height: 56)
                     .overlay { if let thumb { Image(uiImage: thumb).resizable().scaledToFill() } }
                     .clipShape(.rect(cornerRadius: 8))

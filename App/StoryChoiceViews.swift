@@ -78,7 +78,7 @@ struct StoryChoicePanel: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity, minHeight: 56)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.borderedProminent).tint(Theme.accent)
                 .disabled(busy)
             }
             if busy {

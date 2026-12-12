@@ -361,7 +361,7 @@ struct AutoLockOverlay: View {
                             .monospacedDigit()
                         Spacer(minLength: 0)
                         Button("Stay open") { autoLock.stayOpen() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.borderedProminent).tint(Theme.accent)
                             .controlSize(.small)
                     }
                     .padding(12)
@@ -374,7 +374,7 @@ struct AutoLockOverlay: View {
                     Text("Audio paused").font(.subheadline.weight(.semibold))
                     Spacer(minLength: 0)
                     Button("Resume") { hold.resume() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).tint(Theme.accent)
                         .controlSize(.small)
                 }
                 .padding(12)

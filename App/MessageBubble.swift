@@ -324,7 +324,7 @@ struct ProgressRing: View {
             Circle().stroke(Color.white.opacity(0.2), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: max(0.02, fraction))
-                .stroke(Color.pink, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .stroke(Theme.accentTint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.linear(duration: 0.2), value: fraction)
         }

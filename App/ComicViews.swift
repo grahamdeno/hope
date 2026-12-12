@@ -309,7 +309,7 @@ private struct ComicTile: View {
     private var fileName: String? { comic.coverFileName ?? comic.fileNames.first }
 
     var body: some View {
-        Color(white: 0.12)
+        Theme.surfaceRaised
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
                 if let image {
@@ -326,7 +326,7 @@ private struct ComicTile: View {
                         .foregroundStyle(.white)
                         .lineLimit(2)
                     if let progress {
-                        ProgressView(value: progress).tint(.pink)
+                        ProgressView(value: progress).tint(Theme.accentTint)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -341,7 +341,7 @@ private struct ComicTile: View {
                 .padding(4)
             }
             .overlay(alignment: .topTrailing) {
-                if comic.hearted { TileBadge(symbol: "heart.fill", tint: .pink).padding(4) }
+                if comic.hearted { TileBadge(symbol: "heart.fill", tint: Theme.heart).padding(4) }
             }
             .contentShape(Rectangle())
             .task(id: fileName) {
@@ -584,7 +584,7 @@ struct ComicEditor: View {
                             Spacer()
                             Button("Stop") { ComicJobs.shared.stop(comic) }.font(.footnote)
                         }
-                        ProgressView(value: job.fraction).tint(.pink)
+                        ProgressView(value: job.fraction).tint(Theme.accentTint)
                         if chat.studioProgress != nil, let page = job.page {
                             ProgressView(value: chat.studioProgress ?? 0) {
                                 Text((page == 0 ? "Cover" : "Page \(page)") + (chat.pictureStatus.map { " · " + $0 } ?? ""))
@@ -797,7 +797,7 @@ struct PanelEditor: View {
                     StudioThumb(fileName: panel.fileName).frame(width: 48)
                     if let progress { ProgressRing(fraction: progress).frame(width: 28, height: 28) }
                     if panel.isHearted {
-                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(Theme.heart)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     }
                 }
@@ -1038,7 +1038,7 @@ struct ComicReader: View {
                     if onHeart != nil {
                         Button(action: { isHearted.toggle(); onHeart?() }) {
                             Image(systemName: isHearted ? "heart.fill" : "heart").font(.body.weight(.semibold))
-                                .foregroundStyle(isHearted ? .pink : .white)
+                                .foregroundStyle(isHearted ? Theme.heart : .white)
                                 .padding(12).background(.white.opacity(0.15), in: .circle)
                         }
                         .accessibilityLabel(isHearted ? "Remove heart" : "Heart")
@@ -1475,7 +1475,7 @@ struct PanelViewer: View {
             if let current {
                 Button { jobs.toggleHeart(comic, panelID: current.id, context: context) } label: {
                     Image(systemName: current.panel.isHearted ? "heart.fill" : "heart").font(.body.weight(.semibold))
-                        .foregroundStyle(current.panel.isHearted ? .pink : .white)
+                        .foregroundStyle(current.panel.isHearted ? Theme.heart : .white)
                         .padding(12).background(.white.opacity(0.15), in: .circle)
                 }
                 .accessibilityLabel(current.panel.isHearted ? "Remove heart" : "Heart")
@@ -1494,7 +1494,7 @@ struct PanelViewer: View {
         if let current {
             VStack(spacing: 10) {
                 if jobs.drawingPanel == current.id {
-                    ProgressView(value: chat.studioProgress ?? 0).tint(.pink)
+                    ProgressView(value: chat.studioProgress ?? 0).tint(Theme.accentTint)
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         Text(chat.pictureStatus ?? jobs.progress[comic.id]?.phase ?? "Starting…").font(.footnote).foregroundStyle(.white)
                     }
@@ -1502,7 +1502,7 @@ struct PanelViewer: View {
                 } else if let candidate = jobs.candidates[current.id] {
                     Text(candidate.edit.isEmpty ? "New picture" : "New picture: \(candidate.edit)").font(.footnote).foregroundStyle(.white)
                     HStack(spacing: 12) {
-                        Button("Keep new") { jobs.keepCandidate(comic, panelID: current.id, context: context) }.buttonStyle(.borderedProminent).tint(.pink)
+                        Button("Keep new") { jobs.keepCandidate(comic, panelID: current.id, context: context) }.buttonStyle(.borderedProminent).tint(Theme.accent)
                         Button("Keep old") { jobs.discardCandidate(panelID: current.id) }.buttonStyle(.bordered).tint(.white)
                     }
                 } else {

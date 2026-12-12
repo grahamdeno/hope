@@ -26,7 +26,7 @@ struct PhoneActionCard: View {
                     if let error { Text(error).font(.caption).foregroundStyle(.red) }
                     HStack {
                         Button(action.kind == .reminder ? "Add reminder" : "Add to calendar") { add(action) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.borderedProminent).tint(Theme.accent)
                         Button("Not now") { set(.declined) }
                             .buttonStyle(.bordered)
                     }

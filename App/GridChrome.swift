@@ -104,7 +104,7 @@ struct TilePickMark: View {
         Image(systemName: picked ? "checkmark.circle.fill" : "circle")
             .font(.title3)
             .symbolRenderingMode(.palette)
-            .foregroundStyle(picked ? Color.white : Color.white, picked ? Color.accentColor : Color.black.opacity(0.25))
+            .foregroundStyle(picked ? Color.white : Color.white, picked ? Theme.accent : Color.black.opacity(0.25))
             .shadow(radius: 1)
             .padding(6)
     }
