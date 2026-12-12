@@ -58,4 +58,30 @@ final class ChatWaitTests: XCTestCase {
         p.clear()
         XCTAssertNil(p.snapshot())
     }
+
+    func testWaitCardStaysQuietAtFirstThenNamesEveryStage() {
+        XCTAssertNil(ChatWait.card(.loadingModel, elapsed: 1))
+        let stages: [ChatStage] = [.starting, .finishingOtherWork, .preparing("WHAT_A"), .waitingForPicture(letGo: true),
+                                   .waitingForPicture(letGo: false), .loadingModel, .reading, .coolingDown, .thinkingDeeper]
+        for stage in stages {
+            let card = ChatWait.card(stage, elapsed: 75)
+            XCTAssertNotNil(card)
+            XCTAssertFalse(card!.title.isEmpty)
+            XCTAssertTrue(card!.detail.contains("1:15"))
+            XCTAssertFalse(card!.title.lowercased().contains("model"))
+        }
+    }
+
+    func testWaitCardForWakingUpSaysHeCanKeepTyping() {
+        let card = ChatWait.card(.loadingModel, elapsed: 30)!
+        XCTAssertEqual(card.title, "Waking her up")
+        XCTAssertTrue(card.hint!.contains("keep typing"))
+    }
+
+    func testWaitCardForReadingShowsProgressAndExplainsALongRead() {
+        let early = ChatWait.card(.reading, elapsed: 10, readDone: 1024, readTotal: 5000)!
+        XCTAssertTrue(early.detail.contains("of"))
+        XCTAssertNil(early.hint)
+        XCTAssertNotNil(ChatWait.card(.reading, elapsed: 60, readDone: 2048, readTotal: 5000)!.hint)
+    }
 }

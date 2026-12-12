@@ -1,0 +1,83 @@
+import SwiftUI
+import HopeCore
+
+/// The one way Hope shows a wait (design review R1): what is happening, a bar only when the progress
+/// is real, how long, and what he can do meanwhile. It redraws only when its values change; nothing in
+/// it animates on its own, so a long model load costs no drawing.
+struct WaitCard: View {
+    let title: String
+    var symbol: String?
+    var symbolTint: Color = ChatColors.accentTint
+    /// 0...1 when there is real progress to show; nil draws no bar.
+    var fraction: Double?
+    /// The quieter second line: time left or time so far.
+    var detail: String?
+    /// The quietest line: what he can do meanwhile, or the technical line he asked for.
+    var hint: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .foregroundStyle(symbolTint)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+            }
+            if let fraction {
+                ProgressView(value: min(max(fraction, 0), 1))
+                    .tint(ChatColors.accentTint)
+                    .frame(width: 180)
+            }
+            if let detail {
+                Text(detail)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            if let hint {
+                Text(hint)
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .foregroundStyle(.white)
+        .background(ChatColors.incoming(.dark).opacity(0.6), in: .rect(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        .frame(maxWidth: 280, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([title, detail, hint].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+/// The last row of the chat while she is busy before her words appear. Typing dots for the first few
+/// seconds and while she writes; once a wait has a name (waking up, reading the chat, a model being
+/// prepared) the wait card takes their place, so dots never stand for a five-minute load.
+struct ChatWaitRow: View {
+    let stage: (stage: ChatStage, since: Date)?
+    let progress: PrefillProgress
+    /// What VoiceOver says for the dots.
+    let status: String
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            if let stage, let words = words(stage, at: timeline.date) {
+                WaitCard(title: words.title, detail: words.detail, hint: words.hint)
+            } else {
+                TypingBubble()
+                    .accessibilityLabel(status)
+            }
+        }
+    }
+
+    private func words(_ stage: (stage: ChatStage, since: Date), at date: Date) -> ChatWait.Card? {
+        let snapshot = progress.snapshot()
+        return ChatWait.card(stage.stage, elapsed: date.timeIntervalSince(stage.since),
+                             readDone: snapshot?.done, readTotal: snapshot?.total)
+    }
+}

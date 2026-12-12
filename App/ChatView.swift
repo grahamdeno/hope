@@ -103,6 +103,11 @@ struct ChatView: View {
         return JobCenter.shared.board.capsuleLine
     }
 
+    /// The wait she is in before her words appear, when it has a name.
+    private var waitStage: (stage: ChatStage, since: Date)? {
+        chat.isGenerating || chat.isLoadingModel ? chat.stage : nil
+    }
+
     /// One status line at a time, shown as the last row of the chat.
     private var statusText: String? {
         if chat.isLoadingModel { return "Waking her up…" }
@@ -367,23 +372,17 @@ struct ChatView: View {
                                 .tint(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            if let status = statusText {
+                            if statusText != nil || waitStage != nil {
                                 // Inline at the end of the list, never over it: his last message
                                 // stays visible just above.
-                                // Her side, like a texting app: only the three pulsing dots, whatever
-                                // she's doing (waking up, warming up, looking, typing, picking, a queued
-                                // reply); never a spinner. Photo progress lives in its card.
-                                TypingBubble()
-                                    .accessibilityLabel(status)
+                                // Her side: the three dots for the first seconds and while she writes; a
+                                // named wait (waking up, reading the chat, a model being prepared) shows
+                                // the wait card in their place. Photo progress lives in its own card.
+                                ChatWaitRow(stage: waitStage, progress: chat.prefill, status: statusText ?? "She's getting ready")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 4)
                                 .id("status")
                                 .transition(.opacity)
-                            }
-                            // Words under the dots: the dots look the same whether she is waking up, reading
-                            // the chat from scratch or waiting on a model Hope is preparing.
-                            if let current = chat.stage, chat.isGenerating || chat.isLoadingModel {
-                                ChatStageLine(stage: current.stage, since: current.since, progress: chat.prefill)
                             }
                             Color.clear.frame(height: 1).id("bottom")
                         }
@@ -973,46 +972,24 @@ struct ChatView: View {
     }
 }
 
-/// Three dots pulsing in turn inside her gray bubble, on her side of the chat.
-/// "Reading the conversation… 2,048 of 5,400 · 0:42", shown under the typing dots after a few seconds.
-struct ChatStageLine: View {
-    let stage: ChatStage
-    let since: Date
-    let progress: PrefillProgress
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { timeline in
-            let snapshot = progress.snapshot()
-            if let text = ChatWait.line(stage, elapsed: timeline.date.timeIntervalSince(since),
-                                        readDone: snapshot?.done, readTotal: snapshot?.total) {
-                Text(text)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 6)
-                    .padding(.bottom, 4)
-            }
-        }
-    }
-}
-
+/// Three dots lit in turn inside her gray bubble, on her side of the chat. The lit dot steps a few
+/// times a second (no per-frame timeline), so the dots cost almost nothing while the phone is busy.
 struct TypingBubble: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
+        TimelineView(.periodic(from: .now, by: 0.4)) { timeline in
+            let lit = Int(timeline.date.timeIntervalSinceReferenceDate / 0.4) % 3
             let ink = ChatColors.foreground(outgoing: false, colorScheme)
             HStack(spacing: 5) {
                 ForEach(0..<3, id: \.self) { index in
-                    let phase = (t * 2.4 - Double(index) * 0.35).truncatingRemainder(dividingBy: 2.4)
-                    let pulse = max(0, sin(min(phase, .pi)))
                     Circle()
-                        .fill(ink.opacity(0.35 + 0.5 * pulse))
+                        .fill(ink.opacity(index == lit ? 0.85 : 0.35))
                         .frame(width: 8, height: 8)
-                        .scaleEffect(0.8 + 0.25 * pulse)
+                        .scaleEffect(index == lit ? 1.05 : 0.8)
                 }
             }
+            .animation(.easeInOut(duration: 0.3), value: lit)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .background(ChatColors.incoming(colorScheme), in: .rect(cornerRadius: 18))
