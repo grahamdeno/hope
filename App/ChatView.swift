@@ -48,6 +48,8 @@ struct ChatView: View {
     @State private var creatingComic = false
     @State private var creatingStory = false
     /// GIF from the Create sheet: from her photos, from a link, or his GIFs gallery.
+    /// Studio in the + panel: what to make (captioned photo, GIF, comic, story).
+    @State private var askStudio = false
     @State private var askGIF = false
     @State private var linkingGIF = false
     @State private var showGIFs = false
@@ -652,6 +654,14 @@ struct ChatView: View {
             }
             .navigationDestination(isPresented: $showGIFs) { CaptionedPhotosView(shelf: .gifs) }
             .modifier(PlusMenuSheets(model: plus, herName: herName, send: sendText))
+            .confirmationDialog("Studio", isPresented: $askStudio, titleVisibility: .visible) {
+                // Each opens once this menu has gone, like a row picked on the + panel.
+                Button("Captioned photo") { afterStudioMenu { creatingCaption = true } }
+                Button("GIF") { afterStudioMenu { askGIF = true } }
+                Button("Comic") { afterStudioMenu { creatingComic = true } }
+                Button("After Dark story") { afterStudioMenu { creatingStory = true } }
+                Button("Cancel", role: .cancel) {}
+            }
             .confirmationDialog("Make a GIF", isPresented: $askGIF, titleVisibility: .visible) {
                 Button("From her photos") { makingGIF = true }
                 Button("From a link") { linkingGIF = true }
@@ -943,9 +953,18 @@ struct ChatView: View {
         return { chat.regenerate(message, context: context, modelStore: modelStore, settings: settings) }
     }
 
-    /// The + panel's own rows after Camera, Photos and Voice note. Making things (Studio, Story, Comic) is on
-    /// her details sheet now.
-    private var createActions: [ComposerAction] { plus.actions(herName: herName) }
+    private func afterStudioMenu(_ open: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: open)
+    }
+
+    /// The + panel's own rows after Camera and Photos: Studio first (the one door to making things: captioned
+    /// photo, GIF, comic, story), then what the chat adds. Opening Studio loads no model; work starts only in
+    /// the screen he picks.
+    private var createActions: [ComposerAction] {
+        [ComposerAction(title: "Studio", systemImage: "paintbrush.pointed.fill",
+                        subtitle: "Captioned photo, GIF, comic or story", tint: .purple) { askStudio = true }]
+            + plus.actions(herName: herName)
+    }
 
     /// His message, sent as if he typed it (Song, Link, Send her a book, Send later).
     private func sendText(_ text: String) {
