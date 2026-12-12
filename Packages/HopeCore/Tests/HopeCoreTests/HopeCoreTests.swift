@@ -119,6 +119,22 @@ final class SetupInterviewTests: XCTestCase {
         XCTAssertEqual(Set(SetupInterview.steps.map(\.field)), Set(PersonaProfile.Field.allCases))
         XCTAssertNil(SetupInterview.nextStep(after: SetupInterview.steps.count))
     }
+
+    func testProgressLabelCountsFromOneAndEndsAfterTheLastQuestion() {
+        XCTAssertEqual(SetupInterview.progressLabel(answered: 0), "Question 1 of \(SetupInterview.steps.count)")
+        XCTAssertEqual(SetupInterview.progressLabel(answered: 2), "Question 3 of \(SetupInterview.steps.count)")
+        XCTAssertNil(SetupInterview.progressLabel(answered: SetupInterview.steps.count))
+    }
+
+    func testOnlySomeQuestionsCanBeSkippedAndNeverHerName() {
+        XCTAssertFalse(SetupInterview.steps[0].optional)
+        XCTAssertTrue(SetupInterview.steps.contains { $0.optional })
+        XCTAssertTrue(SetupInterview.steps.contains { !$0.optional })
+    }
+
+    func testClosingLinePointsToARealScreen() {
+        XCTAssertFalse(SetupInterview.closing.contains("Settings"))
+    }
 }
 
 final class ImagePromptTests: XCTestCase {

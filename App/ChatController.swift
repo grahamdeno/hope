@@ -3425,9 +3425,34 @@ final class ChatController {
         if let next = SetupInterview.nextStep(after: relationship.setupAnswered) {
             context.insert(ChatMessage(role: .assistant, text: next.question, isSetup: true, createdAt: Date().addingTimeInterval(0.01)))
         } else {
+            // Her closing line stays on the setup screen until he taps Start talking (`finishSetup`), so he reads it.
             context.insert(ChatMessage(role: .assistant, text: SetupInterview.closing, isSetup: true, createdAt: Date().addingTimeInterval(0.01)))
-            relationship.setupComplete = true
         }
+        try? context.save()
+    }
+
+    /// Skip for now, on a question marked optional: its field stays empty and she asks the next one.
+    func skipSetup(context: ModelContext) {
+        let relationship = Relationship.current(in: context)
+        guard let step = SetupInterview.nextStep(after: relationship.setupAnswered), step.optional else { return }
+        relationship.setupAnswered += 1
+        if let next = SetupInterview.nextStep(after: relationship.setupAnswered) {
+            context.insert(ChatMessage(role: .assistant, text: next.question, isSetup: true))
+        } else {
+            context.insert(ChatMessage(role: .assistant, text: SetupInterview.closing, isSetup: true))
+        }
+        try? context.save()
+    }
+
+    /// Start talking: setup ends and her closing line opens the chat as her first message (plain text, no
+    /// model), so the first conversation never starts on an empty screen.
+    func finishSetup(context: ModelContext) {
+        let relationship = Relationship.current(in: context)
+        guard !relationship.setupComplete, SetupInterview.nextStep(after: relationship.setupAnswered) == nil else { return }
+        if Self.chatMessages(in: context).isEmpty {
+            context.insert(ChatMessage(role: .assistant, text: SetupInterview.closing))
+        }
+        relationship.setupComplete = true
         try? context.save()
     }
 
