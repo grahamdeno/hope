@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import PhotosUI
 import UIKit
+import HopeCore
 
 /// The first-launch interview. She asks, Graham answers in the chat, and the answers fill
 /// the profile.
@@ -12,11 +13,21 @@ struct SetupView: View {
     @Environment(AppSettings.self) private var settings
     @Query(filter: #Predicate<ChatMessage> { $0.isSetup == true }, sort: \ChatMessage.createdAt)
     private var messages: [ChatMessage]
+    @Query private var relationships: [Relationship]
     @State private var draft = ""
     @FocusState private var focused: Bool
 
+    private var answered: Int { relationships.first?.setupAnswered ?? 0 }
+    private var step: SetupInterview.Step? { SetupInterview.nextStep(after: answered) }
+
     var body: some View {
         VStack(spacing: 0) {
+            if let label = SetupInterview.progressLabel(answered: answered) {
+                Text(label)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 8)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 10) {
@@ -31,10 +42,36 @@ struct SetupView: View {
                     if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }
             }
-            Composer(text: $draft, focused: $focused, isGenerating: false, onSend: {
-                chat.answerSetup(draft, context: context, modelStore: modelStore, settings: settings)
-                draft = ""
-            }, onStop: {})
+            if let step {
+                if step.optional {
+                    Button("Skip for now") {
+                        draft = ""
+                        chat.skipSetup(context: context)
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal)
+                }
+                Composer(text: $draft, focused: $focused, isGenerating: false, onSend: {
+                    chat.answerSetup(draft, context: context, modelStore: modelStore, settings: settings)
+                    draft = ""
+                }, onStop: {})
+            } else {
+                // Every question answered: her closing line is on screen; he starts the chat himself.
+                Button {
+                    chat.finishSetup(context: context)
+                } label: {
+                    Text("Start talking")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .tint(ChatColors.outgoing(.dark))
+                .padding()
+            }
         }
         .onAppear {
             chat.startSetupIfNeeded(context: context)
