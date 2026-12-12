@@ -24,6 +24,9 @@ enum ChatColors {
             : Color(red: 233.0 / 255, green: 233.0 / 255, blue: 235.0 / 255)
     }
 
+    /// A lighter plum for icons, progress and small text on the dark chat (plum itself is too dim there).
+    static let accentTint = Color(red: 208.0 / 255, green: 138.0 / 255, blue: 200.0 / 255)
+
     static func foreground(outgoing: Bool, _ scheme: ColorScheme) -> Color {
         if outgoing || scheme == .dark { return .white }
         return .black
@@ -264,47 +267,26 @@ struct PhotoStatusBubble: View {
             let line = PhotoStatusLine.line(phase: phase, fraction: progress,
                                             secondsLeft: info?.secondsLeft, firstLoad: info?.firstLoad ?? false,
                                             retryNote: info?.retryNote)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    icon(line.stage)
-                    Text(line.title)
-                        .font(.subheadline.weight(.medium))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                }
-                if let fraction = line.fraction {
-                    ProgressView(value: min(max(fraction, 0), 1))
-                        .tint(.pink)
-                        .frame(width: 180)
-                }
-                if let detail = line.detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                }
-                if showDetails, let technical = info == nil ? nil : chat.pictureStatus {
-                    Text(technical).font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            .animation(.easeOut(duration: 0.25), value: line.stage)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .foregroundStyle(ChatColors.foreground(outgoing: false, colorScheme))
-            .background(ChatColors.incoming(colorScheme).opacity(0.6), in: ChatBubbleShape(outgoing: false, tail: true))
-            .frame(maxWidth: 260, alignment: .leading)
-            .contentShape(.rect)
-            .onTapGesture { showDetails.toggle() }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel([line.title, line.detail].compactMap { $0 }.joined(separator: ", "))
-            .accessibilityHint("Shows more detail")
+            // The same wait card as the chat's other waits; the technical line shows when he taps it.
+            WaitCard(title: line.title, symbol: symbol(line.stage),
+                     symbolTint: line.stage == .cooling ? .orange : ChatColors.accentTint,
+                     fraction: line.fraction, detail: line.detail,
+                     hint: showDetails && info != nil ? chat.pictureStatus : nil)
+                .animation(.easeOut(duration: 0.25), value: line.stage)
+                .contentShape(.rect)
+                .onTapGesture { showDetails.toggle() }
+                .accessibilityHint("Shows more detail")
         }
     }
 
-    @ViewBuilder private func icon(_ stage: PhotoStatusLine.Stage) -> some View {
+    private func symbol(_ stage: PhotoStatusLine.Stage) -> String {
         switch stage {
-        case .warming, .redrawing: ProgressView().controlSize(.small)
-        case .cooling: Image(systemName: "thermometer.medium").foregroundStyle(.orange)
-        case .drawing: Image(systemName: "paintbrush.pointed.fill").foregroundStyle(.pink)
-        case .finishing: Image(systemName: "sparkles").foregroundStyle(.pink)
-        case .checking: Image(systemName: "checkmark.shield").foregroundStyle(.secondary)
+        case .warming: "camera.fill"
+        case .redrawing: "arrow.clockwise"
+        case .cooling: "thermometer.medium"
+        case .drawing: "paintbrush.pointed.fill"
+        case .finishing: "sparkles"
+        case .checking: "checkmark.shield"
         }
     }
 }

@@ -64,6 +64,47 @@ public enum ChatWait {
         }
     }
 
+    /// The wait card's words (design review R1): what is happening, how long it has been, and what he can
+    /// do meanwhile. One shape for every wait, in her voice, with no model or engine names.
+    public struct Card: Equatable, Sendable {
+        public var title: String
+        public var detail: String
+        public var hint: String?
+    }
+
+    /// The card shown in place of the typing dots, or nil while it is still quick.
+    public static func card(_ stage: ChatStage, elapsed: TimeInterval, readDone: Int? = nil, readTotal: Int? = nil) -> Card? {
+        guard elapsed >= showAfter else { return nil }
+        let clock = clock(elapsed)
+        switch stage {
+        case .starting:
+            return Card(title: "Getting started", detail: clock, hint: nil)
+        case .finishingOtherWork:
+            return Card(title: "Finishing something she was doing", detail: clock, hint: nil)
+        case .preparing(let what):
+            return Card(title: "Getting \(what) ready", detail: "Once after an update · \(clock)",
+                        hint: "Keep Hope open. She answers when it's done.")
+        case .waitingForPicture(let letGo):
+            return Card(title: letGo ? "Putting away the last photo first" : "Finishing an earlier photo first",
+                        detail: clock, hint: nil)
+        case .loadingModel:
+            return Card(title: "Waking her up", detail: "This can take a few minutes · \(clock)",
+                        hint: "You can keep typing. She answers when she's awake.")
+        case .coolingDown:
+            return Card(title: "Letting the phone cool down", detail: clock,
+                        hint: "She answers as soon as it cools a little.")
+        case .thinkingDeeper:
+            return Card(title: "Thinking it through", detail: clock, hint: nil)
+        case .reading:
+            var detail = clock
+            if let done = readDone, let total = readTotal, total > 0 {
+                detail = "\(done.formatted()) of \(total.formatted()) · \(clock)"
+            }
+            return Card(title: "Reading the conversation", detail: detail,
+                        hint: elapsed >= 20 ? "The first reply after opening Hope reads the whole chat, so it takes longest." : nil)
+        }
+    }
+
     /// How long a stage may take before it is called stuck. Nil when it can't be interrupted or has
     /// its own progress check (loading a model file, the cold read).
     public static func limit(_ stage: ChatStage) -> TimeInterval? {
