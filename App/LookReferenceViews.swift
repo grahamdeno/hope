@@ -195,7 +195,7 @@ struct LookReferenceOffer: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 6)
-        .background(Color(white: 0.12))
+        .background(Theme.surfaceRaised)
         .sheet(isPresented: $showSheet) {
             NavigationStack {
                 Form { LookReferenceSection() }

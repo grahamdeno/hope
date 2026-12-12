@@ -390,7 +390,7 @@ struct ModelGuideSheet: View {
                                     center.perform(action, for: subject, store: modelStore)
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .tint(action == .stop ? Color.red : Color.accentColor)
+                                .tint(action == .stop ? Color.red : Theme.accent)
                             }
                         }
                         .padding(.vertical, 4)
@@ -459,7 +459,7 @@ private struct ModelGuideStepRow: View {
                 if let action = step.action {
                     Button(Self.label(action, step: step), role: action == .stop ? ButtonRole.destructive : nil) { act(action) }
                         .buttonStyle(.borderedProminent)
-                        .tint(action == .stop ? Color.red : Color.accentColor)
+                        .tint(action == .stop ? Color.red : Theme.accent)
                         .controlSize(.small)
                         .padding(.top, 2)
                 }

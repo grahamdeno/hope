@@ -115,7 +115,7 @@ struct JobRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: entry.kind.symbol).foregroundStyle(.pink).frame(width: 24)
+            Image(systemName: entry.kind.symbol).foregroundStyle(Theme.accentTint).frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 HStack(spacing: 6) {
@@ -127,7 +127,7 @@ struct JobRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 if !entry.status.isFinished, let progress = entry.progress {
-                    ProgressView(value: progress).tint(.pink)
+                    ProgressView(value: progress).tint(Theme.accentTint)
                 }
                 if let line = live ?? entry.detail, !entry.status.isFinished {
                     Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
@@ -143,7 +143,7 @@ struct JobRow: View {
 
     private var color: Color {
         switch entry.status {
-        case .running: .pink
+        case .running: Theme.accentTint
         case .paused: .orange
         case .failed: .red
         default: .secondary

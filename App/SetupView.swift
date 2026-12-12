@@ -49,7 +49,7 @@ struct ComposerAction: Identifiable {
     let systemImage: String
     var subtitle: String = ""
     /// The round icon's color in the + panel.
-    var tint: Color = .pink
+    var tint: Color = Theme.accent
     let action: () -> Void
     var id: String { title }
 }
@@ -260,7 +260,7 @@ struct Composer: View {
     /// Shown while the camera button is armed: what Send will do, and a way to turn it off.
     private var armedNote: some View {
         HStack(spacing: 8) {
-            Image(systemName: "camera.fill").foregroundStyle(.pink)
+            Image(systemName: "camera.fill").foregroundStyle(Theme.accentTint)
             Text("Photo request: she answers your next message with a photo")
                 .font(.footnote)
                 .foregroundStyle(.primary)
@@ -276,7 +276,7 @@ struct Composer: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Color.pink.opacity(0.14), in: .capsule)
+        .background(Theme.accentTint.opacity(0.16), in: .capsule)
         .padding(.horizontal)
         .padding(.top, 6)
         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -291,7 +291,7 @@ struct Composer: View {
                 if photoArmed.wrappedValue { focused.wrappedValue = true }
             } label: {
                 roundButton(photoArmed.wrappedValue ? "camera.fill" : "camera",
-                            fill: photoArmed.wrappedValue ? Color.pink : Color(.tertiarySystemFill),
+                            fill: photoArmed.wrappedValue ? Theme.accent : Color(.tertiarySystemFill),
                             tint: photoArmed.wrappedValue ? .white : .primary, size: 18)
             }
             .buttonStyle(.plain)
@@ -362,7 +362,7 @@ struct Composer: View {
                 if photoArmed.wrappedValue { focused.wrappedValue = true }
             } label: {
                 roundButton(photoArmed.wrappedValue ? "camera.fill" : "camera",
-                            fill: photoArmed.wrappedValue ? Color.pink : .white.opacity(0.10),
+                            fill: photoArmed.wrappedValue ? Theme.accent : .white.opacity(0.10),
                             tint: photoArmed.wrappedValue ? .white : .primary, size: 16, diameter: 36)
             }
             .buttonStyle(.plain)

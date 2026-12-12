@@ -484,7 +484,7 @@ private struct RoomListRow: View {
             }
             Spacer(minLength: 8)
             if picked {
-                Image(systemName: "checkmark").font(.body.bold()).foregroundStyle(.pink)
+                Image(systemName: "checkmark").font(.body.bold()).foregroundStyle(Theme.accentTint)
                     .accessibilityLabel("Current room")
             }
         }

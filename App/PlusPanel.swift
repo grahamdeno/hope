@@ -451,7 +451,7 @@ struct PlusNoteLine: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(Color(white: 0.12), in: .capsule)
+                .background(Theme.surfaceRaised, in: .capsule)
                 .padding(.top, 2)
         } else if let failure = model.failure {
             HStack(alignment: .firstTextBaseline) {
@@ -466,7 +466,7 @@ struct PlusNoteLine: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(Color(white: 0.12), in: .capsule)
+                .background(Theme.surfaceRaised, in: .capsule)
                 .padding(.top, 2)
         }
     }

@@ -957,7 +957,7 @@ struct ShelfComicImage: View {
     private var fileName: String? { comic.coverFileName ?? comic.fileNames.first }
 
     var body: some View {
-        Color(white: 0.14)
+        Theme.surfaceRaised
             .overlay {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()

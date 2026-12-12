@@ -219,7 +219,7 @@ struct FoundGalleryView: View {
                 Label("Play straight through", systemImage: "play.fill")
                     .font(.subheadline.weight(.semibold))
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.borderedProminent).tint(Theme.accent)
             .accessibilityHint("Plays every item full screen in the order shown, newest first")
         }
         .padding(.horizontal, 12)
@@ -241,7 +241,7 @@ struct FoundGalleryView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Color(white: 0.16), in: .capsule)
+            .background(Theme.surfaceToast, in: .capsule)
             .padding(.horizontal)
             .padding(.bottom, 6)
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -251,7 +251,7 @@ struct FoundGalleryView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(Color(white: 0.14), in: .capsule)
+                .background(Theme.surfaceToast, in: .capsule)
                 .padding(.bottom, 6)
                 .onTapGesture { self.message = nil }
         } else if !items.isEmpty {
@@ -306,7 +306,7 @@ private struct FoundCell: View {
     @State private var length: String?
 
     var body: some View {
-        Color(white: 0.12)
+        Theme.surfaceRaised
             .aspectRatio(1, contentMode: .fit)
             .overlay { content }
             .clipped()
@@ -325,7 +325,7 @@ private struct FoundCell: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 HStack(spacing: 3) {
-                    if item.hearted { TileBadge(symbol: "heart.fill", tint: .pink) }
+                    if item.hearted { TileBadge(symbol: "heart.fill", tint: Theme.heart) }
                     if item.kind == .video, item.muted { TileBadge(symbol: "speaker.slash.fill") }
                     if item.kind == .gif { TileBadge(text: "GIF") }
                     if item.kind == .video, let length { TileBadge(text: length) }

@@ -227,7 +227,7 @@ struct LockView: View {
                 Label("Unlock", systemImage: "faceid")
                     .font(.title3)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.borderedProminent).tint(Theme.accent)
         }
     }
 }

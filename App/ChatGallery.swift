@@ -350,7 +350,7 @@ private struct GalleryCell: View {
     @State private var image: UIImage?
 
     var body: some View {
-        Color(white: 0.12)
+        Theme.surfaceRaised
             .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if let image {
@@ -360,7 +360,7 @@ private struct GalleryCell: View {
             .clipped()
             .overlay(alignment: .bottomLeading) {
                 if hearted {
-                    TileBadge(symbol: "heart.fill", tint: .pink).padding(4)
+                    TileBadge(symbol: "heart.fill", tint: Theme.heart).padding(4)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -476,7 +476,7 @@ struct GalleryPager: View {
                     } label: {
                         Image(systemName: hearted.contains(item.id) ? "heart.fill" : "heart")
                             .font(.title3.bold()).padding(12).background(.black.opacity(0.5), in: .circle)
-                            .foregroundStyle(hearted.contains(item.id) ? .pink : .white)
+                            .foregroundStyle(hearted.contains(item.id) ? Theme.heart : .white)
                     }
                     .accessibilityLabel(hearted.contains(item.id) ? "Remove heart" : "Heart")
                 }
@@ -644,7 +644,7 @@ private struct MessageDeletedBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Color(white: 0.16), in: .capsule)
+        .background(Theme.surfaceToast, in: .capsule)
         .padding(.horizontal)
     }
 }

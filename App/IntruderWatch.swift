@@ -241,7 +241,7 @@ struct IntruderBanner: View {
                 }
                 Spacer(minLength: 0)
                 Button("View") { showLog = true }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(Theme.accent)
                     .controlSize(.small)
                 Button {
                     log.markSeen()

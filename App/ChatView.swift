@@ -344,7 +344,7 @@ struct ChatView: View {
                                 }
                                 .overlay(alignment: .bottomLeading) {
                                     if message.hearted {
-                                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(Theme.heart)
                                             .padding(4).background(Color(white: 0.1), in: .circle)
                                             .offset(x: -4, y: 6)
                                             .accessibilityLabel("Hearted")
@@ -473,7 +473,7 @@ struct ChatView: View {
                     }
                     .padding(.horizontal)
                     .padding(.vertical, 8)
-                    .background(Color(white: 0.14), in: .capsule)
+                    .background(Theme.surfaceToast, in: .capsule)
                     .padding(.horizontal)
                     .padding(.bottom, 4)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -489,7 +489,7 @@ struct ChatView: View {
                         .lineLimit(1)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Color(white: 0.12), in: .capsule)
+                        .background(Theme.surfaceRaised, in: .capsule)
                         .padding(.top, 2)
                 } else if let saved = found.savedNote {
                     // Quiet: a small mark for a moment, no message in the chat and no notification.
@@ -498,7 +498,7 @@ struct ChatView: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Color(white: 0.12), in: .capsule)
+                        .background(Theme.surfaceRaised, in: .capsule)
                         .padding(.top, 2)
                         .transition(.opacity)
                 } else if let failure = found.failure {
@@ -909,7 +909,7 @@ struct ChatView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(Color(white: 0.12), in: .capsule)
+                .background(Theme.surfaceRaised, in: .capsule)
                 .padding(.top, 2)
         case .checking:
             Label("Checking her photos…", systemImage: "checkmark.shield")
@@ -917,7 +917,7 @@ struct ChatView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(Color(white: 0.12), in: .capsule)
+                .background(Theme.surfaceRaised, in: .capsule)
                 .padding(.top, 2)
         case .failed:
             HStack(alignment: .firstTextBaseline) {

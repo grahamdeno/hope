@@ -187,7 +187,7 @@ struct GIFMakerView: View {
                         if let phase = chat.pictureStatus { Text(phase).font(.footnote).foregroundStyle(.secondary) }
                     } else {
                         Button("Make GIF (\(motion.label))") { run([motion]) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.borderedProminent).tint(Theme.accent)
                             .frame(maxWidth: .infinity)
                             .disabled(!canMake)
                         Button("Compare all motions") { run(compareList) }
@@ -522,7 +522,7 @@ struct MotionCompareView: View {
                             if let photo = item.photo, let name = photo.plainFileName {
                                 CompareGridStill(fileName: name) { focused = item.id }
                             } else {
-                                RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.15)).aspectRatio(0.75, contentMode: .fit)
+                                RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceRaised).aspectRatio(0.75, contentMode: .fit)
                                     .overlay { Text("Not made").foregroundStyle(.secondary) }
                             }
                             if let note = item.note { Text(note).font(.caption).foregroundStyle(.secondary) }
@@ -556,7 +556,7 @@ private struct CompareGridStill: View {
                     .resizable()
                     .aspectRatio(image.size.width / max(1, image.size.height), contentMode: .fit)
             } else {
-                RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.15)).aspectRatio(0.75, contentMode: .fit)
+                RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceRaised).aspectRatio(0.75, contentMode: .fit)
             }
         }
         .clipShape(.rect(cornerRadius: 8))
@@ -858,7 +858,7 @@ private struct GIFBlock<Content: View>: View {
             VStack(alignment: .leading, spacing: 12) { content }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(white: 0.11), in: .rect(cornerRadius: 12))
+                .background(Theme.surfaceRaised, in: .rect(cornerRadius: 12))
             if let footer {
                 Text(footer).font(.footnote).foregroundStyle(.secondary)
             }
