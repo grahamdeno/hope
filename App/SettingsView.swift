@@ -348,10 +348,8 @@ struct PersonaEditor: View {
 
 struct MemoryView: View {
     @Environment(\.modelContext) private var context
-    @Environment(ChatController.self) private var chat
     @Query(sort: \RememberedFact.createdAt) private var facts: [RememberedFact]
     @Query private var relationships: [Relationship]
-    @State private var confirmClear = false
     @State private var newFact = ""
 
     /// Notes from her latest overnight review (within the last day).
@@ -449,16 +447,8 @@ struct MemoryView: View {
                     Text("Updated by her as you talk.")
                 }
             }
-            Section {
-                Button("Clear everything", role: .destructive) { confirmClear = true }
-            } footer: {
-                Text("Her persona stays.")
-            }
         }
         .navigationTitle("Memory")
-        .confirmationDialog("Clear every message and memory?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear everything", role: .destructive) { chat.clearEverything(context: context) }
-        }
     }
 }
 
