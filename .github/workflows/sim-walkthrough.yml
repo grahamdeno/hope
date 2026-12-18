@@ -1,0 +1,51 @@
+name: Simulator walkthrough
+
+# Manual only. Builds the Debug app for the iPhone Simulator, walks every screen and the first-launch,
+# leave-and-return and kill-and-reopen scenarios on placeholder data (scripts/sim_walkthrough.sh), and keeps
+# the screenshots and report as a run artifact for 7 days. No model is loaded or downloaded. It archives
+# nothing, uploads nothing to TestFlight and writes nothing to App Store Connect.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  walkthrough:
+    name: Walk every screen in the Simulator
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app
+          xcodebuild -version
+      - name: Build the iPhone app for the Simulator (Debug)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Hope.xcodeproj \
+            -scheme Hope \
+            -destination "generic/platform=iOS Simulator" \
+            -configuration Debug \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            build
+      - name: Walk through
+        run: scripts/sim_walkthrough.sh "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Hope.app" "$RUNNER_TEMP/walkthrough"
+      - name: Report
+        if: always()
+        run: cat "$RUNNER_TEMP/walkthrough/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hope-walkthrough
+          path: ${{ runner.temp }}/walkthrough
+          retention-days: 7
