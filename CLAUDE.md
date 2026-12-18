@@ -32,6 +32,13 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   in-betweens on a synthetic pattern, and runs the optional AI video model from the private `video-v3` release of
   `grahamdeno/hope-models` (`HOPE_MODELS_TOKEN` secret) on a neutral still-life picture, logging only numbers
   (time per stage, peak memory). No artifacts; it uploads and deploys nothing.
+- `.github/workflows/sim-walkthrough.yml` runs only by hand (`workflow_dispatch`). On a Mac runner it builds the
+  Debug app for the iPhone Simulator and runs `scripts/sim_walkthrough.sh`: the Debug-only walkthrough harness
+  (`App/WalkthroughHarness.swift`, `-HopeWalkthrough`) opens every screen and the first-launch, leave-and-return and
+  kill-and-reopen scenarios on placeholder data only (NAME_A, FACT_A, drawn colour pictures; no persona text), at
+  normal and the largest text and on the smallest iPhone the runner has. No model is loaded or downloaded. Its
+  screenshots and report are kept as a run artifact for 7 days; it archives nothing and writes nothing to App
+  Store Connect.
 - There is no `testflight` branch trigger, no `release` branch, no site and no listing workflow in this repo.
 - A merge to `main` uploads and deploys nothing.
 - Any change to a workflow, branch or path trigger updates this list in the same PR.
