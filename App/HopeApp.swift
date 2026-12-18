@@ -32,6 +32,10 @@ struct HopeApp: App {
         DayReviewScheduler.register()
         BackgroundRender.watchAppState()
         #if DEBUG
+        if let screen = Walkthrough.screen {
+            container = Walkthrough.makeContainer(for: screen)
+            return
+        }
         if let screen = UITestHarness.screen {
             container = UITestHarness.makeContainer(for: screen)
             return
@@ -49,7 +53,9 @@ struct HopeApp: App {
             if let container, let modelStore, let settings {
                 Group {
                     #if DEBUG
-                    if let screen = UITestHarness.screen {
+                    if let screen = Walkthrough.screen {
+                        Walkthrough.HarnessView(screen: screen)
+                    } else if let screen = UITestHarness.screen {
                         UITestHarness.HarnessView(screen: screen)
                     } else {
                         RootView()

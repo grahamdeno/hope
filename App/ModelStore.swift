@@ -143,6 +143,14 @@ final class ModelStore {
         }
         retireCharacterModelOnce()
         clearFalseUpdateOnce()
+        #if DEBUG
+        // The Simulator walkthrough: both models count as on the phone so every screen can be opened.
+        // Nothing is loaded or downloaded (kickModelPrep does nothing in a walkthrough).
+        if Walkthrough.active, Walkthrough.modelsReady {
+            state = .ready
+            imageState = .ready
+        }
+        #endif
     }
 
     /// The newest hosted chat model that is downloaded and checked, if any.
@@ -1464,6 +1472,9 @@ final class ModelStore {
     ///
     /// Off: the private-model auto install and the quiet WAI switch behave as they did before.
     func kickModelPrep(isBusy: Bool, becameActive: Bool = false) {
+        #if DEBUG
+        if Walkthrough.active { return }
+        #endif
         if becameActive { prepPaused = false }
         guard FeatureFlags.autoModelPrepOn else {
             if imageState == .ready, Self.imageFilesPresent(imageSpec) { fetchDefaultImageModelIfNeeded() }
