@@ -1040,13 +1040,9 @@ struct CaptionEditor: View {
         } else if progress != nil {
             // The photo above is the old one until the new picture is made.
             Section {
-                HStack(spacing: 10) {
-                    ProgressRing(fraction: chat.studioProgress ?? 0).frame(width: 28, height: 28)
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text(chat.pictureStatus ?? "Starting…").font(.footnote)
-                    }
-                    Spacer()
-                    Button("Stop") { job?.cancel() }.font(.footnote)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    WaitCard(title: "Making the picture", fraction: chat.studioProgress,
+                             detail: chat.pictureStatus ?? "Starting…", plain: true, stop: { job?.cancel() })
                 }
             }
         }
@@ -1154,13 +1150,9 @@ struct CaptionEditor: View {
                 .padding(10)
             }
             if progress != nil {
-                VStack(spacing: 6) {
-                    ProgressRing(fraction: chat.studioProgress ?? 0).frame(width: 56, height: 56)
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text(chat.pictureStatus ?? "Starting…").font(.caption).foregroundStyle(.white)
-                            .padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.5), in: .capsule)
-                    }
-                    Button("Stop") { job?.cancel() }.font(.caption).buttonStyle(.borderedProminent).tint(.secondary)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    WaitCard(title: "Making the picture", fraction: chat.studioProgress,
+                             detail: chat.pictureStatus ?? "Starting…", stop: { job?.cancel() })
                 }
             }
         }

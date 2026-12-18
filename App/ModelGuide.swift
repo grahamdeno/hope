@@ -378,12 +378,9 @@ struct ModelGuideSheet: View {
                             .font(.headline)
                     } else if let current {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(ModelSettingsView.shortName(current.title)).font(.headline)
-                            ProgressView(value: Double(doneCount), total: Double(max(required.count, 1)))
-                                .tint(current.mark == .failed ? .red : .accentColor)
-                            Text(Self.plain(current))
-                                .font(.footnote)
-                                .foregroundStyle(current.mark == .failed ? Color.red : Color.secondary)
+                            WaitCard(title: ModelSettingsView.shortName(current.title),
+                                     fraction: Double(doneCount) / Double(max(required.count, 1)),
+                                     detail: Self.plain(current), plain: true, problem: current.mark == .failed)
                             if let action = current.action {
                                 Button(ModelGuideStepRow.label(action, step: current),
                                        role: action == .stop ? ButtonRole.destructive : nil) {

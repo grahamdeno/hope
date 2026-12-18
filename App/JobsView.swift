@@ -126,11 +126,9 @@ struct JobRow: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                if !entry.status.isFinished, let progress = entry.progress {
-                    ProgressView(value: progress).tint(Theme.accentTint)
-                }
-                if let line = live ?? entry.detail, !entry.status.isFinished {
-                    Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                if !entry.status.isFinished, entry.progress != nil || (live ?? entry.detail) != nil {
+                    WaitCard(title: live ?? entry.detail ?? entry.status.label, fraction: entry.progress, plain: true)
+                        .padding(.vertical, 2)
                 }
                 if let reason = entry.reason, entry.status.isFinished {
                     Text(reason).font(.caption2).foregroundStyle(entry.status == .failed ? .red : .secondary).lineLimit(3)

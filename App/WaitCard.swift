@@ -14,44 +14,78 @@ struct WaitCard: View {
     var detail: String?
     /// The quietest line: what he can do meanwhile, or the technical line he asked for.
     var hint: String?
+    /// In a list or form row: no bubble behind it, the row's own colours, a full-width bar.
+    var plain = false
+    /// Something went wrong: the bar and the second line turn red.
+    var problem = false
+    /// Shows a Stop button beside the title.
+    var stop: (() -> Void)?
 
     var body: some View {
+        if plain {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            content
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .foregroundStyle(.white)
+                .background(ChatColors.incoming(.dark).opacity(0.6), in: .rect(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+                .frame(maxWidth: 280, alignment: .leading)
+        }
+    }
+
+    private var detailStyle: AnyShapeStyle {
+        if problem { return AnyShapeStyle(Color.red) }
+        return plain ? AnyShapeStyle(HierarchicalShapeStyle.secondary) : AnyShapeStyle(Color.white.opacity(0.7))
+    }
+
+    private var hintStyle: AnyShapeStyle {
+        plain ? AnyShapeStyle(HierarchicalShapeStyle.tertiary) : AnyShapeStyle(Color.white.opacity(0.5))
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .foregroundStyle(symbolTint)
-                        .accessibilityHidden(true)
+                HStack(spacing: 8) {
+                    if let symbol {
+                        Image(systemName: symbol)
+                            .foregroundStyle(symbolTint)
+                            .accessibilityHidden(true)
+                    }
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
                 }
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([title, detail, hint].compactMap { $0 }.joined(separator: ", "))
+                if let stop {
+                    Spacer(minLength: 8)
+                    Button("Stop", action: stop)
+                        .font(.footnote)
+                        .buttonStyle(.borderless)
+                }
             }
             if let fraction {
                 ProgressView(value: min(max(fraction, 0), 1))
-                    .tint(ChatColors.accentTint)
-                    .frame(width: 180)
+                    .tint(problem ? Color.red : ChatColors.accentTint)
+                    .frame(maxWidth: plain ? .infinity : 180)
+                    .accessibilityHidden(true)
             }
             if let detail {
                 Text(detail)
                     .font(.footnote)
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(detailStyle)
+                    .accessibilityHidden(true)
             }
             if let hint {
                 Text(hint)
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(hintStyle)
+                    .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .foregroundStyle(.white)
-        .background(ChatColors.incoming(.dark).opacity(0.6), in: .rect(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
-        .frame(maxWidth: 280, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([title, detail, hint].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
