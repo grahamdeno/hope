@@ -806,8 +806,6 @@ struct CaptionEditor: View {
     /// His imported caption list (his request): pick one; it's marked used when the photo is saved with it.
     @State private var captionList = CaptionListStore.shared
     @State private var pickingFromList = false
-    /// The guided steps for a new picture (1 describe, 2 words, 3 where and make).
-    @State private var step = 1
     /// Where the words would land while he drags on the photo.
     @State private var dragSpot: CaptionSpot?
     /// For GIFs: the plain GIF. The editor shows one still frame with the words live; they go on
@@ -875,8 +873,8 @@ struct CaptionEditor: View {
     }
     private var isImported: Bool { photo?.imported == true }
 
-    /// A new picture made here starts as three short steps: describe it, add the words, style and
-    /// make it. Once there's a picture, it's the normal editor with the photo on top.
+    /// A new picture made here starts as one short screen: describe it, add the words, pick where they go and
+    /// make it. Once there is a picture, it is the normal editor with the photo on top.
     private var guided: Bool { photo == nil && !isImported && plain == nil && progress == nil && !compact }
 
     var body: some View {
@@ -971,51 +969,36 @@ struct CaptionEditor: View {
         blockRow(!isImported && writeBlock == generateBlock ? nil : writeBlock)
     }
 
+    /// Review 2, N27: a new picture is one screen (the photo, the words, where they go, Make it), not three
+    /// steps. Once it's made, the words are edited on the photo itself (drag to move), like Found's captions.
     @ViewBuilder private var guidedSections: some View {
-        switch step {
-        case 1:
-            Section {
-                TextField("Describe the photo: framing, outfit, setting, pose", text: $request, axis: .vertical)
-                    .lineLimit(3...6)
-                Button("Next") { step = 2 }
-                    .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } header: {
-                Text("1 of 3 · The photo")
+        Section {
+            TextField("Describe the photo: framing, outfit, setting, pose", text: $request, axis: .vertical)
+                .lineLimit(3...6)
+        } header: {
+            Text("The photo")
+        }
+        Section {
+            captionRows
+        } header: {
+            Text("The words (optional)")
+        } footer: {
+            Text("Type them, or let her write them from your description. Change them any time without making the picture again.")
+        }
+        Section {
+            styleRows
+        } header: {
+            Text("Where the words go")
+        }
+        Section {
+            Button("Make it") { generate(newSeed: false) }
+                .disabled(busy || generateBlock != nil || request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            blockRow(generateBlock)
+            if let status {
+                Text(status).font(.footnote).foregroundStyle(.secondary)
             }
-        case 2:
-            Section {
-                captionRows
-                HStack {
-                    Button("Back") { step = 1 }.buttonStyle(.borderless)
-                    Spacer()
-                    Button(caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Skip" : "Next") { step = 3 }
-                        .buttonStyle(.borderless)
-                        .disabled(writing)
-                }
-            } header: {
-                Text("2 of 3 · The words")
-            } footer: {
-                Text("Type them, or let her write them from your description. You can change them later without making the picture again.")
-            }
-        default:
-            Section {
-                styleRows
-            } header: {
-                Text("3 of 3 · Where the words go")
-            } footer: {
-                Text("You can drag the words on the photo afterwards too. Changing them never makes the picture again.")
-            }
-            Section {
-                Button("Make it") { generate(newSeed: false) }
-                    .disabled(busy || generateBlock != nil)
-                blockRow(generateBlock)
-                Button("Back") { step = 2 }
-                if let status {
-                    Text(status).font(.footnote).foregroundStyle(.secondary)
-                }
-            } footer: {
-                Text("One picture: about 1 to 2 minutes, and the phone gets warm. You can leave Hope; it finishes in the background. Everyone in it is an adult.")
-            }
+        } footer: {
+            Text("One picture: about 1 to 2 minutes, and the phone gets warm. You can leave Hope; it finishes in the background. Everyone in it is an adult.")
         }
     }
 
