@@ -59,6 +59,15 @@ struct StorageView: View {
                     ProgressView(statusText)
                 }
             }
+            Section {
+                NavigationLink {
+                    EraseHopeView()
+                } label: {
+                    Text("Erase Hope…").foregroundStyle(.red)
+                }
+            } footer: {
+                Text("Deletes your chats and every photo. Asks first.")
+            }
         }
         .navigationTitle("Storage")
         .toolbar {
