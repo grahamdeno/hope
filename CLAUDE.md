@@ -138,8 +138,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   Passcode or lockout; never the system closing the sheet) or after 25 seconds of use on the decoy journal without
   the pattern (counted from the first touch, stopped when Hope leaves the screen). Each has its own switch in
   Between us > Advanced > Intruder photos, both on by default. Only while Hope is in front, at most one every
-  10 seconds, and only with camera access already allowed (asked only on the unlocked real app, never from the lock
-  or the decoy). Kept in Application Support/Hope/Intruders with complete file protection; never in the chat,
+  10 seconds, and only with camera access already allowed (asked only on the unlocked real app once Face ID lock or the decoy
+  is on, never from the lock or the decoy, never on first launch). Kept in Application Support/Hope/Intruders with complete file protection; never in the chat,
   never given to any model, never written to Photos or sent anywhere. A banner on the unlocked app shows the time
   and the photo until he views or dismisses it.
   Auto-lock (`App/AutoLock.swift`, Settings > Between us, his request): with Face ID lock or the decoy on, Hope goes
@@ -424,8 +424,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - The model guide (`App/ModelGuide.swift`, steps in HopeCore `ModelGuide`) walks him through a new chat or photo
   model step by step: download, checksum, prepare, switch, then a real reply or photo. Its check marks come only
   from real state (`ModelProof` records loads, replies and photos by model file or kind). It never loads a model
-  or draws a test picture itself. It opens on its own once for each id in `ModelGuide.newChatModelIDs` and each
-  newer photo release; add a new hosted chat model's id there when a build adds one.
+  or draws a test picture itself. It never opens on its own (design review 2, N6): once for each id in
+  `ModelGuide.newChatModelIDs`, her voice and each newer photo release it is queued, Her mind's row on her page
+  shows a plum dot and "1 thing to set up", and it opens when he taps it on Her mind. The adult check's face age
+  model downloads quietly with no guide. Add a new hosted chat model's id there when a build adds one.
 
 ## Version
 

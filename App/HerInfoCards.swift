@@ -139,7 +139,8 @@ struct HerInfoCards: View {
         }
 
         Section {
-            herRow("Her mind", detail: "Her chat model and downloads", symbol: "brain.head.profile", tint: .purple) {
+            herRow("Her mind", detail: ModelGuideCenter.shared.needsSetup ? "1 thing to set up" : "Her chat model and downloads",
+                   symbol: "brain.head.profile", tint: .purple, badge: ModelGuideCenter.shared.needsSetup) {
                 ModelSettingsView()
             }
             herRow("Her camera", detail: "Photo model, shape, your look", symbol: "camera.fill", tint: .orange) {
@@ -256,7 +257,7 @@ struct HerInfoCards: View {
         }
     }
 
-    private func herRow<Destination: View>(_ title: String, detail: String, symbol: String, tint: Color,
+    private func herRow<Destination: View>(_ title: String, detail: String, symbol: String, tint: Color, badge: Bool = false,
                                            @ViewBuilder destination: @escaping () -> Destination) -> some View {
         NavigationLink {
             destination()
@@ -269,7 +270,13 @@ struct HerInfoCards: View {
                     .background(tint.gradient, in: .rect(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                    Text(detail).font(.caption).foregroundStyle(badge ? Theme.accentTint : .secondary)
+                }
+                if badge {
+                    Spacer()
+                    // Something to set up (N6): a plum dot, never a pop-up.
+                    Circle().fill(Theme.accentTint).frame(width: 10, height: 10)
+                        .accessibilityHidden(true)
                 }
             }
         }

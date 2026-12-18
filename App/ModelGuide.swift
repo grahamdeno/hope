@@ -94,22 +94,39 @@ final class ModelGuideCenter {
     }
     @ObservationIgnored weak var store: ModelStore?
 
+    /// Set up without opening on its own (design review 2, N6): Her mind shows "1 thing to set up" and the
+    /// guide opens only when he taps it there. Milestones don't pop it up either.
+    private(set) var quiet = UserDefaults.standard.bool(forKey: "modelGuideQuiet") {
+        didSet { UserDefaults.standard.set(quiet, forKey: "modelGuideQuiet") }
+    }
+
+    /// Something is waiting for him to set up (a new model's guide he hasn't opened).
+    var needsSetup: Bool { active != nil && quiet }
+
     func open(_ subject: Subject) {
         active = subject
+        quiet = false
         presented = subject
+    }
+
+    /// Queued for Her mind, never opened on its own.
+    private func queue(_ subject: Subject) {
+        active = subject
+        quiet = true
+        tick += 1
     }
 
     /// A step that needs him came up (a download finished, a photo model was switched in).
     func milestone(_ subject: Subject) {
         tick += 1
-        guard active == subject, presented == nil else { return }
+        guard active == subject, presented == nil, !quiet else { return }
         presented = subject
     }
 
     func proofChanged() {
         tick += 1
         // Everything checked (her first reply or first photo finished): show it all green once.
-        guard let active, presented == nil, let store, ModelGuide.isComplete(guide(active, store: store).steps) else { return }
+        guard let active, presented == nil, !quiet, let store, ModelGuide.isComplete(guide(active, store: store).steps) else { return }
         presented = active
     }
 
@@ -130,7 +147,8 @@ final class ModelGuideCenter {
     private func seen(_ key: String) -> Bool { UserDefaults.standard.bool(forKey: "modelGuideSeen." + key) }
     private func markSeen(_ key: String) { UserDefaults.standard.set(true, forKey: "modelGuideSeen." + key) }
 
-    /// Opens the guide once for a chat model that's new in this build, or a newer photo model.
+    /// Queues the guide once for a chat model that's new in this build, or a newer photo model. It never
+    /// opens on its own (N6): Her mind shows "1 thing to set up" until he opens it.
     /// Not while another guide is still unfinished (that one waits on the Models screen).
     func announceIfNeeded() {
         guard canPresent, presented == nil, let store else { return }
@@ -139,32 +157,30 @@ final class ModelGuideCenter {
             guard let model = HostedCatalog.all.first(where: { $0.id == id }), !seen("chat." + id) else { continue }
             markSeen("chat." + id)
             if store.hosted.choice.hosted == model, HostedModelStore.isReady(model) { continue }
-            open(.chat(id))
+            queue(.chat(id))
             return
         }
         if !seen("voice." + HerVoice.tag) {
             markSeen("voice." + HerVoice.tag)
             if !VoiceModelStore.isInstalled {
-                open(.voice)
+                queue(.voice)
                 return
             }
         }
-        // The adult check's face model downloads on its own; its guide opens once to show and confirm it.
+        // The adult check's face model downloads on its own, quietly; there's nothing for him to do (N6).
         if !seen("age." + AgeEstimate.tag) {
             markSeen("age." + AgeEstimate.tag)
             AgeModel.shared.downloadOnceIfNeeded()
-            open(.ageCheck)
-            return
         }
         if store.photoUpdateReady, let tag = store.privateLatestTag, !seen("photo.private." + tag) {
             markSeen("photo.private." + tag)
-            open(.photo(ImageModelSpec.Kind.privateModel.rawValue))
+            queue(.photo(ImageModelSpec.Kind.privateModel.rawValue))
             return
         }
         if store.imageKind == .character, store.characterModelNeedsUpdate, store.characterInstall == nil,
            !seen("photo.character." + CharacterModel.tag) {
             markSeen("photo.character." + CharacterModel.tag)
-            open(.photo(ImageModelSpec.Kind.character.rawValue))
+            queue(.photo(ImageModelSpec.Kind.character.rawValue))
         }
     }
 

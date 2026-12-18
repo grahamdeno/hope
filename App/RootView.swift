@@ -94,14 +94,22 @@ struct RootView: View {
         }
         // Intruder photos need camera access; it is asked for only here, on the real app, never
         // from the lock or the decoy.
+        // Asked only once a lock exists (design review 2, N6): no photo can be taken without one, so
+        // there's nothing to ask on the first screen.
         .onChange(of: realAppVisible, initial: true) { _, visible in
-            if visible { IntruderLog.requestAccessIfNeeded() }
+            if visible, settings.faceIDLock || settings.decoyActive { IntruderLog.requestAccessIfNeeded() }
             MediaHold.shared.appVisible = visible
             if visible { MediaHold.shared.unlocked() }
             updateAutoLock()
         }
-        .onChange(of: settings.faceIDLock) { updateAutoLock() }
-        .onChange(of: settings.decoyActive) { updateAutoLock() }
+        .onChange(of: settings.faceIDLock) { _, on in
+            updateAutoLock()
+            if on, realAppVisible { IntruderLog.requestAccessIfNeeded() }
+        }
+        .onChange(of: settings.decoyActive) { _, on in
+            updateAutoLock()
+            if on, realAppVisible { IntruderLog.requestAccessIfNeeded() }
+        }
         .onChange(of: modelStore.anyUpdateReady) { _, ready in
             if ready { ModelGuideCenter.shared.announceIfNeeded() }
         }
@@ -140,10 +148,13 @@ struct RootView: View {
     private var content: some View {
         // Chat opens once her chat model is ready; her photo model keeps downloading in the
         // background (no model is loaded for that), and the chat shows its progress.
-        if modelStore.state != .ready {
-            DownloadView()
-        } else if !setupComplete {
+        // Setup runs while her mind downloads (design review 2, N10): once the download has started, the
+        // interview needs no model, so the wait becomes their first conversation. Start talking waits for
+        // the download (SetupView shows how far along it is).
+        if !setupComplete, modelStore.state != .missing {
             SetupView()
+        } else if modelStore.state != .ready {
+            DownloadView()
         } else {
             // Messages-style: the chat, with the rooms behind its back chevron and her details page
             // behind her name. New things start from the + by the text box.
