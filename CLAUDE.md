@@ -401,6 +401,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   load settings, setup interview steps, image prompt rules and the image model file lists, the director sheet
   (`DirectorSheet.swift`) and the comic judge (`ComicJudge.swift`).
 - `scripts/privacy_guard.py`: the CI guard.
+- `App/Theme.swift`: the design tokens (plum accent and its lighter tint, surfaces, bubble colors, radii, spacing).
+  New code uses them, never a color literal; `ChatColors` only forwards to them. The app is dark only
+  (`.preferredColorScheme(.dark)` in `HopeApp`), so there are no light values.
 
 ## Model updates
 

@@ -9,9 +9,9 @@ struct DownloadView: View {
     @State private var showOptions = false
 
     /// Plum, the chat's own color (his bubbles and Send).
-    private var plum: Color { ChatColors.outgoing(.dark) }
+    private var plum: Color { Theme.accent }
     /// A lighter plum for small text and progress on black.
-    private var plumTint: Color { Color(red: 208.0 / 255, green: 138.0 / 255, blue: 200.0 / 255) }
+    private var plumTint: Color { Theme.accentTint }
 
     var body: some View {
         VStack(spacing: 0) {

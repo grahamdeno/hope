@@ -11,10 +11,18 @@ enum Theme {
     /// A lighter plum for icons, progress, links and small text on the dark app, where plum itself is
     /// too dim. The asset catalog's AccentColor is this color, so system controls follow.
     static let accentTint = Color(red: 208.0 / 255, green: 138.0 / 255, blue: 200.0 / 255)
+    /// His chat bubble: plum with a gentle top-to-bottom gradient.
+    static let bubbleOutgoing = LinearGradient(colors: [Color(red: 155.0 / 255, green: 77.0 / 255, blue: 146.0 / 255),
+                                                        Color(red: 123.0 / 255, green: 63.0 / 255, blue: 140.0 / 255)],
+                                               startPoint: .top, endPoint: .bottom)
+    /// Her chat bubble on the dark chat.
+    static let bubbleIncoming = Color(red: 38.0 / 255, green: 38.0 / 255, blue: 42.0 / 255)
     /// Hearts. Red also stays for destructive actions, orange for warm or paused, green for ready.
     static let heart = Color.red
 
     // MARK: Surfaces (the app is dark only)
+    // HopeApp forces `.preferredColorScheme(.dark)`, so there are no light values. A light theme would be
+    // a design decision of its own, not a branch added here and there.
 
     /// The reader and other full-page backgrounds.
     static let surfaceBase = Color(white: 0.06)

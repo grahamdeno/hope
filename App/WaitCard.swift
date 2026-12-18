@@ -48,7 +48,7 @@ struct WaitCard: View {
         .padding(.vertical, 12)
         .foregroundStyle(.white)
         .background(ChatColors.incoming(.dark).opacity(0.6), in: .rect(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.strokeGlass, lineWidth: 0.5))
         .frame(maxWidth: 280, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([title, detail, hint].compactMap { $0 }.joined(separator: ", "))
