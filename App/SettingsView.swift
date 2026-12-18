@@ -3,80 +3,6 @@ import SwiftData
 import UniformTypeIdentifiers
 import HopeCore
 
-struct SettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(AppSettings.self) private var settings
-    @Environment(ModelStore.self) private var modelStore
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Her") {
-                    NavigationLink("Persona") { PersonaEditor() }
-                    NavigationLink("Memory") { MemoryView() }
-                    NavigationLink("She writes first") { InitiativeSettingsView() }
-                    NavigationLink("Rooms") { RoomsView() }
-                    NavigationLink("What she notices") { WorldContextSettingsView() }
-                    NavigationLink("Her voice") { HerVoiceSettingsView() }
-                }
-                Section("What she makes") {
-                    NavigationLink("Photos") { PhotoSettingsView() }
-                    NavigationLink("Studio") { StudioSettingsView() }
-                }
-                Section {
-                    NavigationLink {
-                        ModelSettingsView()
-                    } label: {
-                        ModelsRowLabel()
-                    }
-                }
-                Section("Phone and privacy") {
-                    NavigationLink("Jobs") { JobsView() }
-                    NavigationLink("Storage") { StorageView() }
-                    NavigationLink("Backup") { BackupView() }
-                    NavigationLink("Privacy") { PhonePrivacySettingsView() }
-                }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-        }
-        // While Settings is open, the model guide shows from here (a sheet can't open behind it).
-        .modifier(ModelGuideHost(inSettings: true))
-        .onAppear { ModelGuideCenter.shared.settingsVisible = true }
-        .onDisappear { ModelGuideCenter.shared.settingsVisible = false }
-    }
-}
-
-/// The Models row on the main Settings screen: an Update ready badge, or what is downloading.
-private struct ModelsRowLabel: View {
-    @Environment(ModelStore.self) private var modelStore
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Models")
-                Spacer()
-                if modelStore.anyUpdateReady {
-                    Text("Update ready")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.18)))
-                }
-            }
-            if let progress = modelStore.defaultImageProgress {
-                Text("Getting the photo model: \(progress.formatted(.percent.precision(.fractionLength(0))))")
-                    .font(.caption).foregroundStyle(.secondary)
-                ProgressView(value: progress)
-            } else if let wait = modelStore.prepareWait {
-                Text(ModelUpdates.CardStatus.waiting(wait).words).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
 /// Creativity (the chat model's temperature), in Her mind > Advanced.
 struct TemperatureSection: View {
     @Environment(AppSettings.self) private var settings
@@ -101,16 +27,28 @@ struct TemperatureSection: View {
 }
 
 /// A model's name with a small status dot (green ready, orange working or update waiting, red a problem).
+/// The status is also a word for VoiceOver (design review 2, N16), so colour is never the only signal.
 struct StatusDotLabel: View {
     let title: String
     let color: Color
 
+    /// The dot's meaning in one word.
+    static func word(for color: Color) -> String {
+        switch color {
+        case .green: "Ready"
+        case .red: "Needs attention"
+        default: "Working"
+        }
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Circle().fill(color).frame(width: 10, height: 10)
+                .accessibilityHidden(true)
             Text(title)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(Self.word(for: color))
     }
 }
 

@@ -267,7 +267,7 @@ struct Composer: View {
             .foregroundStyle(tint)
             .frame(width: diameter, height: diameter)
             .background(fill, in: Circle())
-            .frame(width: max(diameter, 40), height: 44)
+            .frame(width: max(diameter, 44), height: 44)
             .contentShape(Rectangle())
     }
 

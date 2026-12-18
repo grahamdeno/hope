@@ -68,6 +68,18 @@ struct DownloadView: View {
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
                 .tint(plum)
+                // What comes next and whether it fits (design review 2, N24). Measured, never blocking.
+                Text(modelStore.state == .ready ? "Her camera comes next."
+                     : "Her mind first, then her camera, on its own.")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .multilineTextAlignment(.center)
+                if let free = FreeSpace.bytes {
+                    Text(FreeSpace.line(free: free))
+                        .font(.footnote)
+                        .foregroundStyle(free < FreeSpace.needed ? Color.orange : .white.opacity(0.7))
+                        .multilineTextAlignment(.center)
+                }
                 Text("Takes a while on most connections. You can leave; it picks up where it left off.")
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.7))
@@ -91,9 +103,20 @@ struct DownloadView: View {
                 .tint(plumTint)
         case .failed(let message):
             VStack(spacing: 12) {
-                Text(message)
+                // A plain sentence first; the system's words only behind Details (N24, N5).
+                Text(FreeSpace.bytes.map { $0 < FreeSpace.needed } == true
+                     ? "The phone is nearly full. Free up some space, then try again."
+                     : "The download stopped. Check the connection, then try again.")
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.white.opacity(0.85))
+                DisclosureGroup("Details") {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.footnote)
+                .tint(plumTint)
                 Button("Try again") {
                     if modelStore.state == .ready { modelStore.retryImage() } else { modelStore.retry() }
                 }
@@ -151,6 +174,25 @@ private struct SunriseHeader: View {
             }
             .clipped()
         }
+    }
+}
+
+/// Free space for the first download (N24). Her mind and her camera together need about 6 GB.
+enum FreeSpace {
+    static let needed: Int64 = 6_000_000_000
+
+    static var bytes: Int64? {
+        let values = try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
+    }
+
+    static func line(free: Int64) -> String {
+        let have = ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
+        if free < needed {
+            let short = ByteCountFormatter.string(fromByteCount: needed - free, countStyle: .file)
+            return "Needs about 6 GB free; this phone has \(have). Free up about \(short) first."
+        }
+        return "Needs about 6 GB free; this phone has \(have)."
     }
 }
 
