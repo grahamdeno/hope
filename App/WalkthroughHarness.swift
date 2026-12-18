@@ -58,6 +58,8 @@ enum Walkthrough {
     // MARK: Store
 
     static func makeContainer(for screen: Screen) -> ModelContainer {
+        // The Z start gate (PR 211) would show the decoy on every launch; the walkthrough is past it.
+        UserDefaults.standard.set(true, forKey: "startGateDone")
         if screen == .app {
             let store = Storage.makeContainer()
             let context = ModelContext(store)
