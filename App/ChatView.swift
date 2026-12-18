@@ -18,7 +18,7 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var editing: ChatMessage?
     @State private var editText = ""
-    /// Read to me (call menu): which shelf to pick from.
+    /// Read to me (+ panel): which shelf to pick from.
     @State private var readToMe: ReadToMeSheet.Shelf?
     @State private var showGallery = false
     /// The Found gallery: everything he sent her, shown or not.
@@ -622,10 +622,6 @@ struct ChatView: View {
                             CallCenter.shared.start(.video, chat: chat, context: context, modelStore: modelStore, settings: settings)
                         }
                     }
-                    Section("Read to me") {
-                        Button("Read a story", systemImage: "book") { readToMe = .stories }
-                        Button("Read from her library", systemImage: "books.vertical") { readToMe = .library }
-                    }
                 } label: { ChatRoundIcon(name: "video") }
                     .accessibilityLabel("Call her")
             }
@@ -963,6 +959,11 @@ struct ChatView: View {
         [ComposerAction(title: "Studio", systemImage: "paintbrush.pointed.fill",
                         subtitle: "Captioned photo, GIF, comic or story", tint: .purple) { askStudio = true }]
             + plus.actions(herName: herName)
+            // Review 2, N22: Read to me lives here now, not in the call menu. After the panel closes.
+            + [ComposerAction(title: "Read to me", systemImage: "headphones",
+                              subtitle: "A story or a book, from where you left off", tint: .orange) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { readToMe = .all }
+            }]
     }
 
     /// His message, sent as if he typed it (Song, Link, Send her a book, Send later).
