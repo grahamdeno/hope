@@ -118,3 +118,15 @@ enum DecoyReset {
         return true
     }
 }
+
+/// The start-up gate's one saved fact: whether the Z has been drawn. Absent means armed, so a new
+/// install (and the first open after this update) starts on the decoy.
+enum DecoyStartGate {
+    static let doneKey = "startGateDone"
+
+    static var isArmed: Bool { !UserDefaults.standard.bool(forKey: doneKey) }
+
+    static func markDone() {
+        UserDefaults.standard.set(true, forKey: doneKey)
+    }
+}

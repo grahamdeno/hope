@@ -47,8 +47,14 @@ final class DecoyWindow {
         w.rootViewController = host
         let recognizer = SecretPatternRecognizer(onTouch: { [weak self] in
             self?.noteTouch()
-        }, onStroke: { cells in
-            if DecoyPatternStore.matches(cells) { onPattern() }
+        }, onStroke: { stroke in
+            // While the start-up gate is armed only a Z gets in; after that, only his saved pattern.
+            if DecoyStartGate.isArmed {
+                if DecoyZ.matches(stroke) { onPattern() }
+                return
+            }
+            let cells = DecoyPattern.cells(from: stroke)
+            if DecoyPattern.isUsable(cells), DecoyPatternStore.matches(cells) { onPattern() }
         })
         w.addGestureRecognizer(recognizer)
         w.makeKeyAndVisible()
@@ -73,16 +79,16 @@ final class DecoyWindow {
     }
 }
 
-/// Watches one-finger strokes anywhere on the decoy window and reports the invisible-grid cells
-/// each one passed through. It never begins, so it never takes a touch away from the decoy's own
+/// Watches one-finger strokes anywhere on the decoy window and reports each finished stroke's
+/// points (0...1 of the window). It never begins, so it never takes a touch away from the decoy's own
 /// controls; it only listens.
 private final class SecretPatternRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let onTouch: () -> Void
-    private let onStroke: ([Int]) -> Void
+    private let onStroke: ([DecoyPattern.Point]) -> Void
     private var points: [DecoyPattern.Point] = []
     private var tracking = false
 
-    init(onTouch: @escaping () -> Void, onStroke: @escaping ([Int]) -> Void) {
+    init(onTouch: @escaping () -> Void, onStroke: @escaping ([DecoyPattern.Point]) -> Void) {
         self.onTouch = onTouch
         self.onStroke = onStroke
         super.init(target: nil, action: nil)
@@ -135,9 +141,8 @@ private final class SecretPatternRecognizer: UIGestureRecognizer, UIGestureRecog
         tracking = false
         points = []
         state = .failed
-        guard evaluate else { return }
-        let cells = DecoyPattern.cells(from: stroke)
-        if DecoyPattern.isUsable(cells) { onStroke(cells) }
+        guard evaluate, !stroke.isEmpty else { return }
+        onStroke(stroke)
     }
 
     override func reset() {

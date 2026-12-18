@@ -133,6 +133,10 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   photos he picked. Select on Her photos copies the picked photos into Captioned photos and opens that same editor
   (Send to Captions, the one the chat already uses). Both are Settings switches, on by default. Off hides the control.
   Photos already on the phone stay.
+  Start-up gate (his request, 2026-12-18): until a Z has been drawn once (`DecoyZ` in HopeCore, any size, one
+  stroke), Hope opens to the decoy journal (`DecoyStartGate`, UserDefaults `startGateDone`, absent = armed, so a new
+  install starts there) and only a Z gets in. The Z ends the gate for good, turns the decoy off and removes any
+  saved pattern; Reset start screen in iPhone Settings does the same.
   Intruder photos (`App/IntruderWatch.swift`, his request): one front-camera frame, with no preview and no
   shutter (a frame from the video feed), when Hope's Face ID or passcode lock fails (failed match, Cancel, Enter
   Passcode or lockout; never the system closing the sheet) or after 25 seconds of use on the decoy journal without

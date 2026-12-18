@@ -158,3 +158,68 @@ final class DecoyJournalTests: XCTestCase {
         XCTAssertEqual(DecoyJournal.decode(Data("nope".utf8)), .empty)
     }
 }
+
+/// The start-up gate's Z.
+final class DecoyZTests: XCTestCase {
+    private func p(_ x: Double, _ y: Double) -> DecoyPattern.Point { .init(x: x, y: y) }
+
+    /// A Z through the given corners, sampled densely like real touches.
+    private func z(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> [DecoyPattern.Point] {
+        let corners = [p(x0, y0), p(x1, y0), p(x0, y1), p(x1, y1)]
+        var out: [DecoyPattern.Point] = []
+        for (a, b) in zip(corners, corners.dropFirst()) {
+            for i in 0..<20 {
+                let t = Double(i) / 20
+                out.append(p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+            }
+        }
+        out.append(corners[3])
+        return out
+    }
+
+    func testFullScreenZ() {
+        XCTAssertTrue(DecoyZ.matches(z(0.1, 0.15, 0.9, 0.85)))
+    }
+
+    func testSmallZAnywhere() {
+        XCTAssertTrue(DecoyZ.matches(z(0.5, 0.6, 0.85, 0.8)))
+    }
+
+    func testWobblyZ() {
+        let wobbly = z(0.2, 0.2, 0.8, 0.7).enumerated().map { i, q in p(q.x + (i % 2 == 0 ? 0.01 : -0.01), q.y + (i % 3 == 0 ? 0.01 : 0)) }
+        XCTAssertTrue(DecoyZ.matches(wobbly))
+    }
+
+    func testBackwardsZDoesNotCount() {
+        XCTAssertFalse(DecoyZ.matches(Array(z(0.1, 0.15, 0.9, 0.85).reversed())))
+    }
+
+    func testMirroredZDoesNotCount() {
+        // An S-like stroke: along the top to the left, then down to the bottom right, then left.
+        XCTAssertFalse(DecoyZ.matches(z(0.9, 0.15, 0.1, 0.85)))
+    }
+
+    func testTinyZAndTapsDoNotCount() {
+        XCTAssertFalse(DecoyZ.matches(z(0.4, 0.4, 0.5, 0.45)))
+        XCTAssertFalse(DecoyZ.matches([p(0.5, 0.5), p(0.5, 0.5), p(0.5, 0.5), p(0.5, 0.5)]))
+    }
+
+    func testStraightSwipesDoNotCount() {
+        let down = (0...40).map { p(0.5, 0.1 + Double($0) * 0.02) }
+        let diagonal = (0...40).map { p(0.1 + Double($0) * 0.02, 0.1 + Double($0) * 0.02) }
+        XCTAssertFalse(DecoyZ.matches(down))
+        XCTAssertFalse(DecoyZ.matches(diagonal))
+    }
+
+    func testSevenShapeDoesNotCount() {
+        // Top line and diagonal, no bottom line: ends bottom left.
+        var seven = z(0.1, 0.15, 0.9, 0.85)
+        seven.removeLast(21)
+        XCTAssertFalse(DecoyZ.matches(seven))
+    }
+
+    func testBadPointsAreIgnored() {
+        XCTAssertFalse(DecoyZ.matches([p(.nan, 0.1), p(.infinity, 0.2)]))
+        XCTAssertFalse(DecoyZ.matches([]))
+    }
+}

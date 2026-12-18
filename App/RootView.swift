@@ -76,7 +76,7 @@ struct RootView: View {
                 if settings.faceIDLock || settings.decoyActive { MediaHold.shared.locked() }
             }
             if phase == .active {
-                if showDecoy { DecoyWindow.shared.show { decoyPassed = true } }
+                if showDecoy { DecoyWindow.shared.show { passDecoy() } }
                 if handleResetRequest() { return }
                 if settings.faceIDLock, !unlocked { authenticate() }
                 DuplicateCacheCleanup.runIfEnabled()
@@ -120,7 +120,7 @@ struct RootView: View {
         // viewer left open in the real app stays hidden under it.
         .onChange(of: showDecoy, initial: true) { _, show in
             if show {
-                DecoyWindow.shared.show { decoyPassed = true }
+                DecoyWindow.shared.show { passDecoy() }
             } else {
                 DecoyWindow.shared.hide()
             }
@@ -156,14 +156,12 @@ struct RootView: View {
     /// pattern removed. Returns true when it took over this unlock.
     private func handleResetRequest() -> Bool {
         guard DecoyReset.takeRequest() else { return false }
-        guard settings.decoyEnabled || settings.decoyPatternSet else { return false }
+        guard settings.decoyEnabled || settings.decoyPatternSet || settings.startGateArmed else { return false }
         let laContext = LAContext()
         var error: NSError?
         let finish: (Bool) -> Void = { success in
             if success {
-                settings.decoyEnabled = false
-                DecoyPatternStore.remove()
-                settings.refreshDecoyPattern()
+                settings.finishStartGate()
                 unlocked = true
             }
             // If it failed, the normal Face ID lock (when on) is still waiting behind it.
@@ -176,6 +174,13 @@ struct RootView: View {
             Task { @MainActor in finish(success) }
         }
         return true
+    }
+
+    /// The decoy was passed. While the start-up gate is armed that was the Z: the gate ends for good
+    /// and the decoy and its pattern are turned off, so Hope opens straight to her from now on.
+    private func passDecoy() {
+        if settings.startGateArmed { settings.finishStartGate() }
+        decoyPassed = true
     }
 
     /// Auto-lock (Settings > Between us) runs only on the real app, and only with a lock to go back to.
