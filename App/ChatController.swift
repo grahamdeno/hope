@@ -282,7 +282,7 @@ final class ChatController {
 
     struct PictureEngineStuck: LocalizedError {
         var errorDescription: String? {
-            "The picture model is still stuck loading a stopped picture. Close Hope (swipe it away) and open it again, then try again."
+            "Her camera is still letting go of a stopped picture. Give it a few minutes, then tap Try again."
         }
     }
 
@@ -552,7 +552,7 @@ final class ChatController {
             errorText = nil
             return tokens
         } catch {
-            if !Self.isCancellation(error) { errorText = "Could not load the model: \(error.localizedDescription)" }
+            if !Self.isCancellation(error) { errorText = ErrorText.compose("She couldn't wake up this time. Tap Retry.", detail: error.localizedDescription) }
             return nil
         }
     }
@@ -996,7 +996,7 @@ final class ChatController {
                     try? context.save()
                 }
             } catch let error where !Self.isCancellation(error) {
-                self.errorText = "She couldn't answer: \(error.localizedDescription)"
+                self.errorText = ErrorText.compose("She couldn't answer this time. Tap Retry.", detail: error.localizedDescription)
             } catch {}
         }
     }
@@ -1143,7 +1143,7 @@ final class ChatController {
             if self.readStalled {
                 self.errorText = ChatWait.stalledMessage(.reading)
             } else if !Self.isCancellation(error) {
-                self.errorText = "She couldn't answer: \(error.localizedDescription)"
+                self.errorText = ErrorText.compose("She couldn't answer this time. Tap Retry.", detail: error.localizedDescription)
             }
         }
         watchdog.cancel()
@@ -1287,7 +1287,7 @@ final class ChatController {
             } else if Self.isCancellation(error) {
                 return
             } else {
-                errorText = "She couldn't pick a photo: \(error.localizedDescription)"
+                errorText = ErrorText.compose("She couldn't pick a photo this time.", detail: error.localizedDescription)
             }
             canRetry = true
             return
@@ -1348,7 +1348,7 @@ final class ChatController {
         do {
             fileName = try Self.saveAttachment(photo)
         } catch {
-            errorText = "Could not keep that photo: \(error.localizedDescription)"
+            errorText = ErrorText.compose("That photo couldn't be kept. Try sending it again.", detail: error.localizedDescription)
             return
         }
         photoArmed = false
@@ -1384,7 +1384,7 @@ final class ChatController {
             } catch {
                 description = nil
                 if !Self.isCancellation(error) {
-                    self.errorText = "She couldn't look at the photo: \(error.localizedDescription)"
+                    self.errorText = ErrorText.compose("She couldn't look at the photo this time.", detail: error.localizedDescription)
                 }
                 self.canRetry = true
             }
@@ -1516,7 +1516,7 @@ final class ChatController {
                                    outcome: { [weak self, weak message] in
                                        guard let message else { return (.cancelled, nil) }
                                        if self?.pausedRenders.contains(where: { $0.id == id }) == true { return (.queued, "Paused while she answered you") }
-                                       return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                                       return message.imageFileName != nil ? (.done, nil) : (.failed, ErrorText.split(message.imageNote ?? "It didn't finish.").plain)
                                    })
             // It has the turn now. The capsule was calling this "waiting" while the model was held.
             JobCenter.shared.began(id)
@@ -1658,12 +1658,12 @@ final class ChatController {
                 } else if PictureProgress.isAfterLastStep(self.picturePhase) {
                     // Failed while finishing (the decoder): never a reason to switch the photo model (build 30).
                     self.noteFinishingStall(modelStore: modelStore)
-                    message.imageNote = "The photo didn't finish: \(error.localizedDescription) Tap Try again."
+                    message.imageNote = ErrorText.compose("The photo didn't finish. Tap Try again.", detail: error.localizedDescription)
                 } else if !isFallbackRetry, modelStore.imageRenderFailed(error.localizedDescription) {
                     message.imageNote = "Trying the photo model that worked before…"
                     retryWithFallback = true
                 } else {
-                    message.imageNote = "The photo didn't come out: \(error.localizedDescription) Tap Try again."
+                    message.imageNote = ErrorText.compose("The photo didn't come out. Tap Try again.", detail: error.localizedDescription)
                 }
             }
             try? context.save()
@@ -1890,7 +1890,7 @@ final class ChatController {
         var errorDescription: String? {
             switch self {
             case .refused: "She can't make that picture. Everyone in it has to be an adult."
-            case .modelUpdating: "The photo model is getting a fix and downloads again by itself (her Info page > Her mind shows how far). Tap Try again when it's done."
+            case .modelUpdating: "The photo model is getting a fix and downloads again by itself (\(Where.herMind) shows how far). Tap Try again when it's done."
             }
         }
     }
@@ -3701,7 +3701,7 @@ extension ChatController {
     /// chat's busy state, and the chat and image models leave memory first.
     func studioSee(_ fileName: String, modelStore: ModelStore) async throws -> String {
         guard let urls = modelStore.visionURLs else {
-            throw StudioBusy(message: "Download \"Seeing your photos\" in her Info page > Her mind so she can see it.")
+            throw StudioBusy(message: "Download \"Seeing your photos\" in \(Where.herMind) so she can see it.")
         }
         guard !isBusy else { throw StudioBusy() }
         isGenerating = true
@@ -4659,7 +4659,7 @@ extension ChatController {
         JobCenter.shared.track(id, kind: .chatGIF, title: clipPose != nil ? "Her moving clip in the chat" : "Her GIF in the chat", cancel: { [weak self] in self?.cancelRender(id: id) },
                                outcome: { [weak message] in
                                    guard let message else { return (.cancelled, nil) }
-                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                                   return message.imageFileName != nil ? (.done, nil) : (.failed, ErrorText.split(message.imageNote ?? "It didn't finish.").plain)
                                })
         renderTask = Task { [weak self] in
             guard let self else { return }
@@ -4828,7 +4828,7 @@ extension ChatController {
                                cancel: { [weak self] in self?.cancelRender(id: id) },
                                outcome: { [weak message] in
                                    guard let message else { return (.cancelled, nil) }
-                                   return message.imageFileName != nil ? (.done, nil) : (.failed, message.imageNote ?? "It didn't finish.")
+                                   return message.imageFileName != nil ? (.done, nil) : (.failed, ErrorText.split(message.imageNote ?? "It didn't finish.").plain)
                                })
         renderTask = Task { [weak self] in
             guard let self else { return }

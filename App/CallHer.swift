@@ -118,7 +118,7 @@ final class CallCenter {
         photo = Self.herPhoto(context: context)
         presented = true
         guard VoiceModelStore.isInstalled else {
-            phase = .ended("Download her voice first: Settings > Her voice.")
+            phase = .ended("Download her voice first: \(Where.herVoice).")
             return
         }
         ReadAloudCenter.shared.stop()

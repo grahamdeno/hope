@@ -1068,7 +1068,7 @@ struct CaptionEditor: View {
             } footer: {
                 Text(modelStore.visionState == .ready
                      ? "She looks at the photo on this phone, then writes the words for it."
-                     : "To have her write one, download \"Seeing your photos\" in her Info page > Her mind. You can always type your own.")
+                     : "To have her write one, download \"Seeing your photos\" in \(Where.herMind). You can always type your own.")
             }
         } else {
             Section("The photo") {

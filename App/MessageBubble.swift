@@ -299,9 +299,7 @@ private struct PhotoNoteBubble: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(note)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            ErrorLine(text: note, tone: .secondary)
             if let onRetry {
                 Button("Try again", systemImage: "arrow.clockwise", action: onRetry)
                     .font(.footnote.bold())

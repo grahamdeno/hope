@@ -397,7 +397,7 @@ struct NewComicSheet: View {
                         .pickerStyle(.segmented)
                     } footer: {
                         Text(drawTonight
-                             ? "Saved now; nothing runs during the day. Start Night mode tonight with the phone on the charger (Jobs > Night mode) and she writes and draws it there."
+                             ? "Saved now; nothing runs during the day. Start Night mode tonight with the phone on the charger (\(Where.nightMode)) and she writes and draws it there."
                              : "Starts now: about \(Comics.estimateMinutes(pages: pageCount)) minutes of drawing, and the phone gets warm. Leaving Hope pauses it until you're back.")
                     }
                     if let problem {

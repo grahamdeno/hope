@@ -195,7 +195,7 @@ extension ModelGuide {
 
         if ready && input.voiceChosen {
             steps.append(Step(id: "pick", title: "Pick her voice",
-                              detail: "\(input.voiceName). Change it any time in Settings > Her voice.", mark: .done))
+                              detail: "\(input.voiceName). Change it any time in \(Where.herVoice).", mark: .done))
         } else if ready {
             steps.append(Step(id: "pick", title: "Pick her voice",
                               detail: "Play a short sample of each voice, then tap the one that sounds like her.",
@@ -217,7 +217,7 @@ extension ModelGuide {
         steps.append(Step(id: "auto", title: "Read her replies aloud (optional)",
                           detail: input.readAloud
                             ? "On. Each new reply is read once it's finished, never on a hot phone."
-                            : "Off. Turn it on in Settings > Her voice if you want every new reply read out.",
+                            : "Off. Turn it on in \(Where.herVoice) if you want every new reply read out.",
                           mark: input.readAloud ? .done : .todo, optional: true))
         return steps
     }

@@ -448,7 +448,7 @@ struct ChatView: View {
                 }
                 if let error = chat.errorText {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(error).font(.footnote).foregroundStyle(.red)
+                        ErrorLine(text: error)
                             .onTapGesture { chat.dismissError() }
                             .accessibilityHint("Tap to dismiss")
                         Spacer()
@@ -482,8 +482,18 @@ struct ChatView: View {
                 if showLookOffer {
                     LookReferenceOffer()
                 }
-                // What he shared to Hope while she fetches it, or why it didn't work.
-                if let working = found.working {
+                // One notice line above the composer (design review 2, N25): only the most important one
+                // shows. Problems first, then what's happening now, then background work, then downloads.
+                if let failure = found.failure {
+                    HStack(alignment: .firstTextBaseline) {
+                        ErrorLine(text: failure)
+                        Spacer()
+                        Button("OK") { found.dismissFailure() }.font(.footnote.bold())
+                    }
+                    .padding(.horizontal)
+                } else if plus.failure != nil || plus.reading || plus.note != nil {
+                    PlusNoteLine(model: plus, herName: herName)
+                } else if let working = found.working {
                     Label("\(herName): \(working)", systemImage: "link")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -502,19 +512,9 @@ struct ChatView: View {
                         .background(Theme.surfaceRaised, in: .capsule)
                         .padding(.top, 2)
                         .transition(.opacity)
-                } else if let failure = found.failure {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(failure).font(.footnote).foregroundStyle(.red)
-                        Spacer()
-                        Button("OK") { found.dismissFailure() }.font(.footnote.bold())
-                    }
-                    .padding(.horizontal)
-                }
-                PlusNoteLine(model: plus, herName: herName)
-                // Studio work keeps going while he chats (t135u); a small note says so.
-                // The line is read again each second from the live queue. It used to be captured
-                // once, so it could still say "1 job waiting" after Jobs had nothing queued.
-                if chat.backgroundStudioText != nil || ComicJobs.shared.anyRunning || !JobCenter.shared.board.queue.isEmpty {
+                } else if chat.backgroundStudioText != nil || ComicJobs.shared.anyRunning || !JobCenter.shared.board.queue.isEmpty {
+                    // Studio work keeps going while he chats (t135u); a small note says so.
+                    // The line is read again each second from the live queue.
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         if let note = chatCapsuleNote {
                             // A quiet gray line, like a Messages status, not a pill.
@@ -529,8 +529,9 @@ struct ChatView: View {
                             .accessibilityLabel(note + ". Opens Jobs.")
                         }
                     }
+                } else {
+                    photoDownloadNote
                 }
-                photoDownloadNote
                 Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
                     if pendingPhoto == nil, FoundMedia.loneMediaLink(draft) != nil {
                         // Only a link to a post or a media file: straight to Found, no question.
@@ -902,7 +903,7 @@ struct ChatView: View {
                 WorldContextCenter.shared.rememberSent(page.noteLine, hours: LinkPage.keepHours)
                 sendText(LinkPage.chatText(title: page.title, url: page.url))
             } catch {
-                plus.failure = error.localizedDescription
+                plus.failure = ErrorText.compose("She couldn't open that page.", detail: error.localizedDescription)
             }
         }
     }

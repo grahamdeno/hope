@@ -173,6 +173,6 @@ public enum PictureEngineWait {
         guard let holder else { return "The picture model is free. Tap Try again on the photo." }
         let seconds = max(0, Int(now.timeIntervalSince(holder.since)))
         let clock = String(format: "%d:%02d", seconds / 60, seconds % 60)
-        return "The picture model is still inside \(holder.label) (\(clock)). It can't be stopped part-way through a load or finish; it lets go when that ends. If it doesn't within a few minutes, close Hope (swipe it away) and open it again."
+        return "The picture model is still inside \(holder.label) (\(clock)). It can't be stopped part-way through a load or finish; it lets go when that ends. If it doesn't within a few minutes, tap Try again then."
     }
 }

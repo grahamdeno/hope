@@ -455,7 +455,7 @@ struct PlusNoteLine: View {
                 .padding(.top, 2)
         } else if let failure = model.failure {
             HStack(alignment: .firstTextBaseline) {
-                Text(failure).font(.footnote).foregroundStyle(.red)
+                ErrorLine(text: failure)
                 Spacer()
                 Button("OK") { model.failure = nil }.font(.footnote.bold())
             }
