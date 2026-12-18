@@ -91,7 +91,7 @@ final class ReadAloudCenter {
     func start(_ story: LiteratureStory, from block: Int? = nil) {
         stop()
         guard VoiceModelStore.isInstalled else {
-            status = "Download her voice first (Settings > Her voice)."
+            status = "Download her voice first (\(Where.herVoice))."
             return
         }
         let blocks = StoryLayout.blocks(story.body, title: story.title)

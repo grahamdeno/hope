@@ -404,7 +404,7 @@ final class ChatterboxEngine {
 
     func loaded() async throws -> ChatterboxCoreMLModel {
         if let model { return model }
-        guard ChatterboxStore.isInstalled else { throw ChatterboxStore.Failure(text: "Download Chatterbox first (Settings > Her voice).") }
+        guard ChatterboxStore.isInstalled else { throw ChatterboxStore.Failure(text: "Download Chatterbox first (\(Where.herVoice)).") }
         VoiceCenter.shared.dropKokoroForChatterbox()
         let began = Date()
         let folder = ChatterboxStore.folder
@@ -434,7 +434,7 @@ struct ChatterboxRenderer: SpeechRenderer {
 
     @MainActor func render(_ text: String, voice: String, speed: Float) async throws -> [Float] {
         guard let voiceFile = ChatterboxVoices.currentURL else {
-            throw ChatterboxStore.Failure(text: "Download Chatterbox's voice files first (Settings > Her voice).")
+            throw ChatterboxStore.Failure(text: "Download Chatterbox's voice files first (\(Where.herVoice)).")
         }
         let model = try await ChatterboxEngine.shared.loaded()
         let options = GenerationOptions.multilingual(language: "en", exaggeration: ChatterboxVoice.emphasis(for: text))

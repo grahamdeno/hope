@@ -247,7 +247,7 @@ struct FoundCaptionSheet: View {
                         }
                     }
                     if !voiceReady {
-                        Text("Her voice: download it first (her Info page > Her voice)")
+                        Text("Her voice: download it first (\(Where.herVoice))")
                     }
                 } label: {
                     StoryIcon(system: soundIcon, title: "Sound")

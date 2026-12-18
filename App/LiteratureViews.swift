@@ -221,7 +221,7 @@ struct LiteratureComposeView: View {
             .alert("Saved for tonight", isPresented: $savedForTonight) {
                 Button("OK") { dismiss() }
             } message: {
-                Text("Start Night mode tonight with the phone on the charger (Jobs > Night mode) and she writes it there. It'll be under New from her in the morning.")
+                Text("Start Night mode tonight with the phone on the charger (\(Where.nightMode)) and she writes it there. It'll be under New from her in the morning.")
             }
             .alert("Save as favorite", isPresented: $namingFavorite) {
                 TextField("Name", text: $favoriteName)

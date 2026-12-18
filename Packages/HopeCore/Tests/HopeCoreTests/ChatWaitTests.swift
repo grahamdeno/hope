@@ -44,7 +44,7 @@ final class ChatWaitTests: XCTestCase {
         for stage in [ChatStage.starting, .finishingOtherWork, .preparing("the picture model"), .waitingForPicture(letGo: false), .loadingModel, .reading, .coolingDown] {
             XCTAssertFalse(ChatWait.stalledMessage(stage).isEmpty)
         }
-        XCTAssertTrue(ChatWait.stalledMessage(.preparing("the picture model")).contains("Download and prepare new models"))
+        XCTAssertTrue(ChatWait.stalledMessage(.preparing("the picture model")).contains("Updates"))
     }
 
     func testPrefillProgress() {

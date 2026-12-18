@@ -18,7 +18,7 @@ enum LinkReader {
         case off, badLink, unreachable, notAPage, nothingToRead
         var errorDescription: String? {
             switch self {
-            case .off: "Turn on Read links I send (her Info tab) first."
+            case .off: "Turn on Read links I send (\(Where.whatSheNotices)) first."
             case .badLink: "That doesn't look like a web link."
             case .unreachable: "That page didn't open."
             case .notAPage: "That link isn't a web page she can read."

@@ -302,7 +302,7 @@ extension ChatNamePill {
         let roomPart = talk.hardThoughtful ? ", " + thoughtfulText.replacingOccurrences(of: " · ", with: ", ")
             : (room.map { ", " + roomLine($0).replacingOccurrences(of: " · ", with: ", ") } ?? "")
         let hidden = DiscreetMode.shared.isOn ? ". Photos hidden" : ""
-        return name + roomPart + hidden + ". Opens her details."
+        return name + roomPart + hidden + ". Opens her page."
     }
 }
 

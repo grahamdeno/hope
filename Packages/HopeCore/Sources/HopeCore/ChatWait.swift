@@ -122,9 +122,9 @@ public enum ChatWait {
         case .finishingOtherWork:
             return "She was still finishing something else after about 3 minutes. Tap Retry."
         case .preparing(let what):
-            return "Hope was still getting \(what) ready after 15 minutes. Turn off \"Download and prepare new models\" in Settings > Model, then reopen Hope."
+            return "Hope was still getting \(what) ready after 15 minutes. Tap Retry. If it happens again, set Updates to Off in \(Where.herMindAdvanced)."
         case .waitingForPicture:
-            return "The picture model is still busy. Close Hope (swipe it away), open it again and give it a moment before you write."
+            return "Her camera is still busy with a picture. Give it a few minutes, then tap Retry."
         case .reading:
             return "She stopped making progress reading the conversation. Tap Retry."
         case .starting, .loadingModel, .coolingDown, .thinkingDeeper:

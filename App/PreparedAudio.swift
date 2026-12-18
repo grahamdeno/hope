@@ -458,7 +458,7 @@ final class AudioPrep {
 
     private func start(reason: String, keepGoing: Bool = false, onEnd: (@MainActor (Bool) -> Void)? = nil) {
         guard task == nil else { return }
-        guard PreparedAudio.engineInstalled else { note = "Download her voice first (Settings > Her voice)."; return }
+        guard PreparedAudio.engineInstalled else { note = "Download her voice first (\(Where.herVoice))."; return }
         EngineLog.add("preparing read-aloud audio (\(reason))")
         // Prepare now: keeps going when he switches apps (his request), like a photo does.
         if keepGoing { holdBackgroundTime() }

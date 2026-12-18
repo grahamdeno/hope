@@ -289,7 +289,7 @@ public enum ModelGuide {
             case .working:
                 mark = .now; detail = "Downloading and preparing the portrait and landscape packs."
             case .failed:
-                mark = .failed; detail = "The packs didn't come down. Photos stay square; Settings > Photos can try again."
+                mark = .failed; detail = "The packs didn't come down. Photos stay square; \(Where.herCamera) can try again."
             case .missing:
                 mark = installed ? .waiting : .todo
                 detail = "They come down on their own after the switch. Until then photos are square."
