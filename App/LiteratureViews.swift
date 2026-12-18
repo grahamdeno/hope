@@ -138,7 +138,10 @@ struct LiteratureComposeView: View {
     @AppStorage("storyMinutes") private var minutes = EroticLiterature.ReadLength.five.rawValue
     @AppStorage("storyChoices") private var choicesOn = false
     /// Write tonight: saved now, written in Night mode on the charger (keeps the phone cool by day).
-    @AppStorage("storyWriteTonight") private var writeTonight = false
+    /// Review 2, N20: Tonight is preselected (it suits a phone that heats up); his last pick is remembered.
+    @AppStorage("storyWriteTonight") private var writeTonight = true
+    /// More choices (tone, heat, voice, length, key moments, dark screen) stays folded unless he opens it.
+    @AppStorage("storyMoreChoicesOpen") private var moreOpen = false
     @State private var savedForTonight = false
     @State private var job: Task<Void, Never>?
     @State private var error: String?
@@ -175,12 +178,13 @@ struct LiteratureComposeView: View {
                     Section {
                         counter
                     } footer: {
-                        lengthNote
+                        overLimitNote
                     }
                 } else {
                     freeTextSection
                 }
-                pickerSection
+                whenSection
+                moreChoicesSection
                 againSection
                 statusSections
                 Section {
@@ -264,8 +268,16 @@ struct LiteratureComposeView: View {
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 StoryPromptGuide()
-                lengthNote
+                overLimitNote
             }
+        }
+    }
+
+    @ViewBuilder
+    private var overLimitNote: some View {
+        if overLimit {
+            Text("She reads the first \(EroticLiterature.promptWordLimit) words. Trim the rest or it's left out.")
+                .foregroundStyle(.orange)
         }
     }
 
@@ -281,16 +293,6 @@ struct LiteratureComposeView: View {
         }
     }
 
-    @ViewBuilder
-    private var lengthNote: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if overLimit {
-                Text("She reads the first \(EroticLiterature.promptWordLimit) words. Trim the rest or it's left out.")
-                    .foregroundStyle(.orange)
-            }
-            Text(lengthText)
-        }
-    }
 
     /// "About an 8-minute read (around 1,840 words) …", with a rough writing time for long ones.
     private var lengthText: String {
@@ -303,38 +305,68 @@ struct LiteratureComposeView: View {
         return text
     }
 
-    private var pickerSection: some View {
+    /// When: the one choice kept on the main form. Tonight writes it in Night mode on the charger.
+    private var whenSection: some View {
         Section {
-            Picker("Tone", selection: $tone) {
-                ForEach(EroticLiterature.Tone.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
-            }
-            Picker("Heat", selection: $heat) {
-                ForEach(EroticLiterature.Heat.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
-            }
-            Picker("Told in", selection: $voice) {
-                ForEach(EroticLiterature.Voice.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Length")
-                Picker("Length", selection: $minutes) {
-                    ForEach(EroticLiterature.ReadLength.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: minutes) { _, value in
-                    if active != nil { recipe.minutes = value }
-                }
-            }
             Picker("When", selection: $writeTonight) {
-                Text("Write now").tag(false)
-                Text("Write tonight").tag(true)
+                Text("Tonight").tag(true)
+                Text("Now").tag(false)
             }
             .pickerStyle(.segmented)
-            Toggle("Let me choose at key moments", isOn: $choicesOn)
-                .onChange(of: choicesOn) { _, value in
-                    if active != nil { recipe.choices = value }
+        } footer: {
+            Text(writeTonight ? "She writes it tonight in Night mode, on the charger." : "She writes it now on this phone.")
+        }
+        .disabled(job != nil)
+    }
+
+    /// "Tone · Heat · 5 min": what More choices holds right now, so it can stay folded.
+    private var moreSummary: String {
+        var parts: [String] = []
+        if tone != EroticLiterature.Tone.any.rawValue { parts.append(tone) }
+        if heat != EroticLiterature.Heat.any.rawValue { parts.append(heat) }
+        if voice != EroticLiterature.Voice.any.rawValue { parts.append(voice) }
+        parts.append(EroticLiterature.ReadLength.nearest(minutes).label)
+        if choicesOn { parts.append("Choices") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var moreChoicesSection: some View {
+        Section {
+            DisclosureGroup(isExpanded: $moreOpen) {
+                Picker("Tone", selection: $tone) {
+                    ForEach(EroticLiterature.Tone.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
                 }
-            if !writeTonight {
-                Toggle("Dark screen while she writes", isOn: $darkScreen)
+                Picker("Heat", selection: $heat) {
+                    ForEach(EroticLiterature.Heat.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
+                }
+                Picker("Told in", selection: $voice) {
+                    ForEach(EroticLiterature.Voice.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Length")
+                    Picker("Length", selection: $minutes) {
+                        ForEach(EroticLiterature.ReadLength.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: minutes) { _, value in
+                        if active != nil { recipe.minutes = value }
+                    }
+                }
+                Toggle("Let me choose at key moments", isOn: $choicesOn)
+                    .onChange(of: choicesOn) { _, value in
+                        if active != nil { recipe.choices = value }
+                    }
+                if !writeTonight {
+                    Toggle("Dark screen while she writes", isOn: $darkScreen)
+                }
+                Text(lengthText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("More choices")
+                    Text(moreSummary).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .disabled(job != nil)
