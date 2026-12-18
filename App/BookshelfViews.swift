@@ -735,7 +735,7 @@ struct ReadingTogetherCard: View {
                                 .fill(dotColor(day.minutes, goal: goal))
                                 .frame(width: 18, height: 18)
                             Text(day.date.formatted(.dateTime.weekday(.narrow)))
-                                .font(.system(size: 10))
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -814,18 +814,20 @@ struct FreshTile: View {
                     BookCover.baseColor(story)
                         .overlay(alignment: .bottomLeading) {
                             Text(story.title.isEmpty ? "Untitled" : story.title)
-                                .font(.system(size: 16, weight: .semibold, design: .serif))
+                                .font(.system(.callout, design: .serif, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(3)
+                                .minimumScaleFactor(0.7)
                                 .padding(10)
                         }
                 case .comic(let comic):
                     ShelfComicImage(comic: comic)
                         .overlay(alignment: .bottomLeading) {
                             Text(comic.title.isEmpty ? "Untitled" : comic.title)
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(2)
+                                .minimumScaleFactor(0.7)
                                 .padding(10)
                                 .shadow(radius: 4)
                         }

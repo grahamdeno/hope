@@ -582,7 +582,7 @@ struct QuickLinkGrab: ViewModifier {
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(.regularMaterial, in: .capsule)
                         .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .calmTransition(.move(edge: .top).combined(with: .opacity))
                         .allowsHitTesting(false)
                 }
             }

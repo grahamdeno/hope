@@ -225,7 +225,7 @@ struct PhotoBubble: View {
                         .clipShape(.rect(cornerRadius: 18))
                         .discreet()
                         .opacity(redrawingOld ? 0.35 : 1)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        .calmTransition(.opacity.combined(with: .scale(scale: 0.96)))
                         .contentShape(.rect(cornerRadius: 18))
                         .onTapGesture { if finished { openFullScreen() } }
                         .accessibilityLabel("Photo")

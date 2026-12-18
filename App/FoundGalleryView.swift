@@ -244,7 +244,7 @@ struct FoundGalleryView: View {
             .background(Theme.surfaceToast, in: .capsule)
             .padding(.horizontal)
             .padding(.bottom, 6)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .calmTransition(.move(edge: .bottom).combined(with: .opacity))
         } else if let message {
             Text(message)
                 .font(.footnote)

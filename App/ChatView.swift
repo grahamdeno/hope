@@ -42,6 +42,8 @@ struct ChatView: View {
     @State private var viewing: ViewedImage?
     @FocusState private var focused: Bool
     @Environment(\.scenePhase) private var scenePhase
+    /// Reduce Motion: moves and scales become fades, and scrolls jump instead of gliding.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The + menu's create actions (captioned photo, comic, story, GIF), and what they open after.
     @State private var creatingCaption = false
     @State private var makingGIF = false
@@ -175,7 +177,7 @@ struct ChatView: View {
     /// first, so a scroll that didn't land left no button and no way back). Lazy rows above the
     /// end can grow as photos load, so a second pass finishes a jump that stopped short.
     private func jumpToLatest(_ proxy: ScrollViewProxy) {
-        withAnimation(.easeOut(duration: 0.3)) { scrollPosition.scrollTo(edge: .bottom) }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { scrollPosition.scrollTo(edge: .bottom) }
         let distance = bottomDistance
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
@@ -361,6 +363,10 @@ struct ChatView: View {
                                     // Double-tap hearts her messages and photos, like a tapback.
                                     if message.role == .assistant { chat.toggleHeart(message, context: context) }
                                 }
+                                // The same heart as a VoiceOver action, so the gesture has a word too.
+                                .accessibilityAction(named: message.hearted ? "Remove heart" : "Heart") {
+                                    if message.role == .assistant { chat.toggleHeart(message, context: context) }
+                                }
                                 .id(message.id)
                             }
                             if canRegenerate {
@@ -412,7 +418,7 @@ struct ChatView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Back to the latest message")
                             .padding(.bottom, 2)
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                         }
                     }
                     .animation(.easeOut(duration: 0.2), value: nearBottom)
@@ -432,7 +438,7 @@ struct ChatView: View {
                     .onChange(of: statusPhase) {
                         // Any status (waking, typing, picking, rendering) keeps the end in view.
                         nearBottom = true
-                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                     .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                     .onChange(of: jumpTo) {
@@ -441,7 +447,7 @@ struct ChatView: View {
                         // After the gallery sheet has gone, so the scroll isn't lost under it.
                         Task {
                             try? await Task.sleep(for: .milliseconds(450))
-                            withAnimation { proxy.scrollTo(id, anchor: .center) }
+                            withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .center) }
                             jumpTo = nil
                         }
                     }
@@ -477,7 +483,7 @@ struct ChatView: View {
                     .background(Theme.surfaceToast, in: .capsule)
                     .padding(.horizontal)
                     .padding(.bottom, 4)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
                 if showLookOffer {
                     LookReferenceOffer()
@@ -995,6 +1001,7 @@ struct ChatView: View {
 /// times a second (no per-frame timeline), so the dots cost almost nothing while the phone is busy.
 struct TypingBubble: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.4)) { timeline in
@@ -1005,7 +1012,7 @@ struct TypingBubble: View {
                     Circle()
                         .fill(ink.opacity(index == lit ? 0.85 : 0.35))
                         .frame(width: 8, height: 8)
-                        .scaleEffect(index == lit ? 1.05 : 0.8)
+                        .scaleEffect(reduceMotion ? 1 : (index == lit ? 1.05 : 0.8))
                 }
             }
             .animation(.easeInOut(duration: 0.3), value: lit)

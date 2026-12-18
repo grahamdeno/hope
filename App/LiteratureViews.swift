@@ -86,15 +86,16 @@ struct BookCover: View {
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title)
-                        .font(.system(size: 15, weight: .semibold, design: .serif))
+                        .font(.system(.subheadline, design: .serif, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(5)
                         .minimumScaleFactor(0.7)
                     if !story.author.isEmpty {
                         Text(story.author)
-                            .font(.system(size: 11, design: .serif))
+                            .font(.system(.caption2, design: .serif))
                             .foregroundStyle(.white.opacity(0.75))
                             .lineLimit(2)
+                            .minimumScaleFactor(0.7)
                     }
                 }
                 .padding(10)
@@ -510,8 +511,12 @@ struct LiteratureReader: View {
     @State private var confirmDelete = false
     /// Reading size, kept on this phone: 0 smaller, 1 normal, 2 larger, 3 largest.
     @AppStorage("storyTextSize") private var textSize = 1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var bodySize: CGFloat { [16, 18, 20, 23][min(3, max(0, textSize))] }
+    /// His step scaled by the phone's text size (Dynamic Type), so larger system text makes the page larger too.
+    @ScaledMetric(relativeTo: .body) private var baseSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 30
+    private var bodySize: CGFloat { baseSize * [16, 18, 20, 23][min(3, max(0, textSize))] / 18 }
     /// Laid out once; a whole book can be thousands of paragraphs.
     @State private var blocks: [StoryLayout.Block] = []
     @State private var alongNote: String?
@@ -588,7 +593,7 @@ struct LiteratureReader: View {
         .onChange(of: ReadAloudCenter.shared.currentBlock) {
             // Follows her voice through the book while she reads this one.
             guard ReadAloudCenter.shared.storyID == story.id, let block = ReadAloudCenter.shared.currentBlock else { return }
-            withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(block, anchor: .top) }
+            withAnimation(Motion.scroll(.easeInOut(duration: 0.4), reduce: reduceMotion)) { proxy.scrollTo(block, anchor: .top) }
         }
         }
         .onAppear {
@@ -683,7 +688,7 @@ struct LiteratureReader: View {
     private var header: some View {
         VStack(spacing: 12) {
             Text(title)
-                .font(.system(size: 30, weight: .semibold, design: .serif))
+                .font(.system(size: titleSize, weight: .semibold, design: .serif))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -75,6 +75,7 @@ struct ReadAlongParagraph: View {
 /// lit, and any word tapped moves her there. Hide text puts her photo back in full view.
 struct ReadAlongCard: View {
     @AppStorage("readingShowText") private var showText = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let reading = ReadAloudCenter.shared
@@ -102,13 +103,13 @@ struct ReadAlongCard: View {
                     .frame(maxHeight: 260)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .padding(.horizontal, 14)
-                    .onChange(of: here) { withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(here, anchor: .top) } }
+                    .onChange(of: here) { withAnimation(Motion.scroll(.easeInOut(duration: 0.3), reduce: reduceMotion)) { proxy.scrollTo(here, anchor: .top) } }
                     .onChange(of: reading.lit) {
                         // Keep the lit sentence in view inside a long paragraph.
                         guard let lit = reading.lit, lit.block == here else { return }
                         let length = max(1, paragraphLength(here, in: reading.blocks))
                         if Double(lit.range.lowerBound) / Double(length) > 0.5 {
-                            withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(here, anchor: .center) }
+                            withAnimation(Motion.scroll(.easeInOut(duration: 0.3), reduce: reduceMotion)) { proxy.scrollTo(here, anchor: .center) }
                         }
                     }
                 }
