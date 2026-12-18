@@ -185,6 +185,17 @@ struct ChatView: View {
         }
     }
 
+    /// Changes when her newest message arrives or its photo is filled in (N18).
+    private var arrivalKey: String {
+        guard let last = messages.last(where: { $0.role == .assistant }) else { return "" }
+        return "\(last.id)-\(last.imageFileName ?? "")"
+    }
+
+    /// When he last wrote.
+    private var lastAskedAt: Date? {
+        messages.last(where: { $0.role == .user })?.createdAt
+    }
+
     var body: some View {
         // Split in two so the compiler can type-check the long modifier chain in time.
         lifecycle(viewers(creation(screen)))
@@ -837,6 +848,13 @@ struct ChatView: View {
                     if !chat.isBusy { await chat.backfillEmbeddings(context: context) }
                     try? await Task.sleep(for: .seconds(60))
                 }
+            }
+            // A soft tap when her reply or photo lands after a long wait (design review 2, N18): only
+            // while Hope is in front, only when he wrote more than 20 s (and less than 30 min) earlier.
+            .sensoryFeedback(.success, trigger: arrivalKey) { old, new in
+                guard old != new, scenePhase == .active, let asked = lastAskedAt else { return false }
+                let waited = Date().timeIntervalSince(asked)
+                return waited > 20 && waited < 1_800
             }
             .onChange(of: scenePhase) {
                 if scenePhase == .active {

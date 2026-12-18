@@ -19,10 +19,10 @@ struct StorageView: View {
         Form {
             if report != nil {
                 Section {
-                    Button("Clear caches", role: .destructive) { confirmClear = true }
+                    Button("Clear temporary files", role: .destructive) { confirmClear = true }
                         .disabled(phase != .idle || clearableBytes == 0)
                 } footer: {
-                    Text("Frees \(Self.format(clearableBytes)). Your models, photos and chats stay.")
+                    Text("Frees \(Self.format(clearableBytes)) of temporary files. Your chats, photos and her models stay.")
                 }
             }
             if !clearFailures.isEmpty {
@@ -67,11 +67,11 @@ struct StorageView: View {
                     .disabled(phase != .idle)
             }
         }
-        .confirmationDialog("Clear caches?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear caches", role: .destructive) { Task { await clearCaches() } }
+        .confirmationDialog("Clear temporary files?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear temporary files", role: .destructive) { Task { await clearCaches() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes \(Self.format(clearableBytes)) from Library/Caches and temporary files. Application Support (models, images, clips and the conversation store), Documents, the share inbox and restore folders stay.")
+            Text("Frees \(Self.format(clearableBytes)) of temporary files. Your chats, photos and her models stay.")
         }
         .task { await measure() }
     }
@@ -83,7 +83,7 @@ struct StorageView: View {
     }
 
     private var statusText: String {
-        if phase == .clearing { return "Clearing caches…" }
+        if phase == .clearing { return "Clearing temporary files…" }
         return report == nil ? "Measuring…" : "Measuring again…"
     }
 

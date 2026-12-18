@@ -5,12 +5,24 @@ import HopeCore
 /// Her voice is Nicole for good (his call, 2026-12-08), so there's nothing to pick; the rarely touched
 /// settings and the remove buttons sit behind Advanced.
 struct HerVoiceSettingsView: View {
+    static func dot(_ state: VoiceModelStore.State) -> Color {
+        switch state {
+        case .ready: .green
+        case .missing, .failed: .red
+        case .working, .checking: .orange
+        }
+    }
+
     var body: some View {
         let store = VoiceModelStore.shared
         let voice = VoiceCenter.shared
         Form {
             Section {
-                LabeledContent("Status", value: store.statusText)
+                // A dot and her name up front, like Her mind (N16); the details stay one line below.
+                StatusDotLabel(title: "Her voice", color: Self.dot(store.state))
+                if store.state != .ready {
+                    Text(store.statusText).font(.footnote).foregroundStyle(.secondary)
+                }
                 switch store.state {
                 case .missing, .failed:
                     Button(store.state == .missing ? "Download her voice" : "Try again") { store.download() }

@@ -227,7 +227,7 @@ struct DiscreetButton: View {
                 .foregroundStyle(mode.isOn ? Color.white : Color.primary)
                 .frame(width: 36, height: 36)
                 .background(mode.isOn ? ChatColors.outgoing(scheme) : Color.clear, in: Circle())
-                .frame(width: 40, height: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         } primaryAction: {
             mode.toggle()
