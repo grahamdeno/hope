@@ -74,6 +74,39 @@ public enum DecoyPattern {
     }
 }
 
+/// The start-up gate's Z (his request, 2026-12-18). Until it has been drawn once, Hope opens to the
+/// decoy journal and only a Z gets in. A Z of any size counts, anywhere on the screen: one stroke
+/// that starts top left, runs along the top to the right, cuts down to the bottom left and runs
+/// along the bottom to the right. Points are in the same 0...1 screen space as `DecoyPattern`.
+public enum DecoyZ {
+    /// Smallest Z, as a share of the screen's width and height, so a tap or a short swipe never counts.
+    public static let minWidth = 0.3
+    public static let minHeight = 0.15
+    /// How far into its box (0...1) each corner of the Z may be.
+    static let corner = 0.35
+
+    public static func matches(_ points: [DecoyPattern.Point]) -> Bool {
+        let pts = points.filter { $0.x.isFinite && $0.y.isFinite }
+        guard pts.count >= 4,
+              let minX = pts.map(\.x).min(), let maxX = pts.map(\.x).max(),
+              let minY = pts.map(\.y).min(), let maxY = pts.map(\.y).max() else { return false }
+        let w = maxX - minX, h = maxY - minY
+        guard w >= minWidth, h >= minHeight else { return false }
+        // The stroke in its own box, so the size and place on screen don't matter.
+        let n = pts.map { DecoyPattern.Point(x: ($0.x - minX) / w, y: ($0.y - minY) / h) }
+        let lo = corner, hi = 1 - corner
+        guard let first = n.first, let last = n.last,
+              first.x <= lo, first.y <= lo, last.x >= hi, last.y >= hi else { return false }
+        // Top right, then bottom left, in that order.
+        guard let topRight = n.firstIndex(where: { $0.x >= hi && $0.y <= lo }),
+              let bottomLeft = n[topRight...].firstIndex(where: { $0.x <= lo && $0.y >= hi }) else { return false }
+        // The top line stays in the top half and the bottom line in the bottom half.
+        guard n[...topRight].allSatisfy({ $0.y <= 0.5 }), n[bottomLeft...].allSatisfy({ $0.y >= 0.5 }) else { return false }
+        // The diagonal crosses the middle.
+        return n[topRight...bottomLeft].contains { abs($0.x - 0.5) <= 0.3 && abs($0.y - 0.5) <= 0.3 }
+    }
+}
+
 /// One page in the decoy journal. Seeded pages are built in; anything he writes is `seeded == false`.
 public struct DecoyEntry: Equatable, Sendable, Identifiable {
     public enum Mood: String, Codable, Sendable, CaseIterable {
