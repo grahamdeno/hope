@@ -28,6 +28,8 @@ struct ChatView: View {
     @State private var showJobs = false
     /// A message to scroll to (from the gallery's "Show in chat").
     @State private var jumpTo: UUID?
+    /// Find, over everything (review 2, N8).
+    @State private var finding = false
     /// True while the newest text is on screen. Streaming only keeps the view pinned to the
     /// bottom in that case, so scrolling up to read earlier messages is never yanked back.
     @State private var nearBottom = true
@@ -597,6 +599,7 @@ struct ChatView: View {
             // Two fingers tapped anywhere frosts every photo and video at once.
             .background(DiscreetPanicTap())
             .sheet(item: $readToMe) { shelf in ReadToMeSheet(shelf: shelf) }
+            .sheet(isPresented: $finding) { FindView(herName: herName) }
             .fullScreenCover(isPresented: Binding(
                 get: { CallCenter.shared.presented },
                 set: { if !$0 { CallCenter.shared.closed() } }
@@ -611,6 +614,10 @@ struct ChatView: View {
     private var topInset: some View {
         VStack(spacing: 0) {
             ChatTopBar(back: { dismiss() }) {
+                HStack(spacing: 8) {
+                // Find (review 2, N8): one search over everything, on the phone.
+                Button { finding = true } label: { ChatRoundIcon(name: "magnifyingglass") }
+                    .accessibilityLabel("Find")
                 // Call her, in the gear's old place (Settings now lives on her details page).
                 // Laid out like the FaceTime menu in Messages.
                 Menu {
@@ -628,6 +635,7 @@ struct ChatView: View {
                     }
                 } label: { ChatRoundIcon(name: "video") }
                     .accessibilityLabel("Call her")
+                }
             }
             ReadAloudBar()
         }

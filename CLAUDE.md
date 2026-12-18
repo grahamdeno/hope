@@ -364,6 +364,11 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   reads the open page (address, title, HTML) for Add to her library; it makes no requests. After the files pass their checks the
   app makes no network calls. No notifications. The chat has no mic of its own (his call, 2026-12-10: he dictates with the
   keyboard's mic); any speech recognition added later must set `requiresOnDeviceRecognition = true`. `scripts/privacy_guard.py` enforces this in CI, with a self-test.
+- **Find** (`App/FindView.swift`, rules in HopeCore `Find`; review 2, N8): the magnifier in the chat's top bar or
+  the Find row on her page searches messages, her photos, stories and books, comics, captioned photos, Found and
+  what she remembers, all on the phone. Words first; messages close in meaning come from the vectors already
+  stored for recall plus Apple's on-device sentence embedding of the query. No Hope model is loaded and nothing
+  is sent. Her photo descriptions can match but are never shown (only the picture and her caption).
 - **Talk mode** (`App/TalkModeCenter.swift`, rules in HopeCore `TalkMode`; his request, 2026-12-10): her chat moves
   between a passionate and a thoughtful register (serious ideas, philosophy). Each message he sends gets one
   yes/no vote from word cues plus Apple's on-device sentence embedding (the vector already stored for recall), so

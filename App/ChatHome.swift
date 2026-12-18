@@ -517,6 +517,7 @@ struct HerDetailsView: View {
     @State private var editing = false
     @State private var moodRoom: Room?
     @State private var openPlace: HerInfoCards.Place?
+    @State private var finding = false
 
     private var herName: String { HerName.of(relationships) }
     private var currentRoom: Room? { PickedRoom.of(rooms, id: chat.selectedRoomID) }
@@ -527,6 +528,18 @@ struct HerDetailsView: View {
                 header
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
+            }
+            // Find (review 2, N8): looks like a search field; opens one search over everything.
+            Section {
+                Button { finding = true } label: {
+                    Label("Find messages, photos, stories…", systemImage: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Find")
+                .listRowBackground(inSheet ? Rectangle().fill(.black.opacity(0.34)) : nil)
             }
             HerInfoCards(jump: jump, open: $openPlace)
                 // Dark glass cards over her blurred photo: a light photo made white-tinted cards too pale
@@ -554,6 +567,7 @@ struct HerDetailsView: View {
             HerInfoCards.destination(place, herName: herName, jump: jump)
         }
         .sheet(item: $moodRoom) { room in RoomMoodSheet(room: room) }
+        .sheet(isPresented: $finding) { FindView(herName: herName) }
     }
 
     private var header: some View {
