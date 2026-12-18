@@ -252,19 +252,20 @@ extension ChatNamePill {
     var nameRow: some View {
         HStack(spacing: 3) {
             Text(HerName.of(relationships))
-                .font(.system(size: 17, weight: .semibold))
+                .font(.headline)
                 .foregroundStyle(.white)
                 .lineLimit(1)
             if DiscreetMode.shared.isOn {
                 // Discreet mode is on: her photos and videos are frosted.
                 Image(systemName: "eye.slash.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.6))
                     .padding(.leading, 2)
             }
             Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.45))
+                .accessibilityHidden(true)
         }
     }
 
@@ -273,14 +274,14 @@ extension ChatNamePill {
     func secondLine(_ room: Room?) -> some View {
         if talk.hardThoughtful {
             HStack(spacing: 3) {
-                Image(systemName: "lightbulb.max.fill").font(.system(size: 10, weight: .semibold))
+                Image(systemName: "lightbulb.max.fill").font(.caption2.weight(.semibold))
                 Text(thoughtfulText).lineLimit(1)
             }
-            .font(.system(size: 13))
+            .font(.footnote)
             .foregroundStyle(.teal)
         } else if let room {
             Text(roomLine(room))
-                .font(.system(size: 13))
+                .font(.footnote)
                 .foregroundStyle(Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.6))
                 .lineLimit(1)
         }
@@ -323,6 +324,8 @@ struct GlassSheet: ViewModifier {
 /// Frosted glass with a glow taken from her photo's average color, strongest at the top.
 struct HerGlowBackground: View {
     @Query private var relationships: [Relationship]
+    /// Reduce Transparency: a flat, faintly tinted fill instead of the blurred photo and frost.
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var tint: Color?
     @State private var poster: UIImage?
 
@@ -334,7 +337,10 @@ struct HerGlowBackground: View {
         // with a faint tint.
         GeometryReader { geo in
             ZStack(alignment: .top) {
-                if let poster {
+                if reduceTransparency {
+                    Theme.surfaceBase
+                    if let tint { tint.opacity(0.10) }
+                } else if let poster {
                     Image(uiImage: poster)
                         .resizable()
                         .scaledToFill()
@@ -387,10 +393,16 @@ struct HerGlowBackground: View {
 /// Glass behind a rounded control (the text box), as in Messages.
 struct GlassField: ViewModifier {
     var cornerRadius: CGFloat = 22
+    /// Reduce Transparency: a solid raised surface with a hairline instead of glass.
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(iOS 26.0, *) {
+        if reduceTransparency {
+            content
+                .background(Theme.surfaceRaised, in: shape)
+                .overlay(shape.strokeBorder(Theme.strokeGlass, lineWidth: 0.5))
+        } else if #available(iOS 26.0, *) {
             content
                 .glassEffect(.regular, in: shape)
                 .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))

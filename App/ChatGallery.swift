@@ -143,7 +143,7 @@ struct ChatGalleryView: View {
             } else if chat.undoable != nil {
                 MessageDeletedBar { withAnimation { chat.undoDelete(context: context) } }
                     .padding(.bottom, 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .calmTransition(.move(edge: .bottom).combined(with: .opacity))
             } else if !(photos.isEmpty && studio.isEmpty) {
                 GridCountBar(text: countText(shown), filtered: filter != .all) {
                     Picker("Show", selection: $filter) {
@@ -504,7 +504,7 @@ struct GalleryPager: View {
             VStack(spacing: 12) {
                 if showsUndo, let onUndo {
                     MessageDeletedBar(onUndo: onUndo)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .calmTransition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let item = current {
                     Button { onJump(item.id) } label: {

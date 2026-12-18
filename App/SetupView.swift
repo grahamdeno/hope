@@ -316,7 +316,7 @@ struct Composer: View {
         .background(Theme.accentTint.opacity(0.16), in: .capsule)
         .padding(.horizontal)
         .padding(.top, 6)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .calmTransition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     /// The camera button beside the composer: tap to arm a photo request, tap again to cancel.
