@@ -213,6 +213,12 @@ struct ChatNamePill: View {
                    systemImage: talk.hardThoughtful ? "xmark" : "lightbulb.max.fill") {
                 talk.toggleHardThoughtful()
             }
+            // Talk mode lives here only (design review 2, N14), beside Thoughtful.
+            Menu("Talk mode: \(talk.choice.title)", systemImage: "brain.head.profile") {
+                ForEach(TalkMode.Choice.allCases, id: \.self) { choice in
+                    Button(choice.title, systemImage: choice == talk.choice ? "checkmark" : "circle") { talk.choice = choice }
+                }
+            }
             if let room {
                 Section("Mood in the \(room.name.lowercased())") {
                     ForEach(MoodChip.all) { chip in
@@ -506,6 +512,7 @@ private struct RoomListRow: View {
 /// (Ask for a photo, Studio, After Dark, Comic, Mood), then a row of tab pills over rounded cards. It opens as
 /// a frosted glass sheet over the chat; each card opens the screen it names.
 struct HerDetailsView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ChatController.self) private var chat
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.dismiss) private var dismiss
@@ -577,7 +584,10 @@ struct HerDetailsView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(room.name). Change the mood.")
             }
-            HStack(spacing: 10) {
+            // Four across; two by two at accessibility text sizes, so the labels never shrink (N13).
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
+                                     count: dynamicTypeSize.isAccessibilitySize ? 2 : (currentRoom == nil ? 3 : 4)),
+                      spacing: 10) {
                 action("Photo", symbol: "camera.fill") { close(then: .askPhoto) }
                 Menu {
                     Button("Voice call", systemImage: "phone") { close(then: .voiceCall) }
@@ -588,7 +598,7 @@ struct HerDetailsView: View {
                 if let room = currentRoom {
                     action("Mood", symbol: "theatermasks.fill") { moodRoom = room }
                 }
-                action("After Dark", symbol: "moon.stars.fill") { close(then: .story) }
+                action("New story", symbol: "moon.stars.fill") { close(then: .story) }
             }
             .padding(.top, 8)
         }
@@ -610,7 +620,6 @@ struct HerDetailsView: View {
             Text(title)
                 .font(.caption)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, minHeight: 58)

@@ -23,14 +23,7 @@ struct HerInfoCards: View {
     @Environment(ChatController.self) private var chat
     @Query private var relationships: [Relationship]
     @Query(sort: \DatedMemory.date) private var dated: [DatedMemory]
-    @State private var center = WorldContextCenter.shared
-    @State private var hockey = HockeyFeed.shared
-    @State private var initiative = InitiativeStore.settings
-    @State private var readLinks = LinkReader.enabled
     @State private var emoji = MoodEmojiStore.entries
-    @State private var confirmPhotos = false
-    @State private var confirmMemories = false
-    @State private var doneNote: String?
 
     /// Her yearly dates: birthdays and anniversaries she keeps.
     private var yearly: [DatedMemory] {
@@ -62,19 +55,6 @@ struct HerInfoCards: View {
     /// Her latest four photos (not GIFs), for the strip.
     private var recent: [ChatMessage] {
         Array(photoMessages.lazy.filter { $0.role == .assistant && !$0.imageIsAnimated }.prefix(4))
-    }
-
-    /// How many What she notices switches are on, for the one-line summary.
-    private var noticesOn: [String] {
-        var on: [String] = []
-        if center.weatherOn { on.append("weather") }
-        if center.calendarOn && center.calendarAuthorized { on.append("calendar") }
-        if center.healthAvailable && center.healthOn { on.append("health") }
-        if center.musicOn && center.musicAuthorized { on.append("music") }
-        if center.focusOn { on.append("Focus") }
-        if hockey.isOn { on.append("Caps") }
-        if readLinks { on.append("links") }
-        return on
     }
 
     var body: some View {
@@ -138,41 +118,16 @@ struct HerInfoCards: View {
             Text("Between you two").sheetHeading()
         }
 
+        // Settings behind one row (design review 2, N13): he opens her page daily for her things, and
+        // tunes her rarely.
         Section {
-            herRow("Her mind", detail: "Her chat model and downloads", symbol: "brain.head.profile", tint: .purple) {
-                ModelSettingsView()
+            herRow("Settings", detail: "Her mind, camera, voice, jobs, what she does on her own", symbol: "gearshape.fill", tint: .gray) {
+                HerSettingsPage()
             }
-            herRow("Her camera", detail: "Photo model, shape, your look", symbol: "camera.fill", tint: .orange) {
-                PhotoSettingsView()
-            }
-            herRow("Her voice", detail: "Voice, speed, read aloud", symbol: "waveform", tint: .red) {
-                HerVoiceSettingsView()
-            }
-            herRow("Jobs", detail: JobCenter.shared.board.queue.isEmpty ? "Nothing running" : (JobCenter.shared.board.capsuleLine ?? "Working"),
-                   symbol: "paintbrush.pointed.fill", tint: .gray) {
-                JobsView()
-            }
-        } header: {
-            Text("How she works").sheetHeading()
         }
 
         Section {
-            herRow("She writes first", detail: "Her own messages and photos", symbol: "envelope.fill", tint: .green) {
-                InitiativeSettingsView()
-            }
-            herRow("What she makes", detail: "GIFs, nightly comic, what she shows you", symbol: "paintpalette.fill", tint: .pink) {
-                StudioSettingsView()
-            }
-            herRow("What she notices", detail: noticesOn.isEmpty ? "All off" : "\(noticesOn.count) on: " + noticesOn.joined(separator: ", "),
-                   symbol: "sun.max.fill", tint: .cyan) {
-                WhatSheNoticesPage()
-            }
-        } header: {
-            Text("What she does on her own").sheetHeading()
-        }
-
-        Section {
-            herRow("Between us", detail: "Lock, auto-lock, decoy, intruder photos", symbol: "lock.fill", tint: .gray) {
+            herRow("Lock and privacy", detail: "Lock, auto-lock, decoy, intruder photos", symbol: "lock.fill", tint: .gray) {
                 PhonePrivacySettingsView()
             }
             herRow("Storage and backup", detail: "Space used, encrypted backup", symbol: "externaldrive.fill", tint: Color(white: 0.4)) {
@@ -182,33 +137,6 @@ struct HerInfoCards: View {
             Text("Privacy").sheetHeading()
         }
 
-        Section {
-            Button("Start fresh with her photos", role: .destructive) { confirmPhotos = true }
-                .font(.body.weight(.semibold))
-                .foregroundStyle(SheetText.danger)
-                .frame(maxWidth: .infinity)
-            Button("Clear her memories", role: .destructive) { confirmMemories = true }
-                .font(.body.weight(.semibold))
-                .foregroundStyle(SheetText.danger)
-                .frame(maxWidth: .infinity)
-            if let doneNote { Text(doneNote).font(.footnote) }
-        } footer: {
-            Text("Your chat and photos stay either way.").sheetNote()
-        }
-        .confirmationDialog("Start fresh with her photos?", isPresented: $confirmPhotos, titleVisibility: .visible) {
-            Button("Start fresh", role: .destructive) {
-                ChatController.forgetLook(context: context)
-                ChatController.forgetRejected(context: context)
-                doneNote = "Her next photos start fresh."
-            }
-        } message: {
-            Text("Her photos stay. New ones get a new random look and forget what you redrew or deleted.")
-        }
-        .confirmationDialog("Clear everything she remembers?", isPresented: $confirmMemories, titleVisibility: .visible) {
-            Button("Clear her memories", role: .destructive) { clearMemories() }
-        } message: {
-            Text("This can't be undone. Your chat and her persona stay.")
-        }
     }
 
     private var roomsLine: String {
@@ -258,6 +186,89 @@ struct HerInfoCards: View {
 
     private func herRow<Destination: View>(_ title: String, detail: String, symbol: String, tint: Color,
                                            @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        HerRow(title, detail: detail, symbol: symbol, tint: tint, destination: destination)
+    }
+
+}
+
+/// Her page > Settings (design review 2, N13): the rows that tune how she works and what she does on her
+/// own, one push away from her page.
+struct HerSettingsPage: View {
+    @State private var center = WorldContextCenter.shared
+    @State private var hockey = HockeyFeed.shared
+    @State private var readLinks = LinkReader.enabled
+
+    private var noticesOn: [String] {
+        var on: [String] = []
+        if center.weatherOn { on.append("weather") }
+        if center.calendarOn && center.calendarAuthorized { on.append("calendar") }
+        if center.healthAvailable && center.healthOn { on.append("health") }
+        if center.musicOn && center.musicAuthorized { on.append("music") }
+        if center.focusOn { on.append("Focus") }
+        if hockey.isOn { on.append("Caps") }
+        if readLinks { on.append("links") }
+        return on
+    }
+
+    var body: some View {
+        List {
+        Section {
+            HerRow("Her mind", detail: "Her chat model and downloads", symbol: "brain.head.profile", tint: .purple) {
+                ModelSettingsView()
+            }
+            HerRow("Her camera", detail: "Photo model, shape, your look", symbol: "camera.fill", tint: .orange) {
+                PhotoSettingsView()
+            }
+            HerRow("Her voice", detail: "Voice, speed, read aloud", symbol: "waveform", tint: .red) {
+                HerVoiceSettingsView()
+            }
+            HerRow("Jobs", detail: JobCenter.shared.board.queue.isEmpty ? "Nothing running" : (JobCenter.shared.board.capsuleLine ?? "Working"),
+                   symbol: "paintbrush.pointed.fill", tint: .gray) {
+                JobsView()
+            }
+        } header: {
+            Text("How she works").sheetHeading()
+        }
+
+        Section {
+            HerRow("She writes first", detail: "Her own messages and photos", symbol: "envelope.fill", tint: .green) {
+                InitiativeSettingsView()
+            }
+            HerRow("What she makes", detail: "GIFs, nightly comic, what she shows you", symbol: "paintpalette.fill", tint: .pink) {
+                StudioSettingsView()
+            }
+            HerRow("What she notices", detail: noticesOn.isEmpty ? "All off" : "\(noticesOn.count) on: " + noticesOn.joined(separator: ", "),
+                   symbol: "sun.max.fill", tint: .cyan) {
+                WhatSheNoticesPage()
+            }
+        } header: {
+            Text("What she does on her own").sheetHeading()
+        }
+
+        }
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { readLinks = LinkReader.enabled }
+    }
+}
+
+/// One row on her page: a tinted icon, a title and a quiet line under it.
+struct HerRow<Destination: View>: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    let tint: Color
+    @ViewBuilder let destination: () -> Destination
+
+    init(_ title: String, detail: String, symbol: String, tint: Color, @ViewBuilder destination: @escaping () -> Destination) {
+        self.title = title
+        self.detail = detail
+        self.symbol = symbol
+        self.tint = tint
+        self.destination = destination
+    }
+
+    var body: some View {
         NavigationLink {
             destination()
         } label: {
@@ -273,15 +284,6 @@ struct HerInfoCards: View {
                 }
             }
         }
-    }
-
-    private func clearMemories() {
-        try? context.delete(model: RememberedFact.self)
-        let relationship = Relationship.current(in: context)
-        relationship.summary = ""
-        relationship.summaryUpdatedAt = nil
-        try? context.save()
-        doneNote = "Her memories were cleared."
     }
 }
 
@@ -321,16 +323,40 @@ struct MoodEmojiEditor: View {
 
 /// Her memory: what she remembers, the room it takes on the phone, and the backup of everything.
 struct HerMemoryPage: View {
+    @Environment(\.modelContext) private var context
+    @State private var confirmMemories = false
+    @State private var doneNote: String?
+
     var body: some View {
         Form {
             Section {
-                NavigationLink("What she remembers") { MemoryView() }
                 NavigationLink("Storage") { StorageView() }
                 NavigationLink("Backup") { BackupView() }
             }
             DayReviewSection()
+            // Moved off her page, which he opens daily (design review 2, N13).
+            Section {
+                Button("Clear her memories", role: .destructive) { confirmMemories = true }
+                if let doneNote { Text(doneNote).font(.footnote) }
+            } footer: {
+                Text("Your chat, photos and her persona stay.")
+            }
         }
         .navigationTitle("Storage and backup")
+        .confirmationDialog("Clear everything she remembers?", isPresented: $confirmMemories, titleVisibility: .visible) {
+            Button("Clear her memories", role: .destructive) { clearMemories() }
+        } message: {
+            Text("This can't be undone. Your chat and her persona stay.")
+        }
+    }
+
+    private func clearMemories() {
+        try? context.delete(model: RememberedFact.self)
+        let relationship = Relationship.current(in: context)
+        relationship.summary = ""
+        relationship.summaryUpdatedAt = nil
+        try? context.save()
+        doneNote = "Her memories were cleared."
     }
 }
 
