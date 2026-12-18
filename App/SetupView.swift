@@ -22,6 +22,10 @@ struct SetupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Her mind is still downloading (N10): one slim line on top, never a blocker for the questions.
+            if modelStore.state != .ready {
+                SetupDownloadBar()
+            }
             if let label = SetupInterview.progressLabel(answered: answered) {
                 Text(label)
                     .font(.footnote)
@@ -58,11 +62,12 @@ struct SetupView: View {
                     draft = ""
                 }, onStop: {})
             } else {
-                // Every question answered: her closing line is on screen; he starts the chat himself.
+                // Every question answered: her closing line is on screen; he starts the chat himself, once
+                // her mind is on the phone (N10).
                 Button {
                     chat.finishSetup(context: context)
                 } label: {
-                    Text("Start talking")
+                    Text(modelStore.state == .ready ? "Start talking" : "Start talking when she's downloaded")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
@@ -70,6 +75,7 @@ struct SetupView: View {
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
                 .tint(ChatColors.outgoing(.dark))
+                .disabled(modelStore.state != .ready)
                 .padding()
             }
         }
@@ -77,6 +83,38 @@ struct SetupView: View {
             chat.startSetupIfNeeded(context: context)
             focused = true
         }
+    }
+}
+
+/// Setup's top line while her mind downloads (N10): "Her mind · 37%" and a thin bar, or what went wrong.
+private struct SetupDownloadBar: View {
+    @Environment(ModelStore.self) private var modelStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            switch modelStore.state {
+            case .downloading(let fraction):
+                Text("Her mind · \(Int(fraction * 100))%")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                ProgressView(value: fraction).tint(Theme.accentTint)
+            case .checking:
+                Text("Her mind · checking the download…").font(.caption).foregroundStyle(.secondary)
+                ProgressView().progressViewStyle(.linear).tint(Theme.accentTint)
+            case .failed:
+                HStack {
+                    Text("Her download stopped.").font(.caption).foregroundStyle(.orange)
+                    Spacer()
+                    Button("Try again") { modelStore.retry() }.font(.caption.bold())
+                }
+            case .missing, .ready:
+                EmptyView()
+            }
+        }
+        .padding(.horizontal)
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
     }
 }
 
