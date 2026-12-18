@@ -370,6 +370,20 @@ enum SendLater {
         all = all.filter { $0.id != id }
     }
 
+    /// Changes one waiting message's words or time (review 2, N29: edit from the pending pill).
+    static func update(_ item: LaterMessage) {
+        all = all.map { $0.id == item.id ? item : $0 }
+    }
+
+    /// "1 scheduled · 9:00 PM": the count and the next time, or nil when nothing waits.
+    static func pillText(_ list: [LaterMessage], now: Date = Date()) -> String? {
+        guard let next = list.min(by: { $0.at < $1.at }) else { return nil }
+        let time = Calendar.current.isDate(next.at, inSameDayAs: now)
+            ? next.at.formatted(date: .omitted, time: .shortened)
+            : next.at.formatted(date: .abbreviated, time: .shortened)
+        return "\(list.count) scheduled · \(time)"
+    }
+
     /// Takes the messages whose time has come, oldest first.
     static func takeDue(now: Date = Date()) -> [LaterMessage] {
         let list = all
@@ -436,6 +450,120 @@ struct SendLaterSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationBackground(.ultraThinMaterial)
+    }
+}
+
+/// Review 2, N29: a small pill above the composer while any Send later message waits. Tapping it opens the
+/// list, where each one can be edited or cancelled. Reads the same UserDefaults key, so it updates itself.
+struct SendLaterPill: View {
+    @AppStorage("sendLaterQueue") private var data = Data()
+    @State private var showList = false
+
+    private var queued: [LaterMessage] { (try? JSONDecoder().decode([LaterMessage].self, from: data)) ?? [] }
+
+    var body: some View {
+        if let text = SendLater.pillText(queued) {
+            Button { showList = true } label: {
+                Label(text, systemImage: "clock")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Theme.accentTint)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .background(Theme.surfaceRaised, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(text)
+            .accessibilityHint("Shows your scheduled messages to edit or cancel.")
+            .sheet(isPresented: $showList) { SendLaterList() }
+        }
+    }
+}
+
+/// The waiting messages: tap one to change its words or time, swipe or Cancel to remove it.
+struct SendLaterList: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var queued = SendLater.all
+    @State private var editing: LaterMessage?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(queued) { item in
+                    Button { editing = item } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.text).lineLimit(2).foregroundStyle(.primary)
+                            Text(item.at.formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .swipeActions {
+                        Button("Cancel message", role: .destructive) { cancel(item) }
+                    }
+                    .accessibilityAction(named: "Cancel message") { cancel(item) }
+                }
+            }
+            .overlay {
+                if queued.isEmpty { ContentUnavailableView("Nothing scheduled", systemImage: "clock") }
+            }
+            .navigationTitle("Scheduled")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(item: $editing) { item in
+                SendLaterEdit(item: item) { changed in
+                    SendLater.update(changed)
+                    queued = SendLater.all
+                    editing = nil
+                } onCancelMessage: {
+                    cancel(item)
+                    editing = nil
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func cancel(_ item: LaterMessage) {
+        SendLater.remove(item.id)
+        queued = SendLater.all
+    }
+}
+
+/// One scheduled message: its words and time, Save, or Cancel message.
+struct SendLaterEdit: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var item: LaterMessage
+    let onSave: (LaterMessage) -> Void
+    let onCancelMessage: () -> Void
+
+    private var canSave: Bool { !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && item.at > Date() }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Message", text: $item.text, axis: .vertical).lineLimit(2...8)
+                    DatePicker("Send at", selection: $item.at, in: Date()...)
+                }
+                Section {
+                    Button("Cancel message", role: .destructive, action: onCancelMessage)
+                }
+            }
+            .navigationTitle("Edit")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        item.text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        onSave(item)
+                    }
+                    .disabled(!canSave)
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
 
