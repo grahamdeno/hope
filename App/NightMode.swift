@@ -455,3 +455,39 @@ struct NightModeStartSection: View {
         return date.formatted(date: .omitted, time: .shortened)
     }
 }
+
+/// In the chat, in the evening on the charger, when something is saved for tonight (design review 2, N9):
+/// "3 things for tonight · Start Night mode", one tap. In-app only, never a notification.
+struct NightModeOffer: View {
+    private var night: NightModeController { NightModeController.shared }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { timeline in
+            let waiting = TonightComics.count + TonightStories.shared.count
+            if !night.isActive, waiting > 0, Self.isEvening(timeline.date), Self.onCharger {
+                Button {
+                    night.start()
+                } label: {
+                    Label("\(waiting) \(waiting == 1 ? "thing" : "things") for tonight · Start Night mode", systemImage: "moon.zzz")
+                        .font(.caption)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(Theme.surfaceRaised, in: .capsule)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+            }
+        }
+        .onAppear { UIDevice.current.isBatteryMonitoringEnabled = true }
+    }
+
+    /// From 8 PM until Night mode's own end hour.
+    static func isEvening(_ date: Date) -> Bool {
+        let hour = Calendar.current.component(.hour, from: date)
+        return hour >= 20 || hour < NightModeController.endHour
+    }
+
+    static var onCharger: Bool {
+        [.charging, .full].contains(UIDevice.current.batteryState)
+    }
+}

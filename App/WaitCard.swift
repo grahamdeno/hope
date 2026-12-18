@@ -63,11 +63,32 @@ struct ChatWaitRow: View {
     let progress: PrefillProgress
     /// What VoiceOver says for the dots.
     let status: String
+    /// When the whole wait began, so the clock runs across stages (N3).
+    var waitStartedAt: Date? = nil
+    /// How long her wake-up usually takes here (N3).
+    var typicalLoad: TimeInterval? = nil
+    /// While she wakes up: one line from her overnight notes, and up to three things to do that load no
+    /// model (N3).
+    var overnightLine: String? = nil
+    var meanwhile: [WaitAction] = []
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             if let stage, let words = words(stage, at: timeline.date) {
-                WaitCard(title: words.title, detail: words.detail, hint: words.hint)
+                VStack(alignment: .leading, spacing: 8) {
+                    WaitCard(title: words.title, detail: words.detail, hint: words.hint)
+                    if stage.stage == .loadingModel {
+                        if let overnightLine {
+                            Text(overnightLine)
+                                .font(.footnote.italic())
+                                .foregroundStyle(.white.opacity(0.7))
+                                .frame(maxWidth: 280, alignment: .leading)
+                        }
+                        if !meanwhile.isEmpty {
+                            MeanwhileRow(actions: meanwhile)
+                        }
+                    }
+                }
             } else {
                 TypingBubble()
                     .accessibilityLabel(status)
@@ -78,6 +99,42 @@ struct ChatWaitRow: View {
     private func words(_ stage: (stage: ChatStage, since: Date), at date: Date) -> ChatWait.Card? {
         let snapshot = progress.snapshot()
         return ChatWait.card(stage.stage, elapsed: date.timeIntervalSince(stage.since),
-                             readDone: snapshot?.done, readTotal: snapshot?.total)
+                             readDone: snapshot?.done, readTotal: snapshot?.total,
+                             totalElapsed: waitStartedAt.map { date.timeIntervalSince($0) },
+                             typicalLoad: typicalLoad)
+    }
+}
+
+/// Something to do while she wakes that loads no model (N3).
+struct WaitAction: Identifiable {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+    var id: String { title }
+}
+
+/// "Meanwhile": up to three small buttons under the wait card.
+struct MeanwhileRow: View {
+    let actions: [WaitAction]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Meanwhile")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.5))
+            HStack(spacing: 8) {
+                ForEach(actions.prefix(3)) { item in
+                    Button(action: item.action) {
+                        Label(item.title, systemImage: item.symbol)
+                            .font(.footnote)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 44)
+                            .background(.white.opacity(0.08), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 }
