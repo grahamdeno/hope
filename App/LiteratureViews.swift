@@ -608,7 +608,7 @@ struct LiteratureReader: View {
                 ReadAloudBar()
             }
         }
-        .background(Color(white: 0.06))
+        .background(Theme.surfaceBase)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -1011,7 +1011,7 @@ struct TypingBubble: View {
             .animation(.easeInOut(duration: 0.3), value: lit)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(ChatColors.incoming(colorScheme), in: .rect(cornerRadius: 18))
+            .background(ChatColors.incoming(colorScheme), in: .rect(cornerRadius: Theme.Radius.bubble))
         }
         .accessibilityElement(children: .ignore)
     }

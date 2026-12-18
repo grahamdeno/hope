@@ -6,31 +6,20 @@ import HopeCore
 /// buttons, and a soft top-to-bottom gradient #9B4D92 to #7B3F8C on bubbles, like iMessage's. White text
 /// on every stop passes WCAG AA (about 5.4:1 at the lightest, 7.3:1 at the darkest).
 /// Incoming is #E9E9EB in light with black text, and #26262A in dark with white text.
+/// The chat's colors, now names for `Theme` tokens (review 2, N21). The app is dark only, so the
+/// scheme argument is kept for the many callers but no longer changes anything.
 enum ChatColors {
-    static func outgoing(_ scheme: ColorScheme) -> Color {
-        Color(red: 142.0 / 255, green: 69.0 / 255, blue: 133.0 / 255)
-    }
+    static func outgoing(_ scheme: ColorScheme) -> Color { Theme.accent }
 
     /// His bubble fill: plum with a gentle gradient.
-    static func outgoingFill(_ scheme: ColorScheme) -> LinearGradient {
-        LinearGradient(colors: [Color(red: 155.0 / 255, green: 77.0 / 255, blue: 146.0 / 255),
-                                Color(red: 123.0 / 255, green: 63.0 / 255, blue: 140.0 / 255)],
-                       startPoint: .top, endPoint: .bottom)
-    }
+    static func outgoingFill(_ scheme: ColorScheme) -> LinearGradient { Theme.bubbleOutgoing }
 
-    static func incoming(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 38.0 / 255, green: 38.0 / 255, blue: 42.0 / 255)
-            : Color(red: 233.0 / 255, green: 233.0 / 255, blue: 235.0 / 255)
-    }
+    static func incoming(_ scheme: ColorScheme) -> Color { Theme.bubbleIncoming }
 
     /// A lighter plum for icons, progress and small text on the dark chat (plum itself is too dim there).
-    static let accentTint = Color(red: 208.0 / 255, green: 138.0 / 255, blue: 200.0 / 255)
+    static let accentTint = Theme.accentTint
 
-    static func foreground(outgoing: Bool, _ scheme: ColorScheme) -> Color {
-        if outgoing || scheme == .dark { return .white }
-        return .black
-    }
+    static func foreground(outgoing: Bool, _ scheme: ColorScheme) -> Color { .white }
 }
 
 /// A centered time line between messages, Messages-style: "Today 3:42 PM", "Yesterday 9:10 PM",
@@ -69,7 +58,7 @@ struct ChatBubbleShape: Shape {
     let tail: Bool
 
     func path(in rect: CGRect) -> Path {
-        let body = Path(roundedRect: rect, cornerRadius: 18, style: .continuous)
+        let body = Path(roundedRect: rect, cornerRadius: Theme.Radius.bubble, style: .continuous)
         guard tail else { return body }
         // Drawn for his side (bottom right), mirrored for hers.
         var hook = Path()
@@ -207,11 +196,11 @@ struct PhotoBubble: View {
                     // A still of the first frame. The GIF plays only in the full-screen viewer.
                     ChatFrameStill(url: url)
                         .frame(width: 240, height: 240)
-                        .clipShape(.rect(cornerRadius: 18))
+                        .clipShape(.rect(cornerRadius: Theme.Radius.bubble))
                         .overlay(alignment: .bottomLeading) { ChatGIFMark() }
                         .discreet()
                         .opacity(progress == nil ? 1 : 0.35)
-                        .contentShape(.rect(cornerRadius: 18))
+                        .contentShape(.rect(cornerRadius: Theme.Radius.bubble))
                         .onTapGesture { openFullScreen() }
                         .accessibilityLabel("GIF")
                         .accessibilityAddTraits(progress == nil ? AccessibilityTraits.isButton : [])
@@ -222,11 +211,11 @@ struct PhotoBubble: View {
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(width: size.width, height: size.height)
-                        .clipShape(.rect(cornerRadius: 18))
+                        .clipShape(.rect(cornerRadius: Theme.Radius.bubble))
                         .discreet()
                         .opacity(redrawingOld ? 0.35 : 1)
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                        .contentShape(.rect(cornerRadius: 18))
+                        .contentShape(.rect(cornerRadius: Theme.Radius.bubble))
                         .onTapGesture { if finished { openFullScreen() } }
                         .accessibilityLabel("Photo")
                         .accessibilityAddTraits(finished ? AccessibilityTraits.isButton : [])

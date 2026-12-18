@@ -393,11 +393,11 @@ struct GlassField: ViewModifier {
         if #available(iOS 26.0, *) {
             content
                 .glassEffect(.regular, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+                .overlay(shape.strokeBorder(Theme.strokeGlass, lineWidth: 0.5))
         } else {
             content
                 .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+                .overlay(shape.strokeBorder(Theme.strokeGlass, lineWidth: 0.5))
         }
     }
 }
