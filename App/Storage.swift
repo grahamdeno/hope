@@ -354,7 +354,7 @@ final class DatedMemory {
 }
 
 /// A message or photo she has ready to send first, at `deliverAt`. Made while the app is open;
-/// shown in the chat (timestamped at delivery) once that time comes. The notification says only "Hope".
+/// shown in the chat (timestamped at delivery) once that time comes. No notification is posted.
 @Model
 final class PendingMessage {
     var id: UUID = UUID()

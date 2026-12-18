@@ -3464,8 +3464,6 @@ final class ChatController {
         try? context.delete(model: ChatMessage.self)
         try? context.delete(model: FoundItem.self)
         try? context.delete(model: RememberedFact.self)
-        let pending = (try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []
-        InitiativeNotifications.cancel(pending.map(\.id))
         try? context.delete(model: PendingMessage.self)
         try? context.delete(model: RejectedPhoto.self)
         turnNoteCache = nil
@@ -4019,7 +4017,6 @@ extension ChatController {
     func replanInitiative(context: ModelContext) {
         let pending = (try? context.fetch(FetchDescriptor<PendingMessage>())) ?? []
         let stale = pending.filter { $0.deliverAt > Date() }
-        InitiativeNotifications.cancel(stale.map(\.id))
         for item in stale {
             if let name = item.imageFileName { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name)) }
             context.delete(item)
@@ -4067,7 +4064,6 @@ extension ChatController {
         let pending = ((try? context.fetch(FetchDescriptor<PendingMessage>(sortBy: [SortDescriptor(\.deliverAt)]))) ?? [])
         // Written before the chat moved on: written again (unless it's about to go out).
         for item in pending where item.ready && item.chatCount < count && item.deliverAt.timeIntervalSinceNow > 15 * 60 {
-            InitiativeNotifications.cancel([item.id])
             if let name = item.imageFileName { try? FileManager.default.removeItem(at: Storage.imagesDirectory.appending(path: name)) }
             item.ready = false
             item.text = ""
@@ -4170,7 +4166,6 @@ extension ChatController {
         item.chatCount = Self.chatMessages(in: context).count
         item.ready = true
         try? context.save()
-        InitiativeNotifications.schedule(id: item.id, at: item.deliverAt)
     }
 
     private func preparePhoto(_ item: PendingMessage, context: ModelContext, modelStore: ModelStore, settings: AppSettings) async {
@@ -4226,7 +4221,6 @@ extension ChatController {
             item.chatCount = Self.chatMessages(in: context).count
             item.ready = true
             try? context.save()
-            InitiativeNotifications.schedule(id: item.id, at: item.deliverAt)
         } catch {
             // Refused or failed: this one is skipped; the next tick tries the next.
             context.delete(item)
@@ -4368,17 +4362,10 @@ extension ChatController {
         item.kindRaw == "photo" && !item.ready && stashFirst && !HerAlbum.files.isEmpty
     }
 
-    /// Slots already given a notification this run (the stash fills them at delivery).
-    private static var stashNotified: Set<UUID> = []
-
-    /// Every minute while Hope is open: her stash photo slots get their notification, and, only when
-    /// her chat model is already loaded and free, her own line for the next one (never loads it).
+    /// Every minute while Hope is open: only when her chat model is already loaded and free, her own
+    /// line for the next stash photo slot (never loads it).
     private func stashSlotsTick(pending: [PendingMessage], context: ModelContext) {
         let slots = pending.filter { $0.deliverAt > Date() && Self.stashCovers($0) }
-        for item in slots where !Self.stashNotified.contains(item.id) {
-            InitiativeNotifications.schedule(id: item.id, at: item.deliverAt)
-            Self.stashNotified.insert(item.id)
-        }
         guard let next = slots.first(where: { $0.text.isEmpty }), next.deliverAt.timeIntervalSinceNow < 2 * 3600,
               backgroundTask == nil, !isBusy,
               let peek = HerStash.pick(from: HerAlbum.files.map(\.lastPathComponent), counts: HerAlbum.sentCounts, random: 0),
@@ -4471,7 +4458,6 @@ extension ChatController {
             }
             context.delete(item)
         }
-        InitiativeNotifications.cancel(due.map(\.id))
         try? context.save()
     }
 }

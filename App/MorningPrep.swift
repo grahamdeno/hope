@@ -179,7 +179,6 @@ final class MorningPrep {
         chat.deliverMorning(ready, context: context)
         Self.delivered = ready.day
         Self.ready = nil
-        InitiativeNotifications.clearBadge()
         EngineLog.add("good-morning message shown\(ready.imageFileName == nil ? " (text only)" : " with her photo")")
         schedule()
     }

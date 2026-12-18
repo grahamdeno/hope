@@ -2,32 +2,19 @@ import SwiftUI
 import UserNotifications
 import HopeCore
 
-/// Local notifications for messages she sends first. Each one says only "Hope": no text, no photo,
-/// no preview. Nothing leaves the phone; there are no push notifications.
-enum InitiativeNotifications {
-    static func requestPermission() async -> Bool {
-        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-    }
-
-    static func schedule(id: UUID, at date: Date) {
-        let content = UNMutableNotificationContent()
-        content.title = "Hope"
-        content.body = ""
-        content.sound = .default
-        content.threadIdentifier = "hope"
-        let interval = max(5, date.timeIntervalSinceNow)
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: trigger))
-    }
-
-    static func cancel(_ ids: [UUID]) {
-        let names = ids.map(\.uuidString)
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: names)
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: names)
-    }
-
-    static func clearBadge() {
-        UNUserNotificationCenter.current().setBadgeCount(0)
+/// Hope posts no notifications (his call, 2026-12-18): what she writes first waits in the chat until he
+/// opens Hope. Builds before that scheduled a silent "Hope" ping, so this clears whatever one of them
+/// left behind, once. It only removes; the privacy guard refuses anything here that asks for
+/// permission or schedules.
+enum NotificationCleanup {
+    static func runOnce() {
+        let key = "notificationsCleared1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+        center.setBadgeCount(0)
+        UserDefaults.standard.set(true, forKey: key)
     }
 }
 
@@ -91,7 +78,6 @@ struct InitiativeSettingsView: View {
     @Environment(\.modelContext) private var context
     @Environment(ChatController.self) private var chat
     @State private var settings = InitiativeStore.settings
-    @State private var permission: UNAuthorizationStatus?
 
     var body: some View {
         let pace = InitiativePace.of(settings)
@@ -106,11 +92,6 @@ struct InitiativeSettingsView: View {
                      : "She only replies to you.")
             }
             MorningSettingsSection()
-            if permission == .denied, settings.enabled {
-                Section {
-                    Text("Notifications are off for Hope, so her messages wait in the chat.").font(.footnote)
-                }
-            }
             Section {
                 NavigationLink("Advanced") { InitiativeAdvancedView() }
             }
@@ -120,10 +101,6 @@ struct InitiativeSettingsView: View {
         .onChange(of: settings) {
             InitiativeStore.settings = settings
             chat.replanInitiative(context: context)
-        }
-        .task {
-            if settings.enabled { _ = await InitiativeNotifications.requestPermission() }
-            permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         }
     }
 }
