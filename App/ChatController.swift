@@ -562,6 +562,7 @@ final class ChatController {
     func send(_ text: String, context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        queueEnv = (context, modelStore, settings)
         stopBackgroundWork()
         // A new message clears the old error line (it used to stay when the reply was queued or
         // was a GIF, until Hope was closed).
@@ -594,9 +595,8 @@ final class ChatController {
     }
 
     /// Never makes him wait to type. While she's writing, his message waits for her to finish and
-    /// is answered with any others right after. While a photo renders, the photo is paused (two
-    /// models never fit in memory together) so she can answer now, unless it's nearly done, in which
-    /// case she answers the moment it is. Returns true when the reply was queued.
+    /// is answered with any others right after. While a chat photo renders, his message waits for the
+    /// photo (N1); `answerNow` stops it on purpose. Returns true when the reply was queued.
     private func queueIfBusy(context: ModelContext, modelStore: ModelStore, settings: AppSettings) -> Bool {
         queueEnv = (context, modelStore, settings)
         // His chat comes first (t135u). A comic or caption writing with her text model stops that
@@ -618,20 +618,36 @@ final class ChatController {
             return true
         }
         if isRendering {
-            let nearlyDone = (renderInfo?.fraction ?? 0) >= 0.6 || (renderInfo?.secondsLeft ?? .infinity) < 45
-            guard !nearlyDone, let id = renderInfo?.messageID,
-                  let message = Self.chatMessages(in: context).first(where: { $0.id == id }) else {
-                replyQueued = true
-                return true
-            }
-            pausedRenders.append((id, renderSeed ?? message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }))
-            cancelRenderSoon(id: id, note: "Paused while she answers you; it picks up right after.",
-                             gifNote: "Paused while she answers you; the GIF starts over right after.", keepQueued: false)
-            // The reply starts once the paused render has let go of the image model.
+            // Design review 2, N1 (Graham approved 2026-12-18): his text waits for the photo by default.
+            // Stopping a chat photo to answer costs a chat warm-up and a photo reload and redraw, minutes
+            // and heat. "Answer now" (long-press Send) still stops it on purpose.
             replyQueued = true
             return true
         }
         return false
+    }
+
+    /// His text is waiting for a chat photo to finish (N1): the composer says so.
+    var waitingForPhoto: Bool { replyQueued && isRendering && studioToken == nil }
+
+    /// About how long the photo has left, in words ("about 2 min"), when known.
+    var photoTimeLeft: String? {
+        guard let seconds = renderInfo?.secondsLeft, seconds.isFinite, seconds > 0 else { return nil }
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        return "about \(minutes) min"
+    }
+
+    /// Long-press Send > "Answer now (the photo starts over)" (N1): stops the photo drawing now so she can
+    /// answer, then draws it again from the start, same seed. His deliberate choice.
+    func answerNow(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
+        queueEnv = (context, modelStore, settings)
+        guard isRendering, studioToken == nil, let id = renderInfo?.messageID,
+              let message = Self.chatMessages(in: context).first(where: { $0.id == id }) else { return }
+        pausedRenders.append((id, renderSeed ?? message.imageSeed.map { UInt32(truncatingIfNeeded: $0) }))
+        cancelRenderSoon(id: id, note: "Stopped so she could answer you; it starts over right after.",
+                         gifNote: "Stopped so she could answer you; the GIF starts over right after.", keepQueued: false)
+        // The reply starts once the stopped render has let go of the image model.
+        replyQueued = true
     }
 
     /// When she's free: queued messages first (answered together), then any paused photo.
@@ -658,7 +674,7 @@ final class ChatController {
             }
             // A picture stopped in the background waits for him to come back.
             guard UIApplication.shared.applicationState != .background else { return }
-            guard !self.pausedRenders.isEmpty else { return }
+            guard !self.pausedRenders.isEmpty else { return self.wakeAfterPhotoSoon() }
             let paused = self.pausedRenders.removeFirst()
             let context = self.queueEnv?.context ?? self.pictureQueueEnv?.context
             let modelStore = self.queueEnv?.modelStore ?? self.pictureQueueEnv?.modelStore
@@ -676,6 +692,30 @@ final class ChatController {
                 BackgroundRender.updateQueue { $0.remove(paused.id) }
                 self.drainSoon()
             }
+        }
+    }
+
+    // MARK: Waking her after a photo (design review 2, N2)
+
+    /// A chat photo was just shown and nothing else is waiting.
+    private var photoJustRevealed = false
+
+    /// After her photo is shown, she starts waking up while he looks at it, so his reply doesn't pay the
+    /// whole 5-7 minute warm-up afterwards. Only while Hope is in front, only on a cool phone, only when
+    /// nothing is queued, and never beside another model (the photo model is let go first, as always).
+    /// It is the same warm-up his next message would start; nothing extra is loaded.
+    private func wakeAfterPhotoSoon() {
+        guard photoJustRevealed else { return }
+        photoJustRevealed = false
+        Task { @MainActor [weak self] in
+            // A few seconds for the reveal; if he leaves Hope before the load starts, it doesn't start.
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, let env = self.queueEnv,
+                  UIApplication.shared.applicationState == .active,
+                  !self.isBusy, !self.replyQueued, self.pausedRenders.isEmpty,
+                  [.nominal, .fair].contains(ProcessInfo.processInfo.thermalState) else { return }
+            EngineLog.add("waking her after the photo (cool phone, Hope in front)")
+            _ = await self.ensureLoaded(modelStore: env.modelStore, settings: env.settings)
         }
     }
 
@@ -1623,6 +1663,7 @@ final class ChatController {
                 try Storage.writePicture(data, to: url)
                 self.removeImageFile(message)
                 message.imageFileName = name
+                self.photoJustRevealed = true
                 message.imageSeed = Int(useSeed)
                 message.imageNote = nil
                 message.recipeData = self.lastRecipe.flatMap { try? JSONEncoder().encode($0) }
