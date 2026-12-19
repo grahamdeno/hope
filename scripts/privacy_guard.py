@@ -35,9 +35,9 @@
   only by HopeCore ThinkingCloud.systemPrompt and ThinkingCloud.turns (no intimate, family or Never-mention lines;
   no memories, photos, calendar, health or location). When he holds Thoughtful talk on, only the turns said since
   he turned it on go (ThinkingCloud.sessionTurns), unscreened except ChildrenGuard.blocksText.
-- No push notifications, analytics, tracking, web views or cloud SDKs. Local notifications only in
-  App/Initiative.swift, and only for the optional "She writes first" setting (they say only "Hope";
-  never message text, and never a ready-notice for a picture, GIF, comic or download).
+- No notifications of any kind (his call, 2026-12-18), analytics, tracking, web views or cloud SDKs.
+  App/Initiative.swift may touch the notification center only to remove what older builds scheduled;
+  it never asks for permission and never schedules one.
 - Hosted chat models and photo shape packs come from the same private release repository, through
   App/PrivateModel.swift.
 - The encrypted backup (App/Backup.swift) is only written to a temporary file handed to the Files
@@ -97,7 +97,11 @@ BANNED_IMPORTS = re.compile(
     re.M,
 )
 BANNED_CALLS = re.compile(r"\b(UNUserNotificationCenter|registerForRemoteNotifications|CKContainer|NSUbiquitous)\b")
-LOCAL_NOTIFICATIONS_ALLOWED = {"App/Initiative.swift"}
+NOTIFICATION_CLEANUP_ALLOWED = {"App/Initiative.swift"}
+NOTIFICATION_POSTING = re.compile(
+    r"\b(requestAuthorization|UNMutableNotificationContent|UNNotificationRequest|UN\w*NotificationTrigger|UNNotificationAction|UNNotificationCategory)\b"
+    r"|\.add\s*\("
+)
 WEATHER_ALLOWED = {"App/WorldContextCenter.swift"}
 WEATHER = re.compile(r"^\s*import\s+(WeatherKit|CoreLocation)\b|\b(WeatherService|CLLocationManager)\b", re.M)
 REMOTE_NOTIFICATIONS = re.compile(r"\b(registerForRemoteNotifications|CKContainer|NSUbiquitous|UNNotificationServiceExtension)\b")
@@ -136,14 +140,14 @@ def check(root):
         for host in WEB_URL.findall(text):
             if host not in URL_ALLOWED.get(rel, set()):
                 problems.append(f"{rel}: web URL to {host}")
-        if rel in LOCAL_NOTIFICATIONS_ALLOWED:
+        if rel in NOTIFICATION_CLEANUP_ALLOWED:
             imports = BANNED_IMPORTS.findall(text)
             if any(name != "UserNotifications" for name in imports):
                 problems.append(f"{rel}: banned import")
             if REMOTE_NOTIFICATIONS.search(text):
                 problems.append(f"{rel}: push notifications or cloud API")
-            if any(v.strip() != '""' for v in re.findall(r"\.body\s*=([^\n]*)", text)) or re.search(r"\b(subtitle|attachments)\s*=", text):
-                problems.append(f"{rel}: notifications must not carry message text")
+            if NOTIFICATION_POSTING.search(text):
+                problems.append(f"{rel}: Hope posts no notifications; this file may only remove old ones")
         else:
             if BANNED_IMPORTS.search(text):
                 problems.append(f"{rel}: banned import")
@@ -252,6 +256,15 @@ def self_test():
         assert any("network API" in p for p in problems), problems
         assert any("web URL" in p for p in problems), problems
         assert any("banned import" in p for p in problems), problems
+        open(os.path.join(tmp, "App", "Initiative.swift"), "w").write(
+            "import UserNotifications\nUNUserNotificationCenter.current().removeAllPendingNotificationRequests()\n"
+        )
+        assert not any("Initiative.swift" in p for p in check(tmp)), check(tmp)
+        open(os.path.join(tmp, "App", "Initiative.swift"), "w").write(
+            "import UserNotifications\nlet c = UNMutableNotificationContent()\n"
+        )
+        assert any("posts no notifications" in p for p in check(tmp)), check(tmp)
+        os.remove(os.path.join(tmp, "App", "Initiative.swift"))
         open(os.path.join(tmp, ".github", "workflows", "testflight.yml"), "w").write(
             "on:\n  workflow_dispatch:\n  push:\n"
         )

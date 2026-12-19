@@ -822,7 +822,7 @@ struct ChatView: View {
                 DayReviewScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 MorningPrep.shared.attach(container: context.container, chat: chat, modelStore: modelStore, settings: settings)
                 MorningPrep.shared.showIfDue(chat: chat, context: context)
-                if InitiativeStore.settings.enabled { _ = await InitiativeNotifications.requestPermission() }
+                NotificationCleanup.runOnce()
                 found.onPage = { url in readSharedPage(url) }
                 var minute = 0
                 while !Task.isCancelled {
@@ -849,7 +849,6 @@ struct ChatView: View {
                     chat.deliverDue(context: context)
                     sendDueLater()
                     found.checkInbox(context: context)
-                    InitiativeNotifications.clearBadge()
                     NightlyComicScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                     DayReviewScheduler.shared.appBecameActive(chat: chat, context: context, modelStore: modelStore, settings: settings)
                 } else {
