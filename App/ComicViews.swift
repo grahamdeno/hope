@@ -508,6 +508,14 @@ struct CastSection: View {
 
 /// Edit a comic: the script panel by panel, drawing each panel, and reading it.
 struct ComicEditor: View {
+    /// The wait card's second line: which page is being drawn, and how far along it is.
+    private static func pageLine(_ page: Int?, drawing: Bool, status: String?) -> String? {
+        guard drawing, let page else { return nil }
+        let name = page == 0 ? "Cover" : "Page \(page)"
+        guard let status else { return name }
+        return name + " · " + status
+    }
+
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(ChatController.self) private var chat
@@ -578,20 +586,11 @@ struct ComicEditor: View {
                 Button("Read") { reading = true }
                     .disabled(pages.isEmpty)
                 if let job {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(job.phase).font(.footnote)
-                            Spacer()
-                            Button("Stop") { ComicJobs.shared.stop(comic) }.font(.footnote)
-                        }
-                        ProgressView(value: job.fraction).tint(Theme.accentTint)
-                        if chat.studioProgress != nil, let page = job.page {
-                            ProgressView(value: chat.studioProgress ?? 0) {
-                                Text((page == 0 ? "Cover" : "Page \(page)") + (chat.pictureStatus.map { " · " + $0 } ?? ""))
-                                    .font(.caption2).foregroundStyle(.secondary)
-                            }
-                            .tint(.secondary)
-                        }
+                    // One bar for the whole comic; the page being drawn is the second line.
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        WaitCard(title: job.phase, fraction: job.fraction,
+                                 detail: Self.pageLine(job.page, drawing: chat.studioProgress != nil, status: chat.pictureStatus),
+                                 plain: true, stop: { ComicJobs.shared.stop(comic) })
                     }
                 }
                 if let working {
