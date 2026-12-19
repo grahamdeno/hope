@@ -31,16 +31,54 @@ enum TonightComics {
 
     static func isWaiting(_ id: UUID) -> Bool { waiting[id] != nil }
 
-    /// Starts every waiting comic (Night mode just started). A comic that was deleted is dropped.
-    static func startAll(herName: String, chat: ChatController, context: ModelContext,
-                         modelStore: ModelStore, settings: AppSettings) {
-        for (id, pages) in waiting {
-            remove(id)
+    /// Comics already started since Hope opened. One that fails isn't started again and again in the
+    /// same night; after iOS closes Hope the list is empty again, so the comic carries on from there.
+    private static var tried: Set<UUID> = []
+
+    /// Waiting comics not yet started since Hope opened (Night mode stays up while there are any).
+    static var untriedCount: Int { waiting.keys.filter { !tried.contains($0) }.count }
+
+    /// Starts the next waiting comic, oldest first, ONE at a time: two comics at once swapped her chat
+    /// and photo models under each other all night. A comic stays on the list until it's fully
+    /// written and drawn, so one cut short (Hope closed by iOS part-way) picks up from the page it
+    /// reached instead of being dropped. A comic that was deleted, or is already done, leaves the list.
+    /// True when one started.
+    @discardableResult
+    static func startNext(herName: String, chat: ChatController, context: ModelContext,
+                          modelStore: ModelStore, settings: AppSettings) -> Bool {
+        guard !ComicJobs.shared.anyRunning else { return false }
+        let all = waiting
+        var comics: [(Comic, Int)] = []
+        for (id, pages) in all where !tried.contains(id) {
             var fetch = FetchDescriptor<Comic>(predicate: #Predicate { $0.id == id })
             fetch.fetchLimit = 1
-            guard let comic = try? context.fetch(fetch).first, let prompt = comic.storyPrompt, comic.pages.isEmpty else { continue }
-            ComicJobs.shared.makeFromPrompt(comic, prompt: prompt, pageCount: pages, herName: herName,
-                                            chat: chat, context: context, modelStore: modelStore, settings: settings)
+            guard let comic = try? context.fetch(fetch).first else { remove(id); continue }
+            comics.append((comic, pages))
         }
+        for (comic, pages) in comics.sorted(by: { $0.0.createdAt < $1.0.createdAt }) {
+            tried.insert(comic.id)
+            if comic.pages.isEmpty {
+                guard let prompt = comic.storyPrompt, !prompt.isEmpty else { remove(comic.id); continue }
+                ComicJobs.shared.makeFromPrompt(comic, prompt: prompt, pageCount: pages, herName: herName,
+                                                chat: chat, context: context, modelStore: modelStore, settings: settings)
+            } else {
+                guard ComicNext.action(pages: comic.pages, coverDrawn: comic.coverFileName != nil) != .nothing else {
+                    remove(comic.id)
+                    continue
+                }
+                EngineLog.add("comic: carrying on a comic saved for tonight from where it stopped")
+                ComicJobs.shared.writeMissing(comic, herName: herName, chat: chat, context: context,
+                                              modelStore: modelStore, settings: settings)
+            }
+            if ComicJobs.shared.isRunning(comicID: comic.id) { return true }
+        }
+        return false
+    }
+
+    /// A comic job ended: a saved-for-tonight comic that is now fully written and drawn leaves the list.
+    static func jobEnded(_ comic: Comic) {
+        guard isWaiting(comic.id),
+              ComicNext.action(pages: comic.pages, coverDrawn: comic.coverFileName != nil) == .nothing else { return }
+        remove(comic.id)
     }
 }

@@ -4073,7 +4073,9 @@ extension ChatController {
         stashSlotsTick(pending: pending, context: context)
         // While she reads aloud to him, she doesn't prepare messages or photos on her own.
         // Nor while a story is being written (his heat request: one heavy job at a time).
-        guard backgroundTask == nil, !isBusy, !StoryWriting.isOn, Date().timeIntervalSince(lastActivity) > 120,
+        // Nor while a comic is being made (overnight, a photo prepared here would swap the models under it).
+        guard backgroundTask == nil, !isBusy, !StoryWriting.isOn, !ComicJobs.shared.anyRunning,
+              Date().timeIntervalSince(lastActivity) > 120,
               !ReadAloudCenter.shared.isPlaying, !CallCenter.shared.isActive,
               let next = pending.first(where: { !$0.ready && $0.deliverAt > Date() && !Self.stashCovers($0) }) else { return }
         // Idle heat (his report: hot with Hope open and nothing happening): only on a cool phone, a photo
@@ -4116,6 +4118,7 @@ extension ChatController {
     func callPrepTick(context: ModelContext, modelStore: ModelStore, settings: AppSettings) {
         let count = Self.chatMessages(in: context).count
         guard VoiceModelStore.isInstalled, Self.isCharging, backgroundTask == nil, !isBusy, !StoryWriting.isOn,
+              !ComicJobs.shared.anyRunning,
               Date().timeIntervalSince(lastActivity) > CallScript.idleBeforePreparing,
               UIApplication.shared.applicationState == .active,
               ModelStore.currentHeat < .serious,
@@ -4234,7 +4237,9 @@ extension ChatController {
     /// other background jobs, so two models are never loaded at once). False when something else holds it.
     func runMorningStep(_ step: MorningMessage.Step, context: ModelContext, modelStore: ModelStore,
                         settings: AppSettings) async -> Bool {
-        guard backgroundTask == nil, !isBusy, !StoryWriting.isOn else { return false }
+        // A comic being made holds the models overnight: the morning step waits for it (MorningPrep retries).
+        guard backgroundTask == nil, !isBusy, !StoryWriting.isOn, !ComicJobs.shared.anyRunning,
+              !ImageEngine.shared.activity.isBusy else { return false }
         let task = Task { [weak self] in
             guard let self else { return }
             defer { self.backgroundTask = nil }

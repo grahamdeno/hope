@@ -450,7 +450,8 @@ final class AudioPrep {
 
     /// Night mode's tick, while it allows work and nothing else runs.
     func nightTick() {
-        guard task == nil, !queue.isEmpty, JobCenter.shared.running == nil, !ReadAloudCenter.shared.isActive else { return }
+        guard task == nil, !queue.isEmpty, JobCenter.shared.running == nil, !ComicJobs.shared.anyRunning,
+              !ReadAloudCenter.shared.isActive else { return }
         start(reason: "Night mode")
     }
 
@@ -463,6 +464,9 @@ final class AudioPrep {
         // Prepare now: keeps going when he switches apps (his request), like a photo does.
         if keepGoing { holdBackgroundTime() }
         task = Task { [weak self] in
+            // Overnight (not his tap): her chat model is let go first, so her voice model never sits in
+            // memory beside it while he sleeps. The next reply loads it again.
+            if !keepGoing { await LLMEngine.shared.unload() }
             let finished = await self?.work() ?? false
             guard let self else { return }
             self.releaseBackgroundTime(success: finished)
@@ -519,6 +523,13 @@ final class AudioPrep {
             if PreparedAudio.useChatterbox, ReadAloudCenter.shared.isActive {
                 // One voice model at a time: Chatterbox waits while she reads live with Kokoro.
                 note = "Paused while she reads aloud. It goes on later."
+                return false
+            }
+            // One heavy model at a time overnight: her voice model beside her chat model (a comic being
+            // written) was enough memory for iOS to close Hope in the night.
+            if ComicJobs.shared.anyRunning {
+                note = "Paused while a comic is being made. It goes on later."
+                EngineLog.add("read-aloud prep paused: a comic is being made")
                 return false
             }
             if ModelStore.currentHeat >= .serious {
@@ -670,6 +681,12 @@ final class AudioPrep {
     private static func handle(_ task: BGProcessingTask) {
         guard held == nil else { task.setTaskCompleted(success: false); return }
         held = task
+        // A comic being made overnight has the phone: audio waits for the next window.
+        if ComicJobs.shared.anyRunning {
+            EngineLog.add("read-aloud prep waits: a comic is being made")
+            finish(task, success: false)
+            return
+        }
         task.expirationHandler = {
             Task { @MainActor in
                 AudioPrep.shared.stop()

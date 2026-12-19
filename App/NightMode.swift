@@ -111,7 +111,11 @@ final class NightModeController {
         }
         if reason != nil { pauseRunnableJobs() }
         // The nightly comic: start at midnight, or pick up where it stopped.
-        if reason == nil { NightlyComicScheduler.shared.nightModeTick() }
+        if reason == nil {
+            NightlyComicScheduler.shared.nightModeTick()
+            // Comics saved for tonight, one at a time, once nothing else is being made.
+            if !ComicJobs.shared.anyRunning { NightlyComicScheduler.shared.startTonightComic() }
+        }
         let center = JobCenter.shared
         // Her look back at the day, from 1 AM, once nothing else holds her chat model.
         if reason == nil, center.running == nil { DayReviewScheduler.shared.nightTick() }
@@ -121,7 +125,7 @@ final class NightModeController {
         if reason != nil { AudioPrep.shared.stop() } else if !preparing { AudioPrep.shared.nightTick() }
         let runnable = center.board.queue.filter {
             $0.kind != .nightly && ($0.status != .paused || pausedByNight.contains($0.id))
-        }.count + (preparing ? 1 : 0) + (AudioPrep.shared.hasWork ? 1 : 0)
+        }.count + (preparing ? 1 : 0) + (AudioPrep.shared.hasWork ? 1 : 0) + (TonightComics.untriedCount > 0 ? 1 : 0)
         let settings = NightlyComicStore.settings
         let state = NightlyComicStore.state
         let pending = NightMode.nightlyPending(settings: settings, state: state, now: now, endsAt: endsAt,
