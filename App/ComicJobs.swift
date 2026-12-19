@@ -26,6 +26,9 @@ final class ComicJobs {
                 BackgroundRender.shared.progress(job: id, fraction: step.fraction)
                 gate.touch(id)
                 if tasks[id] != nil { JobCenter.shared.progress(id, step.fraction, detail: step.phase) }
+                // The overnight trail: each new step, so a Hope closed part-way can say where (not the
+                // "· checking it" sub-steps of a panel).
+                if tasks[id] != nil, !step.phase.contains(" · ") { ComicRunTrace.step(id, step.phase) }
             }
         }
     }
@@ -136,10 +139,15 @@ final class ComicJobs {
             } else {
                 JobCenter.shared.finish(id, .done)
             }
+            ComicRunTrace.ended(id, stopped ? "set aside when the background time ran out"
+                                : Task.isCancelled ? "stopped" : (self.problems[id].map { "ended: \($0)" } ?? "finished"))
             BackgroundRender.shared.end(job: id, produced: produced, keepQueued: stopped)
             self.tasks[id] = nil
             self.progress[id] = stopped ? Progress(phase: NightMode.leftAppNote, fraction: 0) : nil
             NightlyComicScheduler.shared.jobEnded(id: id, produced: produced, stopped: stopped)
+            TonightComics.jobEnded(comic)
+            // Overnight, the next comic starts only now, one at a time.
+            if !stopped { NightlyComicScheduler.shared.comicJobEnded() }
         }
         return true
     }
@@ -183,7 +191,7 @@ final class ComicJobs {
         }
     }
 
-    private func isRunning(comicID: UUID) -> Bool { tasks[comicID] != nil && !gate.isStalled(comicID) }
+    func isRunning(comicID: UUID) -> Bool { tasks[comicID] != nil && !gate.isStalled(comicID) }
 
     /// One prompt to a whole comic: outline (title, cast, pages), script, cover, panels.
     func makeFromPrompt(_ comic: Comic, prompt: String, pageCount: Int, herName: String,
@@ -716,13 +724,19 @@ final class ComicJobs {
         return nil
     }
 
-    /// Inside the app only, with complete file protection.
+    /// Inside the app only, with complete file protection. Drawn overnight with the phone locked, a
+    /// complete-protection file can't be made, so it's written the locked way and given complete
+    /// protection when he's back (`Storage.writePicture`); before, every panel drawn then was lost.
     static func write(_ image: CGImage) -> String? {
         guard let data = UIImage(cgImage: image).pngData() else { return nil }
         let name = "comic-\(UUID().uuidString).png"
         let url = Storage.imagesDirectory.appending(path: name)
-        guard (try? data.write(to: url, options: [.atomic, .completeFileProtection])) != nil else { return nil }
-        Storage.protect(url)
+        do {
+            try Storage.writePicture(data, to: url)
+        } catch {
+            EngineLog.add("comic picture couldn't be saved: \(error.localizedDescription)")
+            return nil
+        }
         return name
     }
 }

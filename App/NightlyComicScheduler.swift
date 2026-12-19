@@ -57,7 +57,8 @@ final class NightlyComicScheduler {
     func prepareTick(allowed: Bool) -> Bool {
         if prepTask != nil { return true }
         guard let chat, let modelStore, let folder = chat.folderNeedingPrepare(modelStore: modelStore) else { return false }
-        guard allowed, !chat.isBusy, !StoryWriting.isOn, !ImageEngine.shared.activity.isBusy else { return true }
+        guard allowed, !chat.isBusy, !StoryWriting.isOn, !ImageEngine.shared.activity.isBusy,
+              !ComicJobs.shared.anyRunning else { return true }
         prepTask = Task { [weak self] in
             await chat.prepareForThisPhone(folder: folder, modelStore: modelStore)
             self?.prepTask = nil
@@ -258,9 +259,12 @@ final class NightlyComicScheduler {
             chatReady: modelStore.state == .ready, pictureReady: modelStore.imageState == .ready,
             finishNow: finishNow
         )
+        // Another comic (one saved for tonight) is being made: tonight's waits its turn, one at a time.
+        let nightlyID = NightlyComicStore.state.currentComicID
+        let otherComicRunning = ComicJobs.shared.anyRunning && !(nightlyID.map { ComicJobs.shared.isRunning(comicID: $0) } ?? false)
         switch decision {
         case .skip:
-            return false
+            return startTonightComic()
         case .wait(let reason):
             var state = NightlyComicStore.state
             state.unfinishedReason = reason
@@ -269,10 +273,11 @@ final class NightlyComicScheduler {
             schedule(soon: reason != .missingModel)
             return false
         case .resume(let id):
+            if otherComicRunning { return true }
             resume(id: id, chat: chat, context: context, modelStore: modelStore, settings: appSettings)
             return true
         case .start:
-            if starting { return true }
+            if starting || otherComicRunning { return true }
             starting = true
             Task {
                 await startNew(chat: chat, context: context, modelStore: modelStore, settings: appSettings)
@@ -387,7 +392,8 @@ final class NightlyComicScheduler {
                 posted.readyNoticePosted = true
                 NightlyComicStore.state = posted
             }
-            finishProcessing(success: true)
+            // Comics saved for tonight go next, in the same window.
+            if !startTonightComic() { finishProcessing(success: true) }
             schedule()
             return
         }
@@ -399,6 +405,35 @@ final class NightlyComicScheduler {
             schedule(soon: true)
             postUnfinishedIfNeeded()
         }
+    }
+
+    // MARK: Comics saved for tonight ("Draw tonight")
+
+    /// Starts the next comic saved for tonight, when the night allows it: in Night mode (its pause
+    /// rules apply), or in a background window iOS gave on the charger. Never in the day with Hope
+    /// open. True when one started.
+    @discardableResult
+    func startTonightComic() -> Bool {
+        guard let container, let chat, let modelStore, let appSettings, TonightComics.count > 0 else { return false }
+        let night = NightModeController.shared.allowsWork
+        // Hope in the background on the charger, in tonight's window (midnight to the ready-by hour),
+        // with time from iOS (a processing window, or relaunched by one after iOS closed it).
+        let inWindow = NightlyComic.workWindow(now: Date(), calendar: .current,
+                                               readyByHour: NightlyComicStore.settings.readyByHour).contains(Date())
+        let away = processing != nil || UIApplication.shared.applicationState == .background
+        let window = away && inWindow && isCharging() && pauseReason() == nil
+        guard night || window else { return false }
+        let context = ModelContext(container)
+        return TonightComics.startNext(herName: Relationship.current(in: context).profile.herName, chat: chat,
+                                       context: context, modelStore: modelStore, settings: appSettings)
+    }
+
+    /// Any comic job ended (not set aside by the background time): the next one goes, tonight's comic
+    /// or one saved for tonight. With nothing left, a background window is given back.
+    func comicJobEnded() {
+        guard !ComicJobs.shared.anyRunning else { return }
+        if considerRunning(finishNow: false) { return }
+        if processing != nil, !ComicJobs.shared.anyRunning { finishProcessing(success: true) }
     }
 
     private func postUnfinishedIfNeeded() {

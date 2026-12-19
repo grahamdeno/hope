@@ -166,7 +166,16 @@ final class DayReviewScheduler {
     private func handle(_ task: BGProcessingTask) {
         processing = task
         task.expirationHandler = {
-            Task { @MainActor in DayReviewScheduler.shared.chat?.stopBackgroundWork() }
+            // The task must be closed as soon as iOS asks, or iOS ends Hope (with any comic running in it).
+            // A running review is stopped and closes it from `finished`; otherwise it's closed here.
+            Task { @MainActor in
+                let scheduler = DayReviewScheduler.shared
+                if scheduler.running {
+                    scheduler.chat?.stopBackgroundWork()
+                    try? await Task.sleep(for: .seconds(2))
+                }
+                if scheduler.processing === task { scheduler.finishProcessing(success: false) }
+            }
         }
         // RootView has not attached yet; handle() is called again from attach.
         guard container != nil, chat != nil, modelStore != nil, settings != nil else { return }

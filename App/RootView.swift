@@ -110,6 +110,11 @@ struct RootView: View {
             // Her good-morning message: its overnight window may have started Hope straight into the
             // background, before any chat is on screen.
             MorningPrep.shared.attach(container: context.container, chat: chat, modelStore: modelStore, settings: settings)
+            // The same for the overnight comic and her look back: when iOS started Hope in the background
+            // (often after it closed Hope earlier in the night), they carry on instead of waiting for the chat.
+            NightlyComicScheduler.shared.attach(container: context.container, chat: chat, modelStore: modelStore, settings: settings)
+            DayReviewScheduler.shared.attach(container: context.container, chat: chat, modelStore: modelStore, settings: settings)
+            ComicRunTrace.reportIfClosedMidRun()
             MorningPrep.shared.showIfDue(chat: chat, context: context)
             if !handleResetRequest(), settings.faceIDLock { authenticate() }
             DuplicateCacheCleanup.runIfEnabled()
