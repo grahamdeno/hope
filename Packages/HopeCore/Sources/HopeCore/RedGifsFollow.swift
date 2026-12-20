@@ -118,8 +118,9 @@ public enum RedGifsFollow {
             return FoundMedia.https(host: "api.redgifs.com", path: "/v2/users/\(source.name.lowercased())/search",
                                     query: [.init(name: "order", value: "recent"), .init(name: "count", value: String(pageSize)), .init(name: "page", value: "1")])
         case .tag:
+            // GIF search sorts newest clips with `latest`.
             return FoundMedia.https(host: "api.redgifs.com", path: "/v2/gifs/search",
-                                    query: [.init(name: "search_text", value: source.name), .init(name: "order", value: "new"),
+                                    query: [.init(name: "search_text", value: source.name), .init(name: "order", value: "latest"),
                                             .init(name: "count", value: String(pageSize)), .init(name: "page", value: "1")])
         }
     }
