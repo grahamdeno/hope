@@ -26,11 +26,18 @@ final class RedGifsFollowTests: XCTestCase {
         let creator = RedGifsFollow.Source(kind: .creator, name: "name_a")
         XCTAssertEqual(RedGifsFollow.listURL(creator)?.host, "api.redgifs.com")
         XCTAssertEqual(RedGifsFollow.listURL(creator)?.path, "/v2/users/name_a/search")
+        XCTAssertEqual(query(RedGifsFollow.listURL(creator)), ["order": "recent", "count": "20", "page": "1"])
         let tag = RedGifsFollow.Source(kind: .tag, name: "Tag Word")
         let url = RedGifsFollow.listURL(tag)
         XCTAssertEqual(url?.path, "/v2/gifs/search")
         XCTAssertTrue(url?.absoluteString.contains("search_text=Tag%20Word") ?? false)
+        XCTAssertEqual(query(url), ["search_text": "Tag Word", "order": "latest", "count": "20", "page": "1"])
         XCTAssertEqual(RedGifsFollow.watchURL(id: "abcdef").map { FoundLinkKey.key($0) }, "redgifs:abcdef")
+    }
+
+    private func query(_ url: URL?) -> [String: String] {
+        let items = url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        return Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
     }
 
     func testClipsAnswer() throws {
