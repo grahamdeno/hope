@@ -67,7 +67,9 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   only its clear answers are used (every face well above the floor, or a face clearly under 18) and anything else
   goes to the vision model. A photo that reads too young is redrawn once with a new seed, never more, and the
   reason shows on the photo. In the chat nothing of the picture shows while it's checked: her words come first, then a live status bubble (through "Checking the photo…"), then one reveal of the photo, clear and full size, only after it passes (his call), so a photo that fails is never on screen. No model to check with, no answer, a young-sounding word or any doubt: the photo is
-  thrown away. In the background it
+  thrown away. ("young woman" or "young adult" beside an age at or above the floor is judged by that age;
+  decimals and head-count labels in the answer are not read as ages, `AdultGate.cleaned`.) After a photo reads too
+  young, her photos for the next 24 hours lead with older age words from the first draw (`AdultGate.leadsOlder`). In the background it
   waits until he's back (her own prepared photos are skipped there). Never remove or weaken it.
   Chat GIFs and moving clips (`MotionClip`, HopeCore; "Make a moving clip" on a chat photo, or a GIF ask that names
   a movement) check every drawn frame, and a clip also its source photo, before anything is written: intimate
