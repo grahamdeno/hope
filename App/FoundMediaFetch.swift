@@ -124,16 +124,57 @@ enum FoundMediaFetch {
             return fresh
         }
 
-        /// The newest clips of one creator or tag.
+        /// The newest clips and photos of one followed source: a RedGIFs creator or tag (clips, photos or
+        /// both, through the public API with the guest token), a subreddit or Reddit user (Reddit's keyless
+        /// public listing; only the name is sent), or a gallery page (the page itself, one plain GET).
         func list(_ source: RedGifsFollow.Source) async throws -> [RedGifsFollow.Clip] {
-            guard let url = RedGifsFollow.listURL(source) else { throw RedGifsFollow.Failure.notFound }
-            let token = try await bearer()
-            let (data, _) = try await LinkImageDownload.get(url, accept: "application/json", session: session, limit: 4 << 20,
-                                                            headers: ["Authorization": "Bearer \(token)"]) { (status: Int) -> Error? in
-                if status == 404 || status == 410 { return RedGifsFollow.Failure.notFound }
-                return nil
+            let urls = RedGifsFollow.listURLs(source)
+            guard !urls.isEmpty else { throw source.kind.isRedGifs ? RedGifsFollow.Failure.notFound : RedGifsFollow.Failure.pageUnreadable }
+            switch source.kind {
+            case .creator, .tag:
+                var all: [RedGifsFollow.Clip] = []
+                for url in urls {
+                    let token = try await bearer()
+                    let (data, _) = try await LinkImageDownload.get(url, accept: "application/json", session: session, limit: 4 << 20,
+                                                                    headers: ["Authorization": "Bearer \(token)"]) { (status: Int) -> Error? in
+                        if status == 404 || status == 410 { return RedGifsFollow.Failure.notFound }
+                        return nil
+                    }
+                    all += try RedGifsFollow.clips(json: data)
+                }
+                return all.sorted { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
+            case .subreddit, .redditUser:
+                let (data, _) = try await LinkImageDownload.get(urls[0], accept: "application/json", session: session, limit: 8 << 20) { (status: Int) -> Error? in
+                    RedGifsFollow.redditFailure(status: status)
+                }
+                return try RedGifsFollow.redditPhotos(json: data)
+            case .page:
+                let (data, final) = try await LinkImageDownload.get(urls[0], accept: "text/html", session: session, limit: 8 << 20)
+                let photos = RedGifsFollow.pagePhotos(html: String(decoding: data, as: UTF8.self), url: final)
+                guard !photos.isEmpty else { throw RedGifsFollow.Failure.pageUnreadable }
+                return photos
             }
-            return try RedGifsFollow.clips(json: data)
+        }
+
+        /// Downloads one followed photo (its best size, then the others) and keeps it in Hope's private
+        /// storage like any picture he saves (re-encoded, no metadata). A gallery page's own address goes
+        /// along as the Referer, as a browser would send it.
+        func savePhoto(_ clip: RedGifsFollow.Clip, referer: URL?) async throws -> Saved {
+            guard let first = clip.files.first else { throw FoundMedia.Failure.noMedia }
+            var headers: [String: String] = [:]
+            if let referer { headers["Referer"] = referer.absoluteString }
+            var firstError: Error?
+            for file in [first] + first.alternatives {
+                do {
+                    let (data, _) = try await LinkImageDownload.get(file.url, accept: "image/*", session: session,
+                                                                    limit: FoundMedia.maxImageBytes, headers: headers)
+                    return try FoundMediaFetch.savePicture(data)
+                } catch {
+                    if RedGifsFollowSession.waitingForWiFi(error) { throw error }
+                    if firstError == nil { firstError = error }
+                }
+            }
+            throw firstError ?? FoundMedia.Failure.noMedia
         }
 
         /// Downloads one clip and keeps it in Hope's private storage. The smaller file comes first
