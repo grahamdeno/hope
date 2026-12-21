@@ -1532,8 +1532,10 @@ final class ChatController {
                 let continues = Self.message(id: message.imageContinuesFrom, context: context)
                 let edit = message.imageContinuityRaw == "edit"
                 let chainStart = edit ? Self.message(id: message.imageChainRoot, context: context) : nil
+                // A recent photo read too young: this one leads with the older words from its first draw,
+                // so he isn't left waiting through a rejected draw, a check and a redraw again.
                 var (image, useSeed) = try await self.makePicture(
-                    scene: scene, request: message.imageRequest, seed: seed, roomID: message.imageRoomID,
+                    scene: self.leadingOlder(scene, modelStore: modelStore), request: message.imageRequest, seed: seed, roomID: message.imageRoomID,
                     continueFrom: continues, edit: edit, startFrom: chainStart,
                     fixedChatPhoto: FeatureFlags.chatPhotoFixOn,
                     context: context, modelStore: modelStore
@@ -1593,7 +1595,7 @@ final class ChatController {
                         self.startRedrawStatus(id: id, note: "Didn't pass the check. Drawing a new one…")
                         // The one redraw leads with older age words, so the new picture reads as the adult she is.
                         let again = try await self.makePicture(
-                            scene: AdultGate.olderLook + ", " + scene, request: message.imageRequest, seed: UInt32.random(in: 1...UInt32.max), roomID: message.imageRoomID,
+                            scene: AdultGate.olderLook(illustrated: modelStore.imageSpec.illustrated) + ", " + scene, request: message.imageRequest, seed: UInt32.random(in: 1...UInt32.max), roomID: message.imageRoomID,
                             continueFrom: continues, edit: edit, startFrom: chainStart,
                             fixedChatPhoto: FeatureFlags.chatPhotoFixOn, context: context, modelStore: modelStore
                         ) { fraction in
@@ -2308,7 +2310,7 @@ final class ChatController {
         var note: String {
             switch self {
             case .pass: ""
-            case .readYoung(let ages): "Not sent: the adult check read her as younger than 23 (\(ages)). Tap Try again for a new picture."
+            case .readYoung(let ages): "Not sent: the adult check read her as younger than 23 (\(ages)). Tap Try again: her next photos are drawn older."
             case .noVisionModel: AdultGate.needsVisionNote
             case .noAnswer: "Not sent: the adult check couldn't read this photo in time. Tap Try again."
             }
@@ -2329,7 +2331,21 @@ final class ChatController {
         case .noAnswer: note = "not kept: no answer in time"
         }
         PhotoDebugLog.update(debugID ?? lastDebugID) { $0.adultCheck = note }
+        if case .readYoung = verdict { UserDefaults.standard.set(Date(), forKey: Self.lastReadYoungKey) }
         return verdict
+    }
+
+    /// When a photo last read too young (`AdultGate.leadsOlder`). Not a setting: kept so the next
+    /// photos lead with the older words, across launches.
+    static let lastReadYoungKey = "adultCheckLastReadYoung"
+
+    /// The scene with the older age words first when a photo read too young in the last day
+    /// (`AdultGate.olderLookFor`); otherwise unchanged. Never already led (no doubled words).
+    func leadingOlder(_ scene: String, modelStore: ModelStore) -> String {
+        let last = UserDefaults.standard.object(forKey: Self.lastReadYoungKey) as? Date
+        guard AdultGate.leadsOlder(lastReadYoung: last) else { return scene }
+        let older = AdultGate.olderLook(illustrated: modelStore.imageSpec.illustrated)
+        return scene.hasPrefix(older) ? scene : older + ", " + scene
     }
 
     private func adultGateCheck(_ image: CGImage, scene: String, request: String?, modelStore: ModelStore) async -> AdultVerdict {
@@ -4304,7 +4320,7 @@ extension ChatController {
             let image: CGImage
             let used: UInt32
             do {
-                (image, used) = try await makePicture(scene: scene, request: nil, seed: seed,
+                (image, used) = try await makePicture(scene: leadingOlder(scene, modelStore: modelStore), request: nil, seed: seed,
                                                      fixedChatPhoto: FeatureFlags.chatPhotoFixOn,
                                                      context: context, modelStore: modelStore) { _ in }
             } catch {

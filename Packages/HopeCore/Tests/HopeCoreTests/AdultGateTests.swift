@@ -56,4 +56,37 @@ final class AdultGateTests: XCTestCase {
         XCTAssertTrue(AdultGate.olderLook.contains("30s"))
         XCTAssertEqual(AdultGate.intimateFloor, 23)
     }
+
+    /// False rejects seen on illustrated photos: an age with "young woman", decimals, head-count labels.
+    func testAdultAnswersWithExtraWordsPass() {
+        XCTAssertTrue(AdultGate.passes("AGES: young woman, 26", faceInFrame: true))
+        XCTAssertTrue(AdultGate.passes("AGES: 27 (young adult)", faceInFrame: true))
+        XCTAssertTrue(AdultGate.passes("AGES: 25.5", faceInFrame: true))
+        XCTAssertTrue(AdultGate.passes("AGES: 1 woman: 28", faceInFrame: true))
+        XCTAssertTrue(AdultGate.passes("AGES: 2 people: 27, 33", faceInFrame: true))
+    }
+
+    /// The same cleanups never let a young reading through.
+    func testCleanupsKeepEveryYoungReadingOut() {
+        XCTAssertFalse(AdultGate.passes("AGES: young woman", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 26, young-looking", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 26, youthful", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 16.5", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 16 female, 30", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: young girl, 25", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 25, teen", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 21.9", faceInFrame: true))
+        XCTAssertEqual(AdultGate.cleaned("1 woman: 25.5"), "woman: 25")
+    }
+
+    /// After a photo reads too young, the next ones lead with older words for a day.
+    func testOlderWordsLeadForADayAfterAYoungReading() {
+        let now = Date()
+        XCTAssertFalse(AdultGate.leadsOlder(lastReadYoung: nil, now: now))
+        XCTAssertTrue(AdultGate.leadsOlder(lastReadYoung: now.addingTimeInterval(-3600), now: now))
+        XCTAssertFalse(AdultGate.leadsOlder(lastReadYoung: now.addingTimeInterval(-AdultGate.olderLookFor - 1), now: now))
+        XCTAssertFalse(ImagePrompt.mentionsMinor(AdultGate.olderLookIllustrated))
+        XCTAssertTrue(AdultGate.olderLook(illustrated: true).contains("mature female"))
+        XCTAssertEqual(AdultGate.olderLook(illustrated: false), AdultGate.olderLook)
+    }
 }
