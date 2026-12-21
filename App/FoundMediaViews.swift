@@ -170,6 +170,22 @@ struct ChatGIFMark: View {
     }
 }
 
+/// A copy of her Found post in the chat, enough to open the viewer. The chat keeps this rather than
+/// the message, so deleting the item (and with it her posts of it) leaves nothing deleted on screen.
+struct FoundChatPost: Identifiable {
+    let id: UUID
+    let fileName: String?
+    let kind: FoundMedia.Kind?
+    let createdAt: Date
+
+    init(_ message: ChatMessage) {
+        id = message.id
+        fileName = message.foundFileName
+        kind = message.foundKind
+        createdAt = message.createdAt
+    }
+}
+
 /// Full screen: a picture with zoom (the chat's viewer), a GIF playing (pinch, pan and double-tap
 /// zoom, the same limits as a video), or the video with its controls and sound (press and hold a
 /// side to go forward or back, swipe down or X to close).
@@ -181,9 +197,6 @@ struct FoundMediaViewer: View {
     let startURL: URL?
     let onClose: () -> Void
     var playback: FoundPlayback = .browse
-    /// Opened from the Found gallery: the trash button shows. Not from a chat post, whose message
-    /// a delete would remove from under the chat's own viewer.
-    var canDelete = false
     @Query(sort: \FoundItem.savedAt, order: .reverse) private var items: [FoundItem]
     /// The play order (empty: newest first, as the gallery shows them).
     @State private var order: [UUID] = []
@@ -205,12 +218,14 @@ struct FoundMediaViewer: View {
     /// instead of opening Found at its newest item.
     @State private var chatPost: FoundItem?
 
-    init(message: ChatMessage, onClose: @escaping () -> Void) {
+    /// From her post in the chat. Takes a copy of the post, not the message itself: deleting the item
+    /// here also deletes her posts of it, and the chat's cover must never read a deleted message.
+    init(post: FoundChatPost, onClose: @escaping () -> Void) {
         self.startID = nil
-        self.startURL = ChatController.foundURL(message)
+        self.startURL = post.fileName.map { Storage.imagesDirectory.appending(path: $0) }
         self.onClose = onClose
-        if let name = message.foundFileName, let kind = message.foundKind {
-            let item = FoundItem(kind: kind, fileName: name, sourceURL: nil, hasAudio: kind == .video, savedAt: message.createdAt)
+        if let name = post.fileName, let kind = post.kind {
+            let item = FoundItem(kind: kind, fileName: name, sourceURL: nil, hasAudio: kind == .video, savedAt: post.createdAt)
             // Her stash clips start muted, as the videos she shows him do (the speaker button unmutes).
             item.muted = kind == .video
             _chatPost = State(initialValue: item)
@@ -223,7 +238,6 @@ struct FoundMediaViewer: View {
         self.startURL = item?.url
         self.onClose = onClose
         self.playback = playback
-        self.canDelete = true
         _order = State(initialValue: playback == .browse ? [] : FoundPlayback.order(ids, start: item?.id, mode: playback))
     }
 
@@ -249,6 +263,9 @@ struct FoundMediaViewer: View {
     /// the next one. The last one closes the viewer; the gallery's Undo bar still has it.
     private func delete(_ item: FoundItem) {
         let remaining = pages.count - 1
+        // Opened from her post of this item: forget the post's copy, or the viewer would show its
+        // (now trashed) file alone instead of moving on through Found.
+        if chatPost?.fileName == item.fileName { chatPost = nil }
         library.delete(item, context: modelContext)
         zoomed = false
         dismissDrag = 0
@@ -343,8 +360,9 @@ struct FoundMediaViewer: View {
                     }
                     .accessibilityLabel("Add captions")
                 }
-                if canDelete, let item = pages[safe: index] {
-                    // One tap deletes what's on screen (his request); Undo below brings it back for a few seconds.
+                if loose == nil, let item = pages[safe: index] {
+                    // One tap deletes what's on screen (his request), from the gallery or from her post in the
+                    // chat; Undo below brings it back for a few seconds. Not on her stash clips (not in Found).
                     Button {
                         delete(item)
                     } label: {

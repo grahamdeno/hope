@@ -61,7 +61,7 @@ struct ChatView: View {
     /// The photo he picked "Make a moving clip" on; the sheet asks what she does.
     @State private var clipSource: ChatMessage?
     /// Something he shared that she posted, open full screen.
-    @State private var viewingFound: ChatMessage?
+    @State private var viewingFound: FoundChatPost?
     /// Paste a link: the clipboard text, handled by `quickLinkGrab` (one tap, no sheet).
     @State private var pastedLink: String?
     /// The + panel's Song, Link, Send her a book and Send later.
@@ -207,7 +207,7 @@ struct ChatView: View {
                                 Group {
                                     if message.foundKindRaw != nil {
                                         SwipeRow(onRegenerate: nil, onDelete: { chat.delete(message, context: context) }) {
-                                        FoundMediaBubble(message: message) { viewingFound = message }
+                                        FoundMediaBubble(message: message) { viewingFound = FoundChatPost(message) }
                                             .contextMenu(enabled: !discreet.isOn) {
                                                 Button(message.hearted ? "Remove heart" : "Heart", systemImage: message.hearted ? "heart.slash" : "heart") {
                                                     chat.toggleHeart(message, context: context)
@@ -745,8 +745,8 @@ struct ChatView: View {
                              showsUndo: item.messageID != nil && chat.undoable != nil,
                              onClose: { viewing = nil })
             }
-            .fullScreenCover(item: $viewingFound) { message in
-                FoundMediaViewer(message: message) { viewingFound = nil }
+            .fullScreenCover(item: $viewingFound) { post in
+                FoundMediaViewer(post: post) { viewingFound = nil }
                     // Clear, so swiping a video or GIF down shows this page coming back underneath.
                     .presentationBackground(.clear)
             }
