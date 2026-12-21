@@ -3,6 +3,7 @@ import SwiftData
 import UIKit
 import ImageIO
 import AVFoundation
+import Combine
 import UniformTypeIdentifiers
 import HopeCore
 
@@ -271,8 +272,17 @@ struct FoundMediaViewer: View {
         dismissDrag = 0
         if remaining <= 0 {
             onClose()
-        } else if index >= remaining {
-            index = remaining - 1
+            return
+        }
+        if index >= remaining { index = remaining - 1 }
+        // The pages under the pager just changed: snap it back onto the page now in this spot, so
+        // the next item is the one on screen and the one playing (it could land between pages).
+        let settle = index
+        position = nil
+        DispatchQueue.main.async {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { position = settle }
         }
     }
 
@@ -474,6 +484,9 @@ private struct FoundStripPage: View {
     var autoAdvance = false
     var onFinished: () -> Void = {}
     @State private var player: AVPlayer?
+    /// A video's first frame, shown until it is actually playing (no black wait between videos).
+    @State private var poster: UIImage?
+    @State private var posterHidden = false
     @State private var gif: UIImage?
     @State private var still: UIImage?
 
@@ -486,6 +499,17 @@ private struct FoundStripPage: View {
                     if playing, let player {
                         SeekableVideoPlayer(player: player, onClose: onClose, onDismissDrag: onDismissDrag, onZoomed: onZoomed,
                                             swipeDownCloses: false, slideZoom: true)
+                            .onReceive(player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main)) { status in
+                                if status == .playing { posterHidden = true }
+                            }
+                    }
+                    if let poster, !(playing && posterHidden) {
+                        Image(uiImage: poster)
+                            .resizable()
+                            .scaledToFit()
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                 case .gif:
                     if let gif {
@@ -516,7 +540,9 @@ private struct FoundStripPage: View {
             }
             switch item.kind {
             case .video:
+                if poster == nil { poster = await Self.firstFrame(of: item.url) }
                 guard playing else { return }
+                posterHidden = false
                 let next = AVPlayer(url: item.url)
                 next.allowsExternalPlayback = false
                 next.isMuted = item.muted
@@ -558,6 +584,15 @@ private struct FoundStripPage: View {
             player = nil
             onZoomed(false)
         }
+    }
+
+    /// The first frame at screen size, on a background thread.
+    private static func firstFrame(of url: URL) async -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1280, height: 1280)
+        guard let frame = try? await generator.image(at: .zero).image else { return nil }
+        return UIImage(cgImage: frame)
     }
 }
 
