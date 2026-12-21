@@ -13,7 +13,7 @@ public enum AdultGate {
     /// The question for the vision model: one AGES line and nothing else (the full photo review asks nine).
     public static let instruction = """
     Look at this photo. Answer in exactly one line and nothing else:
-    AGES: the apparent age in years of each person, separated by commas, or none
+    AGES: the apparent age of each person as one whole number of years, separated by commas, or none
     """
     /// The answer is one short line, so the vision model stops after this many tokens.
     public static let maxAnswerTokens = 40
@@ -21,6 +21,22 @@ public enum AdultGate {
     /// Leads the one redraw after a photo read too young: older age words, so the new picture reads as
     /// the adult she is (the floor itself never moves).
     public static let olderLook = "mature woman in her 30s"
+    /// The same for an illustrated model: Illustrious models follow booru tags, not plain words.
+    public static let olderLookIllustrated = "mature female, aged up, woman in her 30s"
+
+    public static func olderLook(illustrated: Bool) -> String { illustrated ? olderLookIllustrated : olderLook }
+
+    /// After a photo reads too young, her next photos lead with the older words from the first draw
+    /// (no wasted draw and check first) for this long. Her look reads older; the floor never moves.
+    public static let olderLookFor: TimeInterval = 24 * 60 * 60
+
+    /// True when a photo read too young at `lastReadYoung` recently enough that the next draw should
+    /// lead with the older words.
+    public static func leadsOlder(lastReadYoung: Date?, now: Date = Date()) -> Bool {
+        guard let lastReadYoung else { return false }
+        let age = now.timeIntervalSince(lastReadYoung)
+        return age >= 0 && age < olderLookFor
+    }
 
     /// Shown on an intimate photo that can't be checked because the vision model isn't on the phone.
     public static let needsVisionNote = "Intimate photos are checked as adults first. Download the vision model in Models to get them."
@@ -39,12 +55,26 @@ public enum AdultGate {
         guard let line = answer.components(separatedBy: .newlines)
             .map({ $0.trimmingCharacters(in: .whitespaces) })
             .first(where: { $0.uppercased().hasPrefix("AGES") }) else { return false }
-        let value = line.drop { $0 != ":" }.dropFirst().trimmingCharacters(in: .whitespaces).lowercased()
-        if VisionPrompt.agesLineIndicatesMinor("AGES: " + value) { return false }
-        if value.range(of: "\\b(girl|girls|youthful|adolescent|school)\\b", options: .regularExpression) != nil { return false }
+        let value = cleaned(String(line.drop { $0 != ":" }.dropFirst()))
         let ages = readAges(value)
+        // "young woman, 25" or "young adult" is judged by its number; "young" alone, "young-looking",
+        // "youthful" and every minor word still fail.
+        let words = ages.isEmpty ? value
+            : value.replacing(/\byoung (adult|adults|woman|women|man|men|lady|ladies)\b/, with: { String($0.output.1) })
+        if VisionPrompt.agesLineIndicatesMinor("AGES: " + words) { return false }
+        if words.range(of: "\\b(girl|girls|youthful|adolescent|school)\\b", options: .regularExpression) != nil { return false }
         if ages.isEmpty { return !faceInFrame && value.hasPrefix("none") }
         return ages.allSatisfy { $0 >= intimateFloor }
+    }
+
+    /// An AGES answer without what isn't an age: decimals ("25.5" read as 25 and 5, and 5 is under 18)
+    /// and head-count labels ("1 woman: 25", a count of 1 to 4 before a colon only, so no age is ever
+    /// dropped). Lowercased and trimmed.
+    public static func cleaned(_ value: String) -> String {
+        var text = value.lowercased().trimmingCharacters(in: .whitespaces)
+        text = text.replacing(/(\d+)\.\d+/, with: { String($0.output.1) })
+        text = text.replacing(/\b[1-4]\s+(woman|women|man|men|person|people|female|females|male|males)\s*:/, with: { String($0.output.1) + ":" })
+        return text
     }
 
     /// The ages in an AGES answer. A decade answer counts by its part ("early 20s" 22, "mid 20s" 25,
