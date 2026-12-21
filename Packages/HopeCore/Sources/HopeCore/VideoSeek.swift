@@ -130,6 +130,43 @@ public enum VideoSeek {
         return String(format: "%.1fx", rate)
     }
 
+    /// The strip along the bottom of a full-screen video (points from the bottom edge) where a
+    /// sideways drag scrubs the timeline instead of zooming (his request: the thumb zoom made
+    /// scrubbing impossible). It covers the progress bar and the controls row.
+    public static let scrubBandHeight: Double = 150
+    /// The progress bar's side inset, so the finger lines up with the bar.
+    public static let scrubInset: Double = 20
+
+    /// True when a touch at `y` (from the top of a view `height` tall) starts in the scrub strip.
+    public static func inScrubBand(y: Double, height: Double) -> Bool {
+        guard height.isFinite, height > 0, y.isFinite else { return false }
+        return y >= height - min(scrubBandHeight, height / 3)
+    }
+
+    /// A drag in the scrub strip scrubs when it starts more sideways than up or down.
+    public static func scrubStarts(dx: Double, dy: Double) -> Bool {
+        abs(dx) > abs(dy) && abs(dx) > 0
+    }
+
+    /// The time under the finger: the bar spans the width less `scrubInset` each side, so the
+    /// finger on the bar's left end is 0 and on its right end is the whole length.
+    public static func scrubTime(x: Double, width: Double, duration: TimeInterval) -> TimeInterval {
+        guard duration.isFinite, duration > 0, width.isFinite, x.isFinite else { return 0 }
+        let span = max(1, width - 2 * scrubInset)
+        let fraction = min(1, max(0, (x - scrubInset) / span))
+        return clamped(time: fraction * duration, duration: duration)
+    }
+
+    /// "1:05 / 4:30" while scrubbing.
+    public static func clock(_ t: TimeInterval) -> String {
+        let s = t.isFinite ? Int(max(0, t).rounded(.down)) : 0
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        let sec = s % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
+        return String(format: "%d:%02d", m, sec)
+    }
+
     /// 0...1 for the thin progress bar; 0 when the duration isn't known yet.
     public static func progress(time: TimeInterval, duration: TimeInterval) -> Double {
         guard duration.isFinite, duration > 0, time.isFinite else { return 0 }
