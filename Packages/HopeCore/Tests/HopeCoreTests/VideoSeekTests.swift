@@ -125,4 +125,37 @@ final class VideoSwipeDownTests: XCTestCase {
         XCTAssertEqual(VideoSeek.dismissBackdropOpacity(drag: 600), 0)
         XCTAssertEqual(VideoSeek.dismissBackdropOpacity(drag: .nan), 1)
     }
+
+    func testScrubBandIsTheBottomStrip() {
+        XCTAssertTrue(VideoSeek.inScrubBand(y: 800, height: 844))
+        XCTAssertTrue(VideoSeek.inScrubBand(y: 694, height: 844))
+        XCTAssertFalse(VideoSeek.inScrubBand(y: 693, height: 844))
+        XCTAssertFalse(VideoSeek.inScrubBand(y: 400, height: 844))
+        // A short view keeps the strip to its bottom third.
+        XCTAssertFalse(VideoSeek.inScrubBand(y: 150, height: 300))
+        XCTAssertTrue(VideoSeek.inScrubBand(y: 250, height: 300))
+        XCTAssertFalse(VideoSeek.inScrubBand(y: 10, height: 0))
+    }
+
+    func testScrubStartsOnlySideways() {
+        XCTAssertTrue(VideoSeek.scrubStarts(dx: 12, dy: 3))
+        XCTAssertTrue(VideoSeek.scrubStarts(dx: -12, dy: 3))
+        XCTAssertFalse(VideoSeek.scrubStarts(dx: 3, dy: 12))
+        XCTAssertFalse(VideoSeek.scrubStarts(dx: 0, dy: 0))
+    }
+
+    func testScrubTimeFollowsTheBar() {
+        XCTAssertEqual(VideoSeek.scrubTime(x: 20, width: 440, duration: 100), 0, accuracy: 0.001)
+        XCTAssertEqual(VideoSeek.scrubTime(x: 220, width: 440, duration: 100), 50, accuracy: 0.001)
+        XCTAssertEqual(VideoSeek.scrubTime(x: 420, width: 440, duration: 100), 100, accuracy: 0.001)
+        XCTAssertEqual(VideoSeek.scrubTime(x: -50, width: 440, duration: 100), 0, accuracy: 0.001)
+        XCTAssertEqual(VideoSeek.scrubTime(x: 999, width: 440, duration: 100), 100, accuracy: 0.001)
+        XCTAssertEqual(VideoSeek.scrubTime(x: 220, width: 440, duration: 0), 0)
+    }
+
+    func testClock() {
+        XCTAssertEqual(VideoSeek.clock(65), "1:05")
+        XCTAssertEqual(VideoSeek.clock(3725), "1:02:05")
+        XCTAssertEqual(VideoSeek.clock(-3), "0:00")
+    }
 }

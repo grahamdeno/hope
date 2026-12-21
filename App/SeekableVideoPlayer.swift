@@ -58,6 +58,9 @@ private final class VideoSeekController: ObservableObject {
     @Published var showControls = true
     /// The play or pause mark that flashes in the middle after a tap.
     @Published var flash: String?
+    /// A sideways drag along the bottom strip is moving through the video (his request).
+    @Published var scrubbing = false
+    private var scrubWasPlaying = false
 
     private var wasPlaying = false
     nonisolated(unsafe) private var observer: Any?
@@ -145,6 +148,42 @@ private final class VideoSeekController: ObservableObject {
         player.rate = 1
         let atEnd = duration > 0 && time >= duration - 0.05
         if resume && !atEnd {
+            player.play()
+            isPlaying = true
+            scheduleHideControls()
+        } else {
+            isPlaying = false
+            showControls = true
+        }
+    }
+
+    /// Starts scrubbing: the video pauses, the bar and time show, and the frame follows the finger.
+    /// False when the length isn't known yet (nothing to scrub).
+    func beginScrub() -> Bool {
+        guard !stopped, hold == nil, knownDuration() > 0 else { return false }
+        scrubWasPlaying = player.rate != 0 || isPlaying
+        player.pause()
+        scrubbing = true
+        hideTask?.cancel()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        return true
+    }
+
+    func scrub(x: Double, width: Double) {
+        guard scrubbing else { return }
+        let target = VideoSeek.scrubTime(x: x, width: width, duration: knownDuration())
+        time = target
+        indicator = "\(VideoSeek.clock(target))  /  \(VideoSeek.clock(knownDuration()))"
+        seek(to: target)
+    }
+
+    /// Lets go: playback carries on from the new spot if it was playing.
+    func endScrub() {
+        guard scrubbing else { return }
+        scrubbing = false
+        indicator = nil
+        let atEnd = duration > 0 && time >= duration - 0.05
+        if scrubWasPlaying && !atEnd {
             player.play()
             isPlaying = true
             scheduleHideControls()
@@ -268,7 +307,7 @@ private final class VideoSeekController: ObservableObject {
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard !Task.isCancelled, let self, self.hold == nil, self.isPlaying else { return }
+            guard !Task.isCancelled, let self, self.hold == nil, !self.scrubbing, self.isPlaying else { return }
             self.showControls = false
         }
     }
@@ -300,6 +339,9 @@ private struct SeekableVideoPlayerBody: View {
                 onHoldStart: { controller.startHold($0) },
                 onHoldEnd: { controller.endHold() },
                 onTap: { controller.tapToggle() },
+                onScrubStart: { controller.beginScrub() },
+                onScrub: { controller.scrub(x: $0, width: $1) },
+                onScrubEnd: { controller.endScrub() },
                 onZoom: { transform, animated in setZoom(transform, animated: animated) },
                 zoom: { zoom },
                 swipeDownCloses: swipeDownCloses,
@@ -350,10 +392,10 @@ private struct SeekableVideoPlayerBody: View {
 
     @ViewBuilder private var bottomChrome: some View {
         VStack(spacing: 10) {
-            if controller.hold != nil || controller.showControls {
+            if controller.hold != nil || controller.showControls || controller.scrubbing {
                 progressBar
             }
-            if controller.showControls, controller.hold == nil {
+            if controller.showControls, controller.hold == nil, !controller.scrubbing {
                 HStack(spacing: 16) {
                     Button(action: controller.togglePlay) {
                         Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
@@ -380,7 +422,7 @@ private struct SeekableVideoPlayerBody: View {
             }
         }
         .padding(.bottom, 28)
-        .allowsHitTesting(controller.showControls && controller.hold == nil)
+        .allowsHitTesting(controller.showControls && controller.hold == nil && !controller.scrubbing)
     }
 
     private var progressBar: some View {
@@ -390,9 +432,12 @@ private struct SeekableVideoPlayerBody: View {
                 Capsule().fill(.white.opacity(0.25))
                 Capsule().fill(.white.opacity(0.9)).frame(width: max(0, filled))
             }
+            .frame(height: controller.scrubbing ? 7 : 3)
+            .frame(maxHeight: .infinity, alignment: .center)
         }
-        .frame(height: 3)
-        .padding(.horizontal, 20)
+        .frame(height: 7)
+        .padding(.horizontal, CGFloat(VideoSeek.scrubInset))
+        .animation(.easeOut(duration: 0.15), value: controller.scrubbing)
         .accessibilityHidden(true)
     }
 
@@ -479,6 +524,9 @@ private struct SeekTouchView: UIViewRepresentable {
     var onHoldStart: (VideoSeek.Direction) -> Void
     var onHoldEnd: () -> Void
     var onTap: () -> Void
+    var onScrubStart: () -> Bool
+    var onScrub: (Double, Double) -> Void
+    var onScrubEnd: () -> Void
     var onZoom: (VideoZoom.Transform, Bool) -> Void
     var zoom: () -> VideoZoom.Transform
     var swipeDownCloses = true
@@ -503,6 +551,9 @@ private struct SeekTouchView: UIViewRepresentable {
         view.onHoldStart = onHoldStart
         view.onHoldEnd = onHoldEnd
         view.onTap = onTap
+        view.onScrubStart = onScrubStart
+        view.onScrub = onScrub
+        view.onScrubEnd = onScrubEnd
         view.onZoom = onZoom
         view.zoom = zoom
         view.swipeDownCloses = swipeDownCloses
@@ -519,6 +570,9 @@ private struct SeekTouchView: UIViewRepresentable {
         var onHoldStart: (VideoSeek.Direction) -> Void = { _ in }
         var onHoldEnd: () -> Void = {}
         var onTap: () -> Void = {}
+        var onScrubStart: () -> Bool = { false }
+        var onScrub: (Double, Double) -> Void = { _, _ in }
+        var onScrubEnd: () -> Void = {}
         var onZoom: (VideoZoom.Transform, Bool) -> Void = { _, _ in }
         var zoom: () -> VideoZoom.Transform = { .identity }
         var swipeDownCloses = true
@@ -541,6 +595,8 @@ private struct SeekTouchView: UIViewRepresentable {
         private var slide: VideoZoom.Slide?
         /// This one-finger drag zooms (it started sideways) instead of panning or closing.
         private var panZooms = false
+        /// This one-finger drag started sideways in the bottom strip: it scrubs the timeline.
+        private var panScrubs = false
         private var pinchBase = VideoZoom.Transform.identity
         private var pinchAnchor = VideoZoom.Point.zero
         private var panOrigin = VideoZoom.Point.zero
@@ -572,6 +628,8 @@ private struct SeekTouchView: UIViewRepresentable {
             zoomingHold = false
             slide = nil
             panZooms = false
+            if panScrubs { onScrubEnd() }
+            panScrubs = false
         }
 
         private var viewport: VideoZoom.Size {
@@ -582,14 +640,27 @@ private struct SeekTouchView: UIViewRepresentable {
         /// here, anything else goes to the pager as before.
         func gestureRecognizer(_ gesture: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            gesture === panGesture && slideZoom && other is UIPanGestureRecognizer && other.view is UIScrollView
+            // Every pager waits, so a sideways drag along the bottom strip can scrub even in a
+            // sideways pager; anything this pan doesn't take goes to the pager as before.
+            gesture === panGesture && other is UIPanGestureRecognizer && other.view is UIScrollView
         }
 
         /// A clearly sideways drag is left for the gallery pager. This pan only dismisses, or pans while zoomed.
         override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            if gesture === holdGesture { return true }
+            if gesture === holdGesture {
+                // The bottom strip is for scrubbing: no press-and-hold seek or thumb zoom starts there.
+                return !VideoSeek.inScrubBand(y: Double(gesture.location(in: self).y), height: Double(bounds.height))
+            }
             guard gesture === panGesture else { return true }
             let t = panGesture.translation(in: self)
+            let startY = panGesture.location(in: self).y - t.y
+            panScrubs = false
+            if VideoSeek.inScrubBand(y: Double(startY), height: Double(bounds.height)),
+               VideoSeek.scrubStarts(dx: Double(t.x), dy: Double(t.y)) {
+                panZooms = false
+                panScrubs = true
+                return true
+            }
             panZooms = slideZoom && VideoZoom.slideZoomStarts(dx: Double(t.x), dy: Double(t.y))
             if panZooms { return true }
             if zoom().isZoomed { return true }
@@ -649,6 +720,25 @@ private struct SeekTouchView: UIViewRepresentable {
 
         @objc private func pan(_ gesture: UIPanGestureRecognizer) {
             let translation = gesture.translation(in: self)
+            if panScrubs {
+                let finger = gesture.location(in: self)
+                switch gesture.state {
+                case .began:
+                    if onScrubStart() {
+                        onScrub(Double(finger.x), Double(bounds.width))
+                    } else {
+                        panScrubs = false
+                    }
+                case .changed:
+                    onScrub(Double(finger.x), Double(bounds.width))
+                case .ended, .cancelled, .failed:
+                    onScrubEnd()
+                    panScrubs = false
+                default:
+                    break
+                }
+                return
+            }
             if panZooms {
                 let finger = gesture.location(in: self)
                 switch gesture.state {
