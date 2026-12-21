@@ -2,16 +2,17 @@ import SwiftUI
 import SwiftData
 import HopeCore
 
-/// Found > ⋯ > Following: the RedGIFs creators and tags whose new clips come into Found on their own.
-/// Add one by pasting a profile or tag link or typing a name; each has its own on/off switch and a
-/// daily maximum; drag to reorder (checked top to bottom), swipe to remove. Removing one keeps the
-/// clips already in Found.
+/// Found > ⋯ > Following: the RedGIFs creators and tags, subreddits, Reddit users and gallery pages
+/// whose new clips and photos come into Found on their own. Add one by pasting a link or typing a name;
+/// each has its own on/off switch and a daily maximum (and, for RedGIFs, Clips / Photos / Both); drag
+/// to reorder (checked top to bottom), swipe to remove. Removing one keeps what's already in Found.
 struct FollowingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @State private var sources: [RedGifsFollow.Source] = FollowingStore.sources
     @State private var auto = FollowingStore.auto
     @State private var chargerOnly = FollowingStore.chargerOnly
+    @State private var captionPhotos = FollowingStore.captionPhotos
     @State private var entry = ""
     @State private var plainKind: RedGifsFollow.Kind = .creator
     @State private var addError: String?
@@ -26,6 +27,7 @@ struct FollowingView: View {
                 settingsSection
             }
             .navigationTitle("Following")
+            .task { CaptionListStore.shared.loadIfNeeded() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -44,12 +46,12 @@ struct FollowingView: View {
 
     private var addSection: some View {
         Section {
-            Picker("Add a", selection: $plainKind) {
-                ForEach(RedGifsFollow.Kind.allCases, id: \.self) { Text($0.label).tag($0) }
+            Picker("A name is a", selection: $plainKind) {
+                ForEach(RedGifsFollow.Kind.typed, id: \.self) { Text($0.label).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             HStack {
-                TextField(plainKind == .creator ? "Creator name or profile link" : "Tag or tag link", text: $entry)
+                TextField(placeholder, text: $entry)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
@@ -71,13 +73,23 @@ struct FollowingView: View {
         } header: {
             Text("Add")
         } footer: {
-            Text("Paste a RedGIFs profile or tag link, or type a name. Start with @ for a creator or # for a tag.")
+            Text("Paste a RedGIFs, Reddit or gallery page link, or type a name: @name for a RedGIFs creator, #tag for a RedGIFs tag, r/name for a subreddit, u/name for a Reddit user. Reddit and gallery pages bring in photos only.")
+        }
+    }
+
+    private var placeholder: String {
+        switch plainKind {
+        case .creator: "Creator name or link"
+        case .tag: "Tag or tag link"
+        case .subreddit: "Subreddit name or link"
+        case .redditUser: "Reddit user name or link"
+        case .page: "Gallery page link"
         }
     }
 
     private func add() {
         guard let parsed = RedGifsFollow.parse(entry, plain: plainKind) else {
-            addError = "That isn't a RedGIFs creator, tag or link."
+            addError = "That isn't a name or link Hope can follow."
             return
         }
         let new = RedGifsFollow.Source(kind: parsed.kind, name: parsed.name)
@@ -113,7 +125,7 @@ struct FollowingView: View {
             Text("Following")
         } footer: {
             if !sources.isEmpty {
-                Text("Checked top to bottom. Removing one keeps the clips already in Found.")
+                Text("Checked top to bottom. Removing one keeps what's already in Found.")
             }
         }
     }
@@ -150,8 +162,21 @@ struct FollowingView: View {
             Toggle("In the background only while charging", isOn: $chargerOnly)
                 .onChange(of: chargerOnly) { FollowingStore.chargerOnly = chargerOnly; sync.schedule() }
                 .disabled(!auto)
+            Toggle("Caption new photos from my list", isOn: $captionPhotos)
+                .onChange(of: captionPhotos) { FollowingStore.captionPhotos = captionPhotos }
         } footer: {
-            Text("When on, Hope checks when you open it (every few hours at most) and when iOS gives it background time. It skips a warm phone and Low Power Mode. New clips arrive muted, marked with where they came from, up to each one's daily limit.")
+            Text("When on, Hope checks when you open it (every few hours at most) and when iOS gives it background time. It skips a warm phone and Low Power Mode. New clips arrive muted and photos as they are, marked with where they came from, up to each one's daily limit. " + captionNote)
+        }
+    }
+
+    /// How many unused captions are left for new photos.
+    private var captionNote: String {
+        guard captionPhotos else { return "" }
+        let store = CaptionListStore.shared
+        switch store.ready.count {
+        case 0: return "Your caption list has no unused captions, so photos come in without one. Import a list in the caption editor's \"Pick from my list\"."
+        case 1: return "Each new photo gets the next unused caption from your list: 1 left."
+        default: return "Each new photo gets the next unused caption from your list: \(store.ready.count) left."
         }
     }
 
@@ -168,9 +193,17 @@ private struct SourceRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: $source.isOn) {
-                Label(source.label, systemImage: source.kind == .creator ? "person.crop.circle" : "number")
+                Label(source.label, systemImage: icon)
             }
             .onChange(of: source.isOn) { onChange() }
+            if source.kind.isRedGifs {
+                Picker("Brings in", selection: $source.media) {
+                    ForEach(RedGifsFollow.Media.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: source.media) { onChange() }
+                .disabled(!source.isOn)
+            }
             Stepper(value: $source.maxPerDay, in: RedGifsFollow.perDayRange) {
                 Text("Up to \(source.maxPerDay) a day").font(.subheadline)
             }
@@ -183,5 +216,14 @@ private struct SourceRow: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private var icon: String {
+        switch source.kind {
+        case .creator, .redditUser: "person.crop.circle"
+        case .tag: "number"
+        case .subreddit: "bubble.left.and.bubble.right"
+        case .page: "photo.on.rectangle"
+        }
     }
 }

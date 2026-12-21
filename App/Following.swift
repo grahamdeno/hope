@@ -5,10 +5,10 @@ import SwiftData
 import UIKit
 import HopeCore
 
-/// The RedGIFs creators and tags he follows (Found > ⋯ > Following) and the routine pull of their
-/// newest clips into Found (his request). Kept on the phone in UserDefaults: the list, the clip ids
-/// already pulled (so nothing comes twice), today's count per source and the switches. Only names,
-/// ids and numbers; no clip is ever stored here.
+/// What he follows (Found > ⋯ > Following: RedGIFs creators and tags, subreddits, Reddit users and
+/// gallery pages) and the routine pull of their newest clips and photos into Found (his request). Kept
+/// on the phone in UserDefaults: the list, the ids already pulled (so nothing comes twice), today's
+/// count per source and the switches. Only names, ids and numbers; no clip or photo is ever stored here.
 enum FollowingStore {
     private static let sourcesKey = "followingSources"
     private static let seenKey = "followingSeen"
@@ -17,6 +17,7 @@ enum FollowingStore {
     static let autoKey = "followingAuto"
     static let wifiOnlyKey = "followingWiFiOnly"
     static let chargerOnlyKey = "followingChargerOnly"
+    static let captionPhotosKey = "followingCaptionPhotos"
 
     static var sources: [RedGifsFollow.Source] {
         get {
@@ -40,6 +41,12 @@ enum FollowingStore {
     static var chargerOnly: Bool {
         get { UserDefaults.standard.object(forKey: chargerOnlyKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: chargerOnlyKey) }
+    }
+
+    /// Each new photo gets the next unused caption from his caption list (his request, on by default).
+    static var captionPhotos: Bool {
+        get { UserDefaults.standard.object(forKey: captionPhotosKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: captionPhotosKey) }
     }
 
     static var lastRun: Date? {
@@ -70,11 +77,11 @@ enum FollowingStore {
     }
 }
 
-/// Checks the followed creators and tags and keeps their new clips in Found, muted, labeled with where
-/// they came from. Runs when Hope opens (at most every few hours), from Check now, and in the
-/// background when iOS gives time (`BGAppRefreshTask`, and `BGProcessingTask` on the charger). Never on
-/// a hot phone or in Low Power Mode unless he taps Check now, never while the phone is locked (Found's
-/// files need the phone unlocked), and clips download only on Wi-Fi unless he turns that off.
+/// Checks everything he follows and keeps the new clips (muted) and photos (captioned from his list when
+/// that switch is on) in Found, labeled with where they came from. Runs when Hope opens (at most every
+/// few hours), from Check now, and in the background when iOS gives time (`BGAppRefreshTask`, and
+/// `BGProcessingTask` on the charger). Never on a hot phone or in Low Power Mode unless he taps Check now,
+/// never while the phone is locked (Found's files need the phone unlocked); cellular is always allowed.
 /// Fetching is in `FoundMediaFetch.RedGifsFollowSession`. No notification, nothing in the chat.
 @MainActor
 @Observable
@@ -205,12 +212,20 @@ final class FollowingSync {
                     }
                     seen.append(clip.id)
                     seenSet.insert(clip.id)
-                    guard let watch = RedGifsFollow.watchURL(id: clip.id) else { continue }
-                    // Already in Found (he saved it himself, or another followed tag had it).
-                    if FoundLibrary.existing(for: watch, in: context) != nil { continue }
+                    guard let link = clip.link ?? RedGifsFollow.watchURL(id: clip.id) else { continue }
+                    // Already in Found (he saved it himself, or another followed source had it).
+                    if FoundLibrary.existing(for: link, in: context) != nil { continue }
                     do {
-                        let saved = try await connection.save(clipID: clip.id)
-                        FoundLibrary.shared.addFollowed(saved, source: watch.absoluteString, label: source.label, context: context)
+                        var saved: FoundMediaFetch.Saved
+                        if clip.isPhoto {
+                            saved = try await connection.savePhoto(clip, referer: source.kind == .page ? URL(string: source.name) : nil)
+                            if saved.kind == .image, FollowingStore.captionPhotos {
+                                saved = await FollowingCaptions.caption(saved)
+                            }
+                        } else {
+                            saved = try await connection.save(clipID: clip.id)
+                        }
+                        FoundLibrary.shared.addFollowed(saved, source: link.absoluteString, label: source.label, context: context)
                         FollowingStore.addPulled(source.id)
                         summary.saved += 1
                     } catch {
@@ -247,8 +262,8 @@ final class FollowingSync {
         if summary.waitingForWiFi { return summary.saved > 0 ? "Saved \(summary.saved), then waiting for Wi-Fi." : "Waiting for Wi-Fi." }
         switch summary.saved {
         case 0: return "Nothing new."
-        case 1: return "Saved 1 new clip to Found."
-        default: return "Saved \(summary.saved) new clips to Found."
+        case 1: return "Saved 1 new item to Found."
+        default: return "Saved \(summary.saved) new items to Found."
         }
     }
 
@@ -265,5 +280,36 @@ final class FollowingSync {
         guard let index = all.firstIndex(where: { $0.id == id }) else { return }
         change(&all[index])
         FollowingStore.sources = all
+    }
+}
+
+/// Puts his next unused caption on a followed photo as it comes in (his request: "from my list of
+/// captions"). The words are drawn on the picture the same way as Studio's captions (at the bottom, in
+/// the style he last used in Found's caption editor), the plain picture is replaced by the captioned
+/// one, and the caption is marked used. No list, or every caption used: the photo comes in as it is.
+/// Nothing is screened (his rule for what he brings in); no model is loaded.
+@MainActor
+enum FollowingCaptions {
+    static func caption(_ saved: FoundMediaFetch.Saved) async -> FoundMediaFetch.Saved {
+        let store = CaptionListStore.shared
+        store.loadIfNeeded()
+        guard let entry = store.ready.first else { return saved }
+        let words = entry.text
+        let original = Storage.imagesDirectory.appending(path: saved.fileName)
+        let style = UserDefaults.standard.string(forKey: "foundCaptionStyle").flatMap(CaptionOverlay.Style.init(rawValue:)) ?? .outline
+        let made = await Task.detached(priority: .utility) { () -> Data? in
+            guard let data = try? Data(contentsOf: original), let image = UIImage(data: data) else { return nil }
+            return CaptionRenderer.bake(image, text: words, position: .bottom, style: style).jpegData(compressionQuality: 0.9)
+        }.value
+        guard let made else { return saved }
+        let name = "found-\(UUID().uuidString).jpg"
+        do {
+            try Storage.writePicture(made, to: Storage.imagesDirectory.appending(path: name))
+        } catch {
+            return saved
+        }
+        try? FileManager.default.removeItem(at: original)
+        store.markUsed(words)
+        return FoundMediaFetch.Saved(fileName: name, kind: .image)
     }
 }

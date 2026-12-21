@@ -299,12 +299,21 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   pastes into the chat's text box or saves with Paste a link / Found's Paste button), the media in that one link (`App/FoundMediaFetch.swift`: a Reddit post (and, when
   Reddit only has a still of a link post, the page it links to), an X post's public embed answer, a RedGIFs clip
   through RedGIFs' public API with a guest token (no account), or a page's shared image or video tags or a direct
-  file; ephemeral session, https only, size-capped). And, only for the RedGIFs creators and tags he follows
+  file; ephemeral session, https only, size-capped). And, only for what he follows
   (Found > ⋯ > Following, `App/Following.swift`, `App/FollowingView.swift`, rules in HopeCore `RedGifsFollow`; his
-  request), their newest clips through the same public API and guest token (`FoundMediaFetch.RedGifsFollowSession`):
+  request): RedGIFs creators and tags, their newest clips and/or photos (Clips / Photos / Both per source, default
+  Clips) through the same public API and guest token; subreddits and Reddit users (r/name, u/name), the photos in
+  their newest posts from Reddit's keyless public listing (`reddit.com/r/<name>/new.json`,
+  `/user/<name>/submitted.json`; Reddit closed new API keys in 2025 and may refuse it, and the row then says so);
+  and gallery pages he adds by link, the page's pictures (one plain GET of that page, then each picture with the
+  page as Referer). All through `FoundMediaFetch.RedGifsFollowSession`. A post or gallery whose title or tags mark
+  it as involving minors (`ComicLink.refuses`) is skipped; nothing else is screened (his rule). With "Caption new
+  photos from my list" on (default), each new still photo gets his next unused caption from his caption list,
+  drawn at the bottom (`FollowingCaptions`, `CaptionRenderer.bake`, his last Found caption style), and that caption
+  is marked used; with none left, photos come in plain. The schedule:
   when Hope opens (at most every 3 hours), on Check now, and in the background when iOS allows
   (`BGAppRefreshTask` `com.grahamdeno.hope.following-refresh`, `BGProcessingTask` `com.grahamdeno.hope.following`,
-  charger only by default). Only the name or tag and the clip ids are sent; cellular and Low Data Mode are allowed (no
+  charger only by default). Only the name, tag or page address and the clip ids are sent; cellular and Low Data Mode are allowed (no
   download in Hope ever waits for Wi-Fi, his rule); never on a warm phone, in Low Power Mode (unless he taps Check now) or while
   the phone is locked; each source has an on/off switch and a daily maximum (default 3); clips older than 14 days
   are never pulled; the smaller file comes first; clips are saved muted to Found with a `followLabel`, deduplicated
