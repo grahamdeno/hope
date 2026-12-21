@@ -311,8 +311,8 @@ extension ChatNamePill {
 struct GlassSheet: ViewModifier {
     func body(content: Content) -> some View {
         content
-            // Dark frosted glass: the live chat shows through blurred, with only a faint hint of her
-            // photo's color behind the header, like the contact card in Messages (his reference).
+            // See-through glass: the live chat shows through blurred, with soft washes of her photo's
+            // colors, like the contact card opened from Messages (his reference).
             .presentationBackground { HerGlowBackground() }
             .environment(\.colorScheme, .dark)
             .presentationCornerRadius(28)
@@ -320,67 +320,120 @@ struct GlassSheet: ViewModifier {
     }
 }
 
-/// Frosted glass with a glow taken from her photo's average color, strongest at the top.
+/// The sheet itself is see-through glass, like the contact card opened from Messages (his reference,
+/// 2026-12-21): the chat stays visible behind it, softly blurred, with a few washes of color taken from
+/// her photo floating in the glass. Nothing opaque: no full-bleed photo. A light shade toward the bottom
+/// keeps the rows readable over busy chat bubbles.
 struct HerGlowBackground: View {
     @Query private var relationships: [Relationship]
-    @State private var tint: Color?
-    @State private var poster: UIImage?
+    @State private var washes: [Color] = HerGlowBackground.fallback
 
     private var fileName: String? { relationships.first?.lookRefs.first?.fileName }
 
+    /// Without her photo: Hope's plum and a cool teal.
+    static let fallback: [Color] = [Theme.accentTint, Color(red: 0.35, green: 0.62, blue: 0.72), Theme.accent]
+
+    /// Where each wash sits (fractions of the sheet): behind her photo, right of her name, lower left.
+    private static let spots: [(x: Double, y: Double, size: Double)] = [
+        (0.30, 0.10, 0.95), (0.85, 0.30, 0.80), (0.10, 0.62, 0.85)
+    ]
+
     var body: some View {
-        // Like the Contacts card (his reference): her own photo, hugely blurred, fills the sheet as
-        // colored glass; it darkens toward the bottom so rows stay readable. Without a photo, frost
-        // with a faint tint.
         GeometryReader { geo in
-            ZStack(alignment: .top) {
-                if let poster {
-                    Image(uiImage: poster)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .blur(radius: 70, opaque: true)
-                        .saturation(1.3)
-                        .clipped()
-                    LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.42), .black.opacity(0.65)],
-                                   startPoint: .top, endPoint: .bottom)
-                    Rectangle().fill(.ultraThinMaterial).opacity(0.35)
-                } else {
-                    Rectangle().fill(.ultraThinMaterial)
-                    Rectangle().fill(.black.opacity(0.18))
-                    if let tint {
-                        RadialGradient(colors: [tint.opacity(0.22), tint.opacity(0.06), .clear],
-                                       center: .init(x: 0.5, y: 0.1), startRadius: 10, endRadius: 420)
-                    }
+            ZStack {
+                // The glass: what's behind (the chat) shows through, blurred.
+                Rectangle().fill(.ultraThinMaterial)
+                // Soft color in the glass, blurred so it reads as light, not shapes.
+                ForEach(Array(washes.prefix(Self.spots.count).enumerated()), id: \.offset) { index, color in
+                    let spot = Self.spots[index]
+                    Circle()
+                        .fill(color.opacity(0.42))
+                        .frame(width: geo.size.width * spot.size, height: geo.size.width * spot.size)
+                        .position(x: geo.size.width * spot.x, y: geo.size.height * spot.y)
                 }
+                .blur(radius: 70)
+                LinearGradient(colors: [.black.opacity(0.08), .black.opacity(0.22), .black.opacity(0.34)],
+                               startPoint: .top, endPoint: .bottom)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
         .allowsHitTesting(false)
         .ignoresSafeArea()
         .task(id: fileName) {
-            guard let fileName else { tint = nil; poster = nil; return }
+            guard let fileName else { washes = Self.fallback; return }
             let url = Storage.imagesDirectory.appending(path: fileName)
-            // Small is enough under a 70-point blur, and keeps memory low.
-            poster = await Task.detached(priority: .utility) {
-                UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 160, height: 160))
-            }.value
-            let rgb = await Task.detached(priority: .utility) { Self.average(url) }.value
-            tint = rgb.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
+            let picked = await Task.detached(priority: .utility) { Self.washColors(url) }.value
+            washes = picked.map { $0.map { Color(red: $0.0, green: $0.1, blue: $0.2) } } ?? Self.fallback
         }
     }
 
-    /// Her photo drawn into one pixel: its average color, a little brighter so the glow reads.
-    nonisolated static func average(_ url: URL) -> (Double, Double, Double)? {
-        guard let image = UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 24, height: 24)),
+    /// Three colors from her photo: its top left, right middle and lower left, each brightened and a
+    /// little more saturated so the wash reads as color through the glass.
+    nonisolated static func washColors(_ url: URL) -> [(Double, Double, Double)]? {
+        guard let image = UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 48, height: 48)),
               let cg = image.cgImage else { return nil }
-        var pixel = [UInt8](repeating: 0, count: 4)
-        guard let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        let side = 3
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let ctx = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                   space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.interpolationQuality = .medium
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        func lift(_ v: UInt8) -> Double { min(1, Double(v) / 255 * 1.25 + 0.05) }
-        return (lift(pixel[0]), lift(pixel[1]), lift(pixel[2]))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        // CGContext rows run bottom-up: row 2 is the top of the photo.
+        let cells = [(0, 2), (2, 1), (0, 0)]
+        return cells.map { column, row in
+            let i = (row * side + column) * 4
+            return lift(Double(pixels[i]) / 255, Double(pixels[i + 1]) / 255, Double(pixels[i + 2]) / 255)
+        }
+    }
+
+    /// Brighter and a touch more saturated, never past white.
+    nonisolated static func lift(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
+        let mean = (r + g + b) / 3
+        func push(_ v: Double) -> Double { min(1, max(0, mean + (v - mean) * 1.6) * 1.2 + 0.08) }
+        return (push(r), push(g), push(b))
+    }
+}
+
+/// A glass row backing on her sheet: the sheet's glass shows through with a faint white sheen, as the
+/// Contacts card's rows do. Pages pushed from the sheet keep the system rows.
+struct SheetRowGlass: View {
+    var body: some View {
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .overlay(Color.white.opacity(0.07))
+    }
+}
+
+/// A round Liquid Glass button face, like the Contacts card's call and message buttons.
+struct GlassCircle: ViewModifier {
+    var size: CGFloat = 56
+
+    func body(content: Content) -> some View {
+        let face = content.frame(width: size, height: size)
+        if #available(iOS 26.0, *) {
+            face
+                .glassEffect(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        } else {
+            face
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+                .contentShape(Circle())
+        }
+    }
+}
+
+/// A glass capsule (the room and mood line under her name).
+struct GlassCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        }
     }
 }
 
@@ -529,9 +582,8 @@ struct HerDetailsView: View {
                     .listRowInsets(EdgeInsets())
             }
             HerInfoCards(jump: jump, open: $openPlace)
-                // Dark glass cards over her blurred photo: a light photo made white-tinted cards too pale
-                // for red and white text (his note), so the rows get a darker backing.
-                .listRowBackground(inSheet ? Rectangle().fill(.black.opacity(0.34)) : nil)
+                // Glass rows over the glass sheet, like the Contacts card's rounded rows.
+                .listRowBackground(inSheet ? SheetRowGlass() : nil)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
@@ -570,9 +622,9 @@ struct HerDetailsView: View {
                     }
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(.white.opacity(0.12), in: Capsule())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .modifier(GlassCapsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(room.name). Change the mood.")
@@ -596,7 +648,7 @@ struct HerDetailsView: View {
         .padding(.vertical, 8)
     }
 
-    /// A glass tile with a short label, four across like the Contacts card's buttons.
+    /// A round glass button with a short label under it, four across like the Contacts card's buttons.
     private func action(_ title: String, symbol: String, perform: @escaping () -> Void) -> some View {
         Button(action: perform) { actionFace(title, symbol: symbol) }
             .buttonStyle(.plain)
@@ -604,18 +656,19 @@ struct HerDetailsView: View {
     }
 
     private func actionFace(_ title: String, symbol: String) -> some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 6) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(.primary)
+                .modifier(GlassCircle(size: 58))
             Text(title)
                 .font(.caption)
+                .foregroundStyle(.primary.opacity(0.85))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(.primary)
-        .frame(maxWidth: .infinity, minHeight: 58)
-        .modifier(GlassField(cornerRadius: 16))
-        .contentShape(.rect(cornerRadius: 16))
+        .frame(maxWidth: .infinity)
+        .contentShape(.rect)
     }
 
     /// Closes the sheet (or goes back) and has the chat do the action.
