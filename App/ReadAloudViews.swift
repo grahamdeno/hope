@@ -59,7 +59,8 @@ struct ReadAloudBar: View {
 /// starts reading where he left off.
 struct ReadToMeSheet: View {
     enum Shelf: String, Identifiable {
-        case stories, library
+        /// Review 2, N22: the + panel's Read to me shows both shelves, books he's partway through first.
+        case stories, library, all
         var id: String { rawValue }
     }
 
@@ -68,9 +69,14 @@ struct ReadToMeSheet: View {
     @Query(sort: \LiteratureStory.createdAt, order: .reverse) private var all: [LiteratureStory]
 
     private var items: [LiteratureStory] {
-        let picked = all.filter { shelf == .stories ? $0.source.isEmpty : !$0.source.isEmpty }
+        let picked: [LiteratureStory]
+        switch shelf {
+        case .stories: picked = all.filter { $0.source.isEmpty }
+        case .library: picked = all.filter { !$0.source.isEmpty }
+        case .all: picked = all
+        }
         // Books he's partway through come first.
-        return shelf == .library ? picked.sorted { ($0.readParagraph > 0 ? 1 : 0) > ($1.readParagraph > 0 ? 1 : 0) } : picked
+        return shelf != .stories ? picked.sorted { ($0.readParagraph > 0 ? 1 : 0) > ($1.readParagraph > 0 ? 1 : 0) } : picked
     }
 
     var body: some View {
@@ -93,13 +99,14 @@ struct ReadToMeSheet: View {
             }
             .overlay {
                 if items.isEmpty {
-                    ContentUnavailableView(shelf == .stories ? "No stories yet" : "No books yet",
+                    ContentUnavailableView(shelf == .stories ? "No stories yet" : (shelf == .all ? "Nothing to read yet" : "No books yet"),
                                            systemImage: "books.vertical",
                                            description: Text(shelf == .stories ? "Stories she writes in After Dark show up here."
-                                                                               : "Books you send her show up here."))
+                                                             : (shelf == .all ? "Her stories and the books you send her show up here."
+                                                                              : "Books you send her show up here.")))
                 }
             }
-            .navigationTitle(shelf == .stories ? "Read a story" : "Read from her library")
+            .navigationTitle(shelf == .stories ? "Read a story" : (shelf == .all ? "Read to me" : "Read from her library"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

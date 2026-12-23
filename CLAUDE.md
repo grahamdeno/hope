@@ -217,7 +217,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   waits at most 20 s before speech is stopped), and its model is let go before every photo.
   Her voice runs on the CPU and Neural Engine only (never the GPU), so it keeps reading with the screen locked
   (`UIBackgroundModes` has `audio` for that and for Picture in Picture). Call her (`App/CallHer.swift`, chat top
-  bar menu: Voice call, Video call, Read a story, Read from her library): a short voice message she writes with
+  bar menu: Voice call, Video call; Read to me is a row in the + panel): a short voice message she writes with
   her chat model and the same hidden turn note as her own texts. One is kept ready, written only in an idle minute
   while the phone is charging and her chat model is already loaded (`ChatController.callPrepTick`); its text and audio stay on the phone
   (UserDefaults `callReady`, Application Support/Hope/Voice) and her words go into the chat after the call. The

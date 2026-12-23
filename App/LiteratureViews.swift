@@ -519,6 +519,12 @@ struct LiteratureReader: View {
     /// When this sitting began, for the shelf's nightly minutes (nil while she reads it aloud, which counts itself).
     @State private var sittingStart: Date?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    /// Review 2, N22: the paragraph on screen now (for the progress line and "min left"), whether the
+    /// top bar is tucked away while he reads down, and a request to jump back to her voice.
+    @State private var hereIndex = 0
+    @State private var chromeHidden = false
+    @State private var backToVoice = 0
     private var title: String { story.title.isEmpty ? "Story" : story.title }
     /// She's reading this story aloud now (words become taps that move her; selection is off).
     private var readingThis: Bool { ReadAloudCenter.shared.storyID == story.id }
@@ -585,12 +591,27 @@ struct LiteratureReader: View {
                 DispatchQueue.main.async { proxy.scrollTo(target, anchor: .top) }
             }
         }
-        .onChange(of: ReadAloudCenter.shared.currentBlock) {
-            // Follows her voice through the book while she reads this one.
+        .onChange(of: ReadAloudCenter.shared.currentBlock) { old, _ in
+            // Follows her voice through the book while she reads this one, unless he has scrolled away
+            // (then "Back to her voice" brings him there).
             guard ReadAloudCenter.shared.storyID == story.id, let block = ReadAloudCenter.shared.currentBlock else { return }
+            if let old, abs(hereIndex - old) > 4 { return }
             withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(block, anchor: .top) }
         }
+        .onChange(of: backToVoice) {
+            guard let block = ReadAloudCenter.shared.currentBlock else { return }
+            withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(block, anchor: .top) }
         }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, new in
+            // The top bar tucks away while he reads down and comes back when he scrolls up (never with VoiceOver).
+            guard !voiceOver else { if chromeHidden { chromeHidden = false }; return }
+            let hide = new > old + 2 && new > 120
+            let show = new < old - 8 || new < 60
+            if hide, !chromeHidden { chromeHidden = true } else if show, chromeHidden { chromeHidden = false }
+        }
+        }
+        .toolbar(chromeHidden ? .hidden : .visible, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) { progressLine }
         .onAppear {
             story.lastOpenedAt = Date()
             sittingStart = Date()
@@ -604,6 +625,17 @@ struct LiteratureReader: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
+                if voiceIsAway {
+                    Button { backToVoice += 1 } label: {
+                        Label("Back to her voice", systemImage: "arrow.uturn.down")
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(Theme.surfaceToast, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 8)
+                }
                 if ReadAloudCenter.shared.storyID == story.id { ReadingPaceBar() }
                 ReadAloudBar()
             }
@@ -628,16 +660,22 @@ struct LiteratureReader: View {
                         .disabled(textSize >= 3)
                     Button("Smaller text", systemImage: "textformat.size.smaller") { textSize = max(0, textSize - 1) }
                         .disabled(textSize <= 0)
-                    Divider()
+                } label: {
+                    Image(systemName: "textformat.size")
+                }
+                .accessibilityLabel("Text size")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
                     Button("Talk about it with her", systemImage: "bubble.left.and.text.bubble.right") { readAlong() }
                     PrepareAudioMenu(story: story)
                     Button("Edit title and text", systemImage: "pencil") { editing = true }
                     Divider()
                     Button("Delete story", systemImage: "trash", role: .destructive) { confirmDelete = true }
                 } label: {
-                    Image(systemName: "textformat.size")
+                    Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("Reading options")
+                .accessibilityLabel("More")
             }
         }
         .sheet(isPresented: $editing) {
@@ -664,6 +702,7 @@ struct LiteratureReader: View {
 
     /// The furthest paragraph he has scrolled to, kept so the book opens there next time.
     private func reached(_ index: Int) {
+        hereIndex = index
         if index > story.readParagraph + 4 || index < story.readParagraph - 40 { story.readParagraph = index }
     }
 
@@ -678,6 +717,43 @@ struct LiteratureReader: View {
         WorldContextCenter.shared.startReadingAlong(title: title, author: story.author,
                                                     passage: LibraryImport.passage(paragraphs: paragraphs, upTo: index))
         alongNote = "She knows you're reading this and where you are. Go back to the chat to talk about it."
+    }
+
+    /// How far through he is, by paragraph (0 to 1).
+    private var fraction: Double {
+        guard blocks.count > 1 else { return 0 }
+        return min(1, max(0, Double(hereIndex) / Double(blocks.count - 1)))
+    }
+
+    /// "12 min left", from the story's reading time and where he is.
+    private var minutesLeft: Int {
+        Int((Double(EroticLiterature.readingMinutes(story.wordCount)) * (1 - fraction)).rounded(.up))
+    }
+
+    /// She's reading this story aloud and he has scrolled more than a few paragraphs away from her.
+    private var voiceIsAway: Bool {
+        guard readingThis, let block = ReadAloudCenter.shared.currentBlock else { return false }
+        return abs(block - hereIndex) > 4
+    }
+
+    /// A hairline of progress under the top bar, and the time left.
+    private var progressLine: some View {
+        VStack(spacing: 2) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color.white.opacity(0.08))
+                    Rectangle().fill(Theme.accentTint).frame(width: geo.size.width * fraction)
+                }
+            }
+            .frame(height: 2)
+            if !chromeHidden, hereIndex > 0 {
+                Text(minutesLeft <= 0 ? "Almost done" : "\(minutesLeft) min left")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(Int(fraction * 100)) percent read, \(max(0, minutesLeft)) minutes left")
     }
 
     private var header: some View {
