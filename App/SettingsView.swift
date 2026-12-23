@@ -174,6 +174,9 @@ struct PhotoAdvancedSettingsView: View {
     @State private var upscaler = UpscalerModel.shared
     @AppStorage(ChatController.photoCheckKey) private var photoCheck = false
     @AppStorage(ChatController.heartHintsKey) private var heartHints = true
+    @Environment(\.modelContext) private var context
+    @State private var confirmPhotos = false
+    @State private var photosNote: String?
 
     var body: some View {
         Form {
@@ -210,8 +213,22 @@ struct PhotoAdvancedSettingsView: View {
                 Text("Off: long-press a photo for Redraw instead.")
             }
             PhotoShapeSection(showsPicker: false)
+            // Moved off her page (design review 2, N13).
+            Section {
+                Button("Start fresh with her photos", role: .destructive) { confirmPhotos = true }
+                if let photosNote { Text(photosNote).font(.footnote) }
+            } footer: {
+                Text("Her photos stay. New ones get a new random look and forget what you redrew or deleted.")
+            }
         }
         .navigationTitle("Advanced")
+        .confirmationDialog("Start fresh with her photos?", isPresented: $confirmPhotos, titleVisibility: .visible) {
+            Button("Start fresh", role: .destructive) {
+                ChatController.forgetLook(context: context)
+                ChatController.forgetRejected(context: context)
+                photosNote = "Her next photos start fresh."
+            }
+        }
     }
 }
 

@@ -381,8 +381,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   no model is loaded or downloaded for it and nothing leaves the phone. Two votes in a row change the register; an
   intimate message brings her back at once. The register adds one line to the hidden turn note (never the system
   prompt, so the cache is kept), cools the temperature (sampler only, never a reload) and lets thoughtful replies run
-  longer, blended over the first two replies after a change. + panel > Talk mode: Auto, or hold Passionate or
-  Thoughtful. UserDefaults only; the engine log records votes, never text.
+  longer, blended over the first two replies after a change. Her name pill's touch-and-hold menu > Talk mode: Auto, or hold Passionate or
+  Thoughtful (design review 2 moved it off the + panel). UserDefaults only; the engine log records votes, never text.
   Deeper thinking (his request, 2026-12-10; Her mind > Deeper thinking): with his own Anthropic API key saved
   (Keychain only, this device, never logged) and the switch on, a thoughtful reply is written by Claude
   (`claude-opus-5-5`, `App/ThinkingCloudClient.swift`: one HTTPS POST to api.anthropic.com per thoughtful reply,
@@ -393,7 +393,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   no signal, an error, a refusal, his newest message holding such a word, a photo request or a photo he sent:
   Wren answers on the phone as usual. What comes back goes through `ChildrenGuard.blocksText` like any reply.
   The privacy guard requires the client to build its request only through `ThinkingCloud`.
-  The hard switch (his request, 2026-12-10): + panel > Thoughtful talk, or Thoughtful at the top of her name pill's
+  The hard switch (his request, 2026-12-10): Thoughtful at the top of her name pill's
   touch-and-hold mood menu (the pill's second line then reads Thoughtful in teal; picking any mood ends it), holds her on thoughtful (Talk mode's Thoughtful choice) until he ends it. While it's on and his key is saved,
   only the turns said since he turned it on go to Claude (`ThinkingCloud.sessionTurns`, cut by
   `TalkModeCenter.thoughtfulSince`), as written, with no app-side screening except `ChildrenGuard.blocksText`

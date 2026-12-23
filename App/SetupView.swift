@@ -87,6 +87,8 @@ struct ComposerAction: Identifiable {
     var subtitle: String = ""
     /// The round icon's color in the + panel.
     var tint: Color = Theme.accent
+    /// Shown as a tile in the + panel's Make row (N14), not as a list row.
+    var tile = false
     let action: () -> Void
     var id: String { title }
 }

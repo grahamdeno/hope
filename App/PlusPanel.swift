@@ -22,7 +22,12 @@ struct PlusPanel: View {
                 if let onMood {
                     moodRow(onMood)
                 }
-                ForEach(items) { item in
+                // Make: one row of tiles (design review 2, N14), so a story, comic, caption or GIF is two taps.
+                let tiles = items.filter(\.tile)
+                if !tiles.isEmpty {
+                    makeRow(tiles)
+                }
+                ForEach(items.filter { !$0.tile }) { item in
                     Button { onPick(item) } label: {
                         HStack(spacing: 18) {
                             Image(systemName: item.systemImage)
@@ -31,7 +36,7 @@ struct PlusPanel: View {
                                 .frame(width: 52, height: 52)
                                 .background(item.tint.gradient, in: Circle())
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title).font(.title2).foregroundStyle(.primary)
+                                Text(item.title).font(.title3).foregroundStyle(.primary)
                                 if !item.subtitle.isEmpty {
                                     Text(item.subtitle).font(.footnote).foregroundStyle(.secondary)
                                         .multilineTextAlignment(.leading)
@@ -67,6 +72,36 @@ struct PlusPanel: View {
 }
 
 extension PlusPanel {
+    /// "Make": Story, Comic, Caption, GIF as four tiles in one row (two by two at the largest text sizes).
+    fileprivate func makeRow(_ tiles: [ComposerAction]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Make").font(.headline)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+                ForEach(tiles) { item in
+                    Button { onPick(item) } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: item.systemImage)
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 48, height: 48)
+                                .background(item.tint.gradient, in: Circle())
+                            Text(item.title)
+                                .font(.footnote)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Make a \(item.title.lowercased())")
+                }
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 8)
+    }
+
     /// His mood emoji, each with what it means, in one swipeable row. A tap sends the emoji alone, which is
     /// what tells her the mood (`MoodEmoji.noteLine`). Edit opens the same editor as her sheet's Mood emoji.
     @ViewBuilder
@@ -146,7 +181,8 @@ final class PlusMenuModel {
         }
     }
 
-    /// The panel rows the chat adds: Song, Link, Send her a book, Send later.
+    /// The panel rows the chat adds: Song, Link, Send her a book, Send later. Thoughtful and Talk mode live
+    /// on her name pill's touch-and-hold menu only (design review 2, N14).
     func actions(herName: String) -> [ComposerAction] {
         [
             ComposerAction(title: "Song", systemImage: "music.note", subtitle: "Share a song; she reacts", tint: .pink) { [weak self] in
@@ -161,18 +197,6 @@ final class PlusMenuModel {
             },
             ComposerAction(title: "Send later", systemImage: "clock.fill", subtitle: "Write it now, it goes at the time you pick", tint: .cyan) { [weak self] in
                 self?.schedulingLater = true
-            },
-            // The hard switch (his request): one tap holds her on thoughtful (Claude when his key is saved).
-            ComposerAction(title: TalkModeCenter.shared.hardThoughtful ? "End thoughtful talk" : "Thoughtful talk",
-                           systemImage: "lightbulb.max.fill",
-                           subtitle: TalkModeCenter.shared.hardThoughtful ? "Back to Auto" : (ThinkingCloudCenter.shared.ready ? "Every message from now goes to Claude until you end it" : "She stays thoughtful until you end it"),
-                           tint: .teal) { [weak self] in
-                TalkModeCenter.shared.toggleHardThoughtful()
-                self?.show(TalkModeCenter.shared.hardThoughtful ? "Thoughtful talk is on" : "Thoughtful talk ended")
-            },
-            // Talk mode: passionate or thoughtful, chosen on its own (Auto) or held by him.
-            ComposerAction(title: "Talk mode", systemImage: "brain.head.profile", subtitle: TalkModeCenter.shared.subtitle, tint: .indigo) { [weak self] in
-                self?.choosingTalk = true
             },
         ]
     }

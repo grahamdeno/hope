@@ -49,7 +49,6 @@ struct ChatView: View {
     @State private var creatingStory = false
     /// GIF from the Create sheet: from her photos, from a link, or his GIFs gallery.
     /// Studio in the + panel: what to make (captioned photo, GIF, comic, story).
-    @State private var askStudio = false
     @State private var askGIF = false
     @State private var linkingGIF = false
     @State private var showGIFs = false
@@ -653,14 +652,6 @@ struct ChatView: View {
             }
             .navigationDestination(isPresented: $showGIFs) { CaptionedPhotosView(shelf: .gifs) }
             .modifier(PlusMenuSheets(model: plus, herName: herName, send: sendText))
-            .confirmationDialog("Studio", isPresented: $askStudio, titleVisibility: .visible) {
-                // Each opens once this menu has gone, like a row picked on the + panel.
-                Button("Captioned photo") { afterStudioMenu { creatingCaption = true } }
-                Button("GIF") { afterStudioMenu { askGIF = true } }
-                Button("Comic") { afterStudioMenu { creatingComic = true } }
-                Button("After Dark story") { afterStudioMenu { creatingStory = true } }
-                Button("Cancel", role: .cancel) {}
-            }
             .confirmationDialog("Make a GIF", isPresented: $askGIF, titleVisibility: .visible) {
                 Button("From her photos") { makingGIF = true }
                 Button("From a link") { linkingGIF = true }
@@ -951,16 +942,16 @@ struct ChatView: View {
         return { chat.regenerate(message, context: context, modelStore: modelStore, settings: settings) }
     }
 
-    private func afterStudioMenu(_ open: @escaping () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: open)
-    }
 
     /// The + panel's own rows after Camera and Photos: Studio first (the one door to making things: captioned
     /// photo, GIF, comic, story), then what the chat adds. Opening Studio loads no model; work starts only in
     /// the screen he picks.
     private var createActions: [ComposerAction] {
-        [ComposerAction(title: "Studio", systemImage: "paintbrush.pointed.fill",
-                        subtitle: "Captioned photo, GIF, comic or story", tint: .purple) { askStudio = true }]
+        // Make (design review 2, N14): four tiles, two taps to any of them. Opening one loads no model.
+        [ComposerAction(title: "Story", systemImage: "moon.stars.fill", tint: .indigo, tile: true) { creatingStory = true },
+         ComposerAction(title: "Comic", systemImage: "rectangle.split.2x2.fill", tint: .blue, tile: true) { creatingComic = true },
+         ComposerAction(title: "Caption", systemImage: "text.below.photo", tint: .purple, tile: true) { creatingCaption = true },
+         ComposerAction(title: "GIF", systemImage: "photo.stack", tint: .pink, tile: true) { askGIF = true }]
             + plus.actions(herName: herName)
     }
 
