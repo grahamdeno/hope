@@ -511,6 +511,7 @@ struct ChatView: View {
                     .padding(.horizontal)
                 }
                 PlusNoteLine(model: plus, herName: herName)
+                SendLaterPill()
                 // Studio work keeps going while he chats (t135u); a small note says so.
                 // The line is read again each second from the live queue. It used to be captured
                 // once, so it could still say "1 job waiting" after Jobs had nothing queued.
