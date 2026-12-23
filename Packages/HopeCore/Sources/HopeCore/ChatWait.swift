@@ -73,9 +73,13 @@ public enum ChatWait {
     }
 
     /// The card shown in place of the typing dots, or nil while it is still quick.
-    public static func card(_ stage: ChatStage, elapsed: TimeInterval, readDone: Int? = nil, readTotal: Int? = nil) -> Card? {
+    /// `totalElapsed` is the whole wait since he was first kept waiting, so the clock doesn't go back to
+    /// 0:00 when waking turns into reading (design review 2, N3). `typicalLoad` is how long her wake-up
+    /// usually takes on this phone (`LoadHistory`), when known.
+    public static func card(_ stage: ChatStage, elapsed: TimeInterval, readDone: Int? = nil, readTotal: Int? = nil,
+                            totalElapsed: TimeInterval? = nil, typicalLoad: TimeInterval? = nil) -> Card? {
         guard elapsed >= showAfter else { return nil }
-        let clock = clock(elapsed)
+        let clock = clock(max(elapsed, totalElapsed ?? 0))
         switch stage {
         case .starting:
             return Card(title: "Getting started", detail: clock, hint: nil)
@@ -88,7 +92,7 @@ public enum ChatWait {
             return Card(title: letGo ? "Putting away the last photo first" : "Finishing an earlier photo first",
                         detail: clock, hint: nil)
         case .loadingModel:
-            return Card(title: "Waking her up", detail: "This can take a few minutes · \(clock)",
+            return Card(title: "Waking her up", detail: LoadHistory.line(typical: typicalLoad, elapsed: elapsed) + " · \(clock)",
                         hint: "You can keep typing. She answers when she's awake.")
         case .coolingDown:
             return Card(title: "Letting the phone cool down", detail: clock,

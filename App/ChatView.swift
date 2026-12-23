@@ -185,6 +185,25 @@ struct ChatView: View {
         }
     }
 
+    /// Her newest idea from last night's look back, for the wake-up wait (design review 2, N3).
+    private var overnightLine: String? {
+        var descriptor = FetchDescriptor<RememberedFact>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        descriptor.fetchLimit = 40
+        let facts = (try? context.fetch(descriptor)) ?? []
+        guard let idea = facts.first(where: { $0.kind == .idea && ($0.reviewedAt.map { Date().timeIntervalSince($0) < 86_400 } ?? false) })
+        else { return nil }
+        return "Last night she was thinking about: \(idea.text)"
+    }
+
+    /// Things to do while she wakes that load no model (N3).
+    private var meanwhileActions: [WaitAction] {
+        [
+            WaitAction(title: "Her photos", symbol: "photo.on.rectangle") { showGallery = true },
+            WaitAction(title: "Found", symbol: "square.grid.2x2") { showFound = true },
+            WaitAction(title: "Her library", symbol: "books.vertical") { navigation.showingDetails = true },
+        ]
+    }
+
     var body: some View {
         // Split in two so the compiler can type-check the long modifier chain in time.
         lifecycle(viewers(creation(screen)))
@@ -380,7 +399,9 @@ struct ChatView: View {
                                 // Her side: the three dots for the first seconds and while she writes; a
                                 // named wait (waking up, reading the chat, a model being prepared) shows
                                 // the wait card in their place. Photo progress lives in its own card.
-                                ChatWaitRow(stage: waitStage, progress: chat.prefill, status: statusText ?? "She's getting ready")
+                                ChatWaitRow(stage: waitStage, progress: chat.prefill, status: statusText ?? "She's getting ready",
+                                            waitStartedAt: chat.waitStartedAt, typicalLoad: chat.typicalLoad,
+                                            overnightLine: overnightLine, meanwhile: meanwhileActions)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 4)
                                 .id("status")
@@ -531,6 +552,7 @@ struct ChatView: View {
                     }
                 }
                 photoDownloadNote
+                NightModeOffer()
                 Composer(text: $draft, focused: $focused, isGenerating: chat.chatOwnBusy, onSend: {
                     if pendingPhoto == nil, FoundMedia.loneMediaLink(draft) != nil {
                         // Only a link to a post or a media file: straight to Found, no question.

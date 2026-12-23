@@ -12,7 +12,9 @@ import HopeCore
 @MainActor
 @Observable
 final class ChatController {
-    private(set) var isGenerating = false { didSet { if !isGenerating { drainSoon(); settlePhotoReservationSoon() } } }
+    private(set) var isGenerating = false { didSet { if !isGenerating { waitStartedAt = nil; drainSoon(); settlePhotoReservationSoon() } } }
+    /// When he was first kept waiting for this reply, so the wait card's clock runs across stages (N3).
+    private(set) var waitStartedAt: Date?
     private(set) var isLoadingModel = false
     /// What her reply is waiting on, and since when. The chat shows the same typing dots for every
     /// stage, so this is what puts words under them (see `ChatWait`).
@@ -440,9 +442,16 @@ final class ChatController {
     func setStage(_ next: ChatStage?) {
         guard let next else {
             if stage != nil { stage = nil }
+            if !isGenerating { waitStartedAt = nil }
             return
         }
+        if waitStartedAt == nil { waitStartedAt = Date() }
         if stage?.stage != next { stage = (next, Date()) }
+    }
+
+    /// How long her wake-up usually takes on this phone (N3), from the last few real loads.
+    var typicalLoad: TimeInterval? {
+        LoadHistory.typical(UserDefaults.standard.array(forKey: LoadHistory.key) as? [Double] ?? [])
     }
 
     /// Waits (with a limit) for her background writing and memory upkeep to let go before a reply.
@@ -546,9 +555,15 @@ final class ChatController {
         await images.unload()
         do {
             let draft = modelStore.hosted.draftURL
+            let loadStart = Date()
             let tokens = try await engine.prepare(modelURL: url, sizeBytes: modelStore.modelBytes, temperature: Float(settings.temperature),
                                                   draftURL: draft, draftBytes: draft == nil ? 0 : HostedCatalog.draft.size)
             UserDefaults.standard.set(tokens, forKey: "loadedContextTokens")
+            // A real wake-up (not an already-loaded model) counts toward "usually about N min" (N3).
+            if !Self.inBackground {
+                let list = UserDefaults.standard.array(forKey: LoadHistory.key) as? [Double] ?? []
+                UserDefaults.standard.set(LoadHistory.adding(Date().timeIntervalSince(loadStart), to: list), forKey: LoadHistory.key)
+            }
             errorText = nil
             return tokens
         } catch {
