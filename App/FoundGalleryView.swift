@@ -7,8 +7,8 @@ import HopeCore
 /// Everything he has sent her: links and files he shared (Share > Hope, the link sheet) and photos he
 /// sent in the chat, newest first, whether or not she has shown it to him yet. The grid shows a still
 /// for each picture, a GIF's first frame, and a video's first frame; a GIF or video plays only when
-/// opened full screen. Each cell says whether she has shared it. Delete asks first and can be undone
-/// for a few seconds. There is no share, export or Save to Files here: it stays in Hope. These never
+/// opened full screen. Each cell says whether she has shared it. Delete is at once and can be undone
+/// for a few seconds (review 2, N23: no second ask). There is no share, export or Save to Files here: it stays in Hope. These never
 /// appear in her photo gallery.
 struct FoundGalleryView: View {
     @Environment(\.dismiss) private var dismiss
@@ -31,7 +31,9 @@ struct FoundGalleryView: View {
     @State private var highlighted: UUID?
     /// On every time he comes in: tapping one plays the whole gallery through, shuffled.
     @State private var shuffle = true
-    @State private var pendingDelete: FoundItem?
+    /// Review 2, N23: the Review new pager for clips pulled in from the creators and tags he follows.
+    @State private var reviewing = false
+    @AppStorage(FoundReview.key) private var reviewedUntil = 0.0
     @State private var message: String?
     @State private var showing = false
     /// The RedGIFs creators and tags whose new clips come in on their own.
@@ -76,6 +78,7 @@ struct FoundGalleryView: View {
             } else {
                 ScrollViewReader { proxy in
                 ScrollView {
+                    reviewRow
                     playBar
                     if shown.isEmpty {
                         ContentUnavailableView("Nothing here", systemImage: filter.symbol,
@@ -112,7 +115,7 @@ struct FoundGalleryView: View {
                                     if FoundTrim.canTrim(item) {
                                         Button("Trim", systemImage: "scissors") { trimming = item }
                                     }
-                                    Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item }
+                                    Button("Delete", systemImage: "trash", role: .destructive) { library.delete(item, context: context) }
                                 }
                                 .accessibilityLabel(label(item))
                                 .accessibilityHint(shuffle ? "Plays the whole gallery full screen, shuffled, starting here" : "Opens it full screen")
@@ -165,10 +168,6 @@ struct FoundGalleryView: View {
                 .buttonBorderShape(.circle)
                 .accessibilityHint("Saves the link you copied to Found")
             }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Show me one now") { showOne() }
-                    .disabled(items.isEmpty || showing)
-            }
         }
         .safeAreaInset(edge: .bottom) { bottomBar }
         .quickLinkGrab(pasted: $pastedLink, herName: herName, onLink: { url in
@@ -185,16 +184,8 @@ struct FoundGalleryView: View {
                 trimmedAt = Date()
             }
         }
-        .confirmationDialog("Delete this?", isPresented: Binding(
-            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
-        ), titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                if let item = pendingDelete { library.delete(item, context: context) }
-                pendingDelete = nil
-            }
-            Button("Cancel", role: .cancel) { pendingDelete = nil }
-        } message: {
-            Text("It's removed from Hope, including any time \(herName) showed it in the chat. You can undo for a few seconds.")
+        .fullScreenCover(isPresented: $reviewing) {
+            FoundReviewPager(items: FoundReview.pending(items, after: reviewedUntil)) { reviewing = false }
         }
         .sheet(isPresented: $showFollowing) { FollowingView() }
         .onChange(of: FollowingSync.shared.running) { _, running in
@@ -213,10 +204,16 @@ struct FoundGalleryView: View {
             }
             .fixedSize()
             Spacer()
+            // "Show me one now" lives here now instead of the top bar (review 2, N23).
+            Button("Show me one") { showOne() }
+                .font(.subheadline)
+                .buttonStyle(.bordered)
+                .disabled(items.isEmpty || showing)
+                .accessibilityHint("\(herName) shows you one in the chat now")
             Button {
                 opened = FoundOpen(item: shown.first, playback: .inOrder)
             } label: {
-                Label("Play straight through", systemImage: "play.fill")
+                Label("Play all", systemImage: "play.fill")
                     .font(.subheadline.weight(.semibold))
             }
             .buttonStyle(.borderedProminent).tint(Theme.accent)
@@ -224,6 +221,29 @@ struct FoundGalleryView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+
+    /// "Review 6 new clips": shown while clips from the creators and tags he follows wait for a look.
+    @ViewBuilder
+    private var reviewRow: some View {
+        let count = FoundReview.pending(items, after: reviewedUntil).count
+        if count > 0 {
+            Button { reviewing = true } label: {
+                HStack {
+                    Label("Review \(count) new clip\(count == 1 ? "" : "s")", systemImage: "rectangle.stack")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("Keep, heart or delete").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+        }
     }
 
     private func open(_ item: FoundItem) {
@@ -431,5 +451,107 @@ enum FoundVideoLength {
             : String(format: "%d:%02d", seconds / 60, seconds % 60)
         cache[key] = text
         return text
+    }
+}
+
+
+/// Review 2, N23: which followed clips are new. A clip counts as reviewed once he has kept, hearted or
+/// deleted it in the pager (or any clip saved before it), so the mark is one date in UserDefaults.
+enum FoundReview {
+    static let key = "foundReviewedUntil"
+
+    /// Followed clips saved after the mark, oldest first (the order they came in).
+    static func pending(_ items: [FoundItem], after mark: Double) -> [FoundItem] {
+        items.filter { $0.followLabel != nil && $0.savedAt.timeIntervalSince1970 > mark }
+            .sorted { $0.savedAt < $1.savedAt }
+    }
+
+    static func markReviewed(_ item: FoundItem) {
+        let stamp = item.savedAt.timeIntervalSince1970
+        if stamp > UserDefaults.standard.double(forKey: key) { UserDefaults.standard.set(stamp, forKey: key) }
+    }
+}
+
+/// One new clip at a time with Delete, Heart and Keep; each moves straight to the next (Darkroom-style
+/// triage). Play opens it full screen. Nothing is screened; these are only his choices.
+private struct FoundReviewPager: View {
+    @Environment(\.modelContext) private var context
+    /// Taken once when the pager opens, so the list doesn't shift under him as clips are deleted.
+    @State private var items: [FoundItem]
+    let onClose: () -> Void
+    @State private var index = 0
+
+    init(items: [FoundItem], onClose: @escaping () -> Void) {
+        _items = State(initialValue: items)
+        self.onClose = onClose
+    }
+    @State private var playing: FoundOpen?
+    private var library: FoundLibrary { FoundLibrary.shared }
+
+    private var current: FoundItem? { items.indices.contains(index) ? items[index] : nil }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                if let item = current {
+                    Text("\(index + 1) of \(items.count)\(item.followLabel.map { " · from \($0)" } ?? "")")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button { playing = FoundOpen(item: item, playback: .browse) } label: {
+                        FoundCell(item: item)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+                            .overlay {
+                                if item.kind != .image {
+                                    Image(systemName: "play.circle.fill").font(.system(size: 56)).foregroundStyle(.white.opacity(0.85))
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.kind == .image ? "Photo. Opens it full screen." : "Plays it full screen")
+                    .padding(.horizontal)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 12) {
+                        action("Delete", "trash", tint: .red) { library.delete(item, context: context) }
+                        action(item.hearted ? "Hearted" : "Heart", item.hearted ? "heart.fill" : "heart", tint: Theme.heart) {
+                            item.hearted = true
+                            try? context.save()
+                        }
+                        action("Keep", "checkmark", tint: Theme.accentTint) {}
+                    }
+                    .padding(.horizontal)
+                    if library.removed != nil {
+                        // Puts the last one back in Found; the pager carries on from here.
+                        Button("Undo delete") { library.undoDelete(context: context) }
+                        .font(.footnote.bold())
+                    }
+                } else {
+                    ContentUnavailableView("All caught up", systemImage: "checkmark.circle",
+                                           description: Text("New clips from the creators and tags you follow show up here."))
+                }
+            }
+            .padding(.vertical)
+            .navigationTitle("Review new")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: onClose) } }
+            .fullScreenCover(item: $playing) { open in
+                FoundMediaViewer(item: open.item, ids: open.item.map { [$0.id] } ?? [], playback: open.playback) { playing = nil }
+            }
+            .onDisappear { library.finishRemoval() }
+        }
+    }
+
+    /// One big button; it does its job, marks the clip reviewed and moves on.
+    private func action(_ title: String, _ symbol: String, tint: Color, _ run: @escaping () -> Void) -> some View {
+        Button {
+            guard let item = current else { return }
+            FoundReview.markReviewed(item)
+            run()
+            withAnimation { index += 1 }
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 52)
+        }
+        .buttonStyle(.bordered)
+        .tint(tint)
     }
 }

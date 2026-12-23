@@ -317,7 +317,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   download in Hope ever waits for Wi-Fi, his rule); never on a warm phone, in Low Power Mode (unless he taps Check now) or while
   the phone is locked; each source has an on/off switch and a daily maximum (default 3); clips older than 14 days
   are never pulled; the smaller file comes first; clips are saved muted to Found with a `followLabel`, deduplicated
-  by clip id. The list, the pulled ids and the counts are in UserDefaults; no notification and nothing in the chat. And, only when he turns on Weather in Settings > Her > What she notices (off by default), the weather from Apple
+  by clip id. The list, the pulled ids and the counts are in UserDefaults; no notification and nothing in the chat. New pulled clips can be looked at one at a time in Found > Review new (Keep, Heart or Delete, his choice only; the reviewed mark is one date in UserDefaults). And, only when he turns on Weather in Settings > Her > What she notices (off by default), the weather from Apple
   WeatherKit (`App/WorldContextCenter.swift`, entitlement `com.apple.developer.weatherkit`): the only thing sent is a
   rough location rounded to about 11 km (`WorldContext.coarse`), never chat text, photos or anything else, and the
   location is not stored. The rest of what she notices (each its own switch; Focus through Hope's Focus filter
