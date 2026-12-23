@@ -114,6 +114,10 @@ struct Composer: View {
     var discreet = false
     /// The main chat's mood emoji shortcuts on top of the + panel: one tap sends that emoji alone. Nil hides them.
     var onMood: ((String) -> Void)? = nil
+    /// His text is waiting for her photo (design review 2, N1): the line shown above the box. Nil hides it.
+    var waitingNote: String? = nil
+    /// Long-press Send > "Answer now (the photo starts over)" (N1). Nil hides the menu.
+    var onAnswerNow: (() -> Void)? = nil
     @State private var showTray = false
     @State private var showCreate = false
     @Environment(\.colorScheme) private var scheme
@@ -211,6 +215,13 @@ struct Composer: View {
                 } else if showTray && attach.visionState == .ready && (allowsQueue || !isGenerating) {
                     AttachTray(pendingPhoto: attach.pendingPhoto) { showTray = false }
                 }
+            }
+            if let waitingNote {
+                Label(waitingNote, systemImage: "hourglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+                    .accessibilityHint(onAnswerNow == nil ? "" : "Touch and hold Send to have her answer now")
             }
             if isPhotoArmed, !hasPhoto {
                 armedNote
@@ -375,8 +386,18 @@ struct Composer: View {
                                     tint: canSend ? .white : .secondary, size: 17, diameter: 36)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!canSend)
+                    .disabled(!canSend && onAnswerNow == nil)
                     .accessibilityLabel("Send")
+                    .contextMenu {
+                        if let onAnswerNow {
+                            Button("Answer now (the photo starts over)", systemImage: "bolt") { onAnswerNow() }
+                        }
+                    }
+                    .accessibilityActions {
+                        if let onAnswerNow {
+                            Button("Answer now (the photo starts over)") { onAnswerNow() }
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 6)

@@ -185,6 +185,13 @@ struct ChatView: View {
         }
     }
 
+    /// His own last message, with her reply after it, and she's free (N19).
+    private func canAnswerInstead(_ message: ChatMessage) -> Bool {
+        guard message.role == .user, !chat.isBusy,
+              let lastHis = messages.last(where: { $0.role == .user }), lastHis.id == message.id else { return false }
+        return messages.last?.role == .assistant && messages.last?.foundKindRaw == nil
+    }
+
     var body: some View {
         // Split in two so the compiler can type-check the long modifier chain in time.
         lifecycle(viewers(creation(screen)))
@@ -463,6 +470,27 @@ struct ChatView: View {
                     }
                     .padding(.horizontal)
                 }
+                // His last message went unanswered (Hope was closed mid-reply, say): one tap to have her
+                // answer (design review 2, N26). Shown only when she's idle and nothing is waiting.
+                if chat.errorText == nil, !chat.isBusy, !chat.isLoadingModel, !chat.replyQueued,
+                   let last = messages.last, last.role == .user {
+                    TimelineView(.periodic(from: .now, by: 5)) { timeline in
+                        if timeline.date.timeIntervalSince(last.createdAt) > 30 {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("She didn't get to answer.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Answer now") {
+                                    chat.regenerate(context: context, modelStore: modelStore, settings: settings)
+                                }
+                                .font(.footnote.bold())
+                                .buttonStyle(.bordered)
+                            }
+                            .padding(.horizontal)
+                        }
+                    }
+                }
                 if chat.undoable != nil {
                     HStack {
                         Text("Message deleted").font(.footnote)
@@ -547,7 +575,9 @@ struct ChatView: View {
                     draft = ""
                 }, onStop: { chat.stopChat() }, attach: attachControls, allowsQueue: true, create: createActions,
                          onPasteLink: pasteLinkTapped, photoArmed: Binding(get: { chat.photoArmed }, set: { chat.photoArmed = $0 }), canAskPhoto: modelStore.imageState == .ready,
-                         discreet: true, onMood: { sendText($0) })
+                         discreet: true, onMood: { sendText($0) },
+                         waitingNote: chat.waitingForPhoto ? "She'll answer after this photo" + (chat.photoTimeLeft.map { " · \($0)" } ?? "") : nil,
+                         onAnswerNow: chat.waitingForPhoto ? { chat.answerNow(context: context, modelStore: modelStore, settings: settings) } : nil)
             }
             .sheet(isPresented: $showJobs) {
                 NavigationStack {
@@ -771,7 +801,29 @@ struct ChatView: View {
             }
             .sheet(item: $editing) { message in
                 NavigationStack {
-                    TextEditor(text: $editText)
+                    VStack(spacing: 12) {
+                        TextEditor(text: $editText)
+                        // Editing his last message is usually a resend (design review 2, N19): one tap has
+                        // her answer the new words, replacing her reply after it. Never automatic.
+                        if canAnswerInstead(message) {
+                            Button {
+                                chat.edit(message, to: editText, context: context)
+                                editing = nil
+                                chat.regenerate(context: context, modelStore: modelStore, settings: settings)
+                            } label: {
+                                Text("Save and have her answer this instead")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
+                            .tint(Theme.accent)
+                            Text("Her reply after it is replaced.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                         .padding()
                         .navigationTitle("Edit message")
                         .navigationBarTitleDisplayMode(.inline)
