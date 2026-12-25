@@ -3,7 +3,8 @@ import Foundation
 /// Deeper thinking (his request, 2026-12-10): while talk mode is thoughtful, her reply can be written by
 /// Claude through his own Anthropic API key, with the on-device model as the fallback when there's no
 /// signal, the call fails or Claude declines. The one exception to "no cloud model", and only for
-/// thoughtful turns. What goes out is kept small: her name, the parts of her character sheet with no
+/// thoughtful turns. What goes out is kept small: her name, the parts of her character sheet (personality,
+/// shared history, how she talks, in-jokes) with no
 /// intimate or family words, and the recent turns with no intimate or family words. No memories, summary,
 /// turn note (calendar, health, location), photos or anything else on the phone.
 public enum ThinkingCloud {
@@ -55,6 +56,9 @@ public enum ThinkingCloud {
         if !sheet.isEmpty { lines += ["", "Who you are:", sheet] }
         let sections: [(String, String)] = [
             ("Your personality", profile.personality),
+            // His request (2026-12-25): who they are to each other carries into thoughtful talk too. Line by
+            // line, like the rest: an intimate or family line stays on the phone.
+            ("Your shared history", profile.sharedHistory),
             ("How you talk", profile.howSheTalks),
             ("Your in-jokes", profile.inJokes),
         ]

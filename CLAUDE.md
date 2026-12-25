@@ -387,8 +387,8 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
   (Keychain only, this device, never logged) and the switch on, a thoughtful reply is written by Claude
   (`claude-opus-5-5`, `App/ThinkingCloudClient.swift`: one HTTPS POST to api.anthropic.com per thoughtful reply,
   ephemeral session, no cookies, cellular allowed) and her chat model isn't loaded for it. What goes out is decided
-  only by HopeCore `ThinkingCloud`: her name, the lines of her character with no intimate, family or Never-mention
-  words, the fixed adult rules, and the recent turns with none of those words; never memories, the summary, the
+  only by HopeCore `ThinkingCloud`: her name, the lines of her character (personality, shared history, how she
+  talks, in-jokes) with no intimate, family or Never-mention words, the fixed adult rules, and the recent turns with none of those words; never memories, the summary, the
   turn note (calendar, health, location), photos or anything else. Intimate chat never leaves the phone. No key,
   no signal, an error, a refusal, his newest message holding such a word, a photo request or a photo he sent:
   Wren answers on the phone as usual. What comes back goes through `ChildrenGuard.blocksText` like any reply.
