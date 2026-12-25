@@ -64,6 +64,7 @@ final class ThinkingCloudTests: XCTestCase {
         profile.personality = "FACT_A\nFACT_B \(intimateWord)"
         profile.explicitness = "FACT_C"
         profile.appearance = "FACT_D"
+        profile.sharedHistory = "FACT_G\nFACT_H \(intimateWord)"
         let prompt = ThinkingCloud.systemPrompt(profile: profile, coreSheet: "FACT_E", voiceExamples: ["FACT_F"], userName: "NAME_B")
         XCTAssertTrue(prompt.contains("NAME_A"))
         XCTAssertTrue(prompt.contains("FACT_A"))
@@ -72,6 +73,8 @@ final class ThinkingCloudTests: XCTestCase {
         XCTAssertFalse(prompt.contains("FACT_D"), "appearance never goes out")
         XCTAssertTrue(prompt.contains("FACT_E"))
         XCTAssertTrue(prompt.contains("FACT_F"))
+        XCTAssertTrue(prompt.contains("FACT_G"), "clean shared-history lines go out")
+        XCTAssertFalse(prompt.contains("FACT_H"), "an intimate shared-history line never goes out")
         for rule in PromptBuilder.fixedRules { XCTAssertTrue(prompt.contains(rule)) }
     }
 
