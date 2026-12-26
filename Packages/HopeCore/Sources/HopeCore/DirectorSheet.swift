@@ -265,7 +265,8 @@ public enum DirectorSheet {
         var tags: [String] = []
         let sameDepth = row.people.allSatisfy { $0.depth == .same }
         if sameDepth { tags.append("side by side") }
-        if row.sameScale { tags.append(sameDepth ? "same scale" : "correct proportions") }
+        // "same size", never "same scale": image models read "scale" as reptile or fish scales.
+        if row.sameScale { tags.append(sameDepth ? "same size" : "correct proportions") }
         for person in row.people where person.side != .center {
             tags.append("\(word(person.gender)) on \(person.side.rawValue)")
         }
@@ -521,7 +522,7 @@ public enum DirectorSheet {
     public static let fixedTags: Set<String> = [
         CharacterModel.trigger, "1girl", "1boy", "solo", "adult", "adult woman", "adult man", "adult women", "adult men",
         "mature female", "mature male", "grown adult", "adult woman and adult man", "two adults", "couple", "male focus",
-        "side by side", "same scale", "correct proportions", "same distance from camera", "eye level", "from below",
+        "side by side", "same size", "same scale", "correct proportions", "same distance from camera", "eye level", "from below",
         "from above", "romantic", "sensual", "intimate", "seductive",
     ]
 

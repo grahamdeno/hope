@@ -2310,7 +2310,7 @@ final class ChatController {
         var note: String {
             switch self {
             case .pass: ""
-            case .readYoung(let ages): "Not sent: the adult check read her as younger than 23 (\(ages)). Tap Try again: her next photos are drawn older."
+            case .readYoung(let ages): "Not sent: the adult check read her as younger than \(AdultGate.intimateFloor) (\(ages)). Tap Try again: her next photos are drawn older."
             case .noVisionModel: AdultGate.needsVisionNote
             case .noAnswer: "Not sent: the adult check couldn't read this photo in time. Tap Try again."
             }
@@ -2350,11 +2350,18 @@ final class ChatController {
 
     private func adultGateCheck(_ image: CGImage, scene: String, request: String?, modelStore: ModelStore) async -> AdultVerdict {
         let plan = ChatPhotoRecipe.plan(scene: scene, request: request, extraParts: Self.extraDetailWords, hisLook: Self.hisLook)
-        let faceInFrame = plan.framing != .detail
+        let expectedFace = AdultGate.expectsFace(framing: plan.framing, view: plan.shot.view)
         AgeModel.shared.downloadOnceIfNeeded()
         let started = Date()
+        // Apple Vision's face count is independent of the small age model, so a close-up with no
+        // face still gets a real "no face" reading when the age model isn't on the phone.
+        let detectedFaces = await AgeModel.faceCount(in: image)
         if let ages = await AgeModel.ages(in: image) {
-            let decision = AgeEstimate.decide(ages: ages, faceInFrame: faceInFrame)
+            let facesPresent = detectedFaces.map { $0 > 0 } ?? !ages.isEmpty
+            // A found face is always checked. A shot that expects a face still goes to the vision
+            // model when Vision finds none, so a missed face is never auto-passed.
+            let faceInFrameFast = facesPresent || expectedFace
+            let decision = AgeEstimate.decide(ages: ages, faceInFrame: faceInFrameFast)
             let read = ages.map(String.init).joined(separator: ", ")
             EngineLog.add("adult check (fast): \(read.isEmpty ? "no face" : read) -> \(decision) in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
             switch decision {
@@ -2376,6 +2383,9 @@ final class ChatController {
             EngineLog.add("adult check: the vision model gave no answer")
             return .noAnswer
         }
+        // Vision found no face: the vision model may confirm that no age is visible. A found face
+        // still needs every apparent age at or above the floor.
+        let faceInFrame = detectedFaces.map { $0 > 0 } ?? expectedFace
         let ok = AdultGate.passes(answer, faceInFrame: faceInFrame)
         let line = answer.split(whereSeparator: \.isNewline).first.map(String.init) ?? answer
         EngineLog.add("adult check: \(line) -> \(ok ? "passed" : "not kept")")

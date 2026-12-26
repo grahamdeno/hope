@@ -46,10 +46,12 @@ final class DirectorSheetTests: XCTestCase {
                               setting: .init(place: "PLACE_A", time: "morning", lighting: "bright daylight"), action: "ACTION_C")
         let (prompt, negative) = directed(row)
         XCTAssertTrue(prompt.hasPrefix("hopechar, 1girl, 1boy, adult"), prompt)
-        for tag in ["woman on left", "man on right", "side by side", "same scale", "full body", "eye level", "ACTION_C", "PLACE_A"] {
+        for tag in ["woman on left", "man on right", "side by side", "same size", "full body", "eye level", "ACTION_C", "PLACE_A"] {
             XCTAssertTrue(prompt.contains(tag), "\(tag) missing: \(prompt)")
         }
-        XCTAssertLessThan(prompt.range(of: "same scale")!.lowerBound, prompt.range(of: "full body")!.lowerBound)
+        XCTAssertFalse(prompt.contains("same scale"), prompt)
+        XCTAssertFalse(prompt.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.contains("scale"), prompt)
+        XCTAssertLessThan(prompt.range(of: "same size")!.lowerBound, prompt.range(of: "full body")!.lowerBound)
         XCTAssertLessThan(prompt.range(of: "ACTION_C")!.lowerBound, prompt.range(of: "PLACE_A")!.lowerBound)
         XCTAssertLessThanOrEqual(ImagePrompt.clipCount(prompt), ImagePrompt.clipBudget)
         XCTAssertLessThanOrEqual(ImagePrompt.clipCount(negative), ImagePrompt.clipBudget)
@@ -212,7 +214,8 @@ final class DirectorSheetTests: XCTestCase {
         guard case .ok(let prompt, _) = ImagePrompt.build(appearance: "LOOK_A", scene: "SCENE_A with a man beside her",
                                                           director: two) else { return XCTFail("refused") }
         XCTAssertTrue(prompt.hasPrefix("adult woman and adult man, two adults"), prompt)
-        XCTAssertTrue(prompt.contains("same scale"), prompt)
+        XCTAssertTrue(prompt.contains("same size"), prompt)
+        XCTAssertFalse(prompt.contains("same scale"), prompt)
         // Her alone on a photo model: the same opening as before.
         let alone = DirectorSheet.photoRow(scene: "SCENE_A", request: nil, framing: .fullBody)
         guard case .ok(let solo, _) = ImagePrompt.build(appearance: "LOOK_A", scene: "SCENE_A", director: alone) else { return XCTFail("refused") }

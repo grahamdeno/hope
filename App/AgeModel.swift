@@ -98,6 +98,22 @@ final class AgeModel {
         var errorDescription: String? { text }
     }
 
+    /// How many faces Apple Vision finds, or nil when Vision itself fails. Does not need the age
+    /// model: the adult check uses this to tell a no-face crop from a missed reading.
+    nonisolated static func faceCount(in image: CGImage) async -> Int? {
+        let box = AgeImageBox(image)
+        return await Task.detached(priority: .userInitiated) { () -> Int? in
+            let request = VNDetectFaceRectanglesRequest()
+            do {
+                try VNImageRequestHandler(cgImage: box.image, options: [:]).perform([request])
+                return request.results?.count ?? 0
+            } catch {
+                EngineLog.add("adult check: face count failed (\(error.localizedDescription))")
+                return nil
+            }
+        }.value
+    }
+
     /// Ages read on each face in the picture, or nil when the model isn't on the phone or anything fails
     /// (the caller then asks the vision model). Runs off the main thread.
     nonisolated static func ages(in image: CGImage) async -> [Int]? {

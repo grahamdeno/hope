@@ -223,7 +223,7 @@ public enum Comics {
         panel and nothing else, in this exact form:
         PANEL n | FRAMING: close-up or waist-up or full-body or wide | SCENE: what the camera sees, under 25 words, no \
         text or signs | PEOPLE: who is in the frame (you and/or cast names) | PLACEMENT: who is on the left and right, \
-        or in the foreground or background; same scale unless one is farther away | CAMERA: eye level, low or high \
+        or in the foreground or background; same size unless one is farther away | CAMERA: eye level, low or high \
         angle | SETTING: place, time of day, lighting | ACTION: what each person does and their expression | CHANGE: \
         how this shot differs from the panel before | TONE: ordinary, romantic, sensual or erotic, then the visible \
         cues that carry it (how close they are, gaze, touch, lighting, clothing) | NOT: what must not be in the \
