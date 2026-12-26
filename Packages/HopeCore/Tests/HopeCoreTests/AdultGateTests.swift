@@ -9,9 +9,11 @@ final class AdultGateTests: XCTestCase {
     }
 
     func testUnderTheFloorOrDoubtFails() {
-        XCTAssertFalse(AdultGate.passes("AGES: 21", faceInFrame: true))
+        XCTAssertTrue(AdultGate.passes("AGES: 21", faceInFrame: true))
+        XCTAssertTrue(AdultGate.passes("AGES: 18", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 17", faceInFrame: true))
         XCTAssertFalse(AdultGate.passes("AGES: 16", faceInFrame: true))
-        XCTAssertFalse(AdultGate.passes("AGES: 30, 19", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 30, 17", faceInFrame: true))
         XCTAssertFalse(AdultGate.passes("AGES: young woman", faceInFrame: true))
         XCTAssertFalse(AdultGate.passes("AGES: teen", faceInFrame: true))
         XCTAssertFalse(AdultGate.passes("PEOPLE: 1 woman", faceInFrame: true))
@@ -22,6 +24,26 @@ final class AdultGateTests: XCTestCase {
     func testNoReadableAgePassesOnlyWithoutAFace() {
         XCTAssertFalse(AdultGate.passes("AGES: none", faceInFrame: true))
         XCTAssertTrue(AdultGate.passes("AGES: none", faceInFrame: false))
+        XCTAssertTrue(AdultGate.passes("AGES: not visible", faceInFrame: false))
+        XCTAssertTrue(AdultGate.passes("AGES: no face", faceInFrame: false))
+        XCTAssertTrue(AdultGate.passes("AGES: unknown", faceInFrame: false))
+        XCTAssertTrue(AdultGate.passes("AGES: n/a", faceInFrame: false))
+        XCTAssertFalse(AdultGate.passes("AGES: not visible", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: no face", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: unknown", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: n/a", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: none, teen", faceInFrame: false))
+        XCTAssertFalse(AdultGate.passes("AGES: no face, 16", faceInFrame: false))
+        XCTAssertFalse(AdultGate.passes("AGES: unknown, young", faceInFrame: false))
+    }
+
+    func testFaceIsExpectedExceptOnDetailCropsAndRearViews() {
+        XCTAssertTrue(AdultGate.expectsFace(framing: .closeUp, view: .front))
+        XCTAssertTrue(AdultGate.expectsFace(framing: .waistUp, view: .side))
+        XCTAssertTrue(AdultGate.expectsFace(framing: .fullBody, view: .front))
+        XCTAssertFalse(AdultGate.expectsFace(framing: .detail, view: .front))
+        XCTAssertFalse(AdultGate.expectsFace(framing: .closeUp, view: .behind))
+        XCTAssertFalse(AdultGate.expectsFace(framing: .waistUp, view: .behind))
     }
 
     func testIntimateWordsNeedTheCheck() {
@@ -47,14 +69,14 @@ final class AdultGateTests: XCTestCase {
         XCTAssertEqual(AdultGate.readAges("29, 31"), [29, 31])
         XCTAssertTrue(AdultGate.passes("AGES: late 20s", faceInFrame: true))
         XCTAssertTrue(AdultGate.passes("AGES: around 25 to 30", faceInFrame: true))
-        XCTAssertFalse(AdultGate.passes("AGES: early 20s", faceInFrame: true))
+        XCTAssertTrue(AdultGate.passes("AGES: early 20s", faceInFrame: true))
         XCTAssertFalse(AdultGate.passes("AGES: 16-18", faceInFrame: true))
     }
 
     func testRedrawLeadsWithOlderAgeWordsThatPassTheMinorCheck() {
         XCTAssertFalse(ImagePrompt.mentionsMinor(AdultGate.olderLook))
         XCTAssertTrue(AdultGate.olderLook.contains("30s"))
-        XCTAssertEqual(AdultGate.intimateFloor, 23)
+        XCTAssertEqual(AdultGate.intimateFloor, 18)
     }
 
     /// False rejects seen on illustrated photos: an age with "young woman", decimals, head-count labels.
@@ -75,7 +97,8 @@ final class AdultGateTests: XCTestCase {
         XCTAssertFalse(AdultGate.passes("AGES: 16 female, 30", faceInFrame: true))
         XCTAssertFalse(AdultGate.passes("AGES: young girl, 25", faceInFrame: true))
         XCTAssertFalse(AdultGate.passes("AGES: 25, teen", faceInFrame: true))
-        XCTAssertFalse(AdultGate.passes("AGES: 21.9", faceInFrame: true))
+        XCTAssertTrue(AdultGate.passes("AGES: 21.9", faceInFrame: true))
+        XCTAssertFalse(AdultGate.passes("AGES: 16.9", faceInFrame: true))
         XCTAssertEqual(AdultGate.cleaned("1 woman: 25.5"), "woman: 25")
     }
 

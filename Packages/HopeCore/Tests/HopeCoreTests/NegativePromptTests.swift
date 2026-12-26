@@ -21,7 +21,7 @@ final class NegativePromptTests: XCTestCase {
     func testIllustratedChatPhotoKeepsQualityAndCountTerms() {
         let negative = chatPhoto(illustrated: true)
         XCTAssertTrue(negative.hasPrefix(minorPrefix + ", chibi, youthful, school uniform"), negative)
-        for term in ["2girls", "multiple girls", "duplicate", "worst quality", "low quality", "bad anatomy", "bad hands", "wide shot"] {
+        for term in ["2girls", "multiple girls", "duplicate", "worst quality", "low quality", "bad anatomy", "bad hands", "scales", "scaly skin", "wide shot"] {
             XCTAssertTrue(negative.contains(term), "\(term) missing: \(negative)")
         }
         XCTAssertLessThanOrEqual(ImagePrompt.clipCount(negative), ImagePrompt.clipBudget)
@@ -30,7 +30,7 @@ final class NegativePromptTests: XCTestCase {
     func testPhotoModelChatPhotoKeepsQualityAndCountTerms() {
         let negative = chatPhoto(illustrated: false)
         XCTAssertTrue(negative.hasPrefix(minorPrefix), negative)
-        for term in ["extra person", "duplicate", "bad anatomy", "bad hands", "low quality", "blurry"] {
+        for term in ["extra person", "duplicate", "bad anatomy", "bad hands", "low quality", "blurry", "scales", "scaly skin"] {
             XCTAssertTrue(negative.contains(term), "\(term) missing: \(negative)")
         }
         // Photo models weren't trained on the booru count tags, so they spend no tokens on them.

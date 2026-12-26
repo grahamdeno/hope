@@ -29,6 +29,9 @@ public enum ImagePrompt {
     /// models are trained with "worst quality" and "low quality" as their negative quality tags.
     static let negativeCoreIllustrated = ["worst quality", "low quality", "bad anatomy", "bad hands"]
     static let negativeCorePhoto = ["bad anatomy", "bad hands", "low quality", "blurry"]
+    /// Image models read "scale" as reptile skin. These stay in the negative so a two-person
+    /// "same size" tag, or a leftover "scale" from older prompts, cannot pull a lizard look.
+    static let negativeScaleTerms = ["scales", "scaly skin", "reptile", "lizard"]
 
     /// Most tokens each slot of the negative may take (the minor terms have no cap and always come first).
     static let negativeCountCap = 22
@@ -64,6 +67,7 @@ public enum ImagePrompt {
     /// 2. Who is in the frame: the director row's count and scale terms, then `lead` (chat photos:
     ///    "duplicate", "two heads", "second body").
     /// 3. Core quality and anatomy ("worst quality", "bad anatomy", "bad hands").
+    /// 3b. Against a scaly or reptile look ("scales", "scaly skin", "reptile", "lizard").
     /// 4. Framing, only the first few terms for this shot.
     /// 5. His soft negatives (`avoid`), the row's other terms (scale, text, what must not show), the
     ///    style's own negatives (`style`, the comic look), then the rest of the quality terms, as many as fit.
@@ -105,6 +109,8 @@ public enum ImagePrompt {
         slot(count + lead, cap: negativeCountCap)
         // 3. Quality and anatomy.
         slot(core, cap: negativeCoreCap)
+        // 3b. Against a scaly / reptile reading of "scale" (and the same look from the model itself).
+        slot(negativeScaleTerms, cap: 6)
         // 4. Framing.
         slot(framingTerms, cap: negativeFramingCap)
         // 5. His learned soft negatives, a few tokens only.

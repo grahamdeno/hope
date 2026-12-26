@@ -62,7 +62,7 @@ Everything not listed here uploads and deploys nothing. If you find a trigger th
 - **Every photo of her is checked as an adult** (`AdultGate`, HopeCore), whatever "Check each photo"
   says and whatever his words were (her photo-real model can undress her when he asked for clothes): chat photos
   (only from the camera button beside the message box, his rule) and the photos she prepares on her own. The vision
-  model reads the picture and it is kept only when every apparent age is at least `AdultGate.intimateFloor` (23).
+  model reads the picture and it is kept only when every apparent age is at least `AdultGate.intimateFloor` (18).
   A small face age model (`AgeEstimate`, `App/AgeModel.swift`, Core ML on the CPU and Neural Engine) looks first;
   only its clear answers are used (every face well above the floor, or a face clearly under 18) and anything else
   goes to the vision model. A photo that reads too young is redrawn once with a new seed, never more, and the

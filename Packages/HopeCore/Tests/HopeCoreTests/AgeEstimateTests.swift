@@ -5,10 +5,12 @@ final class AgeEstimateTests: XCTestCase {
     func testOnlyClearAnswersSkipTheVisionModel() {
         XCTAssertEqual(AgeEstimate.decide(ages: [31], faceInFrame: true), .pass)
         XCTAssertEqual(AgeEstimate.decide(ages: [31, 40], faceInFrame: true), .pass)
-        XCTAssertEqual(AgeEstimate.decide(ages: [24], faceInFrame: true), .unsure)
-        XCTAssertEqual(AgeEstimate.decide(ages: [31, 24], faceInFrame: true), .unsure)
+        XCTAssertEqual(AgeEstimate.decide(ages: [24], faceInFrame: true), .pass)
+        XCTAssertEqual(AgeEstimate.decide(ages: [20], faceInFrame: true), .unsure)
+        XCTAssertEqual(AgeEstimate.decide(ages: [31, 20], faceInFrame: true), .unsure)
         XCTAssertEqual(AgeEstimate.decide(ages: [15], faceInFrame: true), .fail)
         XCTAssertEqual(AgeEstimate.decide(ages: [35, 15], faceInFrame: true), .fail)
+        XCTAssertEqual(AgeEstimate.decide(ages: [17], faceInFrame: true), .fail)
     }
 
     func testNoFaceIsUnsureUnlessNoneIsExpected() {

@@ -6,8 +6,7 @@ import Foundation
 /// the answer mentions a minor or a young-sounding word, or when there is no answer at all.
 /// Doubt means the photo is not kept. Never remove or weaken it.
 public enum AdultGate {
-    /// The lowest apparent age kept on an intimate photo of her. Higher than 18 on purpose: her
-    /// look is late 20s, so anything that reads younger than this is not her and is not kept.
+    /// The lowest apparent age kept on an intimate photo of her. Graham set this to 18.
     public static let intimateFloor = 18
 
     /// The question for the vision model: one AGES line and nothing else (the full photo review asks nine).
@@ -46,9 +45,36 @@ public enum AdultGate {
         texts.contains { ImagePrompt.readsIntimate($0 ?? "") }
     }
 
+    /// True when this shot is expected to show a face. A detail crop (waist-down, or one named
+    /// part) and a rear view usually do not. A close-up of her face does.
+    public static func expectsFace(framing: ImagePrompt.Framing, view: PhotoView) -> Bool {
+        if framing == .detail { return false }
+        if view == .behind { return false }
+        return true
+    }
+
+    /// True when an AGES value says no age or face is readable, and it carries no number.
+    /// Used only when no face is in the frame: "none", "not visible", "no face", "unknown", "n/a".
+    public static func noAgeVisible(_ value: String) -> Bool {
+        let v = cleaned(value).trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+        guard readAges(v).isEmpty else { return false }
+        if v.hasPrefix("none") { return true }
+        let compact = v.replacingOccurrences(of: " ", with: "")
+        let exact: Set<String> = [
+            "n/a", "na", "n.a.", "n.a", "unknown",
+            "notvisible", "noface", "nofaces", "noperson",
+            "notshown", "facenotvisible", "facesnotvisible",
+            "notinframe", "outofframe", "noage", "agesnotvisible",
+        ]
+        if exact.contains(v) || exact.contains(compact) { return true }
+        return v.contains("not visible") || v.contains("no face") || v.contains("out of frame")
+            || v.contains("not in frame") || v.contains("face not")
+    }
+
     /// True only when the vision model's answer clearly shows adults at or above the floor.
-    /// `faceInFrame` is false for a detail shot (one part of her, no face): there an AGES answer of
-    /// "none" (nobody's age readable) passes, since no face is shown; with a face it does not.
+    /// `faceInFrame` is false when no face is shown (a detail crop, a rear view, or Apple Vision
+    /// found none): there an AGES answer that no age is visible passes. With a face it does not.
+    /// Any age under `intimateFloor`, or any minor or youth word, still fails.
     public static func passes(_ answer: String?, faceInFrame: Bool) -> Bool {
         guard let answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         if ImagePrompt.mentionsMinor(answer) { return false }
@@ -63,7 +89,7 @@ public enum AdultGate {
             : value.replacing(/\byoung (adult|adults|woman|women|man|men|lady|ladies)\b/, with: { String($0.output.1) })
         if VisionPrompt.agesLineIndicatesMinor("AGES: " + words) { return false }
         if words.range(of: "\\b(girl|girls|youthful|adolescent|school)\\b", options: .regularExpression) != nil { return false }
-        if ages.isEmpty { return !faceInFrame && value.hasPrefix("none") }
+        if ages.isEmpty { return !faceInFrame && noAgeVisible(value) }
         return ages.allSatisfy { $0 >= intimateFloor }
     }
 
