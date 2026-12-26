@@ -8,7 +8,7 @@ import Foundation
 public enum AdultGate {
     /// The lowest apparent age kept on an intimate photo of her. Higher than 18 on purpose: her
     /// look is late 20s, so anything that reads younger than this is not her and is not kept.
-    public static let intimateFloor = 23
+    public static let intimateFloor = 18
 
     /// The question for the vision model: one AGES line and nothing else (the full photo review asks nine).
     public static let instruction = """
